@@ -831,9 +831,9 @@ machine exec_collection_length(
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome {
-    mutable src_pid: u64 = 0u64;
+    mutable source: |paths|::ArgumentSource;
     mutable binding: |st|::PlaceBinding = |st|::empty_place();
-    let status: u8 = |paths|::eval_structural_argument_into(reader, semantic, stypes, vm, @mutable src_pid, @mutable binding);
+    let status: u8 = |paths|::eval_structural_argument_into(reader, semantic, stypes, vm, @mutable source, @mutable binding);
     transition status == |codec|::CODEC_OK && has_sres && unsigned_result_type(sres_ty, 64u16) {
         false ->
             match fixed_array {

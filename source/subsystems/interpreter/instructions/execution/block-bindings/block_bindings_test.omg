@@ -25,16 +25,18 @@ public machine test_arrival_memberships_binary_search_and_cast()
     let first_value: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
         machine_id: 1u64,
         edge_id: 2u64,
-        arg_ordinal: 0u64,
-        source_place: 10u64,
-        dest_place: 20u64
+        argument_ordinal: 0u32,
+        source_id: 10u64,
+        destination_id: 20u64,
+        ..
     };
     let second_value: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
         machine_id: 1u64,
         edge_id: 5u64,
-        arg_ordinal: 1u64,
-        source_place: 11u64,
-        dest_place: 21u64
+        argument_ordinal: 1u32,
+        source_id: 11u64,
+        destination_id: 21u64,
+        ..
     };
     let cat: [|am|::QualificationChangeRow; 2] = [first_value, second_value];
     let dup_cat: [|am|::QualificationChangeRow; 2] = [first_value, first_value];
@@ -51,9 +53,10 @@ public machine test_arrival_memberships_binary_search_and_cast()
     let middle: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
         machine_id: 1u64,
         edge_id: 5u64,
-        arg_ordinal: 0u64,
-        source_place: 12u64,
-        dest_place: 22u64
+        argument_ordinal: 0u32,
+        source_id: 12u64,
+        destination_id: 22u64,
+        ..
     };
     let three: [|am|::QualificationChangeRow; 3] = [first_value, middle, second_value];
     let dup_middle: [|am|::QualificationChangeRow; 4] = [first_value, middle, middle, second_value];
@@ -216,9 +219,10 @@ machine fill_block_bindings_72_loop(
             changes[index] = |am|::QualificationChangeRow {
                 machine_id: 10u64,
                 edge_id: 2u64,
-                arg_ordinal: index,
-                source_place: 500u64 + index,
-                dest_place: 600u64 + index
+                argument_ordinal: index as u32,
+                source_id: 500u64 + index,
+                destination_id: 600u64 + index,
+                ..
             };
             frontier[index] = |bc|::FrontierEntry {
                 place: 100u64 + index,
@@ -266,7 +270,7 @@ public machine test_block_bindings_unbounded_slices_and_scratch_72()
     assert_true(hit.ok && hit.cast_applied && hit.membership_mask == 3u64);
     let miss: |am|::ArrivalMembershipResult = |entry|::present_arrival_memberships_slice(@changes[..], 10u64, 2u64, 99u64, 569u64, 0u64, 669u64, 5u64, 3u64);
     assert_true(miss.ok && !miss.cast_applied && miss.membership_mask == 5u64);
-    changes[70u64].arg_ordinal = 69u64;
+    changes[70u64].argument_ordinal = 69u32;
     let dup: |am|::ArrivalMembershipResult = |entry|::present_arrival_memberships_slice(@changes[..], 10u64, 2u64, 69u64, 569u64, 0u64, 669u64, 1u64, 3u64);
     assert_true(!dup.ok);
 

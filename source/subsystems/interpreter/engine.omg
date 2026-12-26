@@ -328,23 +328,35 @@ machine bind_struct_param_rows_loop(
             };
             let add_end: u64 = reader.offset;
             let tmp_pl: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
-            let carried: |st|::PlaceQualificationSpans = match vm.has_place_quals {
-                false -> |st|::PlaceQualificationSpans { .. },
+            let input: |st|::ArgumentQualifications = match vm.has_place_quals {
+                false -> |st|::ArgumentQualifications { .. },
                 true -> {
-                    let tmp_q: @[|st|::PlaceQualificationSpans] = |st|::opt_as_slice::<|st|::PlaceQualificationSpans>(@vm.tmp_place_quals);
+                    let tmp_q: @[|st|::ArgumentQualifications] = |st|::opt_as_slice::<|st|::ArgumentQualifications>(@vm.tmp_place_quals);
                     match index < tmp_q.length {
                         true -> tmp_q[index],
-                        false -> |st|::PlaceQualificationSpans { .. }
+                        false -> |st|::ArgumentQualifications { .. }
                     }
                 }
             };
+            let carried: |st|::PlaceQualificationSpans = input.carried;
             transition s2 == |codec|::CODEC_OK && index < tmp_pl.length {
                 false -> false,
                 true -> {
                     // Keep the caller's projected type and borrow mode. A formal
                     // declaration cannot supply missing type evidence or upgrade a loan.
-                    let qual_ok: bool8 = carried_qual_span_covers(semantic, qual_start, qual_end, carried.qual_start, carried.qual_end);
-                    let proj_ok: bool8 = carried_qual_span_covers(semantic, proj_start, proj_end, carried.proj_qual_start, carried.proj_qual_end);
+                    // Only an admitted whole-place cast on the selected edge may
+                    // establish the destination's memberships. It conveys no new access.
+                    let memberships: bool8 = match input.cast_destination != 0 {
+                        true -> !call && input.cast_destination == place_id.value,
+                        false ->
+                            carried_qual_span_covers(semantic, qual_start, qual_end, carried.qual_start, carried.qual_end) && carried_qual_span_covers(
+                                semantic,
+                                proj_start,
+                                proj_end,
+                                carried.proj_qual_start,
+                                carried.proj_qual_end
+                            )
+                    };
                     let add_ok: bool8 = carried_qual_span_covers(semantic, add_start, add_end, carried.proj_qual_start, carried.proj_qual_end);
                     let fresh_param_id: bool8 = !call || !|st|::frame_get_place_slot(vm, place_id.value).found;
                     let arg_binding: |st|::PlaceBinding = tmp_pl[index];
@@ -354,7 +366,7 @@ machine bind_struct_param_rows_loop(
                         stypes,
                         @arg_binding,
                         ty_id.value
-                    ) && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK && qual_ok && proj_ok && add_ok && fresh_param_id;
+                    ) && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK && memberships && add_ok && fresh_param_id;
                     let bound: bool8 = match !matches {
                         true -> false,
                         false ->
@@ -1146,6 +1158,7 @@ machine index_entry(
     input.pending = |requests|::Pending { .. };
     retire_entry(vm);
     |st|::reset_run_buffers(vm);
+    vm.has_place_quals = summary.counts.qualification_change_count != 0;
     vm.all_machines_indexed = false;
     vm.calls_strictly_ordered = |requests|::sites_strictly_ordered(calls);
     vm.cell_compaction_epoch = 0u64;
@@ -1570,7 +1583,17 @@ machine exec_with_requests_mode(
                 frames_mut[fidx].op_index = frame_op_index +% 1u64;
                 frames_mut[fidx].ops_remaining = frame_ops_remaining - 1u64;
                 mutable payload_reader: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
-                |op_disp|::exec_op_payload(@mutable payload_reader, semantic, summary, tables, catalog_bufs, stypes, vm, fidx, site)
+                frames_mut[fidx].result_qualification_start = site.qualification_start;
+                let outcome: OpOutcome = |op_disp|::exec_op_payload(@mutable payload_reader, semantic, summary, tables, catalog_bufs, stypes, vm, fidx, site);
+                transition outcome.kind == 0u8 && site.qualification_start != 0 && !bind_result_qualifications(
+                        semantic,
+                        vm,
+                        site.place,
+                        site.qualification_start
+                    ) {
+                    true -> yield_op(RunEvent::Malformed { code: 128u8 }),
+                    false -> outcome
+                }
             }
         }
     }
@@ -2177,9 +2200,9 @@ machine restore_cleanup_scalars_loop(
 
 machine spill_cleanup_places_loop(
     dst_pl: @mutable [|st|::PlaceBinding],
-    dst_q: @mutable [|st|::PlaceQualificationSpans],
+    dst_q: @mutable [|st|::ArgumentQualifications],
     src_pl: @[|st|::PlaceBinding],
-    src_q: @[|st|::PlaceQualificationSpans],
+    src_q: @[|st|::ArgumentQualifications],
     has_quals: bool8,
     base: u64,
     cursor: u64,
@@ -2205,9 +2228,9 @@ machine spill_cleanup_places_loop(
 
 machine restore_cleanup_places_loop(
     src_pl: @[|st|::PlaceBinding],
-    src_q: @[|st|::PlaceQualificationSpans],
+    src_q: @[|st|::ArgumentQualifications],
     dst_pl: @mutable [|st|::PlaceBinding],
-    dst_q: @mutable [|st|::PlaceQualificationSpans],
+    dst_q: @mutable [|st|::ArgumentQualifications],
     has_quals: bool8,
     base: u64,
     cursor: u64,
@@ -2264,9 +2287,9 @@ machine spill_opt_scalars(
 
 machine spill_opt_places_with_q(
     dst_pl: @mutable [|st|::PlaceBinding],
-    dst_q_opt: @mutable |st|::OptionalBuffer<|st|::PlaceQualificationSpans>,
+    dst_q_opt: @mutable |st|::OptionalBuffer<|st|::ArgumentQualifications>,
     src_pl: @[|st|::PlaceBinding],
-    src_q: @[|st|::PlaceQualificationSpans],
+    src_q: @[|st|::ArgumentQualifications],
     has_quals: bool8,
     pl_base: u64,
     in_structs: u64
@@ -2276,14 +2299,14 @@ machine spill_opt_places_with_q(
         true -> {
             transition @mutable dst_q_opt.inner {
                 |st|::OptionalBufferInner::Empty -> {
-                    mutable empty_q: [|st|::PlaceQualificationSpans; 0] = [];
+                    mutable empty_q: [|st|::ArgumentQualifications; 0] = [];
                     spill_cleanup_places_loop(dst_pl, @mutable empty_q[..], src_pl, src_q, has_quals, pl_base, 0u64, in_structs);
                     true
                 },
                 |st|::OptionalBufferInner::Live { buffer as q_buf } -> {
                     spill_cleanup_places_loop(
                         dst_pl,
-                        |dyn|::as_mut_slice::<|st|::PlaceQualificationSpans>(@mutable q_buf),
+                        |dyn|::as_mut_slice::<|st|::ArgumentQualifications>(@mutable q_buf),
                         src_pl,
                         src_q,
                         has_quals,
@@ -2317,7 +2340,7 @@ machine spill_opt_places(
                             let dst_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable pl_buf);
                             transition @vm.tmp_place_quals.inner {
                                 |st|::OptionalBufferInner::Empty -> {
-                                    let empty_sq: [|st|::PlaceQualificationSpans; 0] = [];
+                                    let empty_sq: [|st|::ArgumentQualifications; 0] = [];
                                     spill_opt_places_with_q(dst_pl, @mutable vm.cleanup_place_quals, src_pl, @empty_sq[..], has_quals, pl_base, in_structs)
                                 },
                                 |st|::OptionalBufferInner::Live { buffer as sq_buf } ->
@@ -2325,7 +2348,7 @@ machine spill_opt_places(
                                         dst_pl,
                                         @mutable vm.cleanup_place_quals,
                                         src_pl,
-                                        |dyn|::as_slice::<|st|::PlaceQualificationSpans>(sq_buf),
+                                        |dyn|::as_slice::<|st|::ArgumentQualifications>(sq_buf),
                                         has_quals,
                                         pl_base,
                                         in_structs
@@ -2341,9 +2364,9 @@ machine spill_opt_places(
 
 machine restore_opt_places_with_q(
     src_pl: @[|st|::PlaceBinding],
-    src_q: @[|st|::PlaceQualificationSpans],
+    src_q: @[|st|::ArgumentQualifications],
     dst_pl: @mutable [|st|::PlaceBinding],
-    dst_q_opt: @mutable |st|::OptionalBuffer<|st|::PlaceQualificationSpans>,
+    dst_q_opt: @mutable |st|::OptionalBuffer<|st|::ArgumentQualifications>,
     has_quals: bool8,
     pl_base: u64,
     pl_cnt: u64
@@ -2353,7 +2376,7 @@ machine restore_opt_places_with_q(
         false -> {
             transition @mutable dst_q_opt.inner {
                 |st|::OptionalBufferInner::Empty -> {
-                    mutable empty_q: [|st|::PlaceQualificationSpans; 0] = [];
+                    mutable empty_q: [|st|::ArgumentQualifications; 0] = [];
                     restore_cleanup_places_loop(src_pl, src_q, dst_pl, @mutable empty_q[..], has_quals, pl_base, 0u64, pl_cnt);
                     true
                 },
@@ -2362,7 +2385,7 @@ machine restore_opt_places_with_q(
                         src_pl,
                         src_q,
                         dst_pl,
-                        |dyn|::as_mut_slice::<|st|::PlaceQualificationSpans>(@mutable q_buf),
+                        |dyn|::as_mut_slice::<|st|::ArgumentQualifications>(@mutable q_buf),
                         has_quals,
                         pl_base,
                         0u64,
@@ -2394,13 +2417,13 @@ machine restore_opt_places(
                             let src_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(spl_buf);
                             transition @vm.cleanup_place_quals.inner {
                                 |st|::OptionalBufferInner::Empty -> {
-                                    let empty_sq: [|st|::PlaceQualificationSpans; 0] = [];
+                                    let empty_sq: [|st|::ArgumentQualifications; 0] = [];
                                     restore_opt_places_with_q(src_pl, @empty_sq[..], dst_pl, @mutable vm.tmp_place_quals, has_quals, pl_base, pl_cnt)
                                 },
                                 |st|::OptionalBufferInner::Live { buffer as sq_buf } ->
                                     restore_opt_places_with_q(
                                         src_pl,
-                                        |dyn|::as_slice::<|st|::PlaceQualificationSpans>(sq_buf),
+                                        |dyn|::as_slice::<|st|::ArgumentQualifications>(sq_buf),
                                         dst_pl,
                                         @mutable vm.tmp_place_quals,
                                         has_quals,
@@ -2472,7 +2495,7 @@ machine begin_successor_cleanup(
             transition !|st|::opt_ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.cleanup_scalars, sc_end) || !|st|::opt_ensure_len_zeroed_in_place::<|st|::PlaceBinding>(
                     @mutable vm.cleanup_places,
                     pl_end
-                ) || (has_quals && !|st|::opt_ensure_len_zeroed_in_place::<|st|::PlaceQualificationSpans>(@mutable vm.cleanup_place_quals, pl_end)) {
+                ) || (has_quals && !|st|::opt_ensure_len_zeroed_in_place::<|st|::ArgumentQualifications>(@mutable vm.cleanup_place_quals, pl_end)) {
                 true -> yield_op(RunEvent::Malformed { code: 111u8 }),
                 false -> {
                     let spilled_ok: bool8 = spill_opt_scalars(vm, sc_base, in_scalars) && spill_opt_places(vm, pl_base, in_structs, has_quals);
@@ -2493,6 +2516,67 @@ machine begin_successor_cleanup(
                             frames_mut[fidx].cleanup_invoked_owned = false;
                             continue_cleanup_actions(semantic, summary, tables, catalog_bufs, vm, fidx)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The result declaration owns the memberships visible to the caller.
+// Keep a single offset into the admitted bytes while the callee runs.
+machine bind_result_qualifications(
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    place: u64,
+    start: u64
+) -> bool8 {
+    transition start == 0 {
+        true -> true,
+        false -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+            let direct: u8 = |machine_body|::skip_counted_ids(@mutable reader, semantic);
+            let projected: u64 = reader.offset;
+            direct == |codec|::CODEC_OK && |machine_body|::skip_path_qualifications_pub(@mutable reader, semantic) == |codec|::CODEC_OK && |st|::frame_set_place_quals(
+                vm,
+                place,
+                |st|::PlaceQualificationSpans {
+                    qual_start: start,
+                    qual_end: projected,
+                    proj_qual_start: projected,
+                    proj_qual_end: reader.offset
+                }
+            )
+        }
+    }
+}
+
+machine finish_structural_return(
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64,
+    value: |st|::PlaceBinding
+) -> OpOutcome {
+    let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    transition {
+        fidx >= frames.length -> yield_op(RunEvent::Malformed { code: 128u8 }),
+        fidx > 0u64 && frames[fidx - 1u64].cleanup_invoked_owned -> yield_op(RunEvent::Malformed { code: 128u8 }),
+        !|st|::pop_frame(vm, fidx, value.root_id) -> yield_op(RunEvent::Malformed { code: 127u8 }),
+        fidx == 0u64 -> {
+            vm.entry_result = |st|::EntryResult::Structural { binding: value };
+            yield_op(RunEvent::CompleteNonUnit)
+        },
+        _ -> {
+            let callers: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+            transition {
+                fidx > callers.length -> yield_op(RunEvent::Malformed { code: 128u8 }),
+                !callers[fidx - 1u64].has_struct_result -> cont_op(),
+                _ -> {
+                    let place: u64 = callers[fidx - 1u64].result_place_id;
+                    let start: u64 = callers[fidx - 1u64].result_qualification_start;
+                    transition |st|::frame_set_place(vm, place, value) && bind_result_qualifications(semantic, vm, place, start) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 128u8 })
                     }
                 }
             }
@@ -2560,38 +2644,7 @@ machine begin_return_cleanup(
                             }
                     }
                 },
-                mode == |st|::CLEANUP_RETURN_STRUCTURAL -> {
-                    transition {
-                        fidx > 0u64 && |dyn|::as_slice::<|st|::CallFrame>(@vm.frames)[fidx - 1u64].cleanup_invoked_owned ->
-                            yield_op(RunEvent::Malformed { code: 128u8 }),
-                        !|st|::pop_frame(vm, fidx, return_place.root_id) -> yield_op(RunEvent::Malformed { code: 127u8 }),
-                        _ ->
-                            match fidx == 0u64 {
-                                true -> {
-                                    vm.entry_result = |st|::EntryResult::Structural { binding: return_place };
-                                    yield_op(RunEvent::CompleteNonUnit)
-                                },
-                                false -> {
-                                    let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-                                    transition fidx - 1u64 < frames_ro.length {
-                                        false -> yield_op(RunEvent::Malformed { code: 128u8 }),
-                                        true -> {
-                                            let has_res: bool8 = frames_ro[fidx - 1u64].has_struct_result;
-                                            let res_id: u64 = frames_ro[fidx - 1u64].result_place_id;
-                                            match has_res {
-                                                false -> cont_op(),
-                                                true ->
-                                                    match |st|::frame_set_place(vm, res_id, return_place) {
-                                                        true -> cont_op(),
-                                                        false -> yield_op(RunEvent::Malformed { code: 128u8 })
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-                },
+                mode == |st|::CLEANUP_RETURN_STRUCTURAL -> finish_structural_return(semantic, vm, fidx, return_place),
                 _ -> yield_op(RunEvent::Malformed { code: 136u8 })
             }
         },
@@ -2675,37 +2728,7 @@ machine finish_cleanup_continuation(
                             }
                     }
                 },
-                mode == |st|::CLEANUP_RETURN_STRUCTURAL -> {
-                    transition {
-                        fidx > 0u64 && |dyn|::as_slice::<|st|::CallFrame>(@vm.frames)[fidx - 1u64].cleanup_invoked_owned ->
-                            yield_op(RunEvent::Malformed { code: 128u8 }),
-                        !|st|::pop_frame(vm, fidx, frame.cleanup_return_place.root_id) -> yield_op(RunEvent::Malformed { code: 127u8 }),
-                        _ ->
-                            match fidx == 0u64 {
-                                true -> {
-                                    vm.entry_result = |st|::EntryResult::Structural { binding: frame.cleanup_return_place };
-                                    yield_op(RunEvent::CompleteNonUnit)
-                                },
-                                false -> {
-                                    let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-                                    transition fidx - 1u64 < frames_ro.length {
-                                        false -> yield_op(RunEvent::Malformed { code: 128u8 }),
-                                        true -> {
-                                            let caller: |st|::CallFrame = frames_ro[fidx - 1u64];
-                                            match caller.has_struct_result {
-                                                false -> cont_op(),
-                                                true ->
-                                                    match |st|::frame_set_place(vm, caller.result_place_id, frame.cleanup_return_place) {
-                                                        true -> cont_op(),
-                                                        false -> yield_op(RunEvent::Malformed { code: 128u8 })
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-                },
+                mode == |st|::CLEANUP_RETURN_STRUCTURAL -> finish_structural_return(semantic, vm, fidx, frame.cleanup_return_place),
                 mode == |st|::CLEANUP_SUCCESSOR -> {
                     let sc_base: u64 = frame.cleanup_scalar_base;
                     let sc_cnt: u64 = frame.cleanup_scalar_count;

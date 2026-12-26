@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as reach;
 // 1:1 Omega port of arrival membership cast presentation and borrowed argument
 // source checks from `source-rust/subsystems/interpreter/instructions/terminators/block_bindings/block_bindings.rs`.
 
@@ -10,12 +11,13 @@ public const ACCESS_SHARED: u64 = 1u64;
 public const ACCESS_MUTABLE: u64 = 2u64;
 public const ACCESS_WRITE_ONLY: u64 = 3u64;
 
-public data QualificationChangeRow [copy] {
-    machine_id: u64;
-    edge_id: u64;
-    arg_ordinal: u64;
-    source_place: u64;
-    dest_place: u64;
+// Use the receipt's ordered rows directly. Each transfer retains its destination
+// until the target block is entered, including across intervening cleanups.
+public data QualificationChangeRow = |reach|::StructuralQualificationChangeRow;
+
+public data Arrival [copy] {
+    ok: bool8;
+    destination: u64;
 }
 
 public data ArrivalMembershipResult [copy] {
@@ -33,7 +35,7 @@ machine key_less(
     transition {
         row.machine_id != machine_id -> row.machine_id < machine_id,
         row.edge_id != edge_id -> row.edge_id < edge_id,
-        _ -> row.arg_ordinal < arg_ordinal
+        _ -> (row.argument_ordinal as u64) < arg_ordinal
     }
 }
 
@@ -43,7 +45,7 @@ machine key_eq(
     edge_id: u64,
     arg_ordinal: u64
 ) -> bool8 {
-    row.machine_id == machine_id && row.edge_id == edge_id && row.arg_ordinal == arg_ordinal
+    row.machine_id == machine_id && row.edge_id == edge_id && (row.argument_ordinal as u64) == arg_ordinal
 }
 
 machine partition_point_changes(
@@ -93,7 +95,29 @@ machine arrival_change_index(
     }
 }
 
-// Unbounded slice version of `present_arrival_memberships` with O(log N) lookup and duplicate check.
+public machine arrival(
+    rows: @[QualificationChangeRow],
+    machine_id: u64,
+    edge_id: u64,
+    arg_ordinal: u64,
+    arg_place: u64,
+    arg_path_len: u64
+) -> Arrival {
+    let index: u64 = arrival_change_index(rows, machine_id, edge_id, arg_ordinal);
+    transition {
+        index >= rows.length || !key_eq(@rows[index], machine_id, edge_id, arg_ordinal) -> Arrival { ok: true, destination: 0 },
+        _ -> {
+            let previous: bool8 = index > 0u64 && key_eq(@rows[index - 1u64], machine_id, edge_id, arg_ordinal);
+            let next: bool8 = index + 1u64 < rows.length && key_eq(@rows[index + 1u64], machine_id, edge_id, arg_ordinal);
+            let row: QualificationChangeRow = rows[index];
+            Arrival {
+                ok: !previous && !next && row.source_id == arg_place && arg_path_len == 0 && row.destination_id != 0,
+                destination: row.destination_id
+            }
+        }
+    }
+}
+
 public machine present_arrival_memberships_slice(
     rows: @[QualificationChangeRow],
     machine_id: u64,
@@ -105,20 +129,12 @@ public machine present_arrival_memberships_slice(
     value_mask: u64,
     param_mask: u64
 ) -> ArrivalMembershipResult {
-    let index: u64 = arrival_change_index(rows, machine_id, edge_id, arg_ordinal);
+    let change: Arrival = arrival(rows, machine_id, edge_id, arg_ordinal, arg_place, arg_path_len);
     transition {
-        index >= rows.length || !key_eq(@rows[index], machine_id, edge_id, arg_ordinal) ->
-            ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
-        _ -> {
-            // An endpoint hit can have a duplicate on either side.
-            let previous: bool8 = index > 0u64 && key_eq(@rows[index - 1u64], machine_id, edge_id, arg_ordinal);
-            let next: bool8 = index + 1u64 < rows.length && key_eq(@rows[index + 1u64], machine_id, edge_id, arg_ordinal);
-            transition {
-                previous || next || rows[index].source_place != arg_place || rows[index].dest_place != param_place || arg_path_len != 0u64 ->
-                    ArrivalMembershipResult { ok: false, cast_applied: false, membership_mask: 0u64 },
-                _ -> ArrivalMembershipResult { ok: true, cast_applied: true, membership_mask: param_mask }
-            }
-        }
+        !change.ok || (change.destination != 0 && change.destination != param_place) ->
+            ArrivalMembershipResult { ok: false, cast_applied: false, membership_mask: 0 },
+        change.destination == 0 -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
+        _ -> ArrivalMembershipResult { ok: true, cast_applied: true, membership_mask: param_mask }
     }
 }
 

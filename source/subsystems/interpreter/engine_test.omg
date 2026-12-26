@@ -621,6 +621,18 @@ machine write_structural_result(
     type_id: u64,
     multiplicity: u8
 ) {
+    write_result_header(writer, buffer, op_id, place_id, type_id, multiplicity, 0u64);
+}
+
+machine write_result_header(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    op_id: u64,
+    place_id: u64,
+    type_id: u64,
+    multiplicity: u8,
+    qualification: u64
+) {
     _ = |wire|::write_id(writer, buffer, op_id);
     _ = |wire|::write_bool(writer, buffer, false);
     _ = |wire|::write_optional_id(writer, buffer, false, 0u64);
@@ -628,7 +640,15 @@ machine write_structural_result(
     _ = |wire|::write_id(writer, buffer, place_id);
     _ = |wire|::write_id(writer, buffer, type_id);
     _ = |wire|::write_u8(writer, buffer, multiplicity);
-    _ = |wire|::write_u32(writer, buffer, 0u32);
+    match qualification == 0 {
+        true -> {
+            _ = |wire|::write_u32(writer, buffer, 0u32);
+        },
+        false -> {
+            _ = |wire|::write_u32(writer, buffer, 1u32);
+            _ = |wire|::write_id(writer, buffer, qualification);
+        }
+    };
     _ = |wire|::write_u32(writer, buffer, 0u32);
     _ = |wire|::write_u32(writer, buffer, 0u32);
     _ = |wire|::write_u32(writer, buffer, 0u32);
@@ -5077,6 +5097,39 @@ public machine test_zeroed_record_array_binds_distinct_empty_views(
     require_ok(bufs.vm.byte_field_count == 0);
     require_ok(is_malformed(run_shared_view_array(bufs, 94, |tags|::ACCESS_MUTABLE_BORROW)));
     require_ok(bufs.vm.byte_field_count == 0);
+}
+
+public machine test_operation_preserves_structural_result_membership(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    write_result_header(@mutable writer, @mutable bufs.semantic[..], 101, 1, 36, |tags|::MULTIPLICITY_UNRESTRICTED, 17);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 94);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    let next: u64 = writer.offset;
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 102, 2, 36);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 94);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    transition writer.offset <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..writer.offset];
+            mutable reader: |wire|::WireReader;
+            let first: |operations|::Operation = |operations|::read_operation(@mutable reader, semantic);
+            require_ok(first.identity == 101 && first.qualification_start != 0 && reader.offset == next);
+            mutable memberships: |wire|::WireReader = |wire|::WireReader { offset: first.qualification_start };
+            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable memberships, semantic);
+            let membership: |wire|::ReadU64Result = |wire|::read_id(@mutable memberships, semantic);
+            require_ok(count.value == 1 && membership.value == 17);
+            let second: |operations|::Operation = |operations|::read_operation(@mutable reader, semantic);
+            require_ok(second.identity == 102 && second.qualification_start == 0 && reader.offset == semantic.length);
+        }
+    }
 }
 
 // The host owns the record after the root frame returns. Both the ordinary

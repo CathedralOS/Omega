@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use block_bindings_test.omg as bbtest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_block_bindings" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../compiler/psi/artifact/wire" }));
     _ = builder.tests.group::<|bbtest|::BlockBindingsTests::run>();
 }

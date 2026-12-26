@@ -1,3 +1,4 @@
+use {interpreter_block_bindings}/arrival_memberships.omg as arrivals;
 // Structural path evaluation, argument projection, and representation view layouts.
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
@@ -603,12 +604,17 @@ machine borrow_argument(
     }
 }
 
+data ArgumentSource [copy] {
+    place: u64;
+    path_length: u64;
+}
+
 machine eval_structural_argument_into(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @|st|::InterpreterState,
-    out_pid: @mutable u64,
+    source: @mutable ArgumentSource,
     out_binding: @mutable |st|::PlaceBinding
 ) -> u8 {
     let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
@@ -619,13 +625,14 @@ machine eval_structural_argument_into(
     transition accumulator.status != |codec|::CODEC_OK {
         true -> accumulator.status,
         false -> {
-            $out_pid = pid.value;
+            source.place = pid.value;
             let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, pid.value);
             let places: @[|st|::PlaceSlot] = |st|::opt_as_slice::<|st|::PlaceSlot>(@vm.places);
             transition slot.found && slot.index < places.length && permits_argument(places[slot.index].binding.access, accumulator.value) {
                 false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 true -> {
                     let path_cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+                    source.path_length = path_cnt.value as u64;
                     transition {
                         path_cnt.status != |codec|::CODEC_OK -> path_cnt.status,
                         path_cnt.value as u64 > |st|::MAX_PATH_DEPTH -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -698,6 +705,22 @@ machine eval_structural_arguments_loop(
     total: u64
 ) -> bool8
     requires index <= total {
+    let none: [|arrivals|::QualificationChangeRow; 0] = [];
+    eval_arguments(reader, semantic, stypes, vm, @none[..], 0, 0, index, total)
+}
+
+machine eval_arguments(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    changes: @[|arrivals|::QualificationChangeRow],
+    machine_id: u64,
+    edge_id: u64,
+    index: u64,
+    total: u64
+) -> bool8
+    requires index <= total {
     transition index >= total {
         true -> true,
         false -> {
@@ -710,13 +733,13 @@ machine eval_structural_arguments_loop(
                         total
                     )
             };
-            let quals_ok: bool8 = !has_quals || match total <= |st|::opt_len::<|st|::PlaceQualificationSpans>(@vm.tmp_place_quals) {
+            let quals_ok: bool8 = !has_quals || match total <= |st|::opt_len::<|st|::ArgumentQualifications>(@vm.tmp_place_quals) {
                 true -> true,
-                false -> |st|::opt_ensure_len_zeroed_in_place::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals, total)
+                false -> |st|::opt_ensure_len_zeroed_in_place::<|st|::ArgumentQualifications>(@mutable vm.tmp_place_quals, total)
             };
             transition base_ok && quals_ok {
                 false -> false,
-                true -> eval_structural_arguments_step(reader, semantic, stypes, vm, has_quals, index, total)
+                true -> eval_structural_arguments_step(reader, semantic, stypes, vm, changes, machine_id, edge_id, has_quals, index, total)
             }
         }
     }
@@ -726,6 +749,9 @@ machine eval_structural_arguments_loop(
         semantic: @[u8],
         stypes: @[|structural|::StructuralRow],
         vm: @mutable |st|::InterpreterState,
+        changes: @[|arrivals|::QualificationChangeRow],
+        machine_id: u64,
+        edge_id: u64,
         has_quals: bool8,
         index: u64,
         total: u64
@@ -735,30 +761,33 @@ machine eval_structural_arguments_loop(
         transition index >= total {
             true -> true,
             false -> {
-                mutable src_pid: u64 = 0u64;
+                mutable source: ArgumentSource;
                 mutable arg_binding: |st|::PlaceBinding = |st|::empty_place();
-                let status: u8 = eval_structural_argument_into(reader, semantic, stypes, vm, @mutable src_pid, @mutable arg_binding);
+                let status: u8 = eval_structural_argument_into(reader, semantic, stypes, vm, @mutable source, @mutable arg_binding);
                 transition status == |codec|::CODEC_OK {
                     false -> false,
                     true -> {
-                        let carried: |st|::PlaceQualificationSpans = match has_quals && src_pid != 0u64 && arg_binding.path.len == 0u8 {
-                            true -> |st|::frame_get_place_quals(vm, src_pid),
+                        let change: |arrivals|::Arrival = match changes.length == 0 {
+                            true -> |arrivals|::Arrival { ok: true, destination: 0 },
+                            false -> |arrivals|::arrival(changes, machine_id, edge_id, index, source.place, source.path_length)
+                        };
+                        let carried: |st|::PlaceQualificationSpans = match has_quals && source.place != 0u64 && source.path_length == 0 {
+                            true -> |st|::frame_get_place_quals(vm, source.place),
                             false -> |st|::PlaceQualificationSpans { .. }
                         };
-                        transition |st|::opt_set_at::<|st|::PlaceBinding>(@mutable vm.tmp_places, index, arg_binding) && |st|::opt_set_at::<u64>(
+                        let input: |st|::ArgumentQualifications = |st|::ArgumentQualifications { carried: carried, cast_destination: change.destination };
+                        let saved: bool8 = match has_quals {
+                            true -> |st|::opt_set_at::<|st|::ArgumentQualifications>(@mutable vm.tmp_place_quals, index, input),
+                            false -> change.destination == 0
+                        };
+                        transition change.ok && saved && |st|::opt_set_at::<|st|::PlaceBinding>(@mutable vm.tmp_places, index, arg_binding) && |st|::opt_set_at::<u64>(
                                 @mutable vm.tmp_ids,
                                 index,
-                                src_pid
+                                source.place
                             ) {
                             false -> false,
                             true -> {
-                                match has_quals {
-                                    true -> {
-                                        _ = |st|::opt_set_at::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals, index, carried);
-                                    },
-                                    false -> {}
-                                };
-                                eval_structural_arguments_step(reader, semantic, stypes, vm, has_quals, index + 1u64, total)
+                                eval_structural_arguments_step(reader, semantic, stypes, vm, changes, machine_id, edge_id, has_quals, index + 1u64, total)
                             }
                         }
                     }

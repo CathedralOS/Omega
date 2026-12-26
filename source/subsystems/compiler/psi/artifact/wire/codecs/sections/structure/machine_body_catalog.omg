@@ -328,6 +328,8 @@ public data StructuralResult [copy] {
     status: u8;
     place: u64;
     structural_type: u64;
+    // Zero when both membership lists are empty.
+    qualification_start: u64;
     // The type schema ends after projected qualifications. Additional
     // input qualifications, establishments and claims follow it.
     schema_end: u64;

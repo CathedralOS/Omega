@@ -18,6 +18,13 @@ keeps the public call site and status through the transfer, rejects a changed
 status or a second completion, and retires the grants on the next launch.
 Record calls and test callbacks receive no implicit exit authority.
 
+[Block bindings](instructions/execution/block-bindings/arrival_memberships.omg)
+look up qualification changes in the admitted catalog by machine, edge, and
+argument position. The interpreter checks the source while evaluating the
+argument and the destination when entering the block. That distinction matters
+when an edge has cleanup calls. A returned record uses the memberships on
+the caller's result declaration, including after cleanup.
+
 The engine lends a buffer to the [artifact inspector](../compiler/psi/artifact/codec/inspection/module_inspection.omg).
 The [run command](../../application/commands/run/run.omg) and
 [Build receiver](../../application/project_build/entry/activation/receiver_inputs.omg)
