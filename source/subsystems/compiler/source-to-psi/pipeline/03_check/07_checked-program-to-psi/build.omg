@@ -1,3 +1,4 @@
+use cleanup_test.omg as cleanup_tests;
 use test_invocation_test.omg as invocation_tests;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -23,6 +24,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/codec" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/lowered-program" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/checked-program" }), @vm_services[..]);
+    _ = builder.tests.group::<|cleanup_tests|::CleanupTests::run>();
     _ = builder.tests.group::<|invocation_tests|::InvocationTests::run>();
     _ = builder.tests.group::<|stage07_tests|::CheckedProgramToPsiTests::run>();
     _ = builder.tests.group::<|ext_op_tests|::ExtendedOpcodeTests::run>();

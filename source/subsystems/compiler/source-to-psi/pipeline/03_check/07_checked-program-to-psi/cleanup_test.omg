@@ -1,0 +1,478 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use production/values/field_projection.omg as projection;
+use production/values/structural_joins.omg as joins;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use cleanup.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_block_wire}/block_wire.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public trait CleanupTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+machine check(
+    valid: bool8
+)
+    crashes? Trap {
+    transition valid {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine record_type(
+    input: @mutable |codec|::CanonicalPublishInput
+) {
+    input.structural_type_count = 1;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        no_code_affine_cleanup: true,
+        ..
+    };
+}
+
+machine discard(
+    action: |codec|::PublishedCleanupAction,
+    place: u64
+) -> bool8 {
+    action.tag == 1 && action.place_id == place && action.access == 0 && action.first_seg == 0 && action.seg_count == 0 && action.first_obligation == 0
+        && action.obligation_count == 0 && action.structural_type == 0 && action.cleanup_machine == 0
+}
+
+// Each machine establishes 128 homes. Only the first is borrowed, the
+// other 127 transfer. Publish into one growing module without resetting
+// its arguments or its cleanup stream at machine boundaries.
+machine append_homes(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let slot: u64 = input.struct_arg_count;
+    transition {
+        remaining == 0 -> true,
+        slot >= input.struct_args.length || slot >= input.struct_op_results.length || slot >= input.ops.length || slot >= input.struct_ops.length -> false,
+        _ -> {
+            let place: u64 = slot + 1;
+            input.struct_args[slot] = |codec|::PublishedStructArg {
+                place_id: place,
+                access: match slot == first {
+                    true -> |tags|::ACCESS_SHARED_BORROW,
+                    false -> |tags|::ACCESS_OWNED
+                },
+                ..
+            };
+            input.struct_op_results[slot] = |codec|::PublishedStructOpResult {
+                place_id: place,
+                structural_type: 1,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                ..
+            };
+            input.struct_ops[slot] = |codec|::PublishedStructOp {
+                op_tag: |structural|::OP_ESTABLISH_RECORD,
+                result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+                result_idx: slot as u32,
+                ..
+            };
+            input.ops[slot] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: slot, .. };
+            input.struct_arg_count = place;
+            input.structural_place_count = place;
+            input.struct_op_count = place;
+            input.struct_op_result_count = place;
+            input.op_count = place;
+            append_homes(input, first, remaining - 1)
+        }
+    }
+}
+
+machine publish_returns(
+    flow: @mutable |cleanup|::ParameterFlow,
+    input: @mutable |codec|::CanonicalPublishInput,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let first: u64 = input.struct_arg_count;
+    let block: u64 = input.block_ext_count;
+    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_arg: first, .. };
+    transition {
+        remaining == 0 -> true,
+        !append_homes(input, first, 128) -> false,
+        !|cleanup|::reset(flow, 1, block) -> false,
+        flow.indexed_args != first || flow.indexed_ops != first -> false,
+        !|cleanup|::return_discards(input, @roots, flow, first, first, block, false) -> false,
+        flow.indexed_args != first +| 128 || flow.indexed_ops != first +| 128 -> false,
+        block >= input.block_exts.length || block >= input.cleanup_actions.length -> false,
+        input.cleanup_action_count != block + 1 || input.block_ext_count != block + 1 -> false,
+        !discard(input.cleanup_actions[block], first +| 1) -> false,
+        _ -> {
+            let ext: |codec|::PublishedBlockExt = input.block_exts[block];
+            transition ext.block_slot as u64 == block && ext.has_cleanup_override && ext.first_cleanup as u64 == block && ext.cleanup_count == 1
+                    && ext.first_cleanup_false == 0 && ext.cleanup_count_false == 0 {
+                true -> publish_returns(flow, input, remaining - 1),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine large_module()
+    satisfies CleanupTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable input: |codec|::CanonicalPublishInput;
+    record_type(@mutable input);
+    mutable flow: |cleanup|::ParameterFlow = make_flow();
+    let ok: bool8 = publish_returns(@mutable flow, @mutable input, 128);
+    |cleanup|::release(move flow);
+    check(ok);
+    check(input.struct_arg_count == 16384 && input.cleanup_action_count == 128);
+}
+
+machine make_flow(
+) -> |cleanup|::ParameterFlow
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    match |cleanup|::create(1) {
+        |cleanup|::ParameterFlowCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cleanup|::ParameterFlowCreateOutcome::Ok { flow } -> move flow
+    }
+}
+
+// An earlier block's transfer must not consume the parameter again on
+// this path. A second owned argument here must reject a returned root.
+public machine return_transfer_twins()
+    satisfies CleanupTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable input: |codec|::CanonicalPublishInput;
+    record_type(@mutable input);
+    input.structural_place_count = 1;
+    input.structural_param_count = 1;
+    input.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1,
+        structural_type: 1,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, .. };
+    input.struct_arg_count = 1;
+    input.block_ext_count = 1;
+    input.block_exts[0] = |codec|::PublishedBlockExt { block_slot: 0, term_source_place: 1, .. };
+    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_arg: 1, .. };
+    mutable flow: |cleanup|::ParameterFlow = make_flow();
+    let accepted: bool8 = |cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 0, true);
+    input.struct_args[1] = input.struct_args[0];
+    input.struct_arg_count = 2;
+    let rejected: bool8 = !|cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 0, true);
+    |cleanup|::release(move flow);
+    check(accepted && rejected && input.cleanup_action_count == 0);
+}
+
+public machine test_discard_result_skips_affine_record_consumed_by_structural_array()
+    satisfies CleanupTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable input: |codec|::CanonicalPublishInput;
+    input.structural_type_count = 2u64;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        no_code_affine_cleanup: true,
+        ..
+    };
+    input.structural_types[1] = |codec|::PublishedStructuralTypeSpec { id: 2u64, multiplicity: |tags|::MULTIPLICITY_AFFINE, .. };
+    input.struct_op_result_count = 3u64;
+    input.struct_op_results[0] = |codec|::PublishedStructOpResult {
+        place_id: 1u64,
+        structural_type: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input.struct_op_results[1] = |codec|::PublishedStructOpResult {
+        place_id: 2u64,
+        structural_type: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input.struct_op_results[2] = |codec|::PublishedStructOpResult {
+        place_id: 3u64,
+        structural_type: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input.struct_id_count = 1u64;
+    input.struct_ids[0] = 1u64;
+    input.struct_op_count = 3u64;
+    input.struct_ops[0] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_RECORD,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 0u32,
+        ..
+    };
+    input.struct_ops[1] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_RECORD,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 1u32,
+        ..
+    };
+    input.struct_ops[2] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 2u32,
+        first_a: 0u32,
+        count_a: 1u32,
+        ..
+    };
+
+    input.structural_place_count = 3;
+    input.op_count = 3;
+    input.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0, .. };
+    input.ops[1] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 1, .. };
+    input.ops[2] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 2, .. };
+    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
+    mutable flow: |cleanup|::ParameterFlow = make_flow();
+    let ok: bool8 = |cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 0, false);
+    |cleanup|::release(move flow);
+    check(ok && input.cleanup_action_count == 1 && discard(input.cleanup_actions[0], 2));
+}
+
+machine seed_roots(
+    flow: @mutable |cleanup|::ParameterFlow
+) -> bool8 {
+    transition !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable flow.entries, 3) {
+        true -> false,
+        false -> {
+            let entries: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable flow.entries);
+            entries[0] = 3;
+            entries[1] = 2;
+            entries[2] = 1;
+            flow.entry_used = 3;
+            true
+        }
+    }
+}
+
+// The last argument transfers to the destination. An earlier owned
+// argument for that same place would be a second transfer.
+public machine jump_transfer_twins()
+    satisfies CleanupTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable input: |codec|::CanonicalPublishInput;
+    input.structural_place_count = 3;
+    input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, .. };
+    input.struct_args[1] = input.struct_args[0];
+    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+        structural_jump: true,
+        inherited: |cleanup|::InheritedLocals { start: 0, count: 3 },
+        ..
+    };
+    mutable flow: |cleanup|::ParameterFlow = make_flow();
+    input.struct_arg_count = 1;
+    let seeded: bool8 = seed_roots(@mutable flow);
+    let accepted: bool8 = |cleanup|::carry(@input, @roots, @mutable flow, 1);
+    input.struct_arg_count = 2;
+    let rejected: bool8 = !|cleanup|::carry(@input, @roots, @mutable flow, 1);
+    |cleanup|::release(move flow);
+    check(seeded && accepted && rejected);
+}
+
+public machine join_settles_opposite_roots_in_reverse_order()
+    satisfies CleanupTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable input: |codec|::CanonicalPublishInput;
+    record_type(@mutable input);
+    input.structural_place_count = 4;
+    input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, .. };
+    input.struct_args[1] = |codec|::PublishedStructArg { place_id: 2, access: |tags|::ACCESS_OWNED, .. };
+    input.struct_arg_count = 2;
+    input.block_exts[0] = |codec|::PublishedBlockExt {
+        block_slot: 0,
+        first_struct_arg: 0,
+        struct_arg_count: 1,
+        has_cleanup_override: true,
+        ..
+    };
+    input.block_exts[1] = |codec|::PublishedBlockExt {
+        block_slot: 1,
+        first_struct_arg: 1,
+        struct_arg_count: 1,
+        has_cleanup_override: true,
+        ..
+    };
+    input.block_ext_count = 2;
+    input.blocks.count = 2;
+    input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1,
+        exit: |scalar|::ScalarExit::Jump {
+            successor: |scalar|::ScalarSuccessor { edge: 1, target: 3, .. }
+        },
+        ..
+    };
+    input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 2,
+        exit: |scalar|::ScalarExit::Jump {
+            successor: |scalar|::ScalarSuccessor { edge: 2, target: 3, .. }
+        },
+        ..
+    };
+    mutable roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+        first_arg: 2,
+        inherited: |cleanup|::InheritedLocals { start: 0, count: 3 },
+        ..
+    };
+    mutable flow: |cleanup|::ParameterFlow = make_flow();
+    let reset_ok: bool8 = |cleanup|::reset(@mutable flow, 3, 0);
+    let seeded: bool8 = seed_roots(@mutable flow);
+    let joined: bool8 = |joins|::receive(@mutable input, 0, 2, |projection|::Place { id: 4, storage: 1,.. }, @mutable roots, @mutable flow);
+    let returned: bool8 = |cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 2, false);
+    |cleanup|::release(move flow);
+    check(reset_ok && seeded && joined && returned && input.cleanup_action_count == 4 && input.block_ext_count == 3);
+    check(input.block_exts[1].first_cleanup == 0 && input.block_exts[1].cleanup_count == 1 && input.block_exts[1].first_struct_arg == 1);
+    check(input.block_exts[0].first_cleanup == 1 && input.block_exts[0].cleanup_count == 1 && input.block_exts[0].first_struct_arg == 0);
+    check(input.block_exts[2].first_cleanup == 2 && input.block_exts[2].cleanup_count == 2);
+    check(discard(input.cleanup_actions[0], 1) && discard(input.cleanup_actions[1], 2));
+    check(discard(input.cleanup_actions[2], 4) && discard(input.cleanup_actions[3], 3));
+}
+
+machine child(
+    id: u64,
+    storage: u64
+) -> |codec|::PublishedStructuralField {
+    |codec|::PublishedStructuralField {
+        id: id,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        field_type: |fields|::FieldType::Structural { type_id: storage },
+        ..
+    }
+}
+
+public machine projected_move_settles_residuals()
+    satisfies CleanupTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable input: |codec|::CanonicalPublishInput;
+    record_type(@mutable input);
+    input.structural_type_count = 2;
+    input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        first_field: 0,
+        field_count: 3,
+        descriptor_cleanup: true,
+        no_code_affine_cleanup: true,
+        ..
+    };
+    input.structural_field_count = 3;
+    input.structural_fields[0] = child(1, 1);
+    input.structural_fields[1] = child(2, 1);
+    input.structural_fields[2] = child(3, 1);
+    input.structural_place_count = 1;
+    input.structural_param_count = 1;
+    input.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1,
+        structural_type: 2,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 2, .. };
+    input.path_seg_count = 1;
+    input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, seg_count: 1, .. };
+    input.struct_arg_count = 1;
+    input.struct_ops[0] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_MOVE_STRUCTURAL_VALUE,
+        count_a: 1,
+        ..
+    };
+    input.struct_op_count = 1;
+    input.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0, .. };
+    input.op_count = 1;
+    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
+    mutable flow: |cleanup|::ParameterFlow = make_flow();
+    let ok: bool8 = |cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 0, false);
+    |cleanup|::release(move flow);
+    check(ok && input.cleanup_action_count == 2 && input.path_seg_count == 3);
+    check(input.cleanup_actions[0].first_seg == 1 && input.cleanup_actions[1].first_seg == 2);
+    check(input.path_segs[1].u64_a == 3 && input.path_segs[2].u64_a == 1);
+}
+
+machine wide_fields(
+    input: @mutable |codec|::CanonicalPublishInput,
+    left: u64
+) -> bool8
+    terminates by left {
+    transition {
+        left == 0 -> true,
+        left > input.structural_fields.length -> false,
+        _ -> {
+            input.structural_fields[left - 1] = child(left, 1);
+            wide_fields(input, left - 1)
+        }
+    }
+}
+
+machine retire(
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
+    mutable flow: |cleanup|::ParameterFlow = make_flow();
+    let retired: bool8 = |cleanup|::return_discards(input, @roots, @mutable flow, 0, 0, 0, false);
+    |cleanup|::release(move flow);
+    retired
+}
+
+public machine shared_and_cyclic_linear_fields()
+    satisfies CleanupTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable input: |codec|::CanonicalPublishInput;
+    input.structural_type_count = 2;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec { id: 1, shape_tag: |types|::TAG_SUM, case_count: 1, .. };
+    input.structural_case_count = 1;
+    input.structural_cases[0] = |codec|::PublishedStructuralCase { id: 1, .. };
+    input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        field_count: 300,
+        ..
+    };
+    input.structural_field_count = 300;
+    check(wide_fields(@mutable input, 300));
+    input.structural_place_count = 1;
+    input.structural_param_count = 1;
+    input.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1,
+        structural_type: 2,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    check(retire(@mutable input));
+    check(input.cleanup_action_count == 1 && input.cleanup_actions[0].tag == 4 && input.cleanup_actions[0].place_id == 1);
+    input.structural_fields[0] = child(1, 2);
+    check(!retire(@mutable input));
+    check(input.cleanup_action_count == 1);
+}
