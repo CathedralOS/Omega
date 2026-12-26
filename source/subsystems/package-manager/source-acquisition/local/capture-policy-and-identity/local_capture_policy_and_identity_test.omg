@@ -1,3 +1,5 @@
+use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/collections/slice.omg as slices;
 use {wire}/hashes/digest_encoder.omg as dde;
 use {wire}/record_views.omg as views;
 use local_capture_policy_and_identity.omg as lc;
@@ -92,20 +94,108 @@ public machine test_source_tree_v4_multichunk_file()
     |tree|::file_chunk(@mutable state, @blob[965..1024]);
     |tree|::file_chunk(@mutable state, @blob[1024..1025]);
     assert_identity(@state, @expected[..]);
+}
 
-    machine fill_pattern(
-        bytes: @mutable [u8],
-        index: u64
+machine fill_pattern(
+    bytes: @mutable [u8],
+    index: u64
+)
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    transition index < bytes.length {
+        true -> {
+            bytes[index] = (index % 251u64) as u8;
+            fill_pattern(bytes, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+// The source digest must be independent of the way reads split the file.
+// The first span starts the tree at a nonzero chunk counter. The last
+// byte of an exact group must still be available to finalize the root.
+public machine test_source_tree_v4_bulk_and_split_reads()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap {
+    mutable blob: [u8; 25542];
+    fill_pattern(@mutable blob[..], 0u64);
+    compare_reads(@blob[..9157]);
+    compare_reads(@blob[..9158]);
+    compare_reads(@blob[..25541]);
+    compare_reads(@blob[..25542]);
+
+    machine compare_reads(
+        bytes: @[u8]
     )
-        requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        crashes? Trap {
+        mutable tree: |tree|::TreeIdentity;
+        |tree|::begin(@mutable tree, 1u64);
+        |tree|::add_file(@mutable tree, "blob", false, bytes);
+        let bulk: [u8; 32] = |tree|::finish(@tree);
+        |tree|::begin(@mutable tree, 1u64);
+        |tree|::begin_file(@mutable tree, "blob", false, bytes.length);
+        feed_pieces(@mutable tree, bytes, 0u64);
+        let split: [u8; 32] = |tree|::finish(@tree);
+        assert_true(|slices|::bytes_equal(@bulk[..], @split[..]));
+    }
+
+    machine feed_pieces(
+        tree: @mutable |tree|::TreeIdentity,
+        bytes: @[u8],
+        start: u64
+    )
+        requires start <= bytes.length
+        terminates by bytes.length - start {
+        transition bytes.length - start > 3333u64 {
             true -> {
-                bytes[index] = (index % 251u64) as u8;
-                fill_pattern(bytes, index + 1u64)
+                |tree|::file_chunk(tree, @bytes[start..start + 3333u64]);
+                feed_pieces(tree, bytes, start + 3333u64)
             },
-            _ -> {}
+            false -> |tree|::file_chunk(tree, @bytes[start..])
         }
+    }
+}
+
+// Official unkeyed BLAKE3 vectors for the core hasher used by the package
+// encoder. A split at byte 17 also tests a partially buffered first block.
+public machine test_package_digest_vectors()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 16384];
+    fill_pattern(@mutable bytes[..], 0u64);
+    verify(@bytes[..0], "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
+    verify(@bytes[..1], "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213");
+    verify(@bytes[..63], "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b");
+    verify(@bytes[..64], "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98");
+    verify(@bytes[..65], "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee");
+    verify(@bytes[..1023], "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11");
+    verify(@bytes[..1024], "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7");
+    verify(@bytes[..1025], "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444");
+    verify(@bytes[..2048], "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a");
+    verify(@bytes[..2049], "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030");
+    verify(@bytes[..4096], "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969");
+    verify(@bytes[..8192], "aae792484c8efe4f19e2ca7d371d8c467ffb10748d8a5a1ae579948f718a2a63");
+    verify(@bytes[..16384], "f875d6646de28985646f34ee13be9a576fd515f76b5b0a26bb324735041ddde4");
+
+    machine verify(
+        bytes: @[u8],
+        expected: @[u8]
+    )
+        crashes? Trap {
+        let digest: [u8; 32] = |blake3|::hash_slice(bytes);
+        mutable hex: [u8; 64];
+        let encoded: |dde|::HexEncodeResult = |dde|::hex_encode(@digest[..], @mutable hex[..]);
+        assert_true(encoded.ok && encoded.out_len == 64u64 && |slices|::bytes_equal(@hex[..], expected));
+        mutable state: |blake3|::Hasher;
+        |blake3|::reset(@mutable state);
+        let cut: u64 = match bytes.length > 17u64 {
+            true -> 17u64,
+            false -> bytes.length
+        };
+        |blake3|::update_slice(@mutable state, @bytes[..cut]);
+        |blake3|::update_slice(@mutable state, @bytes[cut..]);
+        let streamed: [u8; 32] = |blake3|::finalize(@state);
+        assert_true(|slices|::bytes_equal(@streamed[..], @digest[..]));
     }
 }
 
