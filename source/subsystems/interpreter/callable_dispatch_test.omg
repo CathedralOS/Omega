@@ -213,6 +213,28 @@ public machine test_interpreter_entrypoints(
     let empty_bytes: [u8; 0] = [];
     |fixtures|::require_ok(!|iep|::callable_scalar_payload(@empty_bytes[..], 0u64, 0u64));
 
+    // Callee, contract, one scalar, four empty runtime lists, two
+    // requirement obligations and no crash continuations.
+    mutable call: [u8; 69];
+    call[0] = 6;
+    call[8] = 23;
+    call[16] = 1;
+    call[20] = 4;
+    call[44] = 2;
+    call[48] = 3;
+    call[56] = 7;
+    |fixtures|::require_ok(|iep|::callable_scalar_payload(@call[..], 0, 68));
+    |fixtures|::require_ok(!|iep|::callable_scalar_payload(@call[..], 0, 67));
+    |fixtures|::require_ok(!|iep|::callable_scalar_payload(@call[..], 0, 69));
+    call[56] = 0;
+    |fixtures|::require_ok(!|iep|::callable_scalar_payload(@call[..], 0, 68));
+    call[56] = 7;
+    call[64] = 1;
+    |fixtures|::require_ok(!|iep|::callable_scalar_payload(@call[..], 0, 68));
+    call[64] = 0;
+    call[36] = 1;
+    |fixtures|::require_ok(!|iep|::callable_scalar_payload(@call[..], 0, 68));
+
     // engine: verify_trusted_manifest fails closed on mismatched hex for empty artifact
     let summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0u64, 0u64);
     let zeros_hex: [u8; 64] = "0000000000000000000000000000000000000000000000000000000000000000";
