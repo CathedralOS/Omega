@@ -928,7 +928,10 @@ machine try_fast_single_expr_block(
                         false -> SingleExprBlock { .. },
                         true -> {
                             let close_pos: u64 = |input|::skip_trivia_within(stream, first_pos + 1u64, limit);
-                            transition close_pos < limit && kinds[close_pos] == |input|::PUNCT_RIGHT_BRACE {
+                            transition close_pos < limit && kinds[close_pos] == |input|::PUNCT_RIGHT_BRACE && (is_bool || !|keywords|::lexeme_equals(
+                                    |text|::spelling(source, |tokens|::stream_span(stream, first_pos)),
+                                    "asm"
+                                )) {
                                 false -> SingleExprBlock { .. },
                                 true ->
                                     commit_one_token_block(

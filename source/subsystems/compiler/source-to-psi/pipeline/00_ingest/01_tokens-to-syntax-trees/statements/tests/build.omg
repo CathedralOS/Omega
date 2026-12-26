@@ -1,0 +1,28 @@
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use block_values_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_parser_tests" };
+    let memory: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/tokens" }), @memory[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../token_input" }), @memory[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../parameters" }), @memory[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../statements_and_transitions" }), @memory[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/syntax-trees" }), @memory[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../expressions" }), @memory[..]);
+    _ = builder.tests.group::<|tests|::ParserTests::run, |tests|::with_workspace>();
+}
+
+// Keep the product defaults in build(). This separate comparison profile
+// lets the interpreter inspect call sites on hosts affected by the native
+// artifact error "selected boundary has no admitted invocation".
+machine build_profile_comparison(
+    builder: @mutable BuildPlan
+) {
+    build(builder);
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+}

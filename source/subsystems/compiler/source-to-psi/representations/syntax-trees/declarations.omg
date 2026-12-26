@@ -1,3 +1,4 @@
+use storage/page_growth.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // declarations/mod.rs. The path indexes contiguous source-backed members
@@ -178,6 +179,8 @@ public data GenericParameterPageCreateOutcome {
 public machine generic_parameter_page_create(
 ) -> GenericParameterPageCreateOutcome
     reaches |vm|::OsPageMemory {
+    // Start with the bulk-copy page size. Generic declarations append
+    // through append_lifetime and can grow past this initial allocation.
     transition |dyn|::allocate_zeroed::<|ids|::Identifier>(576u64) {
         |dyn|::CreateOutcome::Failed -> {
             GenericParameterPageCreateOutcome::Failed
@@ -221,6 +224,22 @@ public machine gen_lifetimes_mut_slice(
     ensures result.length == page.lifetimes.length
     reaches none {
     |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable page.lifetimes)
+}
+
+public machine append_lifetime(
+    page: @mutable GenericParameterPage,
+    member: |ids|::Identifier
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let slot: u32 = page.lifetime_count;
+    transition slot < 4294967295u32 && |page_growth|::ensure_slot::<|ids|::Identifier>(@mutable page.lifetimes, slot) {
+        false -> false,
+        true -> {
+            gen_lifetimes_set(page, slot as u64, member);
+            page.lifetime_count = slot + 1u32;
+            true
+        }
+    }
 }
 
 public machine gen_lifetimes_set(

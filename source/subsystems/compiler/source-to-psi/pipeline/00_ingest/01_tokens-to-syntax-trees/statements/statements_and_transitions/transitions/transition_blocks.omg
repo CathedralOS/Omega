@@ -549,7 +549,6 @@ machine is_safe_plain_target_ident(
 }
 
 machine emit_simple_transition_target(
-    source: @[u8],
     cursor_source_id: u32,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
@@ -566,130 +565,70 @@ machine emit_simple_transition_target(
     let path_slot: u32 = tables.expressions.path_count;
     let t_idx: u32 = tables.statements.target_count;
     let arm_cap: u64 = tables.statements.dispatches.arms.length;
-    transition !is_block {
+    // A one-token block has no statements. Its value belongs only to
+    // the block tail. Publishing a Transition here would put it in the
+    // next statement sequence, which may belong to a different arm.
+    let target_slot: u64 = match is_block && e_slot < 4294967295u64 {
+        true -> e_slot + 1u64,
+        false -> e_slot
+    };
+    transition arm_slot < arm_cap && (t_idx as u64) < tables.statements.targets.length && t_idx < 4294967295u32 && e_slot <= target_slot && target_slot < 4294967295u64
+            && target_slot < tables.expressions.nodes.length && target_slot < tables.expressions.spans.length && (is_bool || (path_slot < 4294967295u32
+            && (path_slot as u64) < tables.expressions.path_members.length)) {
+        false -> false,
         true -> {
-            transition arm_slot < arm_cap && (t_idx as u64) < tables.statements.targets.length && t_idx < 4294967295u32 && e_slot < 4294967295u64
-                    && e_slot < tables.expressions.nodes.length && e_slot < tables.expressions.spans.length && (is_bool || (path_slot < 4294967295u32
-                    && (path_slot as u64) < tables.expressions.path_members.length)) {
-                false -> false,
-                true -> {
-                    let expr_span: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                        source_id: cursor_source_id,
-                        span: |spans|::SyntaxSpan { start: tok_start, end: tok_end }
+            let nodes: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable tables.expressions.nodes);
+            let locations: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable tables.expressions.spans);
+            let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                source_id: cursor_source_id,
+                span: |spans|::SyntaxSpan { start: tok_start, end: tok_end }
+            };
+            nodes[e_slot] = match is_bool {
+                true -> |values|::ExpressionNode::Boolean {
+                        value: tok_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
+                    },
+                false -> {
+                    let members: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable tables.expressions.path_members);
+                    members[path_slot as u64] = |ids|::Identifier {
+                        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+                        source_gen: generation,
+                        source_span: location,
+                        ..
                     };
-                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable tables.expressions.nodes);
-                    let sp_view: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable tables.expressions.spans);
-                    nd_view[e_slot] = match is_bool {
-                        true -> |values|::ExpressionNode::Boolean {
-                                value: tok_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
-                            },
-                        false -> {
-                            let pm_view: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable tables.expressions.path_members);
-                            pm_view[path_slot as u64] = |ids|::Identifier {
-                                kind: |ids|::IDENT_KIND_SOURCE_BACKED,
-                                source_gen: generation,
-                                source_span: expr_span,
-                                ..
-                            };
-                            tables.expressions.path_count = path_slot + 1u32;
-                            |values|::ExpressionNode::Name {
-                                members: |spans|::PageHandleSpan {
-                                    start: |spans|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
-                                    count: 1u32
-                                },
-                                extra: 0u32
-                            }
-                        }
-                    };
-                    sp_view[e_slot] = expr_span;
-                    tables.expressions.count = e_slot + 1u64;
-                    let tgt_view: @mutable [|flow|::TransitionTargetNode] = |dyn|::as_mut_slice::<|flow|::TransitionTargetNode>(@mutable tables.statements.targets);
-                    let da_view: @mutable [|flow|::DispatchArm] = |dyn|::as_mut_slice::<|flow|::DispatchArm>(@mutable tables.statements.dispatches.arms);
-                    tgt_view[t_idx as u64] = |flow|::TransitionTargetNode::Value {
-                        expression: |spans|::PageHandle { arena_index: (e_slot + 1u64) as u32, generation: generation }
-                    };
-                    tables.statements.target_count = t_idx + 1u32;
-                    da_view[arm_slot].target = |spans|::PageHandle { arena_index: t_idx + 1u32, generation: generation };
-                    true
+                    tables.expressions.path_count = path_slot + 1u32;
+                    |values|::ExpressionNode::Name {
+                        members: |spans|::PageHandleSpan {
+                            start: |spans|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
+                            count: 1u32
+                        },
+                        extra: 0u32
+                    }
                 }
-            }
-        },
-        false -> {
-            let row: u32 = tables.statements.count;
-            let tr_idx: u32 = tables.statements.transition_count;
-            transition arm_slot < arm_cap && (row as u64) < tables.statements.statements.length && row < 4294967295u32 && (t_idx as u64) + 1u64 < tables.statements.targets.length
-                    && t_idx < 4294967294u32 && (tr_idx as u64) < tables.statements.transitions.length && tr_idx < 4294967295u32 && e_slot < 4294967294u64
-                    && e_slot + 1u64 < tables.expressions.nodes.length && e_slot + 1u64 < tables.expressions.spans.length && (is_bool || (path_slot < 4294967295u32
-                    && (path_slot as u64) < tables.expressions.path_members.length)) {
-                false -> false,
+            };
+            locations[e_slot] = location;
+            match is_block {
                 true -> {
-                    let expr_span: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                        source_id: cursor_source_id,
-                        span: |spans|::SyntaxSpan { start: tok_start, end: tok_end }
-                    };
-                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable tables.expressions.nodes);
-                    let sp_view: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable tables.expressions.spans);
-                    nd_view[e_slot] = match is_bool {
-                        true -> |values|::ExpressionNode::Boolean {
-                                value: tok_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
-                            },
-                        false -> {
-                            let pm_view: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable tables.expressions.path_members);
-                            pm_view[path_slot as u64] = |ids|::Identifier {
-                                kind: |ids|::IDENT_KIND_SOURCE_BACKED,
-                                source_gen: generation,
-                                source_span: expr_span,
-                                ..
-                            };
-                            tables.expressions.path_count = path_slot + 1u32;
-                            |values|::ExpressionNode::Name {
-                                members: |spans|::PageHandleSpan {
-                                    start: |spans|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
-                                    count: 1u32
-                                },
-                                extra: 0u32
-                            }
-                        }
-                    };
-                    sp_view[e_slot] = expr_span;
-                    let expr_handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: (e_slot + 1u64) as u32, generation: generation };
-                    let blk_slot: u64 = e_slot + 1u64;
-                    nd_view[blk_slot] = |values|::ExpressionNode::Block {
-                        value: |values|::TableBlockExpression { tail: expr_handle, .. }
-                    };
-                    sp_view[blk_slot] = |spans|::SyntaxSourceSpan {
+                    let tail: |spans|::PageHandle = |spans|::PageHandle { arena_index: (e_slot + 1u64) as u32, generation: generation };
+                    nodes[target_slot] = |values|::ExpressionNode::Block { value: |values|::TableBlockExpression { tail: tail,.. } };
+                    locations[target_slot] = |spans|::SyntaxSourceSpan {
                         source_id: cursor_source_id,
                         span: |spans|::SyntaxSpan { start: open_start, end: close_end }
                     };
-                    tables.expressions.count = blk_slot + 1u64;
-                    let tgt_view: @mutable [|flow|::TransitionTargetNode] = |dyn|::as_mut_slice::<|flow|::TransitionTargetNode>(@mutable tables.statements.targets);
-                    let tr_view: @mutable [|flow|::TableTransition] = |dyn|::as_mut_slice::<|flow|::TableTransition>(@mutable tables.statements.transitions);
-                    let st_view: @mutable [|flow|::StatementNode] = |dyn|::as_mut_slice::<|flow|::StatementNode>(@mutable tables.statements.statements);
-                    let da_view: @mutable [|flow|::DispatchArm] = |dyn|::as_mut_slice::<|flow|::DispatchArm>(@mutable tables.statements.dispatches.arms);
-                    tgt_view[t_idx as u64] = |flow|::TransitionTargetNode::Value { expression: expr_handle };
-                    tr_view[tr_idx as u64] = |flow|::TableTransition {
-                        target: |spans|::PageHandle { arena_index: t_idx + 1u32, generation: generation },
-                        guard: |flow|::TransitionGuardNode::Always,
-                        exit: |flow|::TransitionExit::Ordinary,
-                        ends_dispatch: true,
-                        source_span: expr_span,
-                        ..
-                    };
-                    st_view[row as u64] = |flow|::StatementNode::Transition { slot: tr_idx };
-                    let outer_idx: u32 = t_idx + 1u32;
-                    tgt_view[outer_idx as u64] = |flow|::TransitionTargetNode::Value {
-                        expression: |spans|::PageHandle {
-                            arena_index: (blk_slot + 1u64) as u32,
-                            generation: generation
-                        }
-                    };
-                    da_view[arm_slot].target = |spans|::PageHandle { arena_index: outer_idx + 1u32, generation: generation };
-                    tables.statements.target_count = outer_idx + 1u32;
-                    tables.statements.transition_count = tr_idx + 1u32;
-                    tables.statements.count = row + 1u32;
-                    true
+                },
+                false -> {}
+            };
+            tables.expressions.count = target_slot + 1u64;
+            let targets: @mutable [|flow|::TransitionTargetNode] = |dyn|::as_mut_slice::<|flow|::TransitionTargetNode>(@mutable tables.statements.targets);
+            let arms: @mutable [|flow|::DispatchArm] = |dyn|::as_mut_slice::<|flow|::DispatchArm>(@mutable tables.statements.dispatches.arms);
+            targets[t_idx as u64] = |flow|::TransitionTargetNode::Value {
+                expression: |spans|::PageHandle {
+                    arena_index: (target_slot + 1u64) as u32,
+                    generation: generation
                 }
-            }
+            };
+            tables.statements.target_count = t_idx + 1u32;
+            arms[arm_slot].target = |spans|::PageHandle { arena_index: t_idx + 1u32, generation: generation };
+            true
         }
     }
 }
@@ -929,7 +868,6 @@ machine try_fast_bool_transition_arm(
                     false -> |tokens|::TAG_INVALID
                 };
                 transition (sep_code == |input|::PUNCT_COMMA || sep_code == |input|::PUNCT_RIGHT_BRACE) && sep_pos < limit && emit_simple_transition_target(
-                        source,
                         source_id,
                         generation,
                         tables,
@@ -992,7 +930,6 @@ machine try_fast_bool_transition_arm(
                             false -> |tokens|::TAG_INVALID
                         };
                         transition (sep_code == |input|::PUNCT_COMMA || sep_code == |input|::PUNCT_RIGHT_BRACE) && sep_pos < limit && emit_simple_transition_target(
-                                source,
                                 source_id,
                                 generation,
                                 tables,

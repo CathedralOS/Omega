@@ -276,14 +276,9 @@ machine parse_binder(
                         is_const -> annotated(source, stream, after, generation, syntax, member, true, repeated, tables, stack),
                         repeated -> refuse(rest, Issue::Duplicate { name: name }),
                         code == TICK -> {
-                            let slot: u32 = tables.generics.lifetime_count;
-                            transition (slot as u64) < tables.generics.lifetimes.length && slot < 4294967295u32 {
+                            transition |decl|::append_lifetime(@mutable tables.generics, member) {
                                 false -> Binder::Incomplete,
-                                true -> {
-                                    |decl|::gen_lifetimes_set(@mutable tables.generics, slot as u64, member);
-                                    tables.generics.lifetime_count = slot + 1u32;
-                                    Binder::Taken { rest: rest }
-                                }
+                                true -> Binder::Taken { rest: rest }
                             }
                         },
                         is_some -> append(source, stream, rest, member, |decl|::TypeParameterKind::SomeType, @mutable tables.generics),

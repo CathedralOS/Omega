@@ -1,3 +1,4 @@
+use storage/page_growth.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use storage/string_pool.omg as strings;
@@ -229,7 +230,9 @@ public const MATCH_FIELD_CAPACITY: u64 = 2048u64;
 public const MARK_CALL_CAPACITY: u64 = 256u64;
 public const MEMBER_EXPRESSION_CAPACITY: u64 = 10240u64;
 public const CALL_EXPRESSION_CAPACITY: u64 = 8192u64;
-public const INTEGER_EXPRESSION_CAPACITY: u64 = 24576u64;
+// Retain the initial page size for bulk syntax copies. Appending a
+// literal or its negation can grow this buffer independently of nodes.
+const INITIAL_INTEGER_SLOTS: u64 = 24576u64;
 public const CAST_EXPRESSION_CAPACITY: u64 = 2048u64;
 public const STRUCT_LITERAL_CAPACITY: u64 = 2048u64;
 public const FLOAT_SPELLING_CAPACITY: u64 = 512u64;
@@ -619,7 +622,7 @@ public machine store_integer(
     spelling_end: u64
 ) -> u32 {
     let slot: u32 = table.integer_count;
-    transition (slot as u64) < table.integer_expressions.length && slot < 4294967295u32 {
+    transition slot < 4294967295u32 && |page_growth|::ensure_slot::<TableIntegerExpression>(@mutable table.integer_expressions, slot) {
         true -> {
             expr_integer_expressions_set(table, slot as u64, TableIntegerExpression { value: value, digits: digits, spelling_end: spelling_end });
             table.integer_count = slot + 1u32;
@@ -772,8 +775,10 @@ public machine insert_integer(
 ) -> |rel|::PageHandle {
     let expr_slot: u64 = table.count;
     let payload_slot: u32 = table.integer_count;
-    transition expr_slot < table.nodes.length && expr_slot < table.spans.length && expr_slot < 4294967295u64 && (payload_slot as u64) < table.integer_expressions.length
-            && payload_slot < 4294967295u32 {
+    transition expr_slot < table.nodes.length && expr_slot < table.spans.length && expr_slot < 4294967295u64 && payload_slot < 4294967295u32 && |page_growth|::ensure_slot::<TableIntegerExpression>(
+            @mutable table.integer_expressions,
+            payload_slot
+        ) {
         false -> |rel|::PageHandle { .. },
         true -> {
             expr_integer_expressions_set(table, payload_slot as u64, TableIntegerExpression { value: value, digits: digits, spelling_end: spelling_end });
@@ -1751,7 +1756,7 @@ machine expressiontablegrp2_tail_create(
     transition |dyn|::allocate_zeroed::<TableCallExpression>(CALL_EXPRESSION_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> ExpressionTableGrp2TailOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as call_expressions } -> {
-            transition |dyn|::allocate_zeroed::<TableIntegerExpression>(INTEGER_EXPRESSION_CAPACITY) {
+            transition |dyn|::allocate_zeroed::<TableIntegerExpression>(INITIAL_INTEGER_SLOTS) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<TableCallExpression>(move call_expressions);
                     ExpressionTableGrp2TailOutcome::Failed

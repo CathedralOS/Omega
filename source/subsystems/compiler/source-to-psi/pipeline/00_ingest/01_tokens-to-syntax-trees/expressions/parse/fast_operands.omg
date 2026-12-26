@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/page_growth.omg;
 // Fast-path leaf operand parsers.
 use operators/unary.omg;
 use patterns/match_arms.omg as arms;
@@ -525,10 +526,7 @@ machine fast_match_int_arm_pattern(
     let base_code: u8 = int_offset >> 2u8;
     let empty_digits: bool8 = (int_offset & 2u8) != 0u8;
     let has_suffix: bool8 = (int_offset & 1u8) != 0u8;
-    let expr_slot: u64 = table.count;
-    let int_slot: u32 = table.integer_count;
-    transition base_code == |tokens|::NUM_BASE_DECIMAL && !empty_digits && pat_end > pat_start && pat_end <= source.length && expr_slot < table.nodes.length
-            && expr_slot < table.spans.length && expr_slot < 4294967295u64 && (int_slot as u64) < table.integer_expressions.length && int_slot < 4294967295u32 {
+    transition base_code == |tokens|::NUM_BASE_DECIMAL && !empty_digits && pat_end > pat_start && pat_end <= source.length {
         false -> |rel|::PageHandle { .. },
         true -> {
             let span_len: u64 = pat_end - pat_start;
@@ -580,32 +578,19 @@ machine fast_match_int_arm_pattern(
                                 true -> pat_start_u32 +% 1u32,
                                 false -> pat_end_u32
                             };
-                            let int_view: @mutable [|values|::TableIntegerExpression] = |dyn|::as_mut_slice::<|values|::TableIntegerExpression>(@mutable table.integer_expressions);
-                            let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
-                            let sp_view: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
-                            int_view[int_slot as u64] = |values|::TableIntegerExpression {
-                                value: |numbers|::IntegerLiteral {
-                                    is_large: false,
-                                    magnitude: (first_byte - 48u8) as u64,
-                                    radix: |numbers|::RADIX_DECIMAL,
-                                    negative: false,
-                                    has_landing: has_suffix,
-                                    landing: |numbers|::IntegerLanding { landed_type: landed_type, domain: |domain|::ARITH_EXACT }
-                                },
-                                digits: |rel|::SyntaxSpan { start: pat_start_u32, end: digits_end },
-                                spelling_end: pat_end
+                            let literal: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+                                is_large: false,
+                                magnitude: (first_byte - 48u8) as u64,
+                                radix: |numbers|::RADIX_DECIMAL,
+                                negative: false,
+                                has_landing: has_suffix,
+                                landing: |numbers|::IntegerLanding { landed_type: landed_type, domain: |domain|::ARITH_EXACT }
                             };
-                            table.integer_count = int_slot + 1u32;
-                            nd_view[expr_slot] = |values|::ExpressionNode::Integer { slot: int_slot };
-                            sp_view[expr_slot] = |rel|::SyntaxSourceSpan {
+                            let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                                 source_id: source_id,
                                 span: |rel|::SyntaxSpan { start: pat_start_u32, end: pat_end_u32 }
                             };
-                            table.count = expr_slot + 1u64;
-                            |rel|::PageHandle {
-                                arena_index: (expr_slot + 1u64) as u32,
-                                generation: generation
-                            }
+                            |values|::insert_integer(table, generation, location, literal, |rel|::SyntaxSpan { start: pat_start_u32, end: digits_end }, pat_end)
                         }
                     }
                 }
@@ -1132,8 +1117,11 @@ public machine fast_integer_operand_leaf(
                 !has_suffix && span_len == 1u64 && first_byte >= 48u8 && first_byte <= 57u8 -> {
                     let value: u64 = (first_byte - 48u8) as u64;
                     let int_slot: u32 = table.integer_count;
-                    transition (int_slot as u64) < table.integer_expressions.length && int_slot < 4294967295u32 {
-                        false -> |st|::FAST_LEAF_FALLBACK,
+                    transition int_slot < 4294967295u32 && |page_growth|::ensure_slot::<|values|::TableIntegerExpression>(
+                            @mutable table.integer_expressions,
+                            int_slot
+                        ) {
+                        false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {
                             let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                                 source_id: source_id as u32,
@@ -1345,8 +1333,8 @@ machine fast_commit_int_leaf(
     digits: |rel|::SyntaxSpan,
     spelling_end: u64
 ) -> u8 {
-    transition (int_slot as u64) < table.integer_expressions.length && int_slot < 4294967295u32 {
-        false -> |st|::FAST_LEAF_FALLBACK,
+    transition int_slot < 4294967295u32 && |page_growth|::ensure_slot::<|values|::TableIntegerExpression>(@mutable table.integer_expressions, int_slot) {
+        false -> |st|::FAST_LEAF_INCOMPLETE,
         true -> {
             let int_view: @mutable [|values|::TableIntegerExpression] = |dyn|::as_mut_slice::<|values|::TableIntegerExpression>(@mutable table.integer_expressions);
             let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
@@ -1421,8 +1409,11 @@ machine fast_integer_general_leaf(
                     let start_offset: u64 = tok_start_u32 as u64;
                     let end_offset: u64 = tok_end_u32 as u64;
                     let int_slot: u32 = table.integer_count;
-                    transition (int_slot as u64) < table.integer_expressions.length && int_slot < 4294967295u32 {
-                        false -> |st|::FAST_LEAF_FALLBACK,
+                    transition int_slot < 4294967295u32 && |page_growth|::ensure_slot::<|values|::TableIntegerExpression>(
+                            @mutable table.integer_expressions,
+                            int_slot
+                        ) {
+                        false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {
                             let int_view: @mutable [|values|::TableIntegerExpression] = |dyn|::as_mut_slice::<|values|::TableIntegerExpression>(@mutable table.integer_expressions);
                             let wv_34: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
