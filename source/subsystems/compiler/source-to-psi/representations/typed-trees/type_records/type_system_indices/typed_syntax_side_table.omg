@@ -1292,6 +1292,22 @@ public machine ensure_fact_len(
     ) && |dyn|::ensure_len_zeroed_in_place::<|rel|::PageHandleSpan>(@mutable typed.fact_indices, needed)
 }
 
+public machine ensure_boundary_application_len(
+    typed: @mutable TypedSyntaxSideTable,
+    needed: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::ensure_len_zeroed_in_place::<BoundaryApplication>(@mutable typed.boundary_applications, needed)
+}
+
+public machine ensure_field_application_len(
+    typed: @mutable TypedSyntaxSideTable,
+    needed: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::ensure_len_zeroed_in_place::<FieldApplication>(@mutable typed.field_applications, needed)
+}
+
 public machine begin_field_selection(
     selection: @mutable FieldSelection
 )
@@ -4012,6 +4028,7 @@ public machine selection_ids_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.expr_dirty = typed.expr_dirty | EXPR_DIRTY_SELECTION_IDS;
         },
         false -> {}
     }
@@ -4232,6 +4249,7 @@ public machine member_fields_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.expr_dirty = typed.expr_dirty | EXPR_DIRTY_MEMBER_FIELDS;
         },
         false -> {}
     }
@@ -4276,6 +4294,7 @@ public machine initializer_fields_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.expr_dirty = typed.expr_dirty | EXPR_DIRTY_INITIALIZER_FIELDS;
         },
         false -> {}
     }
@@ -4364,6 +4383,7 @@ public machine inferred_calls_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.expr_dirty = typed.expr_dirty | EXPR_DIRTY_INFERRED_CALLS;
         },
         false -> {}
     }
@@ -4408,6 +4428,7 @@ public machine default_trait_applications_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.expr_dirty = typed.expr_dirty | EXPR_DIRTY_DEFAULT_TRAIT_APPS;
         },
         false -> {}
     }
@@ -4716,6 +4737,13 @@ public machine binding_domains_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_BINDING_DOMAINS;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -4760,6 +4788,13 @@ public machine receiver_captures_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_RECEIVER_CAPTURES;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -4804,6 +4839,13 @@ public machine scalar_alias_targets_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_SCALAR_ALIAS_TARGETS;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -4848,6 +4890,13 @@ public machine provider_alias_targets_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_PROVIDER_ALIAS_TARGETS;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -4892,6 +4941,13 @@ public machine direct_provider_targets_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_DIRECT_PROVIDER_TARGETS;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -4936,6 +4992,13 @@ public machine byte_field_domains_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_BYTE_FIELD_DOMAINS;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -4980,6 +5043,13 @@ public machine atomic_domains_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_ATOMIC_DOMAINS;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5024,6 +5094,13 @@ public machine plain_scalar_fields_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_PLAIN_SCALAR_FIELDS;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5068,6 +5145,13 @@ public machine numeric_policy_modules_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_NUMERIC_POLICY_MODULES;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5112,6 +5196,13 @@ public machine boundary_owner_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_BOUNDARY_OWNER;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5156,6 +5247,13 @@ public machine boundary_crashes_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_BOUNDARY_CRASHES;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5200,6 +5298,13 @@ public machine variant_owner_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_VARIANT_OWNER;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5244,6 +5349,13 @@ public machine variant_arity_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_VARIANT_ARITY;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5288,6 +5400,13 @@ public machine sym_storage_usage_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_SYM_STORAGE_USAGE;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5332,6 +5451,7 @@ public machine membership_domains_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.expr_dirty = typed.expr_dirty | EXPR_DIRTY_MEMBERSHIP_DOMAINS;
         },
         false -> {}
     }
@@ -5376,6 +5496,13 @@ public machine data_parameters_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_DATA_PARAMETERS;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5420,6 +5547,13 @@ public machine waiting_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_WAITING;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5464,6 +5598,13 @@ public machine callable_contracts_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_CALLABLE_CONTRACTS;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5556,6 +5697,13 @@ public machine policy_operators_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_POLICY_OPERATORS;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5600,6 +5748,13 @@ public machine result_lifetime_deps_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_RESULT_LIFETIME_DEPS;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5644,6 +5799,13 @@ public machine index_values_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_INDEX_VALUES;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5688,6 +5850,13 @@ public machine domain_predicates_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_DOMAIN_PREDICATES;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5820,6 +5989,13 @@ public machine access_policies_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_ACCESS_POLICIES;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
@@ -5864,6 +6040,13 @@ public machine ranking_expression_custody_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            typed.symbol_dirty = typed.symbol_dirty | COLD_RANKING_EXPRESSION_CUSTODY;
+            match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+                true -> {
+                    typed.symbol_dirty_end = (slot + 1u64) as u32;
+                },
+                false -> {}
+            };
         },
         false -> {}
     }
