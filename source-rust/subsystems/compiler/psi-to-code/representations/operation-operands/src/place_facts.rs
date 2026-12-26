@@ -79,7 +79,7 @@ pub struct InlinedProvenanceOrigins {
     pub operations: Vec<InlinedOperationOrigin>,
     pub edges: Vec<InlinedEdgeOrigin>,
     pub blocks: Vec<InlinedBlockOrigin>,
-    pub obligations: Vec<InlinedObligationOrigin>,
+    pub obligations: std::sync::Arc<[InlinedObligationOrigin]>,
 }
 
 impl InlinedProvenanceOrigins {
@@ -88,6 +88,17 @@ impl InlinedProvenanceOrigins {
             && self.edges.is_empty()
             && self.blocks.is_empty()
             && self.obligations.is_empty()
+    }
+
+    pub fn extend_obligations(&mut self, rows: impl IntoIterator<Item = InlinedObligationOrigin>) {
+        let mut iter = rows.into_iter().peekable();
+        if iter.peek().is_none() {
+            return;
+        }
+        let mut combined = Vec::with_capacity(self.obligations.len() + iter.size_hint().0);
+        combined.extend_from_slice(&self.obligations);
+        combined.extend(iter);
+        self.obligations = combined.into();
     }
 
     pub fn sort_and_dedup(&mut self) {
@@ -105,8 +116,9 @@ impl InlinedProvenanceOrigins {
                 .obligations
                 .is_sorted_by_key(|row| (row.operation, row.obligation))
         {
-            self.obligations
-                .sort_unstable_by_key(|row| (row.operation, row.obligation));
+            let mut sorted = self.obligations.to_vec();
+            sorted.sort_unstable_by_key(|row| (row.operation, row.obligation));
+            self.obligations = sorted.into();
         }
     }
 
