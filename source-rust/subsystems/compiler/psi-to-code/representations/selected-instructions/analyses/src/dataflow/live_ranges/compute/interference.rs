@@ -135,35 +135,39 @@ pub(super) fn interference(
     interference_with_domains(rows, virtual_fragments, &[])
 }
 
+#[derive(Clone, Copy, Default)]
+struct BlockInterferenceSlot {
+    bound_start: u32,
+    bound_end: u32,
+    full_lo: u32,
+    full_hi: u32,
+    full_offset: u32,
+    partial_start: u32,
+    partial_end: u32,
+}
+
+#[derive(Clone, Copy)]
+struct CopyRowState {
+    parent: u32,
+    root: u32,
+    param_start: u32,
+    param_end: u32,
+    is_copy_source: bool,
+}
+
 /// Caller-owned reusable buffers for `interference_with_domains_scratch` and
 /// `filter_copy_equivalent_interference_scratch`.
 #[derive(Default)]
 pub(super) struct InterferenceScratch {
-    block_bounds: Vec<(u32, u32)>,
-    full_lo: Vec<u32>,
-    full_hi: Vec<u32>,
-    partial_counts: Vec<u32>,
-    full_offsets: Vec<u32>,
-    partial_offsets: Vec<u32>,
+    blocks: Vec<BlockInterferenceSlot>,
     full_bits: Vec<u64>,
-    partial_cursors: Vec<u32>,
-    partial_intervals: Vec<Interval>,
+    intervals: Vec<Interval>,
     interf_bits: Vec<u64>,
     row_highers: Vec<VirtualRegisterId>,
-    seen: Vec<u32>,
-    counts: Vec<u32>,
-    offsets: Vec<u32>,
-    cursors: Vec<u32>,
-    intervals: Vec<Interval>,
-    reg_to_row: Vec<u32>,
-    block_starts: Vec<LiveRangePoint>,
-    ineligible: Vec<bool>,
+    /// Reused as `seen` in interference fallback and `reg_to_row` in copy filtering.
+    row_scratch: Vec<u32>,
+    copy_rows: Vec<CopyRowState>,
     param_write_pairs: Vec<(u32, LiveRangePoint)>,
-    copy_parent: Vec<u32>,
-    copy_root: Vec<u32>,
-    param_write_offsets: Vec<u32>,
-    param_write_points: Vec<LiveRangePoint>,
-    param_cursors: Vec<u32>,
 }
 
 pub(super) fn interference_with_domains(
@@ -213,25 +217,26 @@ pub(super) fn interference_with_domains_scratch(
         max_block_id = d_max;
         let num_slots = max_block_id + 1;
         let word_count = rows.len().div_ceil(64);
-        scratch.block_bounds.clear();
-        scratch.block_bounds.resize(num_slots, (u32::MAX, 0u32));
-        let block_bounds = &mut scratch.block_bounds;
+        let default_slot = BlockInterferenceSlot {
+            bound_start: u32::MAX,
+            bound_end: 0,
+            full_lo: word_count as u32,
+            full_hi: 0,
+            full_offset: 0,
+            partial_start: 0,
+            partial_end: 0,
+        };
+        scratch.blocks.clear();
+        scratch.blocks.resize(num_slots, default_slot);
+        let blocks = &mut scratch.blocks;
         for domain in block_domains {
             let bid = domain.block.0 as usize;
             if bid < num_slots {
-                block_bounds[bid] = (domain.start.0, domain.end.0);
+                blocks[bid].bound_start = domain.start.0;
+                blocks[bid].bound_end = domain.end.0;
             }
         }
 
-        scratch.full_lo.clear();
-        scratch.full_lo.resize(num_slots, word_count as u32);
-        let full_lo = &mut scratch.full_lo;
-        scratch.full_hi.clear();
-        scratch.full_hi.resize(num_slots, 0u32);
-        let full_hi = &mut scratch.full_hi;
-        scratch.partial_counts.clear();
-        scratch.partial_counts.resize(num_slots, 0u32);
-        let partial_counts = &mut scratch.partial_counts;
         let mut total_partials = 0usize;
         let mut any_interval = false;
         for (row, range) in rows.iter().enumerate() {
@@ -240,16 +245,19 @@ pub(super) fn interference_with_domains_scratch(
                 if fragment.start < fragment.end {
                     any_interval = true;
                     let bid = fragment.block.0 as usize;
-                    let (b_start, b_end) = block_bounds[bid];
-                    if b_start < b_end && fragment.start.0 <= b_start && fragment.end.0 >= b_end {
-                        if word_index < full_lo[bid] {
-                            full_lo[bid] = word_index;
+                    let slot = &mut blocks[bid];
+                    if slot.bound_start < slot.bound_end
+                        && fragment.start.0 <= slot.bound_start
+                        && fragment.end.0 >= slot.bound_end
+                    {
+                        if word_index < slot.full_lo {
+                            slot.full_lo = word_index;
                         }
-                        if word_index + 1 > full_hi[bid] {
-                            full_hi[bid] = word_index + 1;
+                        if word_index + 1 > slot.full_hi {
+                            slot.full_hi = word_index + 1;
                         }
                     } else {
-                        partial_counts[bid] += 1;
+                        slot.partial_end += 1;
                         total_partials += 1;
                     }
                 }
@@ -260,36 +268,31 @@ pub(super) fn interference_with_domains_scratch(
         }
 
         let mut total_full_words = 0usize;
-        for bid in 0..num_slots {
-            if full_lo[bid] < full_hi[bid] {
-                total_full_words += (full_hi[bid] - full_lo[bid]) as usize;
+        for slot in blocks.iter() {
+            if slot.full_lo < slot.full_hi {
+                total_full_words += (slot.full_hi - slot.full_lo) as usize;
             }
         }
 
         const MAX_FULL_BITSET_WORDS: usize = 8_000_000;
         if total_full_words <= MAX_FULL_BITSET_WORDS {
-            scratch.full_offsets.clear();
-            scratch.full_offsets.resize(num_slots + 1, 0u32);
-            let full_offsets = &mut scratch.full_offsets;
-            scratch.partial_offsets.clear();
-            scratch.partial_offsets.resize(num_slots + 1, 0u32);
-            let partial_offsets = &mut scratch.partial_offsets;
-            for bid in 0..num_slots {
-                let fw = full_hi[bid].saturating_sub(full_lo[bid]);
-                full_offsets[bid + 1] = full_offsets[bid] + fw;
-                partial_offsets[bid + 1] = partial_offsets[bid] + partial_counts[bid];
+            let mut full_offset = 0u32;
+            let mut partial_offset = 0u32;
+            for slot in blocks.iter_mut() {
+                let fw = slot.full_hi.saturating_sub(slot.full_lo);
+                slot.full_offset = full_offset;
+                full_offset += fw;
+                let pc = slot.partial_end;
+                slot.partial_start = partial_offset;
+                slot.partial_end = partial_offset;
+                partial_offset += pc;
             }
 
             scratch.full_bits.clear();
             scratch.full_bits.resize(total_full_words, 0u64);
             let full_bits = &mut scratch.full_bits;
-            scratch.partial_cursors.clear();
-            scratch
-                .partial_cursors
-                .extend_from_slice(&partial_offsets[..num_slots]);
-            let partial_cursors = &mut scratch.partial_cursors;
-            scratch.partial_intervals.clear();
-            scratch.partial_intervals.resize(
+            scratch.intervals.clear();
+            scratch.intervals.resize(
                 total_partials,
                 Interval {
                     start: 0,
@@ -298,7 +301,7 @@ pub(super) fn interference_with_domains_scratch(
                     max_end: 0,
                 },
             );
-            let partial_intervals = &mut scratch.partial_intervals;
+            let partial_intervals = &mut scratch.intervals;
 
             for (row, range) in rows.iter().enumerate() {
                 let row_u32 = row as u32;
@@ -307,30 +310,32 @@ pub(super) fn interference_with_domains_scratch(
                 for fragment in &virtual_fragments[range.fragments.as_range()] {
                     if fragment.start < fragment.end {
                         let bid = fragment.block.0 as usize;
-                        let (b_start, b_end) = block_bounds[bid];
-                        if b_start < b_end && fragment.start.0 <= b_start && fragment.end.0 >= b_end
+                        let slot = &mut blocks[bid];
+                        if slot.bound_start < slot.bound_end
+                            && fragment.start.0 <= slot.bound_start
+                            && fragment.end.0 >= slot.bound_end
                         {
                             let bit_index =
-                                full_offsets[bid] as usize + (word_index - full_lo[bid]) as usize;
+                                slot.full_offset as usize + (word_index - slot.full_lo) as usize;
                             full_bits[bit_index] |= bit;
                         } else {
-                            let write_position = partial_cursors[bid] as usize;
+                            let write_position = slot.partial_end as usize;
                             partial_intervals[write_position] = Interval {
                                 start: fragment.start.0,
                                 end: fragment.end.0,
                                 row: row_u32,
                                 max_end: 0,
                             };
-                            partial_cursors[bid] = (write_position + 1) as u32;
+                            slot.partial_end = (write_position + 1) as u32;
                         }
                     }
                 }
             }
 
             const LINEAR_SCAN_LIMIT: usize = 32;
-            for bid in 0..num_slots {
-                let low = partial_offsets[bid] as usize;
-                let high = partial_offsets[bid + 1] as usize;
+            for slot in blocks.iter() {
+                let low = slot.partial_start as usize;
+                let high = slot.partial_end as usize;
                 let len = high - low;
                 if len > 1 {
                     let slice = &mut partial_intervals[low..high];
@@ -361,12 +366,12 @@ pub(super) fn interference_with_domains_scratch(
                     if fragment.start >= fragment.end {
                         continue;
                     }
-                    let bid = fragment.block.0 as usize;
-                    let f_lo = full_lo[bid] as usize;
-                    let f_hi = full_hi[bid] as usize;
+                    let slot = blocks[fragment.block.0 as usize];
+                    let f_lo = slot.full_lo as usize;
+                    let f_hi = slot.full_hi as usize;
                     let w_lo = f_lo.max(start_word);
                     if w_lo < f_hi {
-                        let base = full_offsets[bid] as usize + (w_lo - f_lo);
+                        let base = slot.full_offset as usize + (w_lo - f_lo);
                         let source = &full_bits[base..base + (f_hi - w_lo)];
                         let destination = &mut interf_bits[w_lo..f_hi];
                         for (dest_word, &src_word) in destination.iter_mut().zip(source) {
@@ -376,13 +381,12 @@ pub(super) fn interference_with_domains_scratch(
                             dirty_hi = f_hi;
                         }
                     }
-                    let p_lo = partial_offsets[bid] as usize;
-                    let p_hi = partial_offsets[bid + 1] as usize;
+                    let p_lo = slot.partial_start as usize;
+                    let p_hi = slot.partial_end as usize;
                     if p_lo < p_hi {
-                        let (b_start, b_end) = block_bounds[bid];
-                        let is_full = b_start < b_end
-                            && fragment.start.0 <= b_start
-                            && fragment.end.0 >= b_end;
+                        let is_full = slot.bound_start < slot.bound_end
+                            && fragment.start.0 <= slot.bound_start
+                            && fragment.end.0 >= slot.bound_end;
                         let p_slice = &partial_intervals[p_lo..p_hi];
                         if is_full {
                             for partial in p_slice {
@@ -480,33 +484,33 @@ pub(super) fn interference_with_domains_scratch(
     }
 
     let mut pairs = VirtualInterferences::new();
-    scratch.seen.clear();
-    scratch.seen.resize(rows.len(), u32::MAX);
-    let seen = &mut scratch.seen;
+    scratch.row_scratch.clear();
+    scratch.row_scratch.resize(rows.len(), u32::MAX);
+    let seen = &mut scratch.row_scratch;
     let mut stack = [(0u32, 0u32); 32];
 
     if max_block_id < 65536 {
         let num_slots = max_block_id + 1;
-        scratch.counts.clear();
-        scratch.counts.resize(num_slots, 0u32);
-        let counts = &mut scratch.counts;
+        scratch.blocks.clear();
+        scratch
+            .blocks
+            .resize(num_slots, BlockInterferenceSlot::default());
+        let blocks = &mut scratch.blocks;
         for range in rows {
             for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
-                    counts[fragment.block.0 as usize] += 1;
+                    blocks[fragment.block.0 as usize].partial_end += 1;
                 }
             }
         }
-        scratch.offsets.clear();
-        scratch.offsets.resize(num_slots + 1, 0u32);
-        let offsets = &mut scratch.offsets;
-        for slot_index in 0..num_slots {
-            offsets[slot_index + 1] = offsets[slot_index] + counts[slot_index];
+        let mut offset = 0u32;
+        for slot in blocks.iter_mut() {
+            let count = slot.partial_end;
+            slot.partial_start = offset;
+            slot.partial_end = offset;
+            offset += count;
         }
-        scratch.cursors.clear();
-        scratch.cursors.extend_from_slice(&offsets[..num_slots]);
-        let cursors = &mut scratch.cursors;
-        let total_intervals = offsets[num_slots] as usize;
+        let total_intervals = offset as usize;
         scratch.intervals.clear();
         scratch.intervals.resize(
             total_intervals,
@@ -522,21 +526,21 @@ pub(super) fn interference_with_domains_scratch(
             let row_u32 = row as u32;
             for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
-                    let bid = fragment.block.0 as usize;
-                    let write_position = cursors[bid] as usize;
+                    let slot = &mut blocks[fragment.block.0 as usize];
+                    let write_position = slot.partial_end as usize;
                     intervals[write_position] = Interval {
                         start: fragment.start.0,
                         end: fragment.end.0,
                         row: row_u32,
                         max_end: 0,
                     };
-                    cursors[bid] = (write_position + 1) as u32;
+                    slot.partial_end = (write_position + 1) as u32;
                 }
             }
         }
-        for slot_index in 0..num_slots {
-            let low = offsets[slot_index] as usize;
-            let high = offsets[slot_index + 1] as usize;
+        for slot in blocks.iter() {
+            let low = slot.partial_start as usize;
+            let high = slot.partial_end as usize;
             if low < high {
                 let slice = &mut intervals[low..high];
                 if slice.len() > 1 && !slice.is_sorted_by_key(|node| (node.start, node.row)) {
@@ -550,9 +554,9 @@ pub(super) fn interference_with_domains_scratch(
             let lower_reg = range.virtual_register;
             for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
-                    let bid = fragment.block.0 as usize;
-                    let low = offsets[bid] as usize;
-                    let high = offsets[bid + 1] as usize;
+                    let slot = blocks[fragment.block.0 as usize];
+                    let low = slot.partial_start as usize;
+                    let high = slot.partial_end as usize;
                     append_overlaps(
                         &intervals[low..high],
                         fragment.start.0,
@@ -721,17 +725,17 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
             max_reg_id = reg_id;
         }
     }
-    scratch.reg_to_row.clear();
+    scratch.row_scratch.clear();
     if !rows_identity {
-        scratch.reg_to_row.resize(max_reg_id + 1, NO_ROW);
+        scratch.row_scratch.resize(max_reg_id + 1, NO_ROW);
         for (row_index, range) in virtual_rows.iter().enumerate() {
-            let slot = &mut scratch.reg_to_row[range.virtual_register.0 as usize];
+            let slot = &mut scratch.row_scratch[range.virtual_register.0 as usize];
             if *slot == NO_ROW {
                 *slot = row_index as u32;
             }
         }
     }
-    let reg_to_row = &scratch.reg_to_row;
+    let reg_to_row = &scratch.row_scratch;
     let lookup_row = |register: VirtualRegisterId| -> Option<usize> {
         let reg_id = register.0 as usize;
         if rows_identity {
@@ -748,9 +752,18 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
     // Collect candidate pure same-class copies first so eligibility checks and
     // parameter-write collection only touch registers that actually participate
     // in a copy chain.
-    scratch.copy_parent.clear();
-    scratch.copy_parent.resize(row_count, NO_ROW);
-    let copy_parent = &mut scratch.copy_parent;
+    scratch.copy_rows.clear();
+    scratch.copy_rows.resize(
+        row_count,
+        CopyRowState {
+            parent: NO_ROW,
+            root: 0,
+            param_start: 0,
+            param_end: 0,
+            is_copy_source: false,
+        },
+    );
+    let copy_rows = &mut scratch.copy_rows;
     let mut candidate_copy_count = 0usize;
     for (block_index, block) in selected.blocks.iter().enumerate() {
         if let Some((affinities, false)) = selected.blocks.block_copy_affinities(block_index)
@@ -782,12 +795,12 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
             if virtual_rows[source_row].class != virtual_rows[dest_row].class {
                 continue;
             }
-            let existing_parent = copy_parent[dest_row];
+            let existing_parent = copy_rows[dest_row].parent;
             if existing_parent == NO_ROW {
-                copy_parent[dest_row] = source_row as u32;
+                copy_rows[dest_row].parent = source_row as u32;
                 candidate_copy_count += 1;
             } else if existing_parent != MULTI_COPY {
-                copy_parent[dest_row] = MULTI_COPY;
+                copy_rows[dest_row].parent = MULTI_COPY;
                 candidate_copy_count -= 1;
             }
         }
@@ -801,24 +814,29 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
         .map(|domain| domain.block.0 as usize)
         .max()
         .unwrap_or(0);
-    scratch.block_starts.clear();
-    scratch
-        .block_starts
-        .resize(max_block_id + 1, LiveRangePoint(u32::MAX));
-    let block_starts = &mut scratch.block_starts;
+    scratch.blocks.clear();
+    scratch.blocks.resize(
+        max_block_id + 1,
+        BlockInterferenceSlot {
+            bound_start: u32::MAX,
+            ..BlockInterferenceSlot::default()
+        },
+    );
+    let blocks = &mut scratch.blocks;
     for domain in block_domains {
-        block_starts[domain.block.0 as usize] = domain.start;
+        blocks[domain.block.0 as usize].bound_start = domain.start.0;
     }
     let block_start_of = |block: SelectedBlockId| -> Option<LiveRangePoint> {
-        block_starts
+        blocks
             .get(block.0 as usize)
-            .copied()
-            .filter(|point| point.0 != u32::MAX)
+            .map(|slot| slot.bound_start)
+            .filter(|&point| point != u32::MAX)
+            .map(LiveRangePoint)
     };
     let entry_block_start = block_start_of(selected.entry_block);
 
-    for (row_index, parent_slot) in copy_parent.iter_mut().enumerate() {
-        if *parent_slot >= MULTI_COPY {
+    for (row_index, row_state) in copy_rows.iter_mut().enumerate() {
+        if row_state.parent >= MULTI_COPY {
             continue;
         }
         let range = &virtual_rows[row_index];
@@ -838,7 +856,7 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
             register_live_at(&virtual_fragments[range.fragments.as_range()], entry_start)
         });
         if def_count != 1 || has_use_def || has_entry_constraint || live_at_entry {
-            *parent_slot = NO_ROW;
+            row_state.parent = NO_ROW;
             candidate_copy_count -= 1;
         }
     }
@@ -846,12 +864,10 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
         return interference;
     }
 
-    scratch.ineligible.clear();
-    scratch.ineligible.resize(row_count, false);
-    let is_copy_source = &mut scratch.ineligible;
-    for &parent in copy_parent.iter() {
+    for row_index in 0..row_count {
+        let parent = copy_rows[row_index].parent;
         if parent < MULTI_COPY {
-            is_copy_source[parent as usize] = true;
+            copy_rows[parent as usize].is_copy_source = true;
         }
     }
 
@@ -859,11 +875,11 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
     let param_write_pairs = &mut scratch.param_write_pairs;
     let mut record_param_write = |parameter: VirtualRegisterId, target_block: SelectedBlockId| {
         if let Some(param_row) = lookup_row(parameter) {
-            if copy_parent[param_row] < MULTI_COPY {
-                copy_parent[param_row] = NO_ROW;
+            if copy_rows[param_row].parent < MULTI_COPY {
+                copy_rows[param_row].parent = NO_ROW;
                 candidate_copy_count -= 1;
             }
-            if is_copy_source[param_row]
+            if copy_rows[param_row].is_copy_source
                 && let Some(start_point) = block_start_of(target_block)
             {
                 param_write_pairs.push((param_row as u32, start_point));
@@ -899,63 +915,48 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
         param_write_pairs.sort_unstable();
         param_write_pairs.dedup();
     }
-    scratch.param_write_offsets.clear();
-    scratch.param_write_points.clear();
-    let param_write_offsets = &mut scratch.param_write_offsets;
-    let param_write_points = &mut scratch.param_write_points;
-    if !param_write_pairs.is_empty() {
-        param_write_offsets.resize(row_count + 1, 0u32);
-        for &(row_id, _) in param_write_pairs.iter() {
-            param_write_offsets[row_id as usize + 1] += 1;
+    for (pair_index, &(row_id, _)) in param_write_pairs.iter().enumerate() {
+        let slot = &mut copy_rows[row_id as usize];
+        let pos = pair_index as u32;
+        if slot.param_start == slot.param_end {
+            slot.param_start = pos;
         }
-        for row_index in 0..row_count {
-            param_write_offsets[row_index + 1] += param_write_offsets[row_index];
-        }
-        param_write_points.resize(param_write_pairs.len(), LiveRangePoint(0));
-        scratch.param_cursors.clear();
-        scratch
-            .param_cursors
-            .extend_from_slice(&param_write_offsets[..row_count]);
-        let cursors = &mut scratch.param_cursors;
-        for &(row_id, point) in param_write_pairs.iter() {
-            let slot = cursors[row_id as usize] as usize;
-            param_write_points[slot] = point;
-            cursors[row_id as usize] += 1;
-        }
+        slot.param_end = pos + 1;
     }
 
-    let source_written_while_dest_live = |source_row: usize, dest_row: usize| -> bool {
-        let dest_fragments = &virtual_fragments[virtual_rows[dest_row].fragments.as_range()];
-        if dest_fragments.is_empty() {
-            return false;
-        }
-        for occurrence in &virtual_occurrences[virtual_rows[source_row].occurrences.as_range()] {
-            if occurrence.access != RegisterOperandAccess::Use
-                && register_live_at(dest_fragments, occurrence.point)
-            {
-                return true;
+    let source_written_while_dest_live =
+        |copy_rows: &[CopyRowState], source_row: usize, dest_row: usize| -> bool {
+            let dest_fragments = &virtual_fragments[virtual_rows[dest_row].fragments.as_range()];
+            if dest_fragments.is_empty() {
+                return false;
             }
-        }
-        if !param_write_offsets.is_empty() {
-            let start = param_write_offsets[source_row] as usize;
-            let end = param_write_offsets[source_row + 1] as usize;
-            for &entry_point in &param_write_points[start..end] {
+            for occurrence in &virtual_occurrences[virtual_rows[source_row].occurrences.as_range()]
+            {
+                if occurrence.access != RegisterOperandAccess::Use
+                    && register_live_at(dest_fragments, occurrence.point)
+                {
+                    return true;
+                }
+            }
+            let src = copy_rows[source_row];
+            let start = src.param_start as usize;
+            let end = src.param_end as usize;
+            for &(_, entry_point) in &param_write_pairs[start..end] {
                 if register_live_at(dest_fragments, entry_point) {
                     return true;
                 }
             }
-        }
-        false
-    };
+            false
+        };
 
     let mut any_valid_copy = false;
-    for (dest_row, parent_slot) in copy_parent.iter_mut().enumerate() {
-        let source_row = *parent_slot;
+    for dest_row in 0..row_count {
+        let source_row = copy_rows[dest_row].parent;
         if source_row >= MULTI_COPY {
             continue;
         }
-        if source_written_while_dest_live(source_row as usize, dest_row) {
-            *parent_slot = NO_ROW;
+        if source_written_while_dest_live(copy_rows, source_row as usize, dest_row) {
+            copy_rows[dest_row].parent = NO_ROW;
         } else {
             any_valid_copy = true;
         }
@@ -964,33 +965,35 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
         return interference;
     }
 
-    scratch.copy_root.clear();
-    scratch.copy_root.extend(0..row_count as u32);
-    let copy_root = &mut scratch.copy_root;
+    for (row_index, row_state) in copy_rows.iter_mut().enumerate() {
+        row_state.root = row_index as u32;
+    }
     for row_index in 0..row_count {
-        let direct_parent = copy_parent[row_index];
+        let direct_parent = copy_rows[row_index].parent;
         if direct_parent >= MULTI_COPY {
             continue;
         }
         let mut root = direct_parent as usize;
         let mut steps = 0usize;
         while steps < row_count {
-            let next = copy_parent[root];
+            let next = copy_rows[root].parent;
             if next >= MULTI_COPY {
                 break;
             }
             let next_row = next as usize;
             if next_row == row_index
                 || virtual_rows[next_row].class != virtual_rows[row_index].class
-                || source_written_while_dest_live(next_row, row_index)
+                || source_written_while_dest_live(copy_rows, next_row, row_index)
             {
                 break;
             }
             root = next_row;
             steps += 1;
         }
-        if root != row_index && (steps == 0 || !source_written_while_dest_live(root, row_index)) {
-            copy_root[row_index] = root as u32;
+        if root != row_index
+            && (steps == 0 || !source_written_while_dest_live(copy_rows, root, row_index))
+        {
+            copy_rows[row_index].root = root as u32;
         }
     }
 
@@ -999,7 +1002,7 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
         else {
             return true;
         };
-        if copy_root[lower_row] != copy_root[higher_row] {
+        if copy_rows[lower_row].root != copy_rows[higher_row].root {
             return true;
         }
         virtual_rows[lower_row].class != virtual_rows[higher_row].class
