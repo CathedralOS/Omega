@@ -795,16 +795,16 @@ public machine place_scalar_homes(
     homes: @mutable [u64]
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    transition problem.view_count <= 64u64 && problem.domain_count <= 32u64 && problem.interference_len <= 128u64 && problem.early_len <= 128u64
-            && problem.copies_len <= 128u64 {
+    transition problem.views.length <= 64u64 && problem.domain_count <= problem.domain_masks.length && problem.interference_len <= problem.interference.length
+            && problem.early_len <= problem.early.length && problem.copies_len <= problem.copies.length {
         false -> false,
         true ->
             place_homes(
-                @problem.views[0u64..problem.view_count],
-                @problem.domain_masks[0u64..problem.domain_count],
-                @problem.interference[0u64..problem.interference_len],
-                @problem.early[0u64..problem.early_len],
-                @problem.copies[0u64..problem.copies_len],
+                |dyn|::as_slice::<|exact|::ViewSpec>(@problem.views),
+                @|dyn|::as_slice::<u64>(@problem.domain_masks)[..problem.domain_count],
+                @|dyn|::as_slice::<|exact|::SolverEdge>(@problem.interference)[..problem.interference_len],
+                @|dyn|::as_slice::<|exact|::SolverEdge>(@problem.early)[..problem.early_len],
+                @|dyn|::as_slice::<|exact|::SolverEdge>(@problem.copies)[..problem.copies_len],
                 false,
                 homes
             )
@@ -820,7 +820,7 @@ public machine solve_prepared_homes(
 ) -> |exact|::SolveResult
     reaches |vm|::OsPageMemory {
     let count: u64 = problem.domain_count;
-    transition count <= 32u64 && place_scalar_homes(problem, @mutable workspace.assigned_homes[0u64..count]) {
+    transition count <= workspace.assigned_homes.length && place_scalar_homes(problem, @mutable workspace.assigned_homes[0u64..count]) {
         false -> |exact|::solve_exact_homes(problem, max_trials, workspace),
         true -> {
             let score: |exact|::ScoreResult = |exact|::score_homes(problem, @workspace.assigned_homes[0u64..count]);

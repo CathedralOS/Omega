@@ -1,8 +1,8 @@
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-// These constants size the hosted Build input records. Stage 02 consumes
-// borrowed slices and sizes its own rows from the selected source pages.
+// Inline records serve callers with caller-provided arrays. Hosted source
+// capture owns SelectionRows and lends the same views to resolution.
 
 public const SRC_MAX_FILES: u64 = 4096u64;
 // Each use occupies a binding in the selected batch, even when another
@@ -157,6 +157,14 @@ public machine ensure_selection(
     reaches |vm|::OsPageMemory {
     |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable rows.flags, pages) && |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable rows.implementations, pages)
         && |dyn|::ensure_len_zeroed_in_place::<SourceNamespace>(@mutable rows.namespaces, named)
+}
+
+public machine reset_selection(
+    rows: @mutable SelectionRows
+) {
+    |dyn|::clear::<bool8>(@mutable rows.flags);
+    |dyn|::clear::<bool8>(@mutable rows.implementations);
+    |dyn|::clear::<SourceNamespace>(@mutable rows.namespaces);
 }
 
 public machine selected_roots<'rows>(

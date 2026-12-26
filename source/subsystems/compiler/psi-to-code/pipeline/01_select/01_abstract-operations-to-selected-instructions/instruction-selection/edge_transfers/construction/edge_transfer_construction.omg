@@ -220,8 +220,8 @@ public machine decide_branch_inversion(
 }
 
 // Mirrors `BlockHeatAnalysis::compute`:
-public const MAX_CFG_BLOCKS: u64 = 1048576u64;
-public const MAX_CFG_EDGES: u64 = 16777216u64;
+// Blocks and edge offsets are indexed by u32. NONE_BLOCK is reserved.
+const CFG_INDEX_EXTENT: u64 = 4294967295u64;
 
 // 1. O(B + E) reverse-CFG exit propagation over blocks with 0 successors and Jump chains into them.
 // 2. Iterative RPO from `entry_block_index`.
@@ -246,9 +246,9 @@ public machine compute_block_heat(
     heat_out: @mutable [u32]
 ) -> u64
     requires
-    blocks.length <= MAX_CFG_BLOCKS
-    requires succ_pool.length <= MAX_CFG_EDGES
-    requires pred_pool.length <= MAX_CFG_EDGES
+    blocks.length <= CFG_INDEX_EXTENT
+    requires succ_pool.length <= CFG_INDEX_EXTENT
+    requires pred_pool.length <= CFG_INDEX_EXTENT
     requires exits.length ==
     blocks.length
     requires visited.length ==
@@ -342,7 +342,7 @@ public machine compute_block_heat(
         block_index: u64,
         wl_tail: u64
     ) -> u64
-        requires exits.length <= MAX_CFG_BLOCKS
+        requires exits.length <= CFG_INDEX_EXTENT
         requires worklist.length == exits.length
         requires block_index <= exits.length
         requires wl_tail <= block_index
@@ -446,7 +446,7 @@ public machine compute_block_heat(
         worklist: @mutable [u32]
     )
         requires
-        blocks.length <= MAX_CFG_BLOCKS
+        blocks.length <= CFG_INDEX_EXTENT
         requires exits.length ==
         blocks.length
         requires worklist.length ==
@@ -669,8 +669,8 @@ public machine compute_block_heat(
         rpo_order: @mutable [u32]
     ) -> u64
         requires
-        blocks.length <= MAX_CFG_BLOCKS
-        requires succ_pool.length <= MAX_CFG_EDGES
+        blocks.length <= CFG_INDEX_EXTENT
+        requires succ_pool.length <= CFG_INDEX_EXTENT
         requires visited.length ==
         blocks.length
         requires rpo_order.length ==
@@ -694,7 +694,7 @@ public machine compute_block_heat(
         left_index: u64,
         right_end: u64
     )
-        requires rpo_order.length <= MAX_CFG_BLOCKS
+        requires rpo_order.length <= CFG_INDEX_EXTENT
         requires left_index <= right_end && right_end <= rpo_order.length
         terminates by right_end - left_index {
         transition right_end > left_index + 1u64 {
@@ -715,7 +715,7 @@ public machine compute_block_heat(
         rpo_index: u64,
         rpo_len: u64
     )
-        requires rpo_order.length <= MAX_CFG_BLOCKS
+        requires rpo_order.length <= CFG_INDEX_EXTENT
         requires rpo_index <= rpo_len && rpo_len <= rpo_order.length
         terminates by rpo_len - rpo_index {
         transition rpo_index < rpo_len {
@@ -780,7 +780,7 @@ public machine compute_block_heat(
         pool_end: u64,
         acc_idom: u32
     ) -> u32
-        requires rpo_num.length == idom.length && idom.length <= MAX_CFG_BLOCKS
+        requires rpo_num.length == idom.length && idom.length <= CFG_INDEX_EXTENT
         requires pool_index <= pool_end && pool_end <= pred_pool.length
         terminates by pool_end - pool_index {
         transition pool_index < pool_end {
@@ -819,7 +819,7 @@ public machine compute_block_heat(
         any_changed: bool8
     ) -> bool8
         requires
-        blocks.length <= MAX_CFG_BLOCKS
+        blocks.length <= CFG_INDEX_EXTENT
         requires rpo_num.length ==
         blocks.length
         requires idom_out.length ==
@@ -871,7 +871,7 @@ public machine compute_block_heat(
         remaining_rounds: u64
     )
         requires
-        blocks.length <= MAX_CFG_BLOCKS
+        blocks.length <= CFG_INDEX_EXTENT
         requires rpo_num.length ==
         blocks.length
         requires idom_out.length ==
@@ -906,7 +906,7 @@ public machine compute_block_heat(
         idom_out: @mutable [u32]
     )
         requires
-        blocks.length <= MAX_CFG_BLOCKS
+        blocks.length <= CFG_INDEX_EXTENT
         requires rpo_num.length ==
         blocks.length
         requires idom_out.length ==
@@ -1114,7 +1114,7 @@ public machine compute_block_heat(
         found_any: bool8
     ) -> u64
         requires
-        blocks.length <= MAX_CFG_BLOCKS
+        blocks.length <= CFG_INDEX_EXTENT
         requires rpo_num.length ==
         blocks.length
         requires idom.length ==
@@ -1284,7 +1284,7 @@ public machine compute_block_heat(
         current_stamp: u32
     )
         requires
-        blocks.length <= MAX_CFG_BLOCKS
+        blocks.length <= CFG_INDEX_EXTENT
         requires rpo_num.length ==
         blocks.length
         requires idom.length ==

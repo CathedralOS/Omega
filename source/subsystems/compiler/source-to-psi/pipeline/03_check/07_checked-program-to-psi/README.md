@@ -53,7 +53,11 @@ For a shared byte prefix `@items[0..count]`, the publisher keeps the checked end
 
 A mutable integer borrowed in either arm needs a single home before the branch. [Structural joins](production/values/structural_joins.omg) carry the selected place and path into a mutable block parameter. Passing an indexed element keeps its selector. A whole record store through a reference keeps the destination binding and replaces the referent. A variant field store uses the active constructor's case and the field ordinal within that case.
 
-[Cleanup](cleanup.omg) keeps intact affine locals live through a terminal arm that still borrows them. On return it settles arm-local results first, then inherited locals, then parameters. A second incoming path or an unaccounted transfer prevents that cleanup.
+[Cleanup](cleanup.omg) keeps intact affine locals live through a terminal arm that still borrows them. On return it settles arm-local results first, then inherited locals, then parameters. Incoming paths must agree on the ordered roots and consumed parameters.
+
+The publisher appends structural arguments and operations across machines. Cleanup indexes only the newly appended rows. Each place records its two latest owned argument positions, the latest consuming array operation, and the latest dispatched move. Positions are one-based so zero means unseen. A result home consults the entire prefix. A parameter or inherited root compares the position with the block's starting offset. A jump can exclude its final argument without hiding an earlier transfer of the same place.
+
+Machine entry resets block state and the inherited-root arena. Join edges link to their destination in reverse publication order, and the destination block marks the places consumed on its incoming edges. [Cleanup tests](cleanup_test.omg) check action order, edge spans and the argument and operation cursors across 128 machines. Run `omega run --tests --group CleanupTests::run source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build.omg`.
 
 ## Exact shifts
 

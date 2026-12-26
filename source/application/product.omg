@@ -227,4 +227,5 @@ machine build(
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, alpha_bootstrap::ProgramEntry, |alpha_app|::entry_start);
     _ = builder.tests.group::<|retained|::CapturedSourceTests::run>();
+    _ = builder.tests.group::<|retained|::SourceBatchTests::run>();
 }

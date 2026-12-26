@@ -1,0 +1,67 @@
+use layout_types_and_alignment.omg as layout;
+use reference_and_primitive_projections.omg as references;
+
+public trait LeafStorageTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data StorageTest = machine() crashes? Trap;
+
+public machine run_storage_test<const Test: StorageTest>()
+    crashes? Trap {
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_large_leaf_budget_and_missing_end_offset()
+    satisfies LeafStorageTests::run
+    crashes? Trap {
+    let types: [|layout|::StructuralTypeRow; 1] = [|layout|::StructuralTypeRow { type_identity: 1u64, shape_kind: |layout|::SHAPE_KIND_REFERENCE,.. }];
+    let contains_reference: [bool8; 1] = [true];
+    let fields: [|layout|::StructuralFieldRow; 0] = [];
+    let cases: [|layout|::SumCaseRow; 0] = [];
+    mutable pending: [|references|::PendingLeafFrame; 0];
+    mutable path: [|layout|::PathSegment; 0];
+    mutable offsets: [u32; 2];
+    mutable segments: [|layout|::PathSegment; 0];
+    let full: |references|::LeafPathsCsrResult = |references|::collect_reference_leaf_paths_csr(
+        @types[..],
+        1u64,
+        @contains_reference[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        1048577u64,
+        @mutable pending[..],
+        @mutable path[..],
+        @mutable offsets[..],
+        @mutable segments[..]
+    );
+    check(full.ok && full.leaf_count == 1u64 && offsets[1] == 0u32);
+    let short: |references|::LeafPathsCsrResult = |references|::collect_reference_leaf_paths_csr(
+        @types[..],
+        1u64,
+        @contains_reference[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        1048577u64,
+        @mutable pending[..],
+        @mutable path[..],
+        @mutable offsets[..1u64],
+        @mutable segments[..]
+    );
+    check(!short.ok);
+}

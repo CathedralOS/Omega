@@ -10,6 +10,8 @@ use production/publication/translation_arenas.omg as arenas;
 use production/storage_types.omg as storage;
 use production/machines/machine_order.omg as order;
 use production/providers/selected_providers.omg as selected;
+use production/providers/selection_index.omg as lookup;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
 public machine publish(
     program: @|ir|::LoweredProgram,
@@ -82,33 +84,95 @@ machine publish_mapped(
     scratch: @mutable |selected|::Workspace,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
-    emit(program, resolved, typed, numbering, applications, selections, boundaries, input, 0u64) && |selected|::publish(
-        program,
-        selections,
-        resolved,
-        typed,
-        boundaries,
-        applications,
-        target,
-        key,
-        scratch,
-        input
-    )
+    match |lookup|::create(selections.length) {
+        |lookup|::Outcome::Failed -> {
+            input.exhausted = true;
+            false
+        },
+        |lookup|::Outcome::Ok { index as owned } -> {
+            mutable lookup: |lookup|::Index = move owned;
+            let published: bool8 = with_name_buffer(
+                program,
+                resolved,
+                typed,
+                numbering,
+                selections,
+                applications,
+                boundaries,
+                input,
+                @mutable lookup,
+                target,
+                key,
+                scratch
+            );
+            |lookup|::release(move lookup);
+            published
+        }
+    }
 }
 
-machine has_duplicate_selection(
+machine with_name_buffer(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    numbering: |order|::Numbering,
     selections: @[|ir|::BoundaryProviderSelection],
-    member: u32,
-    receiver: u32,
-    limit: u64,
-    index: u64
-) -> bool8
-    requires index <= limit && limit <= selections.length
-    terminates by limit - index {
+    applications: @[u32],
+    boundaries: @mutable [u32],
+    input: @mutable |codec|::CanonicalPublishInput,
+    lookup: @mutable |lookup|::Index,
+    target: u32,
+    key: [u8; 32],
+    scratch: @mutable |selected|::Workspace
+) -> bool8 {
+    match |dyn|::allocate_zeroed::<u8>(input.name_pool.length) {
+        |dyn|::CreateOutcome::Failed -> {
+            input.exhausted = true;
+            false
+        },
+        |dyn|::CreateOutcome::Ok { buffer as bytes } -> {
+            mutable storage: |dyn|::DynamicBuffer<u8> = move bytes;
+            let name_buf: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable storage);
+            let ok: bool8 = publish_indexed(
+                name_buf,
+                program,
+                resolved,
+                typed,
+                numbering,
+                selections,
+                applications,
+                boundaries,
+                input,
+                lookup,
+                target,
+                key,
+                scratch
+            );
+            |dyn|::release::<u8>(move storage);
+            ok
+        }
+    }
+}
+
+machine publish_indexed(
+    name_buf: @mutable [u8],
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    numbering: |order|::Numbering,
+    selections: @[|ir|::BoundaryProviderSelection],
+    applications: @[u32],
+    boundaries: @mutable [u32],
+    input: @mutable |codec|::CanonicalPublishInput,
+    lookup: @mutable |lookup|::Index,
+    target: u32,
+    key: [u8; 32],
+    scratch: @mutable |selected|::Workspace
+) -> bool8 {
     transition {
-        index == limit -> false,
-        selections[index].requirement_member == member && selections[index].receiver == receiver -> true,
-        _ -> has_duplicate_selection(selections, member, receiver, limit, index + 1u64)
+        !|lookup|::prepare(typed, selections, lookup) -> false,
+        !emit(name_buf, program, resolved, typed, numbering, applications, selections, boundaries, input, lookup, 0u64) -> false,
+        _ -> |selected|::publish(name_buf, program, selections, resolved, typed, @($lookup), boundaries, applications, target, key, scratch, input)
     }
 }
 
@@ -126,7 +190,7 @@ machine validate_selections(
             let member: u64 = row.requirement_member as u64;
             let machine_id: u64 = row.provider_machine as u64;
             transition {
-                member == 0u64 || has_duplicate_selection(selections, row.requirement_member, row.receiver, index, 0u64) -> false,
+                member == 0u64 -> false,
                 machine_id == 0u64 || row.provider_machine > program.machine_count || machine_id > program.machine_meta.length -> false,
                 |ir|::machine_requirement_at(program, machine_id - 1u64) != row.requirement_member -> false,
                 _ -> validate_selections(program, selections, index + 1u64)
@@ -135,25 +199,10 @@ machine validate_selections(
     }
 }
 
-machine find_selection(
-    selections: @[|ir|::BoundaryProviderSelection],
-    member: u32,
-    receiver: u32,
-    index: u64
-) -> u64
-    requires index <= selections.length
-    ensures result <= selections.length
-    terminates by selections.length - index {
-    transition {
-        index == selections.length -> selections.length,
-        selections[index].requirement_member == member && selections[index].receiver == receiver -> index,
-        _ -> find_selection(selections, member, receiver, index + 1u64)
-    }
-}
-
 // Walk the emitted order, so unused methods contribute no row and repeated
 // calls to the same boundary share exactly one candidate.
 machine emit(
+    name_buf: @mutable [u8],
     program: @|ir|::LoweredProgram,
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
@@ -162,6 +211,7 @@ machine emit(
     selections: @[|ir|::BoundaryProviderSelection],
     boundaries: @mutable [u32],
     input: @mutable |codec|::CanonicalPublishInput,
+    lookup: @mutable |lookup|::Index,
     index: u64
 ) -> bool8
     requires index <= applications.length
@@ -176,20 +226,21 @@ machine emit(
                 id == 0u64 || id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
                 _ -> {
                     let app: |types|::BoundaryApplication = |types|::boundary_application_at(typed, slot);
-                    let sel_idx: u64 = find_selection(selections, app.symbol, app.receiver, 0u64);
+                    let sel_idx: u64 = |lookup|::find(lookup, app.symbol, app.receiver);
                     transition sel_idx >= selections.length {
-                        true -> emit(program, resolved, typed, numbering, applications, selections, boundaries, input, index + 1u64),
+                        true -> emit(name_buf, program, resolved, typed, numbering, applications, selections, boundaries, input, lookup, index + 1u64),
                         false -> {
                             let body: u64 = selections[sel_idx].provider_machine as u64;
                             let machine_slot: u64 = body -| 1u64;
                             transition {
                                 body == 0u64 || machine_slot >= program.machines.length || sel_idx >= boundaries.length || boundaries[sel_idx] != 0u32 || index >= 4294967295u64 ->
                                     false,
-                                !append(resolved, typed, app, app_id, |ir|::machines_at(program, machine_slot).sym_id, index + 1u64, |order|::published(numbering, body), input) ->
+                                !|lookup|::mark_called(lookup, sel_idx) -> false,
+                                !append(name_buf, resolved, typed, app, app_id, |ir|::machines_at(program, machine_slot).sym_id, index + 1u64, |order|::published(numbering, body), input) ->
                                     false,
                                 _ -> {
                                     boundaries[sel_idx] = (index + 1u64) as u32;
-                                    emit(program, resolved, typed, numbering, applications, selections, boundaries, input, index + 1u64)
+                                    emit(name_buf, program, resolved, typed, numbering, applications, selections, boundaries, input, lookup, index + 1u64)
                                 }
                             }
                         }
@@ -201,6 +252,7 @@ machine emit(
 }
 
 machine append(
+    name_buf: @mutable [u8],
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
     app: |types|::BoundaryApplication,
@@ -227,8 +279,7 @@ machine append(
             transition {
                 provider == 0u32 || slot >= resolved.symbol_kind.length || |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_CONFORMANCE -> false,
                 _ -> {
-                    mutable name_buf: [u8; 512];
-                    let name_len: u64 = |selected|::format_receiver_name(resolved, typed, owner, app.receiver, @mutable name_buf[..]);
+                    let name_len: u64 = |selected|::format_receiver_name(resolved, typed, owner, app.receiver, name_buf);
                     transition name_len == 0u64 || name_len > name_buf.length {
                         true -> false,
                         false -> {

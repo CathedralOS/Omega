@@ -13,8 +13,8 @@ public const EDGE_BLOCK_SLOT: u8 = 0u8;
 public const EDGE_INVARIANT: u8 = 1u8;
 public const EDGE_OPAQUE: u8 = 2u8;
 
-public const MAX_SHARED_PARAM_SLOTS: u64 = 1048576u64;
-public const MAX_SHARED_PARAM_EDGES: u64 = 16777216u64;
+// Block, parameter and edge IDs use u32, reserving all ones.
+const INDEX_EXTENT: u64 = 4294967295u64;
 
 public data RootLatticeValue [copy] {
     tag: u8;
@@ -872,7 +872,7 @@ public machine build_dominators_euler_from_idom(
     walk_nodes: @mutable [u64],
     walk_cursors: @mutable [u64]
 ) -> u64
-    requires idom.length <= 1048576u64
+    requires idom.length <= INDEX_EXTENT
     requires child_counts.length == idom.length
     requires child_offsets.length == idom.length + 1u64
     requires child_targets.length >= idom.length
@@ -922,7 +922,7 @@ public machine build_dominators_euler_from_idom(
         counts: @mutable [u64],
         block_index: u64
     )
-        requires idom_slice.length == counts.length && idom_slice.length <= 1048576u64
+        requires idom_slice.length == counts.length && idom_slice.length <= INDEX_EXTENT
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
@@ -932,7 +932,7 @@ public machine build_dominators_euler_from_idom(
                 transition block_index != entry && dom_parent < counts.length {
                     true -> {
                         let existing_count: u64 = counts[dom_parent];
-                        transition existing_count < 1048576u64 {
+                        transition existing_count < INDEX_EXTENT {
                             true -> {
                                 counts[dom_parent] = existing_count + 1u64;
                                 count_children(idom_slice, entry, counts, block_index + 1u64)
@@ -951,7 +951,7 @@ public machine build_dominators_euler_from_idom(
         offsets: @mutable [u64],
         block_index: u64
     )
-        requires counts.length <= 1048576u64 && offsets.length == counts.length + 1u64
+        requires counts.length <= INDEX_EXTENT && offsets.length == counts.length + 1u64
         requires block_index <= counts.length
         terminates by counts.length - block_index {
         transition block_index < counts.length {
@@ -978,7 +978,7 @@ public machine build_dominators_euler_from_idom(
         cursors: @mutable [u64],
         block_index: u64
     )
-        requires cursors.length <= 1048576u64 && offsets.length == cursors.length + 1u64
+        requires cursors.length <= INDEX_EXTENT && offsets.length == cursors.length + 1u64
         requires block_index <= cursors.length
         terminates by cursors.length - block_index {
         transition block_index < cursors.length {
@@ -997,7 +997,7 @@ public machine build_dominators_euler_from_idom(
         targets: @mutable [u64],
         block_index: u64
     )
-        requires idom_slice.length == cursors.length && idom_slice.length <= 1048576u64
+        requires idom_slice.length == cursors.length && idom_slice.length <= INDEX_EXTENT
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
@@ -1033,7 +1033,7 @@ public machine build_dominators_euler_from_idom(
         timer: u64,
         budget: u64
     ) -> u64
-        requires tin.length <= 1048576u64 && tin.length == tout.length && offsets.length == tin.length + 1u64
+        requires tin.length <= INDEX_EXTENT && tin.length == tout.length && offsets.length == tin.length + 1u64
         requires stack_nodes.length == stack_cursors.length && stack_len <= stack_nodes.length
         requires timer <= 4294967295u64
         terminates by budget {
@@ -1056,7 +1056,7 @@ public machine build_dominators_euler_from_idom(
                         };
                         let child_start: u64 = offsets[node];
                         let child_end: u64 = offsets[node + 1u64];
-                        transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start && child_cursor <= 1048576u64
+                        transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start && child_cursor <= INDEX_EXTENT
                                 && child_start <= 18446744073709551615u64 - child_cursor {
                             true -> {
                                 let child_slot: u64 = child_start + child_cursor;
@@ -1111,8 +1111,8 @@ public machine solve_two_tier_roots_worklist(
     worklist: @mutable [u64],
     in_worklist: @mutable [bool8]
 )
-    requires slots.length <= MAX_SHARED_PARAM_SLOTS
-    requires edge_pool.length <= MAX_SHARED_PARAM_EDGES
+    requires slots.length <= INDEX_EXTENT
+    requires edge_pool.length <= INDEX_EXTENT
     requires pass1_out.length == slots.length
     requires pass2_out.length == slots.length
     requires is_anchor.length == slots.length
@@ -1229,7 +1229,7 @@ public machine solve_two_tier_roots_worklist(
         edge_index: u64,
         edge_end: u64
     )
-        requires counts.length <= MAX_SHARED_PARAM_SLOTS
+        requires counts.length <= INDEX_EXTENT
         requires edge_index <= edge_end && edge_end <= edge_pool.length
         terminates by edge_end - edge_index {
         transition edge_index < edge_end {
@@ -1240,7 +1240,7 @@ public machine solve_two_tier_roots_worklist(
                 transition edge.kind == EDGE_BLOCK_SLOT && src_slot != dst_slot && src_slot < counts.length {
                     true -> {
                         let existing_count: u64 = counts[src_slot];
-                        transition existing_count < MAX_SHARED_PARAM_EDGES {
+                        transition existing_count < INDEX_EXTENT {
                             true -> {
                                 counts[src_slot] = existing_count + 1u64;
                                 count_edges_for_slot(edge_pool, dst_slot, counts, edge_index + 1u64, edge_end)
@@ -1260,7 +1260,7 @@ public machine solve_two_tier_roots_worklist(
         counts: @mutable [u64],
         dst_slot: u64
     )
-        requires slots.length <= MAX_SHARED_PARAM_SLOTS && counts.length == slots.length
+        requires slots.length <= INDEX_EXTENT && counts.length == slots.length
         requires dst_slot <= slots.length
         terminates by slots.length - dst_slot {
         transition dst_slot < slots.length {
@@ -1285,7 +1285,7 @@ public machine solve_two_tier_roots_worklist(
         offsets: @mutable [u64],
         slot_index: u64
     )
-        requires counts.length <= MAX_SHARED_PARAM_SLOTS && offsets.length == counts.length + 1u64
+        requires counts.length <= INDEX_EXTENT && offsets.length == counts.length + 1u64
         requires slot_index <= counts.length
         terminates by counts.length - slot_index {
         transition slot_index < counts.length {
@@ -1312,7 +1312,7 @@ public machine solve_two_tier_roots_worklist(
         cursors: @mutable [u64],
         slot_index: u64
     )
-        requires cursors.length <= MAX_SHARED_PARAM_SLOTS && offsets.length == cursors.length + 1u64
+        requires cursors.length <= INDEX_EXTENT && offsets.length == cursors.length + 1u64
         requires slot_index <= cursors.length
         terminates by cursors.length - slot_index {
         transition slot_index < cursors.length {
@@ -1364,7 +1364,7 @@ public machine solve_two_tier_roots_worklist(
         targets: @mutable [u64],
         dst_slot: u64
     )
-        requires slots.length <= MAX_SHARED_PARAM_SLOTS && cursors.length == slots.length
+        requires slots.length <= INDEX_EXTENT && cursors.length == slots.length
         requires dst_slot <= slots.length
         terminates by slots.length - dst_slot {
         transition dst_slot < slots.length {
@@ -1494,7 +1494,7 @@ public machine solve_two_tier_roots_worklist(
         slot_index: u64,
         tail: u64
     ) -> u64
-        requires slots.length <= MAX_SHARED_PARAM_SLOTS && pass1_state.length == slots.length
+        requires slots.length <= INDEX_EXTENT && pass1_state.length == slots.length
         requires offsets.length == slots.length + 1u64 && in_worklist.length == slots.length
         requires slot_index <= slots.length && tail <= worklist.length
         terminates by slots.length - slot_index {
@@ -1589,7 +1589,7 @@ public machine solve_two_tier_roots_worklist(
         tail: u64,
         budget: u64
     )
-        requires slots.length <= MAX_SHARED_PARAM_SLOTS && pass1_out.length == slots.length
+        requires slots.length <= INDEX_EXTENT && pass1_out.length == slots.length
         requires offsets.length == slots.length + 1u64 && in_worklist.length == slots.length
         requires head <= tail && tail <= worklist.length
         terminates by budget {
@@ -1659,7 +1659,7 @@ public machine solve_two_tier_roots_worklist(
         has_anchor: bool8,
         has_propagatable: bool8
     ) -> bool8
-        requires slots.length <= MAX_SHARED_PARAM_SLOTS && pass1_in.length == slots.length
+        requires slots.length <= INDEX_EXTENT && pass1_in.length == slots.length
         requires pass2_out.length == slots.length && is_anchor.length == slots.length
         requires slot_index <= slots.length
         terminates by slots.length - slot_index {
@@ -1751,7 +1751,7 @@ public machine solve_two_tier_roots_worklist(
         src_slot: u64,
         tail: u64
     ) -> u64
-        requires pass1_in.length == pass2_state.length && pass2_state.length <= MAX_SHARED_PARAM_SLOTS && is_anchor.length == pass2_state.length
+        requires pass1_in.length == pass2_state.length && pass2_state.length <= INDEX_EXTENT && is_anchor.length == pass2_state.length
         requires offsets.length == pass2_state.length + 1u64 && in_worklist.length == pass2_state.length
         requires src_slot <= pass2_state.length && tail <= worklist.length
         terminates by pass2_state.length - src_slot {
@@ -1828,10 +1828,7 @@ public machine solve_two_tier_roots_worklist(
         tail: u64,
         budget: u64
     )
-        requires slots.length <= MAX_SHARED_PARAM_SLOTS
-            && pass1_in.length == slots.length
-            && is_anchor.length == slots.length
-            && pass2_out.length == slots.length
+        requires slots.length <= INDEX_EXTENT && pass1_in.length == slots.length && is_anchor.length == slots.length && pass2_out.length == slots.length
         requires offsets.length == slots.length + 1u64 && in_worklist.length == slots.length
         requires head <= tail && tail <= worklist.length
         terminates by budget {

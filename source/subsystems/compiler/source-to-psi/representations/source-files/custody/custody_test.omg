@@ -486,3 +486,36 @@ public machine test_precomputed_content_digest_reuse_and_refusals(
     );
     assert_true(bad_span.status == |cu|::CUSTODY_ERR_INVALID_SPAN);
 }
+
+public machine test_custody_offsets_follow_the_borrowed_slice(
+    bufs: @mutable CustodyTestBufs
+)
+    satisfies SourceAdmissionTests::run
+    crashes? Trap {
+    let parts: |cu|::ComponentListResult = |cu|::canonical_path_components(
+        "dir/main.omg",
+        134217729u64,
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    assert_true(parts.status == |cu|::CUSTODY_OK && parts.count == 2 && bufs.scratch_starts[1] == 134217733u64);
+    mutable file: |cu|::SourceFile;
+    file.path = |cu|::TextSpan { start: 1, len: 8 };
+    let valid: |cu|::LogicalFilenameResult = |cu|::logical_filename(
+        file,
+        "/main.omg",
+        @mutable bufs.arena[..],
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    assert_true(valid.status == |cu|::CUSTODY_OK && valid.written == 8);
+    file.path.len = 18446744073709551615u64;
+    let overflow: |cu|::LogicalFilenameResult = |cu|::logical_filename(
+        file,
+        "/main.omg",
+        @mutable bufs.arena[..],
+        @mutable bufs.scratch_starts[..],
+        @mutable bufs.scratch_lens[..]
+    );
+    assert_true(overflow.status == |cu|::CUSTODY_ERR_INVALID_SPAN);
+}

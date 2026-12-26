@@ -333,7 +333,7 @@ machine append_arguments(
     terminates by remaining {
     transition {
         remaining == 0 -> true,
-        at >= pool.args.length || at >= (pool.args_count as u64) -> false,
+        at >= pool.args.length || at >= (pool.args_count as u64) || remaining > |types|::MAX_TYPE_ARGS - (pool.args_count as u64) -> false,
         _ -> {
             let mapped: u32 = child(rows, parent, |types|::pool_args_get(pool, at), false);
             transition mapped != 0 && |types|::append_type_arg(pool, mapped) {

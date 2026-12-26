@@ -1701,7 +1701,7 @@ machine specialized_machine(
                 // Runtime indices occupy trailing parameter slots. Only
                 // static arguments contribute to the specialization key.
                 let indices: u32 = |pside|::value_formals(@workspace.prepared, symbol);
-                transition spec > 0 && spec <= (specs.count as u64) && spec <= |pside|::MAX_SPECS && |pside|::spec_template_sym_get(specs, spec - 1) == symbol
+                transition spec > 0 && spec <= (specs.count as u64) && spec <= specs.template_sym.length && |pside|::spec_template_sym_get(specs, spec - 1) == symbol
                         && (|pside|::spec_arg_count_get(specs, spec - 1) as u64) + (indices as u64) == (arity as u64) && |lpir|::machines_at(
                         @workspace.lowered,
                         index

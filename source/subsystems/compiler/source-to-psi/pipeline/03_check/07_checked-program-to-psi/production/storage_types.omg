@@ -898,9 +898,18 @@ public machine boundary_parameter(
     }
 }
 
+// The field-bound owner and sufficient case are dense symbol handles.
+public data BoundIndex [copy] {
+    first: u64;
+    count: u64;
+    total: u64;
+    case_offset: u64;
+}
+
 public data TypeMap [linear] {
+    bounds: |dyn|::DynamicBuffer<BoundIndex>;
     ids: |dyn|::DynamicBuffer<u64>;
-    pending: [Frame; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES];
+    pending: |dyn|::DynamicBuffer<Frame>;
 }
 
 public data TypeMapCreateOutcome {
@@ -919,11 +928,23 @@ public machine create_type_map(
     match |dyn|::allocate_zeroed::<u64>(cap) {
         |dyn|::CreateOutcome::Failed -> TypeMapCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as ids } ->
-            TypeMapCreateOutcome::Ok {
-                map: TypeMap {
-                    ids: move ids,
-                    pending: zero_value::<[Frame; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES]>()
-                }
+            match |dyn|::allocate_zeroed::<Frame>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move ids);
+                    TypeMapCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as pending } ->
+                    match |dyn|::allocate_zeroed::<BoundIndex>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<Frame>(move pending);
+                            |dyn|::release::<u64>(move ids);
+                            TypeMapCreateOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as bounds } ->
+                            TypeMapCreateOutcome::Ok {
+                                map: TypeMap { ids: move ids, pending: move pending, bounds: move bounds }
+                            }
+                    }
             }
     }
 }
@@ -932,7 +953,9 @@ public machine release_type_map(
     map: TypeMap
 )
     reaches |vm|::OsPageMemory {
-    let { ids, .. } = move map;
+    let { ids, pending, bounds } = move map;
+    |dyn|::release::<BoundIndex>(move bounds);
+    |dyn|::release::<Frame>(move pending);
     |dyn|::release::<u64>(move ids);
 }
 
@@ -979,6 +1002,7 @@ public machine reset_ids(
     map: @mutable TypeMap,
     dirty_count: u64
 ) {
+    |dyn|::clear::<BoundIndex>(@mutable map.bounds);
     let ids: @mutable [u64] = ids_mut_slice(map);
     let limit: u64 = match dirty_count <= ids.length {
         true -> dirty_count,
@@ -1051,8 +1075,9 @@ public machine declare(
                 _ -> result
             }
         },
+        !|dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable map.pending, (typed.pool.count as u64) + 1u64) -> Declaration::Full,
         _ -> {
-            map.pending[0] = Frame { ty: ty, .. };
+            set_frame(|dyn|::as_mut_slice::<Frame>(@mutable map.pending), 0, ty);
             // One completion and at most one descent per type, plus its fields.
             let budget: u64 = (input.structural_types.length *| 2) +| input.structural_fields.length;
             visit(resolved, typed, program, map, input, 1, budget)
@@ -1140,6 +1165,30 @@ machine layout(
 
 // Mirrors lower/places/declaration.rs. A parent can only refer to complete
 // child rows. A recursive by-value shape cannot finish within the type page.
+machine set_frame(
+    pending: @mutable [Frame],
+    index: u64,
+    ty: u32
+)
+    requires index < pending.length {
+    pending[index] = Frame { ty: ty, .. };
+}
+
+machine advance_frame(
+    map: @mutable TypeMap,
+    depth: u64,
+    current: u64
+) -> bool8 {
+    let pending: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(@mutable map.pending);
+    transition depth > 0 && depth <= pending.length {
+        true -> {
+            pending[depth - 1].next = current +| 1;
+            true
+        },
+        false -> false
+    }
+}
+
 machine visit(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
@@ -1153,7 +1202,7 @@ machine visit(
     transition {
         depth == 0 || depth > map.pending.length || fuel == 0 -> Declaration::Full,
         _ -> {
-            let frame: Frame = map.pending[depth - 1];
+            let frame: Frame = |dyn|::as_slice::<Frame>(@map.pending)[depth - 1];
             let ty: u64 = frame.ty as u64;
             let kind: u8 = |typed_table|::type_kind(@typed.pool, frame.ty);
             let schema: u32 = |selected|::schema(@program.record_plans, frame.ty);
@@ -1192,7 +1241,7 @@ machine visit(
                             transition depth < map.pending.length {
                                 false -> Declaration::Full,
                                 true -> {
-                                    map.pending[depth] = Frame { ty: schema, .. };
+                                    set_frame(|dyn|::as_mut_slice::<Frame>(@mutable map.pending), depth, schema);
                                     visit(resolved, typed, program, map, input, depth + 1, fuel - 1)
                                 }
                             }
@@ -1228,7 +1277,7 @@ machine visit(
                                     transition depth < map.pending.length {
                                         false -> Declaration::Full,
                                         true -> {
-                                            map.pending[depth] = Frame { ty: owner, .. };
+                                            set_frame(|dyn|::as_mut_slice::<Frame>(@mutable map.pending), depth, owner);
                                             visit(resolved, typed, program, map, input, depth + 1, fuel - 1)
                                         }
                                     }
@@ -1272,8 +1321,10 @@ machine visit(
                 row.shape_tag == 0 || row.start > row.end || row.end > program.fields.length || row.end > program.field_count || row.case_start > row.case_end || row.case_end > program.cases.length ->
                     Declaration::Unsupported,
                 (i < row.end && i < program.fields.length && |lowered_ir|::fields_at(program, i).erased) || (in_args && !|applications|::stored_argument(@typed.pool, argument)) -> {
-                    map.pending[depth - 1].next = frame.next +| 1;
-                    visit(resolved, typed, program, map, input, depth, fuel - 1)
+                    match advance_frame(map, depth, frame.next) {
+                        true -> visit(resolved, typed, program, map, input, depth, fuel - 1),
+                        false -> Declaration::Full
+                    }
                 },
                 i < row.end || |applications|::stored_argument(@typed.pool, argument) -> {
                     let child: u32 = match i < row.end && i < program.fields.length {
@@ -1284,14 +1335,16 @@ machine visit(
                     transition {
                         child == 0 || key >= map.ids.length -> Declaration::Unsupported,
                         id_at(map, key) != 0 || scalar_field(typed, child) -> {
-                            map.pending[depth - 1].next = frame.next +| 1;
-                            visit(resolved, typed, program, map, input, depth, fuel - 1)
+                            match advance_frame(map, depth, frame.next) {
+                                true -> visit(resolved, typed, program, map, input, depth, fuel - 1),
+                                false -> Declaration::Full
+                            }
                         },
                         needs_layout(program, resolved, typed, child, false) -> {
                             transition depth < map.pending.length {
                                 false -> Declaration::Full,
                                 true -> {
-                                    map.pending[depth] = Frame { ty: child, .. };
+                                    set_frame(|dyn|::as_mut_slice::<Frame>(@mutable map.pending), depth, child);
                                     visit(resolved, typed, program, map, input, depth + 1, fuel - 1)
                                 }
                             }
@@ -1303,8 +1356,10 @@ machine visit(
                                     transition result {
                                         Declaration::Ready { id } -> {
                                             set_id(map, key, id);
-                                            map.pending[depth - 1].next = frame.next +| 1;
-                                            visit(resolved, typed, program, map, input, depth, fuel - 1)
+                                            match advance_frame(map, depth, frame.next) {
+                                                true -> visit(resolved, typed, program, map, input, depth, fuel - 1),
+                                                false -> Declaration::Full
+                                            }
                                         },
                                         _ -> result
                                     }
@@ -1314,8 +1369,10 @@ machine visit(
                                     transition view != 0 {
                                         true -> {
                                             set_id(map, key, view);
-                                            map.pending[depth - 1].next = frame.next +| 1;
-                                            visit(resolved, typed, program, map, input, depth, fuel - 1)
+                                            match advance_frame(map, depth, frame.next) {
+                                                true -> visit(resolved, typed, program, map, input, depth, fuel - 1),
+                                                false -> Declaration::Full
+                                            }
                                         },
                                         false -> {
                                             let referent: u32 = |typed_table|::type_data_a(@typed.pool, child);
@@ -1327,7 +1384,7 @@ machine visit(
                                                     match depth < map.pending.length {
                                                         false -> Declaration::Full,
                                                         true -> {
-                                                            map.pending[depth] = Frame { ty: referent, .. };
+                                                            set_frame(|dyn|::as_mut_slice::<Frame>(@mutable map.pending), depth, referent);
                                                             visit(resolved, typed, program, map, input, depth + 1, fuel - 1)
                                                         }
                                                     },
@@ -1338,8 +1395,10 @@ machine visit(
                                                         true -> Declaration::Unsupported,
                                                         false -> {
                                                             set_id(map, key, ref_id);
-                                                            map.pending[depth - 1].next = frame.next +| 1;
-                                                            visit(resolved, typed, program, map, input, depth, fuel - 1)
+                                                            match advance_frame(map, depth, frame.next) {
+                                                                true -> visit(resolved, typed, program, map, input, depth, fuel - 1),
+                                                                false -> Declaration::Full
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1401,7 +1460,7 @@ machine aggregate(
     row: Layout,
     fields: @[|lowered_ir|::SourceField],
     cases: @[|lowered_ir|::SourceCase],
-    map: @TypeMap,
+    map: @mutable TypeMap,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
     let slot: u64 = input.structural_type_count;
@@ -1475,7 +1534,7 @@ machine aggregate(
                         _ -> {
                             spec.has_erased_lifetimes = application.owner != 0 && !application.witnessed;
                             let req_status: Declaration = match row.shape_tag == |type_wire|::TAG_SUM {
-                                true -> publish_sum_requirements(program, owner, cases, input, @spec),
+                                true -> publish_sum_requirements(program, owner, cases, input, @spec, resolved.symbol_count as u64, @mutable map.bounds),
                                 false -> result
                             };
                             transition !(req_status in Declaration::Ready) {
@@ -1502,27 +1561,63 @@ machine publish_sum_requirements(
     owner: u32,
     cases: @[|lowered_ir|::SourceCase],
     input: @mutable |canonical_publish|::CanonicalPublishInput,
-    spec: @|canonical_publish|::PublishedStructuralTypeSpec
+    spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+    symbols: u64,
+    bounds: @mutable |dyn|::DynamicBuffer<BoundIndex>
 ) -> Declaration {
-    mutable group_start: u64 = 0u64;
-    mutable group_len: u64 = 0u64;
-    mutable total_owner_rows: u64 = 0u64;
-    scan_owner_rows(program, owner, 0u64, @mutable group_start, @mutable group_len, @mutable total_owner_rows);
     transition {
-        total_owner_rows == 0u64 -> Declaration::Ready { id: spec.id },
-        group_len == 0u64 || group_len != total_owner_rows || group_len > 64u64 -> Declaration::Ready { id: spec.id },
-        _ -> {
-            mutable translated: [|canonical_publish|::StructuralFieldBoundSpec; 64];
-            let all_ok: bool8 = translate_group(program, owner, cases, input, spec, group_start, 0u64, group_len, @mutable translated[..]);
-            transition !all_ok {
-                true -> Declaration::Ready { id: spec.id },
-                false -> {
-                    mutable full: bool8 = false;
-                    let pushed: bool8 = |canonical_publish|::publish_sum_field_bounds(input, spec.id, @translated[..group_len], @mutable full);
-                    transition {
-                        pushed -> Declaration::Ready { id: spec.id },
-                        full -> Declaration::Full,
-                        _ -> Declaration::Ready { id: spec.id }
+        program.field_bound_count == 0 -> Declaration::Ready { id: spec.id },
+        bounds.length == 0 && !index_bounds(program, symbols, bounds) -> Declaration::Full,
+        _ -> publish_group(program, owner, cases, input, spec, |dyn|::as_mut_slice::<BoundIndex>(bounds))
+    }
+
+    machine index_bounds(
+        program: @|lowered_ir|::LoweredProgram,
+        symbols: u64,
+        bounds: @mutable |dyn|::DynamicBuffer<BoundIndex>
+    ) -> bool8 {
+        transition |dyn|::ensure_len_zeroed_in_place::<BoundIndex>(bounds, symbols) {
+            false -> false,
+            true -> scan_owner_rows(program, |dyn|::as_mut_slice::<BoundIndex>(bounds), 0)
+        }
+    }
+
+    machine publish_group(
+        program: @|lowered_ir|::LoweredProgram,
+        owner: u32,
+        cases: @[|lowered_ir|::SourceCase],
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+        bounds: @mutable [BoundIndex]
+    ) -> Declaration {
+        let slot: u64 = (owner as u64) -| 1;
+        let group: BoundIndex = match slot < bounds.length {
+            true -> bounds[slot],
+            false -> BoundIndex { .. }
+        };
+        let group_start: u64 = group.first;
+        let group_len: u64 = group.count;
+        let total_owner_rows: u64 = group.total;
+        transition {
+            slot >= bounds.length -> Declaration::Unsupported,
+            total_owner_rows == 0u64 -> Declaration::Ready { id: spec.id },
+            group_len == 0u64 || group_len != total_owner_rows -> Declaration::Ready { id: spec.id },
+            !index_cases(cases, bounds, cases.length) -> Declaration::Unsupported,
+            _ -> {
+                match |dyn|::allocate_zeroed::<|canonical_publish|::StructuralFieldBoundSpec>(group_len) {
+                    |dyn|::CreateOutcome::Failed -> Declaration::Full,
+                    |dyn|::CreateOutcome::Ok { buffer as owned } -> {
+                        mutable storage: |dyn|::DynamicBuffer<|canonical_publish|::StructuralFieldBoundSpec> = move owned;
+                        let translated: @mutable [|canonical_publish|::StructuralFieldBoundSpec] = |dyn|::as_mut_slice::<|canonical_publish|::StructuralFieldBoundSpec>(@mutable storage);
+                        let all_ok: bool8 = translate_group(bounds, program, owner, cases, input, spec, group_start, 0u64, group_len, translated);
+                        mutable full: bool8 = false;
+                        let pushed: bool8 = all_ok && |canonical_publish|::publish_sum_field_bounds(input, spec.id, @translated[..], @mutable full);
+                        |dyn|::release::<|canonical_publish|::StructuralFieldBoundSpec>(move storage);
+                        transition {
+                            pushed -> Declaration::Ready { id: spec.id },
+                            full -> Declaration::Full,
+                            _ -> Declaration::Ready { id: spec.id }
+                        }
                     }
                 }
             }
@@ -1531,51 +1626,59 @@ machine publish_sum_requirements(
 
     machine scan_owner_rows(
         program: @|lowered_ir|::LoweredProgram,
-        owner: u32,
-        index: u64,
-        group_start: @mutable u64,
-        group_len: @mutable u64,
-        total_owner_rows: @mutable u64
-    )
+        bounds: @mutable [BoundIndex],
+        index: u64
+    ) -> bool8
         requires index <= program.field_bound_count
         terminates by program.field_bound_count - index {
-        transition index >= program.field_bound_count || index >= program.field_bounds.length {
-            true -> {},
-            false -> {
+        transition {
+            index == program.field_bound_count -> true,
+            index >= program.field_bounds.length -> false,
+            _ -> {
                 let row: |lowered_ir|::FieldBound = |lowered_ir|::field_bounds_at(program, index);
-                match row.owner == owner {
-                    true -> {
-                        $total_owner_rows = $total_owner_rows +| 1u64;
-                        match $group_len == 0u64 && row.case_group_count > 0u64 {
+                let key: u64 = (row.owner as u64) -| 1;
+                transition row.owner == 0 || key >= bounds.length {
+                    true -> false,
+                    false -> {
+                        bounds[key].total = bounds[key].total +| 1;
+                        match bounds[key].count == 0 && row.case_group_count != 0 {
                             true -> {
-                                $group_start = index;
-                                $group_len = row.case_group_count;
+                                bounds[key].first = index;
+                                bounds[key].count = row.case_group_count;
                             },
                             false -> {}
                         };
-                    },
-                    false -> {}
-                };
-                scan_owner_rows(program, owner, index + 1u64, group_start, group_len, total_owner_rows)
+                        scan_owner_rows(program, bounds, index + 1)
+                    }
+                }
             }
         }
     }
 
-    machine find_case_offset(
+    machine index_cases(
         cases: @[|lowered_ir|::SourceCase],
-        variant_symbol: u32,
-        offset: u64
-    ) -> u64
-        requires offset <= cases.length
-        terminates by cases.length - offset {
-        transition {
-            offset >= cases.length -> cases.length,
-            cases[offset].symbol == variant_symbol -> offset,
-            _ -> find_case_offset(cases, variant_symbol, offset + 1u64)
+        bounds: @mutable [BoundIndex],
+        left: u64
+    ) -> bool8
+        requires left <= cases.length
+        terminates by left {
+        transition left == 0 {
+            true -> true,
+            false -> {
+                let key: u64 = (cases[left - 1].symbol as u64) -| 1;
+                transition key >= bounds.length {
+                    true -> false,
+                    false -> {
+                        bounds[key].case_offset = left - 1;
+                        index_cases(cases, bounds, left - 1)
+                    }
+                }
+            }
         }
     }
 
     machine translate_group(
+        bounds: @[BoundIndex],
         program: @|lowered_ir|::LoweredProgram,
         owner: u32,
         cases: @[|lowered_ir|::SourceCase],
@@ -1600,16 +1703,21 @@ machine publish_sum_requirements(
                                 || row.ordered_field != 0u64 {
                             true -> false,
                             false -> {
-                                let case_offset: u64 = find_case_offset(cases, row.sufficient_case, 0u64);
+                                let key: u64 = (row.sufficient_case as u64) -| 1;
+                                let case_offset: u64 = match key < bounds.length {
+                                    true -> bounds[key].case_offset,
+                                    false -> cases.length
+                                };
                                 let case_slot: u64 = spec.first_case +| case_offset;
-                                transition case_offset >= cases.length || case_slot >= input.structural_case_count || case_slot >= input.structural_cases.length {
+                                transition case_offset >= cases.length || cases[case_offset].symbol != row.sufficient_case || case_slot >= input.structural_case_count
+                                        || case_slot >= input.structural_cases.length {
                                     true -> false,
                                     false -> {
                                         let published_case: |canonical_publish|::PublishedStructuralCase = input.structural_cases[case_slot];
                                         transition row.depth == 0u64 {
                                             true -> {
                                                 out[offset] = |canonical_publish|::StructuralFieldBoundSpec { case_id: published_case.id, bare_case: true, .. };
-                                                translate_group(program, owner, cases, input, spec, base, offset + 1u64, count, out)
+                                                translate_group(bounds, program, owner, cases, input, spec, base, offset + 1u64, count, out)
                                             },
                                             false -> {
                                                 let field_offset: u64 = row.offsets[0] as u64;
@@ -1630,7 +1738,7 @@ machine publish_sum_requirements(
                                                             @mutable out[offset]
                                                         );
                                                         match bound_ok {
-                                                            true -> translate_group(program, owner, cases, input, spec, base, offset + 1u64, count, out),
+                                                            true -> translate_group(bounds, program, owner, cases, input, spec, base, offset + 1u64, count, out),
                                                             false -> false
                                                         }
                                                     }

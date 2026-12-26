@@ -17,6 +17,9 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 public const PRELUDE_COUNT: u64 = |installed|::UNIT_COUNT + |core|::FILE_COUNT;
 public const CATALOG_FILE_COUNT: u64 = PRELUDE_COUNT + |optional_files|::FILE_COUNT;
 public const FILE_COUNT: u64 = CATALOG_FILE_COUNT;
+// Each installed importer is expanded once. Only its catalog edges can
+// follow the authored prefix, regardless of the number of aliases.
+public const CATALOG_IMPORT_COUNT: u64 = |core|::IMPORT_COUNT + |optional_files|::IMPORT_COUNT;
 public const IMPORT_CAPACITY: u64 = |sources|::SRC_MAX_IMPORTS;
 public const LOCAL_PATH_CAPACITY: u64 = 4096;
 public const PACKAGE_IMPORT_CAPACITY: u64 = 2048;
@@ -110,8 +113,7 @@ public data EntryImports [copy] {
 }
 
 public data DynamicEntryImports [linear] {
-    capture_only: bool8;
-    entry_length: u64;
+    header: EntryImportsHeader;
     edges: |dynamic_buffer|::DynamicBuffer<Occurrence>;
     paths: |dynamic_buffer|::DynamicBuffer<u8>;
     local_paths: |dynamic_buffer|::DynamicBuffer<|custody|::TextSpan>;
@@ -119,19 +121,155 @@ public data DynamicEntryImports [linear] {
     packages: |dynamic_buffer|::DynamicBuffer<PendingPackage>;
 }
 
+public data DynamicEntryImportsAllocation {
+    case Ready(storage: DynamicEntryImports);
+    case Failed;
+}
+
+public machine allocate_imports(
+) -> DynamicEntryImportsAllocation
+    reaches |vm|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<Occurrence>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DynamicEntryImportsAllocation::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as edges } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<Occurrence>(move edges);
+                    DynamicEntryImportsAllocation::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as paths } ->
+                    match |dynamic_buffer|::allocate::<|custody|::TextSpan>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move paths);
+                            |dynamic_buffer|::release::<Occurrence>(move edges);
+                            DynamicEntryImportsAllocation::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as local_paths } -> allocate_owners(move edges, move paths, move local_paths)
+                    }
+            }
+    }
+}
+
+machine allocate_owners(
+    edges: |dynamic_buffer|::DynamicBuffer<Occurrence>,
+    paths: |dynamic_buffer|::DynamicBuffer<u8>,
+    local_paths: |dynamic_buffer|::DynamicBuffer<|custody|::TextSpan>
+) -> DynamicEntryImportsAllocation
+    reaches |vm|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|custody|::TextSpan>(move local_paths);
+            |dynamic_buffer|::release::<u8>(move paths);
+            |dynamic_buffer|::release::<Occurrence>(move edges);
+            DynamicEntryImportsAllocation::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owners } ->
+            match |dynamic_buffer|::allocate::<PendingPackage>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move owners);
+                    |dynamic_buffer|::release::<|custody|::TextSpan>(move local_paths);
+                    |dynamic_buffer|::release::<u8>(move paths);
+                    |dynamic_buffer|::release::<Occurrence>(move edges);
+                    DynamicEntryImportsAllocation::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as packages } ->
+                    DynamicEntryImportsAllocation::Ready {
+                        storage: DynamicEntryImports {
+                            header: entry_imports_header_empty(),
+                            edges: move edges,
+                            paths: move paths,
+                            local_paths: move local_paths,
+                            owners: move owners,
+                            packages: move packages
+                        }
+                    }
+            }
+    }
+}
+
+// A request contributes at most one occurrence and one new path.
+// Borrow the tables only after all growth has completed.
+public machine reserve_request(
+    imports: @mutable DynamicEntryImports,
+    name_bytes: u64,
+    package: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let local_count: u64 = imports.header.local_count +| 1;
+    let width: u64 = imports.header.used +| name_bytes +| 4;
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<Occurrence>(@mutable imports.edges, imports.header.count +| 1) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+        @mutable imports.paths,
+        width
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|custody|::TextSpan>(@mutable imports.local_paths, local_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable imports.owners,
+        local_count
+    ) && (!package || |dynamic_buffer|::ensure_len_zeroed_in_place::<PendingPackage>(@mutable imports.packages, imports.header.package_count +| 1))
+}
+
+public machine enqueue_dynamic(
+    name: @[u8],
+    owner: u64,
+    imports: @mutable DynamicEntryImports
+) -> u64
+    reaches |vm|::OsPageMemory {
+    transition reserve_request(imports, name.length, false) {
+        false -> INVALID_SLOT,
+        true ->
+            match reserve_slices(
+                    name,
+                    owner,
+                    @mutable imports.header,
+                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable imports.paths),
+                    |dynamic_buffer|::as_mut_slice::<|custody|::TextSpan>(@mutable imports.local_paths),
+                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable imports.owners)
+                ) {
+                Reservation::Local { slot } -> slot,
+                Reservation::Invalid -> INVALID_SLOT,
+                Reservation::Entry -> INVALID_SLOT
+            }
+    }
+}
+
+public machine select_dynamic(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    root: |ids|::Identifier,
+    members: @[|ids|::Identifier],
+    ordinal: u64,
+    imports: @mutable DynamicEntryImports,
+    context: Scope,
+    packages: @[|graph|::PackageKeyDigest],
+    edges: @[|graph|::PackageDependencyEdge],
+    aliases: @[u8]
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    // Joined identifiers and the package root are disjoint parts of this source.
+    reserve_request(imports, source.length, context in Scope::Build) && select_import_slices(
+        source,
+        source_id,
+        generation,
+        root,
+        members,
+        ordinal,
+        @mutable imports.header,
+        |dynamic_buffer|::as_mut_slice::<Occurrence>(@mutable imports.edges),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable imports.paths),
+        |dynamic_buffer|::as_mut_slice::<|custody|::TextSpan>(@mutable imports.local_paths),
+        |dynamic_buffer|::as_mut_slice::<u64>(@mutable imports.owners),
+        |dynamic_buffer|::as_mut_slice::<PendingPackage>(@mutable imports.packages),
+        context,
+        packages,
+        edges,
+        aliases
+    )
+}
+
 public machine release_dynamic_entry_imports(
     imports: DynamicEntryImports
 )
     reaches |vm|::OsPageMemory {
-    let {
-        capture_only as _,
-        entry_length as _,
-        edges,
-        paths,
-        local_paths,
-        owners,
-        packages
-    } = move imports;
+    let { header as _, edges, paths, local_paths, owners, packages } = move imports;
     |dynamic_buffer|::release::<Occurrence>(move edges);
     |dynamic_buffer|::release::<u8>(move paths);
     |dynamic_buffer|::release::<|custody|::TextSpan>(move local_paths);
@@ -155,7 +293,7 @@ public machine release_dynamic_selection_buffers(
     |dynamic_buffer|::release::<bool8>(move expanded);
 }
 
-machine imports_to_header(
+public machine imports_to_header(
     imports: @EntryImports
 ) -> EntryImportsHeader {
     EntryImportsHeader {
@@ -168,7 +306,7 @@ machine imports_to_header(
     }
 }
 
-machine write_header_to_imports(
+public machine write_header_to_imports(
     imports: @mutable EntryImports,
     header: EntryImportsHeader
 ) {
@@ -654,6 +792,21 @@ machine local_path_slices(
 
 // Unbounded slice variant of `enqueue_local`. Returns the reserved local slot
 // (< `header.local_count`), or `INVALID_SLOT` if invalid, full, or matching the entry.
+public machine enqueue_member_slices(
+    name: @[u8],
+    owner: u64,
+    header: @mutable EntryImportsHeader,
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64]
+) -> u64 {
+    match reserve_slices(name, owner, header, paths, local_paths, owners) {
+        Reservation::Local { slot } -> slot,
+        Reservation::Entry -> INVALID_SLOT,
+        Reservation::Invalid -> INVALID_SLOT
+    }
+}
+
 public machine enqueue_local_slices(
     name: @[u8],
     header: @mutable EntryImportsHeader,

@@ -1,3 +1,4 @@
+use tests/scale.omg;
 use accounting/spill_cost.omg as sc;
 use accounting/schedule.omg as sch;
 use traffic.omg as tr;
@@ -493,6 +494,7 @@ machine fill_280_spill_rows(
 public machine test_spill_traffic_and_schedule_beyond_256()
     satisfies AllocationTrafficTests::run
     crashes? Trap {
+    require_ok(|scale|::request_bounds());
     // 280 alternating store/load requests to slot 0 (exceeding old 256-request cap).
     mutable rows: [|sc|::TrafficInstructionRow; 280];
     mutable reqs: [|sch|::SpillRequest; 280];

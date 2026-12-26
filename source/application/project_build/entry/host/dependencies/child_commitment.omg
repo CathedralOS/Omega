@@ -78,7 +78,7 @@ machine project(
 ) -> Result {
     let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: key };
     transition {
-        files.length == 0 || files.length > scratch.files.length || pool.length > |custody|::MAX_BYTES_LEN -> Result::Refused,
+        files.length == 0 || files.length > scratch.files.length -> Result::Refused,
         entry.kind != |source|::BUILD_SOURCE_AUTHORED || entry.source_id != 0 -> Result::Refused,
         selection.kind != |selected|::SEL_EXPLICIT || selection.flag_len != files.length -> Result::Refused,
         !restore(files, selection, pool, directory, owner, inventory, payload, @mutable scratch.files[..], 0) -> Result::Refused,
@@ -90,9 +90,9 @@ machine project(
             let path_end: u64 = path.start +| path.len;
             let body_end: u64 = body.start +| body.len;
             transition {
-                path.start >= path_end || path_end > pool.length || path_end > |custody|::MAX_BYTES_LEN -> Result::Refused,
-                body.start >= body_end || body_end > pool.length || body_end > |custody|::MAX_BYTES_LEN -> Result::Refused,
-                path.len > |custody|::MAX_BYTES_LEN || start >= end || end > body.len || end > |custody|::MAX_BYTES_LEN -> Result::Refused,
+                path.start >= path_end || path_end > pool.length || path_end - path.start != path.len -> Result::Refused,
+                body.start >= body_end || body_end > pool.length || body_end - body.start != body.len -> Result::Refused,
+                path.start > 4294967295 || path.len > 4294967295 || start >= end || end > body.len || end > 4294967295 -> Result::Refused,
                 _ -> {
                     let name: @[u8] = @pool[path.start..path_end];
                     let source_bytes: @[u8] = @pool[body.start..body_end];
@@ -157,8 +157,8 @@ machine restore(
                 page.resolution_stratum != |custody|::STRATUM_BASE || page.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
                 page.has_package_identity && !|provenance|::package_key_eq(page.package_identity, owner) -> false,
                 !page.has_package_identity && |provenance|::package_key_is_valid(page.package_identity) -> false,
-                position.start >= path_end || path_end > pool.length || path_end > |custody|::MAX_BYTES_LEN -> false,
-                right.start > body_end || body_end > pool.length || body_end > |custody|::MAX_BYTES_LEN -> false,
+                position.start >= path_end || path_end > pool.length || path_end - position.start != position.len -> false,
+                right.start > body_end || body_end > pool.length || body_end - right.start != right.len -> false,
                 position.start < body_end && right.start < path_end -> false,
                 _ -> {
                     let path: @[u8] = @pool[position.start..path_end];

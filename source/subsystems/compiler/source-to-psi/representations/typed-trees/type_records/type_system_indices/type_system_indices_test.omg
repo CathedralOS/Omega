@@ -291,6 +291,7 @@ public machine test_typed_rows_grow_past_the_previous_resolver_limit()
                     require_true(|side|::is_variant(@typed, last));
                     require_true(!|side|::is_variant(@typed, (|symbols|::MAX_SYMBOLS + 1) as u32));
 
+                    let extra: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_FIELD, last, 2, false, 2, 5, 6);
                     require_true(extra == last +| 1 && resolved.symbol_count == extra && |symbols|::is_ok(@resolved));
                     resolved.symbol_count = |symbols|::MAX_SYMBOLS as u32;
                     let refused: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_FIELD, last, 2, false, 2, 5, 6);
@@ -306,7 +307,7 @@ public machine test_typed_rows_grow_past_the_previous_resolver_limit()
     };
 }
 
-public machine test_shared_type_pool_preserves_declarations_at_capacity()
+public machine test_shared_type_pool_grows_past_u16()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
     match |side|::type_pool_create() {
@@ -316,16 +317,17 @@ public machine test_shared_type_pool_preserves_declarations_at_capacity()
         |side|::TypePoolCreateOutcome::Ok { pool as pool_init } -> {
             mutable pool: |side|::TypePool = move pool_init;
             require_true(|side|::ensure_type_buckets(@mutable pool));
-            require_true(|side|::ensure_pool_rows(@mutable pool, |side|::MAX_TYPES));
-            // Model the distinct declaration rows seeded before signature typing.
+            require_true(|side|::ensure_pool_rows(@mutable pool, 65535u64));
             seed(@mutable pool, 0);
-            pool.count = (|side|::MAX_TYPES - 1) as u32;
+            pool.count = 65535u32;
             let last: u32 = |side|::intern_type(@mutable pool, |side|::TY_KIND_GENERIC_PARAM, 1, 0, 0);
-            require_true(last >= 1216 && (last as u64) == |side|::MAX_TYPES);
+            require_true(last == 65536u32);
             require_true(|side|::intern_type(@mutable pool, |side|::TY_KIND_DATA, 1025, 0, 0) == 1025);
             require_true(|side|::intern_type(@mutable pool, |side|::TY_KIND_GENERIC_PARAM, 1, 0, 0) == last);
-            require_true(|side|::intern_type(@mutable pool, |side|::TY_KIND_GENERIC_PARAM, 2, 0, 0) == |side|::TYPE_NONE);
-            require_true(pool.count == last && |side|::type_kind(@pool, last) == |side|::TY_KIND_GENERIC_PARAM);
+            require_true(|side|::intern_type(@mutable pool, |side|::TY_KIND_GENERIC_PARAM, 2, 0, 0) == last + 1u32);
+            require_true(|side|::find_type(@pool, |side|::TY_KIND_GENERIC_PARAM, 1, 0, 0) == last);
+            require_true(|side|::type_kind(@pool, last + 2u32) == 0u8);
+            require_true(pool.count == last + 1u32 && |side|::type_kind(@pool, last) == |side|::TY_KIND_GENERIC_PARAM);
             require_true(|side|::type_data_a(@pool, last) == 1 && |side|::type_data_a(@pool, 1025) == 1025);
             |side|::type_pool_release(move pool);
         }
@@ -335,9 +337,9 @@ public machine test_shared_type_pool_preserves_declarations_at_capacity()
         pool: @mutable |side|::TypePool,
         slot: u64
     )
-        requires slot <= |side|::MAX_TYPES
-        terminates by |side|::MAX_TYPES - slot {
-        transition slot < |side|::MAX_TYPES - 1 {
+        requires slot <= 65535u64
+        terminates by 65535u64 - slot {
+        transition slot < 65535u64 {
             true -> {
                 |side|::pool_kind_set(pool, slot, |side|::TY_KIND_DATA);
                 |side|::pool_data_a_set(pool, slot, (slot + 1) as u32);
@@ -348,7 +350,7 @@ public machine test_shared_type_pool_preserves_declarations_at_capacity()
     }
 }
 
-public machine test_shared_type_arguments_preserve_signatures_at_capacity()
+public machine test_shared_type_arguments_grow_past_half_a_million()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
     match |side|::typed_syntax_side_table_create() {
@@ -358,34 +360,58 @@ public machine test_shared_type_arguments_preserve_signatures_at_capacity()
         |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
             mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
             |side|::init_typed_side_table(@mutable typed);
-            let start: u64 = |side|::MAX_TYPE_ARGS - 2;
-            require_true(start >= 1394);
-            require_true(fill(@mutable typed.pool, 0, start));
+            let start: u64 = 524288u64;
+            require_true(|side|::ensure_type_args(@mutable typed.pool, start));
+            |side|::pool_args_set(@mutable typed.pool, 0, |side|::TYPE_U64);
+            |side|::pool_args_set(@mutable typed.pool, 1024, |side|::TYPE_U64);
+            typed.pool.args_count = start as u32;
             require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
             require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_BOOL));
             let signature: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, start as u32, 2, |side|::TYPE_UNIT);
             require_true(signature != |side|::TYPE_NONE);
-            require_true(!|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_UNIT));
-            require_true((typed.pool.args_count as u64) == |side|::MAX_TYPE_ARGS);
+            require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_UNIT));
+            require_true((typed.pool.args_count as u64) == start + 3u64);
             require_true(|side|::pool_args_get(@typed.pool, 0) == |side|::TYPE_U64 && |side|::pool_args_get(@typed.pool, 1024) == |side|::TYPE_U64);
             require_true(|side|::type_data_a(@typed.pool, signature) == start as u32 && |side|::type_data_b(@typed.pool, signature) == 2);
             require_true(|side|::pool_args_get(@typed.pool, start) == |side|::TYPE_U32 && |side|::pool_args_get(@typed.pool, start + 1) == |side|::TYPE_BOOL);
-
+            typed.pool.args_count = 4294967295u32;
+            require_true(!|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_UNIT));
+            require_true(typed.pool.args_count == 4294967295u32);
+            require_true(|side|::reserve_selection(@mutable typed, 4096u64));
+            require_true(typed.selections.length > 4096u64);
+            require_true(!|side|::reserve_selection(@mutable typed, 4294967295u64));
+            require_true(!|side|::record_empty_data(@mutable typed, 0u32));
+            require_true(!|side|::record_erased_data(@mutable typed, 0u32));
+            record_rows(@mutable typed, 1u32);
+            require_true(|side|::is_empty_data(@typed, 257u32));
+            require_true(|side|::is_erased_data_symbol(@typed, 1025u32));
+            require_true(typed.domain_index_param_count > 16384u64);
+            require_true(|side|::domain_index_param_symbol_at(@typed, 1u32, 15u32) == 1025u32);
+            require_true(|side|::domain_index_param_symbol_at(@typed, 1u32, 16u32) == 0u32);
             |side|::typed_syntax_side_table_release(move typed);
         }
     };
 
-    machine fill(
-        pool: @mutable |side|::TypePool,
-        slot: u64,
-        limit: u64
-    ) -> bool8
-        requires slot <= limit
-        terminates by limit - slot {
-        transition {
-            slot == limit -> true,
-            !|side|::append_type_arg(pool, |side|::TYPE_U64) -> false,
-            _ -> fill(pool, slot + 1, limit)
+    machine record_rows(
+        typed: @mutable |side|::TypedSyntaxSideTable,
+        symbol: u32
+    )
+        crashes? Trap
+        requires symbol <= 1026u32
+        terminates by 1026u32 - symbol {
+        transition symbol <= 1025u32 {
+            false -> {},
+            true -> {
+                mutable parameters: [u32; 16];
+                parameters[15] = symbol;
+                require_true(|side|::record_domain_index_param_symbols(typed, 1u32, @parameters[..]));
+                require_true(|side|::record_erased_data(typed, symbol));
+                match symbol <= 257u32 {
+                    true -> require_true(|side|::record_empty_data(typed, symbol)),
+                    false -> {}
+                };
+                record_rows(typed, symbol + 1u32)
+            }
         }
     }
 }
@@ -667,7 +693,7 @@ public machine test_type_index_epochs_wrap_to_empty_columns()
             mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
             |side|::init_typed_side_table(@mutable typed);
             let last: u64 = typed.pool.buckets.length -| 1;
-            let stale: u32 = 4294967295u32;
+            let stale: u64 = 4294967295u64;
             |side|::pool_buckets_set(@mutable typed.pool, 0, stale);
             |side|::pool_buckets_set(@mutable typed.pool, last, stale);
             |side|::pool_length_buckets_set(@mutable typed.pool, 0, stale);

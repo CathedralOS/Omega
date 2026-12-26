@@ -7967,15 +7967,15 @@ public machine test_dispatch_compares_boolean_literals_on_one_subject()
                             tables.statements.dispatches.used = |flow|::DispatchCheckpoint { count: 1, arms: 2, .. };
                             let dispatch: |coverage_rows|::Dispatch = |coverage_rows|::Dispatch { terminal: true, arms: make_span(0, 2), .. };
                             // flag == true and true != flag are complementary.
-                            require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, dispatch, |coverage_rows|::MAX_MATRIX_WORK) == |lpir|::LOWER_REFUSAL_NONE);
-                            require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, dispatch, 1) == |lpir|::LOWER_REFUSAL_CAPACITY);
+                            require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, dispatch) == |lpir|::LOWER_REFUSAL_NONE);
+                            require_ok(|coverage_rows|::check_coverage_with_budget(@tables, @resolved, @typed, dispatch, 1) == |lpir|::LOWER_REFUSAL_CAPACITY);
                             // false != flag covers exactly the same values as flag == true.
                             |exprs|::expr_nodes_set(@mutable tables.expressions, 3, |exprs|::ExpressionNode::Boolean { value: false });
-                            require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, dispatch, |coverage_rows|::MAX_MATRIX_WORK) == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+                            require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, dispatch) == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 
                             // Without a third arm, a stale range must not behave like a wildcard.
                             let missing: |coverage_rows|::Dispatch = |coverage_rows|::Dispatch { terminal: true, arms: make_span(0, 3), .. };
-                            require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, missing, |coverage_rows|::MAX_MATRIX_WORK) == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+                            require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, missing) == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
 
                             // Only the final comparison closes this run.
                             |exprs|::expr_nodes_set(@mutable tables.expressions, 3, |exprs|::ExpressionNode::Boolean { value: true });
@@ -7986,7 +7986,7 @@ public machine test_dispatch_compares_boolean_literals_on_one_subject()
                             |flow|::disp_arms_set(@mutable tables.statements.dispatches, 64, negative);
                             tables.statements.dispatches.used.arms = 65;
                             let run: |coverage_rows|::Dispatch = |coverage_rows|::Dispatch { terminal: true, arms: make_span(0, 65), .. };
-                            require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, run, |coverage_rows|::MAX_MATRIX_WORK) == |lpir|::LOWER_REFUSAL_NONE);
+                            require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, run) == |lpir|::LOWER_REFUSAL_NONE);
 
                             // An opaque guard splits the reads on either side into different axes.
                             |exprs|::expr_nodes_set(
@@ -8014,7 +8014,7 @@ public machine test_dispatch_compares_boolean_literals_on_one_subject()
                             mutable row_w_3848: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, 63);
                             row_w_3848.guard = |flow|::TransitionGuardNode::When { condition: make_handle(6) };
                             |flow|::disp_arms_set(@mutable tables.statements.dispatches, 63, row_w_3848);
-                            require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, run, |coverage_rows|::MAX_MATRIX_WORK) == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+                            require_ok(|coverage_rows|::check_coverage(@tables, @resolved, @typed, run) == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 
                             |trees|::syntax_tree_tables_release(move tables);
                         }
@@ -12742,9 +12742,9 @@ public machine test_predicate_bindings_restore_shadowed_values()
     require_ok(|lowerer|::pop_predicate_binding(@mutable values, 7));
     require_ok(|lowerer|::predicate_value(@values, 7) == |lpir|::VALUE_NONE && |lowerer|::predicate_value(@values, 0) == |lpir|::VALUE_NONE);
     // Dynamic predicate binding stack grows past the former WORKLIST_CAP (512).
-    push_many_bindings(@mutable values, 0u64, |lowerer|::WORKLIST_CAP + 88u64);
-    require_ok(|lowerer|::predicate_value(@values, (|lowerer|::WORKLIST_CAP + 88u64) as u32) == (|lowerer|::WORKLIST_CAP + 1088u64) as u32);
-    pop_many_bindings(@mutable values, |lowerer|::WORKLIST_CAP + 88u64);
+    push_many_bindings(@mutable values, 0u64, 600u64);
+    require_ok(|lowerer|::predicate_value(@values, 600u32) == 1600u32);
+    pop_many_bindings(@mutable values, 600u64);
     require_ok(values.binding_count == 0u64);
     |lowerer|::expr_value_map_release(move values);
 

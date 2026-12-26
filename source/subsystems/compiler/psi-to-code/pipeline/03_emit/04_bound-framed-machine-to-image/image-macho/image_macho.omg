@@ -21,7 +21,7 @@ public machine macho_align_up(
     value: u64,
     alignment: u64
 ) -> u64
-    requires alignment >= 1u64 && alignment <= 65536u64 && value <= 2147483648u64
+    requires alignment >= 1u64 && alignment <= 65536u64 && value <= 18446744073709551615u64 - alignment
     ensures result >= value && result <= value + alignment {
     |im_cs|::align_up(value, alignment)
 }
@@ -128,7 +128,7 @@ public machine macho_code_signature_size(
     identifier_len: u64,
     isa: u8
 ) -> u64
-    requires code_limit <= 268435456u64 && identifier_len <= |im_cs|::MAX_IDENT_LEN
+    requires code_limit <= |im_cs|::CODE_LIMIT_U32 && identifier_len <= |im_cs|::MAX_IDENT_LEN
     ensures result <= 67108864u64 {
     |im_cs|::code_signature_size(code_limit, identifier_len, isa)
 }

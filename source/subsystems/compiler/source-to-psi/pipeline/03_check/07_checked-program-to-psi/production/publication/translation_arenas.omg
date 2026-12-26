@@ -33,13 +33,10 @@ public data Stage07TranslationArenas [linear] {
     block: BlockScratch;
 }
 
-// Each translation owns a fresh place numbering. A join reuses the
-// marks from the previous block after clearing only the touched prefix.
 public data BlockScratch [linear] {
     changed_homes: |dyn|::DynamicBuffer<bool8>;
-    join_moved: |dyn|::DynamicBuffer<bool8>;
+    projections: |dyn|::DynamicBuffer<u8>;
     block_byte_values: |dyn|::DynamicBuffer<u64>;
-    dirty_join_place_count: u64;
     block_byte_values_dirty: bool8;
 }
 
@@ -55,16 +52,16 @@ machine create_block_scratch(
     transition |dyn|::allocate_zeroed::<bool8>(place_slots) {
         |dyn|::CreateOutcome::Failed -> BlockAllocation::Failed,
         |dyn|::CreateOutcome::Ok { buffer as changed_homes } ->
-            match |dyn|::allocate_zeroed::<bool8>(place_slots) {
+            match |dyn|::allocate_zeroed::<u8>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<bool8>(move changed_homes);
                     BlockAllocation::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as join_moved } ->
+                |dyn|::CreateOutcome::Ok { buffer as projections } ->
                     // One constant ID per possible u8, shared within a block.
                     match |dyn|::allocate_zeroed::<u64>(256u64) {
                         |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<bool8>(move join_moved);
+                            |dyn|::release::<u8>(move projections);
                             |dyn|::release::<bool8>(move changed_homes);
                             BlockAllocation::Failed
                         },
@@ -72,7 +69,7 @@ machine create_block_scratch(
                             BlockAllocation::Ready {
                                 block: BlockScratch {
                                     changed_homes: move changed_homes,
-                                    join_moved: move join_moved,
+                                    projections: move projections,
                                     block_byte_values: move block_byte_values,
                                     ..
                                 }
@@ -738,9 +735,9 @@ public machine release(
         pending,
         block
     } = move arenas;
-    let { changed_homes, join_moved, block_byte_values, .. } = move block;
+    let { changed_homes, projections, block_byte_values, .. } = move block;
     |dyn|::release::<bool8>(move changed_homes);
-    |dyn|::release::<bool8>(move join_moved);
+    |dyn|::release::<u8>(move projections);
     |dyn|::release::<u64>(move block_byte_values);
     |roots|::pending_tables_release(move pending);
     |dyn|::release::<u16>(move local_types);

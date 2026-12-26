@@ -1,0 +1,192 @@
+// Build one index for (member, receiver) and group the same rows by
+// (owner, receiver). Only the keys are sorted. Candidates retain call
+// order and groups retain the order of their first source declaration.
+use {compiler_foundation}/numerics/slice_ordering.omg as ordering;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+
+public data Slot [copy] {
+    selection: u64;
+    group: u64;
+    first: u64;
+    called: bool8;
+}
+
+public data Index [linear] {
+    keys: |dyn|::DynamicBuffer<u64>;
+    slots: |dyn|::DynamicBuffer<Slot>;
+}
+
+public data Outcome {
+    case Ok(index: Index);
+    case Failed;
+}
+
+public machine create(
+    count: u64
+) -> Outcome {
+    match |dyn|::allocate_zeroed::<u64>(count) {
+        |dyn|::CreateOutcome::Failed -> Outcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as keys } ->
+            match |dyn|::allocate_zeroed::<Slot>(count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move keys);
+                    Outcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as slots } -> Outcome::Ok { index: Index { keys: move keys, slots: move slots } }
+            }
+    }
+}
+
+public machine release(
+    index: Index
+) {
+    let { keys, slots } = move index;
+    |dyn|::release::<Slot>(move slots);
+    |dyn|::release::<u64>(move keys);
+}
+
+machine key(
+    symbol: u32,
+    receiver: u32
+) -> u64 {
+    ((symbol as u64) << 32u64) | (receiver as u64)
+}
+
+public machine prepare(
+    typed: @|types|::LoweredTypes,
+    rows: @[|ir|::BoundaryProviderSelection],
+    index: @mutable Index
+) -> bool8 {
+    let keys: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable index.keys);
+    let slots: @mutable [Slot] = |dyn|::as_mut_slice::<Slot>(@mutable index.slots);
+    order(typed, rows, keys, slots, true) && order(typed, rows, keys, slots, false)
+}
+
+machine order(
+    typed: @|types|::LoweredTypes,
+    rows: @[|ir|::BoundaryProviderSelection],
+    keys: @mutable [u64],
+    slots: @mutable [Slot],
+    groups: bool8
+) -> bool8 {
+    transition keys.length != rows.length || slots.length != rows.length {
+        true -> false,
+        false -> {
+            fill(typed, rows, keys, groups, rows.length);
+            |ordering|::heapsort_u64_prefix_if_unsorted(keys, keys.length);
+            link(typed, rows, @keys[..], slots, groups, rows.length)
+        }
+    }
+
+    machine row_key(
+        typed: @|types|::LoweredTypes,
+        row: |ir|::BoundaryProviderSelection,
+        groups: bool8
+    ) -> u64 {
+        let owner: u32 = match groups {
+            true -> |types|::boundary_owner_at(typed, (row.requirement_member as u64) -| 1),
+            false -> row.requirement_member
+        };
+        key(owner, row.receiver)
+    }
+
+    machine fill(
+        typed: @|types|::LoweredTypes,
+        rows: @[|ir|::BoundaryProviderSelection],
+        keys: @mutable [u64],
+        groups: bool8,
+        left: u64
+    )
+        requires left <= rows.length && left <= keys.length
+        terminates by left {
+        transition left == 0 {
+            true -> {},
+            false -> {
+                keys[left - 1] = row_key(typed, rows[left - 1], groups);
+                fill(typed, rows, keys, groups, left - 1)
+            }
+        }
+    }
+
+    machine link(
+        typed: @|types|::LoweredTypes,
+        rows: @[|ir|::BoundaryProviderSelection],
+        keys: @[u64],
+        slots: @mutable [Slot],
+        groups: bool8,
+        left: u64
+    ) -> bool8
+        requires left <= rows.length && left <= slots.length
+        terminates by left {
+        transition left == 0 {
+            true -> true,
+            false -> {
+                let found: |ordering|::U64SearchResult = |ordering|::binary_search_u64_index_prefix(keys, keys.length, row_key(typed, rows[left - 1], groups));
+                let rank: u64 = found.index;
+                transition {
+                    !found.found || rank >= slots.length -> false,
+                    groups -> {
+                        slots[left - 1].group = rank;
+                        slots[rank].first = left;
+                        link(typed, rows, keys, slots, groups, left - 1)
+                    },
+                    slots[rank].selection != 0 -> false,
+                    _ -> {
+                        slots[rank].selection = left;
+                        link(typed, rows, keys, slots, groups, left - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find(
+    index: @Index,
+    member: u32,
+    receiver: u32
+) -> u64 {
+    let keys: @[u64] = |dyn|::as_slice::<u64>(@index.keys);
+    let slots: @[Slot] = |dyn|::as_slice::<Slot>(@index.slots);
+    let result: |ordering|::U64SearchResult = |ordering|::binary_search_u64_index_prefix(keys, keys.length, key(member, receiver));
+    transition {
+        !result.found || result.index >= slots.length -> slots.length,
+        _ -> slots[result.index].selection -| 1
+    }
+}
+
+public machine mark_called(
+    index: @mutable Index,
+    selection: u64
+) -> bool8 {
+    let slots: @mutable [Slot] = |dyn|::as_mut_slice::<Slot>(@mutable index.slots);
+    transition selection >= slots.length {
+        true -> false,
+        false -> {
+            let group: u64 = slots[selection].group;
+            transition group >= slots.length {
+                true -> false,
+                false -> {
+                    slots[group].called = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine publishes_group(
+    index: @Index,
+    selection: u64
+) -> bool8 {
+    let slots: @[Slot] = |dyn|::as_slice::<Slot>(@index.slots);
+    transition selection >= slots.length {
+        true -> false,
+        false -> {
+            let group: u64 = slots[selection].group;
+            group < slots.length && slots[group].called && slots[group].first == selection + 1
+        }
+    }
+}

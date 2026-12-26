@@ -619,7 +619,7 @@ public machine dynamic_table_byte_size(
         true -> 18u64,
         false -> 15u64
     };
-    match needed_count > 1000000u64 {
+    match needed_count > 18446744073709551615u64 / |se|::ELF64_DYNAMIC_ROW_SIZE - fixed_rows {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
         false -> |cb|::OptU64 {
                 some: true,

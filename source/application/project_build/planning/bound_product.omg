@@ -403,7 +403,8 @@ machine binding_pages(
                 imports,
                 roots,
                 primary,
-                pages,
+                |build|::source_files(pages, @scratch.sources),
+                pages.retained,
                 additional,
                 @additional_bindings[..],
                 parameters,
@@ -419,7 +420,8 @@ machine binding_pages_loop(
     imports: @|authored|::EntryImports,
     roots: @|parser|::ParsedRootItems,
     primary: u64,
-    pages: @|build|::Workspace,
+    files: @[|custody|::SourceFile],
+    retained: u64,
     additional: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
     parameters: @mutable [|product|::Parameters],
@@ -443,15 +445,15 @@ machine binding_pages_loop(
             };
             transition {
                 ordinal >= roots.import_count || ordinal >= roots.imports.length || slot >= imports.local_count -> false,
-                page >= pages.retained || page >= pages.files.length || page > additional_bindings.length || page > |packed|::length(|packed|::view(additional)) || page >= parameters.length ->
+                page >= retained || page >= files.length || page > additional_bindings.length || page > |packed|::length(|packed|::view(additional)) || page >= parameters.length ->
                     false,
-                pages.files[page].source_id.index != page -> false,
+                files[page].source_id.index != page -> false,
                 _ -> {
                     let import_route: |import_paths|::Route = |import_paths|::route(|parser|::root_imports_get(roots, ordinal));
                     let start: u64 = import_route.alias_start;
                     let end: u64 = import_route.alias_end;
                     output[entry_index] = |imported|::Page {
-                        file: pages.files[page],
+                        file: files[page],
                         alias: |custody|::TextSpan { start: start, len: end -| start },
                         scope: match page == 0 {
                             true -> |symbols|::ROOT_SYMBOL,
@@ -467,7 +469,8 @@ machine binding_pages_loop(
                                 imports,
                                 roots,
                                 primary,
-                                pages,
+                                files,
+                                retained,
                                 additional,
                                 additional_bindings,
                                 parameters,

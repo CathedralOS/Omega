@@ -21,7 +21,7 @@ public machine freeze(
     let length_count: u64 = input.pool.length_count as u64;
     let args_count: u64 = input.pool.args_count as u64;
     transition {
-        symbols > |tside|::MAX_TYPED_SYMBOLS || symbols > |declarations|::MAX_SYMBOLS || type_count > |tside|::MAX_TYPES || length_count > |tside|::MAX_TYPES || args_count > |tside|::MAX_TYPE_ARGS || input.boundary_count > |tside|::MAX_TYPES || input.field_application_count > |tside|::MAX_TYPES || input.selection_count > |tside|::MAX_BUILD_SELECTIONS || input.erased_data_count > input.erased_data.length ->
+        symbols > |tside|::MAX_TYPED_SYMBOLS || symbols > |declarations|::MAX_SYMBOLS || type_count > input.pool.kind.length || type_count > input.pool.data_a.length || type_count > input.pool.data_b.length || type_count > input.pool.data_c.length || length_count > input.pool.lengths.length || args_count > input.pool.args.length || input.boundary_count > input.boundary_applications.length || input.field_application_count > input.field_applications.length || input.selection_count > input.selections.length || input.erased_data_count > input.erased_data.length ->
             false,
         _ -> {
             |frozen|::lowered_types_clear(output);
@@ -505,7 +505,7 @@ machine types_into_hoisted(
     output: @mutable |frozen|::LoweredTypes,
     count: u64
 )
-    requires count <= |tside|::MAX_TYPES {
+    requires count <= 4294967295u64 {
     let in_kind: @[u8] = |tside|::pool_kind_slice(@input.pool);
     let in_data_a: @[u32] = |tside|::pool_data_a_slice(@input.pool);
     copy_u8_column(in_kind, |frozen|::pool_kind_mut_slice(@mutable output.pool), 0u64, count);
@@ -524,7 +524,7 @@ machine copy_pool_data_a(
     index: u64,
     count: u64
 )
-    requires index <= count && count <= |tside|::MAX_TYPES
+    requires index <= count && count <= 4294967295u64
     terminates by count - index {
     transition index < count && index < out_data_a.length {
         false -> {},
@@ -553,7 +553,7 @@ machine copy_pool_geometry(
     index: u64,
     count: u64
 )
-    requires index <= count && count <= |tside|::MAX_TYPES
+    requires index <= count && count <= 4294967295u64
     terminates by count - index {
     transition index < count && index < out_geom.length {
         false -> {},
@@ -568,8 +568,7 @@ machine arguments_into_hoisted(
     input: @|tside|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes,
     count: u64
-)
-    requires count <= |tside|::MAX_TYPE_ARGS {
+) {
     arguments_into(|tside|::pool_args_slice(@input.pool), |frozen|::pool_args_mut_slice(@mutable output.pool), 0u64, count)
 }
 
@@ -580,7 +579,6 @@ machine arguments_into(
     count: u64
 )
     requires index <= count
-    requires count <= |tside|::MAX_TYPE_ARGS
     terminates by count - index {
     transition index < count {
         false -> {},
@@ -603,8 +601,7 @@ machine lengths_into_hoisted(
     input: @|tside|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes,
     count: u64
-)
-    requires count <= |tside|::MAX_TYPES {
+) {
     lengths_into(|tside|::pool_lengths_slice(@input.pool), |frozen|::pool_lengths_mut_slice(@mutable output.pool), 0u64, count)
 }
 
@@ -615,7 +612,6 @@ machine lengths_into(
     count: u64
 )
     requires index <= count
-    requires count <= |tside|::MAX_TYPES
     terminates by count - index {
     transition index < count {
         false -> {},
@@ -647,7 +643,7 @@ machine fields_into(
     count: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    requires index <= count && count <= |tside|::MAX_TYPES
+    requires index <= count
     terminates by count - index {
     transition index < count {
         false -> true,
@@ -672,7 +668,7 @@ machine boundaries_into(
     count: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    requires index <= count && count <= |tside|::MAX_TYPES
+    requires index <= count
     terminates by count - index {
     transition index < count {
         false -> true,
@@ -700,7 +696,7 @@ machine selections_into(
     count: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    requires index <= count && count <= |tside|::MAX_BUILD_SELECTIONS
+    requires index <= count && count <= input.selections.length
     terminates by count - index {
     transition index < count {
         false -> true,

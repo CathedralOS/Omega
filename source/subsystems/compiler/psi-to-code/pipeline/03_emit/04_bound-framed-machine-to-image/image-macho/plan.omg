@@ -28,8 +28,6 @@ public const MAX_MACHO_DYLIB_PATH_LEN: u64 = 1048576u64;
 public const MAX_MACHO_DYLIB_COMMANDS_SIZE: u64 = 16777216u64;
 public const MAX_MACHO_IDENTITY_COMMAND_SIZE: u64 = 1048608u64;
 
-const MAX_PLAN_EXTENT: u64 = 268435456u64;
-
 public data MachOPlanInputs [copy] {
     text_len: u64;
     data_len: u64;
@@ -105,16 +103,16 @@ public machine macho_data_segment_index(
 public machine plan_macho_container(
     inp: MachOPlanInputs
 ) -> MachOImagePlan
-    requires inp.text_len <= MAX_PLAN_EXTENT
-        && inp.data_len <= MAX_PLAN_EXTENT
-        && inp.bss_size <= MAX_PLAN_EXTENT
+    requires inp.text_len <= |cs|::CODE_LIMIT_U32
+        && inp.data_len <= |cs|::CODE_LIMIT_U32
+        && inp.bss_size <= |cs|::CODE_LIMIT_U32
         && inp.bss_alignment >= 1u64
         && inp.bss_alignment <= 65536u64
-        && inp.rebase_size <= MAX_PLAN_EXTENT
-        && inp.bind_size <= MAX_PLAN_EXTENT
-        && inp.export_size <= MAX_PLAN_EXTENT
-        && inp.symtab_size <= MAX_PLAN_EXTENT
-        && inp.strtab_size <= MAX_PLAN_EXTENT
+        && inp.rebase_size <= |cs|::CODE_LIMIT_U32
+        && inp.bind_size <= |cs|::CODE_LIMIT_U32
+        && inp.export_size <= |cs|::CODE_LIMIT_U32
+        && inp.symtab_size <= |cs|::CODE_LIMIT_U32
+        && inp.strtab_size <= |cs|::CODE_LIMIT_U32
         && inp.dylib_count <= 65536u64
         && inp.dylib_commands_size <= MAX_MACHO_DYLIB_COMMANDS_SIZE
         && inp.identity_command_size <= MAX_MACHO_IDENTITY_COMMAND_SIZE
@@ -185,14 +183,10 @@ public machine plan_macho_container(
     let rebases_valid: bool8 = inp.rebase_size == 0u64 || has_data_segment;
     // A bind stream needs LC_DYLD_INFO_ONLY, a target segment and a dylib ordinal.
     let binds_valid: bool8 = has_imports == (inp.bind_size > 0u64) && (!has_imports || (has_data_segment && inp.dylib_count > 0u64));
-    let plan_ok: bool8 = isa_valid && bss_align_pow2 && rebases_valid && binds_valid && code_signature_offset <= 268435456u64 && code_signature_offset >= linkedit_offset
-        && code_signature_offset - linkedit_offset <= 1073741824u64;
-    let cs_limit: u64 = match code_signature_offset <= 268435456u64 {
-        true -> code_signature_offset,
-        false -> 268435456u64
-    };
-    let code_sig_size: u64 = match plan_ok {
-        true -> |cs|::code_signature_size(cs_limit, inp.code_signature_identifier_len, inp.isa),
+    let plan_ok: bool8 = isa_valid && bss_align_pow2 && rebases_valid && binds_valid && data_offset <= |cs|::CODE_LIMIT_U32 && code_signature_offset <= |cs|::CODE_LIMIT_U32
+        && code_signature_offset >= linkedit_offset;
+    let code_sig_size: u64 = match plan_ok && code_signature_offset <= |cs|::CODE_LIMIT_U32 {
+        true -> |cs|::code_signature_size(code_signature_offset, inp.code_signature_identifier_len, inp.isa),
         false -> 0u64
     };
     let linkedit_delta: u64 = match plan_ok {

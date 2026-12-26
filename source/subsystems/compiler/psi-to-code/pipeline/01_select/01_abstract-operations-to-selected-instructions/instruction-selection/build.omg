@@ -21,7 +21,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "edge_transfers/addresses_and_refs" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "edge_transfers/construction" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "edge_transfers/descriptors" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "transport/float_constant_hoist" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "transport/float_constant_hoist" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "transport/forward_fixed_views" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "scalar_graph/ieee_float_arithmetic" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural/interrupt_installation_guards" }));

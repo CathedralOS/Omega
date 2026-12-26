@@ -491,158 +491,99 @@ public machine extend_supplied(
     selection: @mutable |sources|::SourceSelection,
     prepared: @mutable PreparedSources
 ) -> u8 {
-    let end: u64 = prepared.file_count;
-    let start: u64 = prepared.import_count;
+    mutable length: u64 = |sources|::length(selection);
+    let status: u8 = extend_supplied_slices(
+        |imports|::imports_to_header(requests),
+        @requests.edges[..],
+        first,
+        files,
+        bytes,
+        |sources|::kind(selection),
+        |sources|::flags_mut(selection),
+        @mutable length,
+        @mutable prepared.units,
+        @mutable prepared.file_count,
+        @mutable prepared.byte_count,
+        @mutable prepared.imports[..],
+        @mutable prepared.import_count
+    );
+    |sources|::resize(selection, length);
+    status
+}
+
+// Use the same validation and publication boundary for caller-owned arrays
+// and page-backed rows. Installed edges follow the authored occurrences.
+public machine extend_supplied_slices(
+    requests: |imports|::EntryImportsHeader,
+    request_edges: @[|imports|::Occurrence],
+    first: u64,
+    files: @mutable [|custody|::SourceFile],
+    bytes: @mutable [u8],
+    selection_kind: u8,
+    selected: @mutable [bool8],
+    flag_len: @mutable u64,
+    units: @mutable PreludeSources,
+    file_count: @mutable u64,
+    byte_count: @mutable u64,
+    bindings: @mutable [|sources|::SourceImportBinding],
+    import_count: @mutable u64
+) -> u8
+    reaches |vm|::OsPageMemory {
+    let end: u64 = $file_count;
+    let start: u64 = $import_count;
     transition {
-        first == 0 || first > end || end > files.length || prepared.byte_count > bytes.length || end > |sources|::flags(selection).length ->
-            PRELUDE_INVALID_SOURCE,
-        |sources|::kind(selection) != |sources|::SEL_EXPLICIT || |sources|::length(selection) != end -> PRELUDE_INVALID_SOURCE,
-        prepared.units.count != PRELUDE_UNIT_COUNT || !prelude_selected(@prepared.units, selection) -> PRELUDE_UNSELECTED,
+        first == 0 || first > end || end > files.length || $byte_count > bytes.length || end > selected.length -> PRELUDE_INVALID_SOURCE,
+        selection_kind != |sources|::SEL_EXPLICIT || $flag_len != end -> PRELUDE_INVALID_SOURCE,
+        units.count != PRELUDE_UNIT_COUNT || !prelude_selected_slices(units, selection_kind, @selected[..], end) -> PRELUDE_UNSELECTED,
         requests.capture_only || requests.entry_length != 0 || requests.local_count != 0 || requests.package_count != 0 -> PRELUDE_INCOMPLETE,
-        start > prepared.imports.length || requests.count > prepared.imports.length - start -> PRELUDE_CAPACITY,
+        start > bindings.length || requests.count > bindings.length - start -> PRELUDE_CAPACITY,
         _ -> {
-            let verified: u8 = pages(@files[..end], |sources|::flags(selection), first);
+            let verified: u8 = pages(@files[..end], @selected[..], first);
             transition {
                 verified != PRELUDE_OK -> verified,
                 requests.count == 0 -> PRELUDE_OK,
-                requests.count <= TINY_PREPARE_EDGES -> extend_supplied_tiny(requests, first, end, start, files, bytes, selection, prepared),
-                requests.count <= SMALL_PREPARE_EDGES -> extend_supplied_small(requests, first, end, start, files, bytes, selection, prepared),
-                _ -> extend_supplied_large(requests, first, end, start, files, bytes, selection, prepared)
-            }
-        }
-    }
-
-    machine extend_supplied_tiny(
-        requests: @|imports|::EntryImports,
-        first: u64,
-        end: u64,
-        start: u64,
-        files: @mutable [|custody|::SourceFile],
-        bytes: @mutable [u8],
-        selection: @mutable |sources|::SourceSelection,
-        prepared: @mutable PreparedSources
-    ) -> u8 {
-        mutable tiny_active: [bool8; |imports|::CATALOG_FILE_COUNT];
-        mutable tiny_edges: [|imports|::Occurrence; TINY_PREPARE_EDGES];
-        mutable tiny_expanded: [bool8; |imports|::CATALOG_FILE_COUNT];
-        mutable chosen_hdr: |imports|::SelectionHeader = |imports|::selection_header_empty();
-        let imp_hdr: |imports|::EntryImportsHeader = |imports|::EntryImportsHeader {
-            capture_only: requests.capture_only,
-            count: requests.count,
-            used: requests.used,
-            entry_length: requests.entry_length,
-            local_count: requests.local_count,
-            package_count: requests.package_count
-        };
-        transition |imports|::select_slices(
-                imp_hdr,
-                @requests.edges[..],
-                requests.packages.length,
-                @mutable chosen_hdr,
-                @mutable tiny_active[..],
-                @mutable tiny_edges[..],
-                @mutable tiny_expanded[..]
-            ) {
-            true -> finish_extend_supplied(requests.count, chosen_hdr, @tiny_active[..], @tiny_edges[..], first, end, start, files, bytes, selection, prepared),
-            false -> extend_supplied_small(requests, first, end, start, files, bytes, selection, prepared)
-        }
-    }
-
-    machine extend_supplied_small(
-        requests: @|imports|::EntryImports,
-        first: u64,
-        end: u64,
-        start: u64,
-        files: @mutable [|custody|::SourceFile],
-        bytes: @mutable [u8],
-        selection: @mutable |sources|::SourceSelection,
-        prepared: @mutable PreparedSources
-    ) -> u8 {
-        mutable small_active: [bool8; |imports|::CATALOG_FILE_COUNT];
-        mutable small_edges: [|imports|::Occurrence; SMALL_PREPARE_EDGES];
-        mutable small_expanded: [bool8; |imports|::CATALOG_FILE_COUNT];
-        mutable chosen_hdr: |imports|::SelectionHeader = |imports|::selection_header_empty();
-        let imp_hdr: |imports|::EntryImportsHeader = |imports|::EntryImportsHeader {
-            capture_only: requests.capture_only,
-            count: requests.count,
-            used: requests.used,
-            entry_length: requests.entry_length,
-            local_count: requests.local_count,
-            package_count: requests.package_count
-        };
-        transition |imports|::select_slices(
-                imp_hdr,
-                @requests.edges[..],
-                requests.packages.length,
-                @mutable chosen_hdr,
-                @mutable small_active[..],
-                @mutable small_edges[..],
-                @mutable small_expanded[..]
-            ) {
-            true ->
-                finish_extend_supplied(requests.count, chosen_hdr, @small_active[..], @small_edges[..], first, end, start, files, bytes, selection, prepared),
-            false -> extend_supplied_large(requests, first, end, start, files, bytes, selection, prepared)
-        }
-    }
-
-    machine extend_supplied_large(
-        requests: @|imports|::EntryImports,
-        first: u64,
-        end: u64,
-        start: u64,
-        files: @mutable [|custody|::SourceFile],
-        bytes: @mutable [u8],
-        selection: @mutable |sources|::SourceSelection,
-        prepared: @mutable PreparedSources
-    ) -> u8
-        reaches |vm|::OsPageMemory {
-        let edge_capacity: u64 = match requests.count > |imports|::IMPORT_CAPACITY {
-            true -> requests.count,
-            false -> |imports|::IMPORT_CAPACITY
-        };
-        match |dynamic_buffer|::allocate_zeroed::<|imports|::Occurrence>(edge_capacity) {
-            |dynamic_buffer|::CreateOutcome::Failed -> PRELUDE_CAPACITY,
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as edges_init } -> {
-                mutable large_edges: |dynamic_buffer|::DynamicBuffer<|imports|::Occurrence> = move edges_init;
-                mutable large_active: [bool8; |imports|::CATALOG_FILE_COUNT];
-                mutable large_expanded: [bool8; |imports|::CATALOG_FILE_COUNT];
-                mutable chosen_hdr: |imports|::SelectionHeader = |imports|::selection_header_empty();
-                let imp_hdr: |imports|::EntryImportsHeader = |imports|::EntryImportsHeader {
-                    capture_only: requests.capture_only,
-                    count: requests.count,
-                    used: requests.used,
-                    entry_length: requests.entry_length,
-                    local_count: requests.local_count,
-                    package_count: requests.package_count
-                };
-                let selected: bool8 = |imports|::select_slices(
-                    imp_hdr,
-                    @requests.edges[..],
-                    requests.packages.length,
-                    @mutable chosen_hdr,
-                    @mutable large_active[..],
-                    |dynamic_buffer|::as_mut_slice::<|imports|::Occurrence>(@mutable large_edges),
-                    @mutable large_expanded[..]
-                );
-                let status: u8 = match selected {
-                    false -> PRELUDE_INCOMPLETE,
-                    true ->
-                        finish_extend_supplied(
-                            requests.count,
-                            chosen_hdr,
-                            @large_active[..],
-                            |dynamic_buffer|::as_slice::<|imports|::Occurrence>(@large_edges),
-                            first,
-                            end,
-                            start,
-                            files,
-                            bytes,
-                            selection,
-                            prepared
-                        )
-                };
-                |dynamic_buffer|::release::<|imports|::Occurrence>(move large_edges);
-                status
+                _ ->
+                    match |dynamic_buffer|::allocate_zeroed::<|imports|::Occurrence>(requests.count +| |imports|::CATALOG_IMPORT_COUNT) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> PRELUDE_CAPACITY,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                            mutable edges: |dynamic_buffer|::DynamicBuffer<|imports|::Occurrence> = move buffer;
+                            mutable active: [bool8; CATALOG_COUNT];
+                            mutable expanded: [bool8; CATALOG_COUNT];
+                            mutable chosen: |imports|::SelectionHeader;
+                            let status: u8 = match |imports|::select_slices(
+                                    requests,
+                                    request_edges,
+                                    0,
+                                    @mutable chosen,
+                                    @mutable active[..],
+                                    |dynamic_buffer|::as_mut_slice::<|imports|::Occurrence>(@mutable edges),
+                                    @mutable expanded[..]
+                                ) {
+                                false -> PRELUDE_INCOMPLETE,
+                                true ->
+                                    finish_extend_supplied(
+                                        requests.count,
+                                        chosen,
+                                        @active[..],
+                                        |dynamic_buffer|::as_slice::<|imports|::Occurrence>(@edges),
+                                        first,
+                                        end,
+                                        start,
+                                        files,
+                                        bytes,
+                                        selected,
+                                        flag_len,
+                                        units,
+                                        file_count,
+                                        byte_count,
+                                        bindings,
+                                        import_count
+                                    )
+                            };
+                            |dynamic_buffer|::release::<|imports|::Occurrence>(move edges);
+                            status
+                        }
+                    }
             }
         }
     }
@@ -657,22 +598,27 @@ public machine extend_supplied(
         start: u64,
         files: @mutable [|custody|::SourceFile],
         bytes: @mutable [u8],
-        selection: @mutable |sources|::SourceSelection,
-        prepared: @mutable PreparedSources
+        selected: @mutable [bool8],
+        flag_len: @mutable u64,
+        units: @mutable PreludeSources,
+        file_count: @mutable u64,
+        byte_count: @mutable u64,
+        bindings: @mutable [|sources|::SourceImportBinding],
+        import_count: @mutable u64
     ) -> u8 {
-        mutable next_units: PreludeSources = prepared.units;
+        mutable next_units: PreludeSources = $units;
         mutable next_file_count: u64 = end;
-        mutable next_byte_count: u64 = prepared.byte_count;
+        mutable next_byte_count: u64 = $byte_count;
         mutable next_import_count: u64 = start;
         transition {
-            first > files.length || prepared.byte_count > bytes.length || chosen_hdr.count > chosen_edges.length -> PRELUDE_INVALID_SOURCE,
-            chosen_hdr.additional > 0 && !admitted(@prepared.units, chosen_active, @files[..first], @bytes[..prepared.byte_count], |sources|::flags(selection), PRELUDE_UNIT_COUNT) ->
+            first > files.length || $byte_count > bytes.length || chosen_hdr.count > chosen_edges.length -> PRELUDE_INVALID_SOURCE,
+            chosen_hdr.additional > 0 && !admitted(units, chosen_active, @files[..first], @bytes[..$byte_count], @selected[..], PRELUDE_UNIT_COUNT) ->
                 PRELUDE_INVALID_SOURCE,
-            !install_missing(@chosen_edges[..chosen_hdr.count], files, bytes, |sources|::flags_mut(selection), @mutable next_units, @mutable next_file_count, @mutable next_byte_count, 0) ->
+            !install_missing(@chosen_edges[..chosen_hdr.count], files, bytes, selected, @mutable next_units, @mutable next_file_count, @mutable next_byte_count, 0) ->
                 PRELUDE_CAPACITY,
             _ -> {
                 let length: u64 = next_file_count;
-                let flags: @[bool8] = |sources|::flags(selection);
+                let flags: @[bool8] = @selected[..];
                 let status: u8 = match length > flags.length {
                     true -> PRELUDE_CAPACITY,
                     false ->
@@ -683,19 +629,19 @@ public machine extend_supplied(
                             end,
                             @next_units,
                             @flags[..length],
-                            @mutable prepared.imports[..],
+                            bindings,
                             @mutable next_import_count,
-                            |imports|::IMPORT_CAPACITY,
+                            |imports|::INVALID_SLOT,
                             0
                         )
                 };
                 match status == PRELUDE_OK {
                     true -> {
-                        |sources|::resize(selection, length);
-                        prepared.import_count = next_import_count;
-                        prepared.file_count = length;
-                        prepared.byte_count = next_byte_count;
-                        prepared.units = next_units;
+                        $flag_len = length;
+                        $import_count = next_import_count;
+                        $file_count = length;
+                        $byte_count = next_byte_count;
+                        $units = next_units;
                     },
                     false -> {}
                 };

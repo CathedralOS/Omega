@@ -846,7 +846,7 @@ public machine encode_got_plt_initial_words(
     plt_entry_offsets: @[u64]
 ) -> u8
     reaches none {
-    match plt_entry_offsets.length > 1000000u64 {
+    match plt_entry_offsets.length > 18446744073709551615u64 / ELF64_GOT_WORD_SIZE - GOT_PLT_HEADER_WORDS {
         true -> RELOC_ERR_RANGE,
         false -> {
             let required_bytes: u64 = (GOT_PLT_HEADER_WORDS + plt_entry_offsets.length) * ELF64_GOT_WORD_SIZE;

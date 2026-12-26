@@ -1,3 +1,4 @@
+use {home_assignment}/tests/solver_inputs.omg as inputs;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {native_entry_planning}/imports.omg as imp;
 use {physical_recipes}/frame_and_imports.omg as physical;
@@ -773,18 +774,19 @@ machine bind_x86(
     local_capacity: u64,
     save_capacity: u64
 ) -> |abf|::Stage03AllocatedBoundFunction
-    requires local_capacity <= 40u64 && save_capacity <= 40u64 {
-    mutable solver_problem: |s3_solver|::SolverProblem;
-    solver_problem.view_count = 2u64;
+    requires local_capacity <= 40u64 && save_capacity <= 40u64
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable solver_problem: |s3_solver|::SolverProblem = |inputs|::problem_with_storage(2u64, 2u64, 1u64, 0u64, 0u64);
     solver_problem.domain_count = 2u64;
     solver_problem.interference_len = 1u64;
     solver_problem.early_len = 0u64;
     solver_problem.copies_len = 0u64;
-    solver_problem.views[0u64] = |s3_solver|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 0u64 };
-    solver_problem.views[1u64] = |s3_solver|::ViewSpec { read_mask: 2u64, write_mask: 2u64, saved_mask: 2u64 };
-    solver_problem.domain_masks[0u64] = 1u64;
-    solver_problem.domain_masks[1u64] = second_mask;
-    solver_problem.interference[0u64] = |s3_solver|::SolverEdge { left_domain: 0u64, right_domain: 1u64 };
+    |inputs|::put::<|s3_solver|::ViewSpec>(@mutable solver_problem.views, 0u64, |s3_solver|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 0u64 });
+    |inputs|::put::<|s3_solver|::ViewSpec>(@mutable solver_problem.views, 1u64, |s3_solver|::ViewSpec { read_mask: 2u64, write_mask: 2u64, saved_mask: 2u64 });
+    |inputs|::put::<u64>(@mutable solver_problem.domain_masks, 0u64, 1u64);
+    |inputs|::put::<u64>(@mutable solver_problem.domain_masks, 1u64, second_mask);
+    |inputs|::put::<|s3_solver|::SolverEdge>(@mutable solver_problem.interference, 0u64, |s3_solver|::SolverEdge { left_domain: 0u64, right_domain: 1u64 });
 
     let view_map: [u16; 2] = [0u16, 5u16];
     let domain_classes: [u16; 2] = [0u16, 0u16];
@@ -851,7 +853,7 @@ machine bind_x86(
     mutable planned_slots: [|s3_fp|::PlannedFrameSlot; 40];
     mutable manifest_overflow: [u16; 4];
 
-    |abf|::allocate_and_bind_function_into(
+    let result: |abf|::Stage03AllocatedBoundFunction = |abf|::allocate_and_bind_function_into(
         request,
         @solver_problem,
         @view_map[..],
@@ -893,7 +895,9 @@ machine bind_x86(
         @mutable planned_fns[..],
         @mutable planned_slots[..],
         @mutable manifest_overflow[..]
-    )
+    );
+    |s3_solver|::release_solver_problem(move solver_problem);
+    result
 }
 
 public machine test_canonical_allocate_and_bind_function_pipeline()
@@ -955,23 +959,22 @@ public machine test_darwin_paired_saved_registers()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable solver_problem: |s3_solver|::SolverProblem;
+    mutable solver_problem: |s3_solver|::SolverProblem = |inputs|::problem_with_storage(3u64, 3u64, 3u64, 0u64, 0u64);
     // View 0 = x0 (caller-saved), View 1 = x19 (callee-saved), View 2 = x20 (callee-saved).
     // Domain 0 -> x0, Domain 1 -> x19, Domain 2 -> x20; all mutually interfering.
-    solver_problem.view_count = 3u64;
     solver_problem.domain_count = 3u64;
     solver_problem.interference_len = 3u64;
     solver_problem.early_len = 0u64;
     solver_problem.copies_len = 0u64;
-    solver_problem.views[0u64] = |s3_solver|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 0u64 };
-    solver_problem.views[1u64] = |s3_solver|::ViewSpec { read_mask: 2u64, write_mask: 2u64, saved_mask: 2u64 };
-    solver_problem.views[2u64] = |s3_solver|::ViewSpec { read_mask: 4u64, write_mask: 4u64, saved_mask: 4u64 };
-    solver_problem.domain_masks[0u64] = 1u64;
-    solver_problem.domain_masks[1u64] = 2u64;
-    solver_problem.domain_masks[2u64] = 4u64;
-    solver_problem.interference[0u64] = |s3_solver|::SolverEdge { left_domain: 0u64, right_domain: 1u64 };
-    solver_problem.interference[1u64] = |s3_solver|::SolverEdge { left_domain: 0u64, right_domain: 2u64 };
-    solver_problem.interference[2u64] = |s3_solver|::SolverEdge { left_domain: 1u64, right_domain: 2u64 };
+    |inputs|::put::<|s3_solver|::ViewSpec>(@mutable solver_problem.views, 0u64, |s3_solver|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 0u64 });
+    |inputs|::put::<|s3_solver|::ViewSpec>(@mutable solver_problem.views, 1u64, |s3_solver|::ViewSpec { read_mask: 2u64, write_mask: 2u64, saved_mask: 2u64 });
+    |inputs|::put::<|s3_solver|::ViewSpec>(@mutable solver_problem.views, 2u64, |s3_solver|::ViewSpec { read_mask: 4u64, write_mask: 4u64, saved_mask: 4u64 });
+    |inputs|::put::<u64>(@mutable solver_problem.domain_masks, 0u64, 1u64);
+    |inputs|::put::<u64>(@mutable solver_problem.domain_masks, 1u64, 2u64);
+    |inputs|::put::<u64>(@mutable solver_problem.domain_masks, 2u64, 4u64);
+    |inputs|::put::<|s3_solver|::SolverEdge>(@mutable solver_problem.interference, 0u64, |s3_solver|::SolverEdge { left_domain: 0u64, right_domain: 1u64 });
+    |inputs|::put::<|s3_solver|::SolverEdge>(@mutable solver_problem.interference, 1u64, |s3_solver|::SolverEdge { left_domain: 0u64, right_domain: 2u64 });
+    |inputs|::put::<|s3_solver|::SolverEdge>(@mutable solver_problem.interference, 2u64, |s3_solver|::SolverEdge { left_domain: 1u64, right_domain: 2u64 });
     // Canonical AArch64 views: x0 = 0, x19 = 38, x20 = 40.
     let view_map: [u16; 3] = [0u16, 38u16, 40u16];
     let domain_classes: [u16; 3] = [0u16, 0u16, 0u16];
@@ -1186,6 +1189,7 @@ public machine test_darwin_paired_saved_registers()
         @mutable planned_slots[..],
         @mutable manifest_overflow[..]
     );
+    |s3_solver|::release_solver_problem(move solver_problem);
     require_ok(allocated.status == |abf|::ALLOC_OK && allocated.frame_size_bytes == 32u64);
     require_ok(allocated.saved_slot_count == 2u64 && allocated.distinct_physical_views == 3u64);
     require_ok(|bfm|::bound_function_body_is_valid(allocated.bound_body, @empty_activations[..]));

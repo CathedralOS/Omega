@@ -41,6 +41,21 @@ public machine parse_scalar_range_with_scratch(
 ) -> BatchResult
     reaches |vm|::OsPageMemory
     crashes? Trap {
+    mutable invalid: u64 = first;
+    parse_scalar_range_detailed(files, bytes, first, blocks, scratch, @mutable invalid)
+}
+
+public machine parse_scalar_range_detailed(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    first: u64,
+    blocks: @mutable ParsedSource,
+    scratch: @mutable |syntax|::ParsedText,
+    invalid: @mutable u64
+) -> BatchResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    $invalid = first;
     transition {
         first == 0 || first > files.length -> BatchResult::InvalidSource,
         files.length > |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
@@ -49,7 +64,7 @@ public machine parse_scalar_range_with_scratch(
                 |parser|::ParseScratchCreateOutcome::Failed -> BatchResult::PageCapacity,
                 |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
                     mutable parse_scratch: |syntax|::ParseScratch = move created;
-                    let result: BatchResult = scan(files, bytes, first, blocks, scratch, @mutable parse_scratch, BatchResult::Complete { count: 0 });
+                    let result: BatchResult = scan(files, bytes, first, blocks, scratch, @mutable parse_scratch, invalid, BatchResult::Complete { count: 0 });
                     |parser|::parse_scratch_release(move parse_scratch);
                     result
                 }
@@ -64,6 +79,7 @@ public machine parse_scalar_range_with_scratch(
         blocks: @mutable ParsedSource,
         scratch: @mutable |syntax|::ParsedText,
         parse_scratch: @mutable |syntax|::ParseScratch,
+        invalid: @mutable u64,
         prior: BatchResult
     ) -> BatchResult
         reaches |vm|::OsPageMemory
@@ -78,7 +94,10 @@ public machine parse_scalar_range_with_scratch(
                 let start: u64 = file.source.start;
                 let byte_length: u64 = file.source.len;
                 transition {
-                    file.source_id.index != index || start > bytes.length || byte_length > bytes.length - start -> BatchResult::InvalidSource,
+                    file.source_id.index != index || start > bytes.length || byte_length > bytes.length - start -> {
+                        $invalid = index;
+                        BatchResult::InvalidSource
+                    },
                     _ -> {
                         let result: |syntax|::ParseResult = |syntax|::parse_scalar_page_reusing(
                             @bytes[start..start + byte_length],
@@ -90,10 +109,10 @@ public machine parse_scalar_range_with_scratch(
                         let failed: BatchResult = BatchResult::Refused { source_id: index, error: result };
                         transition {
                             result in |syntax|::ParseResult::Lex || result in |syntax|::ParseResult::TokenCapacity -> failed,
-                            prior in BatchResult::Refused -> scan(files, bytes, index + 1, blocks, scratch, parse_scratch, prior),
-                            !(result in |syntax|::ParseResult::Complete) -> scan(files, bytes, index + 1, blocks, scratch, parse_scratch, failed),
+                            prior in BatchResult::Refused -> scan(files, bytes, index + 1, blocks, scratch, parse_scratch, invalid, prior),
+                            !(result in |syntax|::ParseResult::Complete) -> scan(files, bytes, index + 1, blocks, scratch, parse_scratch, invalid, failed),
                             !|packed|::append(blocks, index - 1, file, scratch) -> BatchResult::PageCapacity,
-                            _ -> scan(files, bytes, index + 1, blocks, scratch, parse_scratch, BatchResult::Complete { count: index })
+                            _ -> scan(files, bytes, index + 1, blocks, scratch, parse_scratch, invalid, BatchResult::Complete { count: index })
                         }
                     }
                 }

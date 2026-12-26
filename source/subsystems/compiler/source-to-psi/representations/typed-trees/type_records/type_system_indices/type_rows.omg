@@ -4,7 +4,7 @@
 use typed_syntax_side_table.omg as types;
 
 // Most declared types reach few others. A walk that fills this many rows
-// starts again with MAX_TYPES rows, where every type has its own.
+// starts again with one row per reachable ID, where every type has its own.
 public const SMALL_TYPE_ROWS: u64 = 64;
 
 // A zero type marks a vacant row.
@@ -96,7 +96,7 @@ public machine next_lower(
     rows: @[TypeRow],
     ty: u32
 ) -> u32 {
-    transition rows.length < |types|::MAX_TYPES {
+    transition rows.length <= SMALL_TYPE_ROWS {
         true -> nearest(rows, ty, 0, rows.length),
         false -> step(rows, (ty as u64) -| 1)
     }
@@ -133,7 +133,7 @@ public machine next_higher(
     rows: @[TypeRow],
     ty: u32
 ) -> u32 {
-    transition rows.length < |types|::MAX_TYPES {
+    transition rows.length <= SMALL_TYPE_ROWS {
         true -> nearest(rows, ty, 0, rows.length),
         false -> step(rows, ty as u64)
     }

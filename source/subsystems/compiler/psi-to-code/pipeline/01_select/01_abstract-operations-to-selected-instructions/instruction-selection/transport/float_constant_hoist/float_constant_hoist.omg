@@ -24,15 +24,159 @@ Zero `crashes?` and zero `terminates?`: every traversal, sort, and fixpoint carr
 proved `terminates by` bound.
 */
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
 public const NO_BLOCK: u64 = 18446744073709551615u64;
 public const NO_REGISTER: u32 = 4294967295u32;
 public const NO_POSITION: u32 = 4294967295u32;
 public const NO_SLOT: u32 = 4294967295u32;
 
-public const MAX_HOIST_BLOCKS: u64 = 1048576u64;
-public const MAX_HOIST_LOOP_BLOCKS: u64 = 1048576u64;
-public const MAX_HOIST_REGISTERS: u64 = 1048576u64;
-public const MAX_HOIST_BITSET_WORDS: u64 = 16384u64;
+// Slots and block positions are u32. The all-ones value marks an absent entry.
+// At most ceil(2^32 / 64) words per row keeps row offsets representable in u64.
+const INDEX_EXTENT: u64 = 4294967295u64;
+const SLOT_WORD_EXTENT: u64 = 67108864u64;
+
+public data LivenessScratch [linear] {
+    parameters: |dyn|::DynamicBuffer<u64>;
+    uses: |dyn|::DynamicBuffer<u64>;
+    definitions: |dyn|::DynamicBuffer<u64>;
+    arguments: |dyn|::DynamicBuffer<u64>;
+    live_in: |dyn|::DynamicBuffer<u64>;
+    live_out: |dyn|::DynamicBuffer<u64>;
+    live_words: |dyn|::DynamicBuffer<u64>;
+}
+
+public data LivenessScratchOutcome {
+    case Failed;
+    case Ready(storage: LivenessScratch);
+}
+
+public machine release_liveness_scratch(
+    storage: LivenessScratch
+)
+    reaches |vm|::OsPageMemory {
+    let LivenessScratch {
+        parameters,
+        uses,
+        definitions,
+        arguments,
+        live_in,
+        live_out,
+        live_words
+    } = move storage;
+    |dyn|::release::<u64>(move live_words);
+    |dyn|::release::<u64>(move live_out);
+    |dyn|::release::<u64>(move live_in);
+    |dyn|::release::<u64>(move arguments);
+    |dyn|::release::<u64>(move definitions);
+    |dyn|::release::<u64>(move uses);
+    |dyn|::release::<u64>(move parameters);
+}
+
+public machine create_liveness_scratch(
+) -> LivenessScratchOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            LivenessScratchOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as parameters } ->
+            match |dyn|::allocate_zeroed::<u64>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move parameters);
+                    LivenessScratchOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as uses } ->
+                    match |dyn|::allocate_zeroed::<u64>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move uses);
+                            |dyn|::release::<u64>(move parameters);
+                            LivenessScratchOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as definitions } ->
+                            match |dyn|::allocate_zeroed::<u64>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u64>(move definitions);
+                                    |dyn|::release::<u64>(move uses);
+                                    |dyn|::release::<u64>(move parameters);
+                                    LivenessScratchOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as arguments } ->
+                                    match |dyn|::allocate_zeroed::<u64>(0u64) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u64>(move arguments);
+                                            |dyn|::release::<u64>(move definitions);
+                                            |dyn|::release::<u64>(move uses);
+                                            |dyn|::release::<u64>(move parameters);
+                                            LivenessScratchOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as live_in } ->
+                                            match |dyn|::allocate_zeroed::<u64>(0u64) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<u64>(move live_in);
+                                                    |dyn|::release::<u64>(move arguments);
+                                                    |dyn|::release::<u64>(move definitions);
+                                                    |dyn|::release::<u64>(move uses);
+                                                    |dyn|::release::<u64>(move parameters);
+                                                    LivenessScratchOutcome::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as live_out } ->
+                                                    match |dyn|::allocate_zeroed::<u64>(0u64) {
+                                                        |dyn|::CreateOutcome::Failed -> {
+                                                            |dyn|::release::<u64>(move live_out);
+                                                            |dyn|::release::<u64>(move live_in);
+                                                            |dyn|::release::<u64>(move arguments);
+                                                            |dyn|::release::<u64>(move definitions);
+                                                            |dyn|::release::<u64>(move uses);
+                                                            |dyn|::release::<u64>(move parameters);
+                                                            LivenessScratchOutcome::Failed
+                                                        },
+                                                        |dyn|::CreateOutcome::Ok { buffer as live_words } ->
+                                                            LivenessScratchOutcome::Ready {
+                                                                storage: LivenessScratch {
+                                                                    parameters: move parameters,
+                                                                    uses: move uses,
+                                                                    definitions: move definitions,
+                                                                    arguments: move arguments,
+                                                                    live_in: move live_in,
+                                                                    live_out: move live_out,
+                                                                    live_words: move live_words
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine prepare_liveness_scratch(
+    scratch: @mutable LivenessScratch,
+    loop_block_count: u64,
+    slot_count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let word_count: u64 = compute_word_count(slot_count);
+    transition loop_block_count <= INDEX_EXTENT && slot_count <= INDEX_EXTENT && word_count <= SLOT_WORD_EXTENT {
+        false -> false,
+        true -> {
+            let total_words: u64 = loop_block_count * word_count;
+            |dyn|::resize_zeroed_in_place::<u64>(@mutable scratch.parameters, total_words) && |dyn|::resize_zeroed_in_place::<u64>(
+                @mutable scratch.uses,
+                total_words
+            ) && |dyn|::resize_zeroed_in_place::<u64>(@mutable scratch.definitions, total_words) && |dyn|::resize_zeroed_in_place::<u64>(
+                @mutable scratch.arguments,
+                total_words
+            ) && |dyn|::resize_zeroed_in_place::<u64>(@mutable scratch.live_in, total_words) && |dyn|::resize_zeroed_in_place::<u64>(
+                @mutable scratch.live_out,
+                total_words
+            ) && |dyn|::resize_zeroed_in_place::<u64>(@mutable scratch.live_words, word_count)
+        }
+    }
+}
 
 public const INST_OTHER: u8 = 0u8;
 public const INST_MATERIALIZE_I64: u8 = 1u8;
@@ -169,6 +313,7 @@ public data LivenessBlockSpan [copy] {
 }
 
 public data MultiWordLivenessPeaks [copy] {
+    supported: bool8;
     peak_live_fp: u64;
     peak_live_across_call: u64;
     word_count: u64;
@@ -337,12 +482,12 @@ public machine compute_word_count(
     }
 }
 
-machine safe_bitset_cell_index(
+public machine safe_bitset_cell_index(
     row_index: u64,
     word_count: u64,
     word_index: u64
 ) -> u64 {
-    match row_index <= MAX_HOIST_BLOCKS && word_count <= MAX_HOIST_BITSET_WORDS && word_index < word_count {
+    match row_index <= INDEX_EXTENT && word_count <= SLOT_WORD_EXTENT && word_index < word_count {
         true -> {
             let row_start: u64 = row_index * word_count;
             row_start + word_index
@@ -939,7 +1084,7 @@ public machine collect_natural_loops(
     loops_out: @mutable [NaturalLoopRange]
 ) -> u64
     requires
-    blocks.length <= MAX_HOIST_BLOCKS
+    blocks.length <= INDEX_EXTENT
     requires dominators.length ==
     blocks.length
     requires block_has_float_constant.length ==
@@ -948,7 +1093,7 @@ public machine collect_natural_loops(
     blocks.length
     requires worklist_scratch.length >=
     blocks.length
-    requires body_pool_out.length <= 1048576u64 {
+    requires body_pool_out.length <= INDEX_EXTENT {
     let block_count: u64 = blocks.length;
     fill_bool_prefix(in_body_scratch, block_count, false, 0u64);
     let body_pool_capacity: u64 = body_pool_out.length;
@@ -990,7 +1135,7 @@ public machine collect_natural_loops(
         body_start: u64,
         state: LoopBodySeedState
     ) -> LoopBodySeedState
-        requires block_count <= MAX_HOIST_BLOCKS && dominators.length == block_count
+        requires block_count <= INDEX_EXTENT && dominators.length == block_count
         requires in_body_scratch.length >= block_count && worklist_scratch.length >= block_count
         requires edge_index <= edge_end && edge_end <= predecessor_pool.length
         requires body_pool_capacity == body_pool_out.length && body_start <= body_pool_capacity
@@ -1093,7 +1238,7 @@ public machine collect_natural_loops(
         min_worklist_tail: u64,
         state: LoopBfsStepState
     ) -> LoopBfsStepState
-        requires block_count <= MAX_HOIST_BLOCKS && dominators.length == block_count
+        requires block_count <= INDEX_EXTENT && dominators.length == block_count
         requires in_body_scratch.length >= block_count && worklist_scratch.length >= block_count
         requires edge_index <= edge_end && edge_end <= predecessor_pool.length
         requires body_pool_capacity == body_pool_out.length && body_start <= body_pool_capacity
@@ -1165,7 +1310,7 @@ public machine collect_natural_loops(
         state: LoopBfsStepState
     ) -> u64
         requires
-        blocks.length <= MAX_HOIST_BLOCKS && dominators.length ==
+        blocks.length <= INDEX_EXTENT && dominators.length ==
         blocks.length
         requires in_body_scratch.length >=
         blocks.length && worklist_scratch.length >=
@@ -1308,7 +1453,7 @@ public machine collect_natural_loops(
         loop_count: u64
     ) -> u64
         requires
-        blocks.length <= MAX_HOIST_BLOCKS
+        blocks.length <= INDEX_EXTENT
         requires dominators.length ==
         blocks.length
         requires block_has_float_constant.length ==
@@ -1317,7 +1462,7 @@ public machine collect_natural_loops(
         blocks.length
         requires worklist_scratch.length >=
         blocks.length
-        requires body_pool_capacity == body_pool_out.length && body_pool_capacity <= 1048576u64
+        requires body_pool_capacity == body_pool_out.length && body_pool_capacity <= INDEX_EXTENT
         requires loops_capacity == loops_out.length
         requires header_block <=
         blocks.length && body_cursor <= body_pool_capacity && loop_count <= loops_capacity
@@ -1491,11 +1636,11 @@ public machine build_block_parameter_csr(
     write_cursors_scratch: @mutable [u64],
     param_registers_out: @mutable [u32]
 ) -> u64
-    requires block_count <= MAX_HOIST_BLOCKS
+    requires block_count <= INDEX_EXTENT
     requires block_count + 1u64 <= offsets_out.length
     requires block_count <= write_cursors_scratch.length
     requires
-    registers.length <= MAX_HOIST_REGISTERS {
+    registers.length <= INDEX_EXTENT {
     fill_u64_prefix(offsets_out, block_count + 1u64, 0u64, 0u64);
     let total_params: u64 = count_params(block_count, registers, offsets_out, 0u64, 0u64);
     match total_params == 0u64 {
@@ -1515,9 +1660,9 @@ public machine build_block_parameter_csr(
         register_index: u64,
         running_total: u64
     ) -> u64
-        requires block_count <= MAX_HOIST_BLOCKS && block_count < counts_out.length
+        requires block_count <= INDEX_EXTENT && block_count < counts_out.length
         requires
-        registers.length <= MAX_HOIST_REGISTERS && register_index <=
+        registers.length <= INDEX_EXTENT && register_index <=
         registers.length && running_total <= register_index
         terminates by
         registers.length - register_index {
@@ -1545,7 +1690,7 @@ public machine build_block_parameter_csr(
         block_index: u64,
         running_offset: u64
     )
-        requires block_count <= MAX_HOIST_BLOCKS && block_count + 1u64 <= offsets_out.length && block_count <= write_cursors_scratch.length
+        requires block_count <= INDEX_EXTENT && block_count + 1u64 <= offsets_out.length && block_count <= write_cursors_scratch.length
         requires block_index <= block_count
         terminates by block_count - block_index {
         transition block_index < block_count {
@@ -1569,9 +1714,9 @@ public machine build_block_parameter_csr(
         param_capacity: u64,
         register_index: u64
     )
-        requires block_count <= MAX_HOIST_BLOCKS && block_count <= write_cursors_scratch.length
+        requires block_count <= INDEX_EXTENT && block_count <= write_cursors_scratch.length
         requires
-        registers.length <= MAX_HOIST_REGISTERS && register_index <=
+        registers.length <= INDEX_EXTENT && register_index <=
         registers.length
         requires param_capacity == param_registers_out.length
         terminates by
@@ -2313,7 +2458,7 @@ machine assign_single_fp_slot(
     touched_count: u64
 ) -> u64
     requires
-    registers.length <= MAX_HOIST_REGISTERS
+    registers.length <= INDEX_EXTENT
     requires fp_register_slot_scratch.length ==
     registers.length
     requires touched_fp_registers_scratch.length >=
@@ -2453,6 +2598,96 @@ public machine compute_loop_fp_liveness_multi_word(
     candidate_fp_class: u32,
     fp_register_slot_scratch: @mutable [u32],
     touched_fp_registers_scratch: @mutable [u64],
+    scratch: @mutable LivenessScratch
+) -> MultiWordLivenessPeaks
+    requires loop_blocks.length <= INDEX_EXTENT
+    requires
+    blocks.length <= INDEX_EXTENT
+    requires
+    blocks.length == block_to_loop_position.length
+    requires
+    blocks.length == liveness_blocks.length
+    requires
+    registers.length <= INDEX_EXTENT
+    requires fp_register_slot_scratch.length ==
+    registers.length
+    requires touched_fp_registers_scratch.length >=
+    registers.length
+    reaches |vm|::OsPageMemory {
+    let touched_count: u64 = assign_loop_fp_slots(
+        loop_blocks,
+        has_block_params,
+        block_param_offsets,
+        block_param_registers,
+        liveness_blocks,
+        liveness_instructions,
+        operands,
+        terminator_uses,
+        edge_arguments,
+        registers,
+        candidate_fp_class,
+        fp_register_slot_scratch,
+        touched_fp_registers_scratch,
+        0u64,
+        0u64
+    );
+    transition prepare_liveness_scratch(scratch, loop_blocks.length, touched_count) {
+        false -> {
+            reset_touched_fp_slots(@touched_fp_registers_scratch[..], touched_count, fp_register_slot_scratch, 0u64);
+            MultiWordLivenessPeaks {
+                peak_live_fp: 0u64,
+                peak_live_across_call: 0u64,
+                word_count: compute_word_count(touched_count),
+                supported: false
+            }
+        },
+        true ->
+            measure_assigned_slots(
+                loop_blocks,
+                blocks,
+                successor_pool,
+                block_to_loop_position,
+                has_block_params,
+                block_param_offsets,
+                block_param_registers,
+                liveness_blocks,
+                liveness_instructions,
+                operands,
+                terminator_uses,
+                edge_arguments,
+                registers,
+                candidate_fp_class,
+                fp_register_slot_scratch,
+                touched_fp_registers_scratch,
+                touched_count,
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.parameters),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.uses),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.definitions),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.arguments),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.live_in),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.live_out),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.live_words)
+            )
+    }
+}
+
+public machine compute_loop_fp_liveness_with_scratch(
+    loop_blocks: @[u64],
+    blocks: @[CfgBlockSpan],
+    successor_pool: @[u64],
+    block_to_loop_position: @[u32],
+    has_block_params: bool8,
+    block_param_offsets: @[u64],
+    block_param_registers: @[u32],
+    liveness_blocks: @[LivenessBlockSpan],
+    liveness_instructions: @[LivenessInstructionSpan],
+    operands: @[OperandRef],
+    terminator_uses: @[u32],
+    edge_arguments: @[u32],
+    registers: @[RegisterMetadata],
+    candidate_fp_class: u32,
+    fp_register_slot_scratch: @mutable [u32],
+    touched_fp_registers_scratch: @mutable [u64],
     block_param_bits_scratch: @mutable [u64],
     block_use_bits_scratch: @mutable [u64],
     block_def_bits_scratch: @mutable [u64],
@@ -2461,15 +2696,15 @@ public machine compute_loop_fp_liveness_multi_word(
     live_out_bits_scratch: @mutable [u64],
     live_words_scratch: @mutable [u64]
 ) -> MultiWordLivenessPeaks
-    requires loop_blocks.length <= MAX_HOIST_LOOP_BLOCKS
+    requires loop_blocks.length <= INDEX_EXTENT
     requires
-    blocks.length <= MAX_HOIST_BLOCKS
+    blocks.length <= INDEX_EXTENT
     requires
     blocks.length == block_to_loop_position.length
     requires
     blocks.length == liveness_blocks.length
     requires
-    registers.length <= MAX_HOIST_REGISTERS
+    registers.length <= INDEX_EXTENT
     requires fp_register_slot_scratch.length ==
     registers.length
     requires touched_fp_registers_scratch.length >=
@@ -2491,18 +2726,489 @@ public machine compute_loop_fp_liveness_multi_word(
         0u64,
         0u64
     );
+    measure_assigned_slots(
+        loop_blocks,
+        blocks,
+        successor_pool,
+        block_to_loop_position,
+        has_block_params,
+        block_param_offsets,
+        block_param_registers,
+        liveness_blocks,
+        liveness_instructions,
+        operands,
+        terminator_uses,
+        edge_arguments,
+        registers,
+        candidate_fp_class,
+        fp_register_slot_scratch,
+        touched_fp_registers_scratch,
+        touched_count,
+        block_param_bits_scratch,
+        block_use_bits_scratch,
+        block_def_bits_scratch,
+        edge_arg_bits_scratch,
+        live_in_bits_scratch,
+        live_out_bits_scratch,
+        live_words_scratch
+    )
+}
+
+machine assign_loop_fp_slots(
+    loop_blocks: @[u64],
+    has_block_params: bool8,
+    block_param_offsets: @[u64],
+    block_param_registers: @[u32],
+    liveness_blocks: @[LivenessBlockSpan],
+    liveness_instructions: @[LivenessInstructionSpan],
+    operands: @[OperandRef],
+    terminator_uses: @[u32],
+    edge_arguments: @[u32],
+    registers: @[RegisterMetadata],
+    candidate_fp_class: u32,
+    fp_register_slot_scratch: @mutable [u32],
+    touched_fp_registers_scratch: @mutable [u64],
+    loop_position: u64,
+    touched_count: u64
+) -> u64
+    requires loop_position <= loop_blocks.length
+    requires
+    registers.length <= INDEX_EXTENT
+    requires fp_register_slot_scratch.length ==
+    registers.length
+    requires touched_fp_registers_scratch.length >=
+    registers.length
+    requires touched_count <=
+    registers.length
+    ensures result <=
+    registers.length
+    terminates by loop_blocks.length - loop_position {
+    transition loop_position < loop_blocks.length {
+        false -> touched_count,
+        true -> {
+            let block_index: u64 = loop_blocks[loop_position];
+            match block_index < liveness_blocks.length {
+                false ->
+                    assign_loop_fp_slots(
+                        loop_blocks,
+                        has_block_params,
+                        block_param_offsets,
+                        block_param_registers,
+                        liveness_blocks,
+                        liveness_instructions,
+                        operands,
+                        terminator_uses,
+                        edge_arguments,
+                        registers,
+                        candidate_fp_class,
+                        fp_register_slot_scratch,
+                        touched_fp_registers_scratch,
+                        loop_position + 1u64,
+                        touched_count
+                    ),
+                true -> {
+                    let after_params: u64 = assign_block_params_slots(
+                        has_block_params,
+                        block_index,
+                        block_param_offsets,
+                        block_param_registers,
+                        registers,
+                        candidate_fp_class,
+                        fp_register_slot_scratch,
+                        touched_fp_registers_scratch,
+                        touched_count
+                    );
+                    let live_block: LivenessBlockSpan = liveness_blocks[block_index];
+                    let after_insts: u64 = assign_block_insts_wrapper(
+                        liveness_instructions,
+                        operands,
+                        live_block.instruction_start as u64,
+                        live_block.instruction_count as u64,
+                        registers,
+                        candidate_fp_class,
+                        fp_register_slot_scratch,
+                        touched_fp_registers_scratch,
+                        after_params
+                    );
+                    let after_term: u64 = assign_list_wrapper(
+                        terminator_uses,
+                        live_block.terminator_use_start as u64,
+                        live_block.terminator_use_count as u64,
+                        registers,
+                        candidate_fp_class,
+                        fp_register_slot_scratch,
+                        touched_fp_registers_scratch,
+                        after_insts
+                    );
+                    let after_edges: u64 = assign_list_wrapper(
+                        edge_arguments,
+                        live_block.edge_argument_start as u64,
+                        live_block.edge_argument_count as u64,
+                        registers,
+                        candidate_fp_class,
+                        fp_register_slot_scratch,
+                        touched_fp_registers_scratch,
+                        after_term
+                    );
+                    assign_loop_fp_slots(
+                        loop_blocks,
+                        has_block_params,
+                        block_param_offsets,
+                        block_param_registers,
+                        liveness_blocks,
+                        liveness_instructions,
+                        operands,
+                        terminator_uses,
+                        edge_arguments,
+                        registers,
+                        candidate_fp_class,
+                        fp_register_slot_scratch,
+                        touched_fp_registers_scratch,
+                        loop_position + 1u64,
+                        after_edges
+                    )
+                }
+            }
+        }
+    }
+
+    machine assign_register_list_slots(
+        register_list: @[u32],
+        entry_index: u64,
+        entry_end: u64,
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        touched_count: u64
+    ) -> u64
+        requires entry_index <= entry_end && entry_end <= register_list.length
+        requires
+        registers.length <= INDEX_EXTENT
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length
+        terminates by entry_end - entry_index {
+        transition entry_index < entry_end {
+            false -> touched_count,
+            true -> {
+                let next_touched: u64 = assign_single_fp_slot(
+                    registers,
+                    candidate_fp_class,
+                    register_list[entry_index],
+                    fp_register_slot_scratch,
+                    touched_fp_registers_scratch,
+                    touched_count
+                );
+                assign_register_list_slots(
+                    register_list,
+                    entry_index + 1u64,
+                    entry_end,
+                    registers,
+                    candidate_fp_class,
+                    fp_register_slot_scratch,
+                    touched_fp_registers_scratch,
+                    next_touched
+                )
+            }
+        }
+    }
+
+    machine assign_operand_range_slots(
+        operands: @[OperandRef],
+        operand_index: u64,
+        operand_end: u64,
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        touched_count: u64
+    ) -> u64
+        requires operand_index <= operand_end && operand_end <= operands.length
+        requires
+        registers.length <= INDEX_EXTENT
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length
+        terminates by operand_end - operand_index {
+        transition operand_index < operand_end {
+            false -> touched_count,
+            true -> {
+                let next_touched: u64 = assign_single_fp_slot(
+                    registers,
+                    candidate_fp_class,
+                    operands[operand_index].virtual_register,
+                    fp_register_slot_scratch,
+                    touched_fp_registers_scratch,
+                    touched_count
+                );
+                assign_operand_range_slots(
+                    operands,
+                    operand_index + 1u64,
+                    operand_end,
+                    registers,
+                    candidate_fp_class,
+                    fp_register_slot_scratch,
+                    touched_fp_registers_scratch,
+                    next_touched
+                )
+            }
+        }
+    }
+
+    machine assign_block_instruction_slots(
+        liveness_instructions: @[LivenessInstructionSpan],
+        operands: @[OperandRef],
+        instruction_index: u64,
+        instruction_end: u64,
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        touched_count: u64
+    ) -> u64
+        requires instruction_index <= instruction_end && instruction_end <= liveness_instructions.length
+        requires
+        registers.length <= INDEX_EXTENT
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length
+        terminates by instruction_end - instruction_index {
+        transition instruction_index < instruction_end {
+            false -> touched_count,
+            true -> {
+                let inst_span: LivenessInstructionSpan = liveness_instructions[instruction_index];
+                let op_start: u64 = inst_span.operand_start as u64;
+                let op_count: u64 = inst_span.operand_count as u64;
+                match op_start <= operands.length && op_count <= operands.length - op_start {
+                    false ->
+                        assign_block_instruction_slots(
+                            liveness_instructions,
+                            operands,
+                            instruction_index + 1u64,
+                            instruction_end,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            touched_count
+                        ),
+                    true -> {
+                        let next_touched: u64 = assign_operand_range_slots(
+                            operands,
+                            op_start,
+                            op_start + op_count,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            touched_count
+                        );
+                        assign_block_instruction_slots(
+                            liveness_instructions,
+                            operands,
+                            instruction_index + 1u64,
+                            instruction_end,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            next_touched
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine assign_block_params_slots(
+        has_block_params: bool8,
+        block_index: u64,
+        block_param_offsets: @[u64],
+        block_param_registers: @[u32],
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        touched_count: u64
+    ) -> u64
+        requires
+        registers.length <= INDEX_EXTENT
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length {
+        match has_block_params && block_index <= INDEX_EXTENT && block_index + 1u64 < block_param_offsets.length {
+            false -> touched_count,
+            true -> {
+                let param_start: u64 = block_param_offsets[block_index];
+                let param_end: u64 = block_param_offsets[block_index + 1u64];
+                match param_start <= param_end && param_end <= block_param_registers.length {
+                    false -> touched_count,
+                    true ->
+                        assign_register_list_slots(
+                            block_param_registers,
+                            param_start,
+                            param_end,
+                            registers,
+                            candidate_fp_class,
+                            fp_register_slot_scratch,
+                            touched_fp_registers_scratch,
+                            touched_count
+                        )
+                }
+            }
+        }
+    }
+
+    machine assign_block_insts_wrapper(
+        liveness_instructions: @[LivenessInstructionSpan],
+        operands: @[OperandRef],
+        inst_start: u64,
+        inst_count: u64,
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        touched_count: u64
+    ) -> u64
+        requires
+        registers.length <= INDEX_EXTENT
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length {
+        match inst_start <= liveness_instructions.length && inst_count <= liveness_instructions.length - inst_start {
+            false -> touched_count,
+            true ->
+                assign_block_instruction_slots(
+                    liveness_instructions,
+                    operands,
+                    inst_start,
+                    inst_start + inst_count,
+                    registers,
+                    candidate_fp_class,
+                    fp_register_slot_scratch,
+                    touched_fp_registers_scratch,
+                    touched_count
+                )
+        }
+    }
+
+    machine assign_list_wrapper(
+        register_list: @[u32],
+        list_start: u64,
+        list_count: u64,
+        registers: @[RegisterMetadata],
+        candidate_fp_class: u32,
+        fp_register_slot_scratch: @mutable [u32],
+        touched_fp_registers_scratch: @mutable [u64],
+        touched_count: u64
+    ) -> u64
+        requires
+        registers.length <= INDEX_EXTENT
+        requires fp_register_slot_scratch.length ==
+        registers.length
+        requires touched_fp_registers_scratch.length >=
+        registers.length
+        requires touched_count <=
+        registers.length
+        ensures result <=
+        registers.length {
+        match list_start <= register_list.length && list_count <= register_list.length - list_start {
+            false -> touched_count,
+            true ->
+                assign_register_list_slots(
+                    register_list,
+                    list_start,
+                    list_start + list_count,
+                    registers,
+                    candidate_fp_class,
+                    fp_register_slot_scratch,
+                    touched_fp_registers_scratch,
+                    touched_count
+                )
+        }
+    }
+}
+
+machine measure_assigned_slots(
+    loop_blocks: @[u64],
+    blocks: @[CfgBlockSpan],
+    successor_pool: @[u64],
+    block_to_loop_position: @[u32],
+    has_block_params: bool8,
+    block_param_offsets: @[u64],
+    block_param_registers: @[u32],
+    liveness_blocks: @[LivenessBlockSpan],
+    liveness_instructions: @[LivenessInstructionSpan],
+    operands: @[OperandRef],
+    terminator_uses: @[u32],
+    edge_arguments: @[u32],
+    registers: @[RegisterMetadata],
+    candidate_fp_class: u32,
+    fp_register_slot_scratch: @mutable [u32],
+    touched_fp_registers_scratch: @mutable [u64],
+    touched_count: u64,
+    block_param_bits_scratch: @mutable [u64],
+    block_use_bits_scratch: @mutable [u64],
+    block_def_bits_scratch: @mutable [u64],
+    edge_arg_bits_scratch: @mutable [u64],
+    live_in_bits_scratch: @mutable [u64],
+    live_out_bits_scratch: @mutable [u64],
+    live_words_scratch: @mutable [u64]
+) -> MultiWordLivenessPeaks
+    requires loop_blocks.length <= INDEX_EXTENT
+    requires
+    blocks.length <= INDEX_EXTENT
+    requires
+    blocks.length == block_to_loop_position.length
+    requires
+    blocks.length == liveness_blocks.length
+    requires
+    registers.length <= INDEX_EXTENT
+    requires fp_register_slot_scratch.length ==
+    registers.length
+    requires touched_fp_registers_scratch.length >=
+    registers.length
+    requires touched_count <=
+    registers.length {
     let word_count: u64 = compute_word_count(touched_count);
     let loop_block_count: u64 = loop_blocks.length;
-    let total_words: u64 = match word_count <= MAX_HOIST_BITSET_WORDS {
+    let total_words: u64 = match word_count <= SLOT_WORD_EXTENT {
         true -> loop_block_count * word_count,
         false -> 0u64
     };
-    match word_count > 0u64 && word_count <= MAX_HOIST_BITSET_WORDS && total_words <= block_param_bits_scratch.length && total_words <= block_use_bits_scratch.length
+    match word_count > 0u64 && word_count <= SLOT_WORD_EXTENT && total_words <= block_param_bits_scratch.length && total_words <= block_use_bits_scratch.length
             && total_words <= block_def_bits_scratch.length && total_words <= edge_arg_bits_scratch.length && total_words <= live_in_bits_scratch.length
             && total_words <= live_out_bits_scratch.length && word_count <= live_words_scratch.length {
         false -> {
             reset_touched_fp_slots(@touched_fp_registers_scratch[..], touched_count, fp_register_slot_scratch, 0u64);
             MultiWordLivenessPeaks {
+                supported: word_count == 0u64,
                 peak_live_fp: 0u64,
                 peak_live_across_call: 0u64,
                 word_count: word_count
@@ -2561,6 +3267,7 @@ public machine compute_loop_fp_liveness_multi_word(
                 live_words_scratch,
                 0u64,
                 MultiWordLivenessPeaks {
+                    supported: true,
                     peak_live_fp: 0u64,
                     peak_live_across_call: 0u64,
                     word_count: word_count
@@ -2568,407 +3275,6 @@ public machine compute_loop_fp_liveness_multi_word(
             );
             reset_touched_fp_slots(@touched_fp_registers_scratch[..], touched_count, fp_register_slot_scratch, 0u64);
             final_peaks
-        }
-    }
-
-    machine assign_register_list_slots(
-        register_list: @[u32],
-        entry_index: u64,
-        entry_end: u64,
-        registers: @[RegisterMetadata],
-        candidate_fp_class: u32,
-        fp_register_slot_scratch: @mutable [u32],
-        touched_fp_registers_scratch: @mutable [u64],
-        touched_count: u64
-    ) -> u64
-        requires entry_index <= entry_end && entry_end <= register_list.length
-        requires
-        registers.length <= MAX_HOIST_REGISTERS
-        requires fp_register_slot_scratch.length ==
-        registers.length
-        requires touched_fp_registers_scratch.length >=
-        registers.length
-        requires touched_count <=
-        registers.length
-        ensures result <=
-        registers.length
-        terminates by entry_end - entry_index {
-        transition entry_index < entry_end {
-            false -> touched_count,
-            true -> {
-                let next_touched: u64 = assign_single_fp_slot(
-                    registers,
-                    candidate_fp_class,
-                    register_list[entry_index],
-                    fp_register_slot_scratch,
-                    touched_fp_registers_scratch,
-                    touched_count
-                );
-                assign_register_list_slots(
-                    register_list,
-                    entry_index + 1u64,
-                    entry_end,
-                    registers,
-                    candidate_fp_class,
-                    fp_register_slot_scratch,
-                    touched_fp_registers_scratch,
-                    next_touched
-                )
-            }
-        }
-    }
-
-    machine assign_operand_range_slots(
-        operands: @[OperandRef],
-        operand_index: u64,
-        operand_end: u64,
-        registers: @[RegisterMetadata],
-        candidate_fp_class: u32,
-        fp_register_slot_scratch: @mutable [u32],
-        touched_fp_registers_scratch: @mutable [u64],
-        touched_count: u64
-    ) -> u64
-        requires operand_index <= operand_end && operand_end <= operands.length
-        requires
-        registers.length <= MAX_HOIST_REGISTERS
-        requires fp_register_slot_scratch.length ==
-        registers.length
-        requires touched_fp_registers_scratch.length >=
-        registers.length
-        requires touched_count <=
-        registers.length
-        ensures result <=
-        registers.length
-        terminates by operand_end - operand_index {
-        transition operand_index < operand_end {
-            false -> touched_count,
-            true -> {
-                let next_touched: u64 = assign_single_fp_slot(
-                    registers,
-                    candidate_fp_class,
-                    operands[operand_index].virtual_register,
-                    fp_register_slot_scratch,
-                    touched_fp_registers_scratch,
-                    touched_count
-                );
-                assign_operand_range_slots(
-                    operands,
-                    operand_index + 1u64,
-                    operand_end,
-                    registers,
-                    candidate_fp_class,
-                    fp_register_slot_scratch,
-                    touched_fp_registers_scratch,
-                    next_touched
-                )
-            }
-        }
-    }
-
-    machine assign_block_instruction_slots(
-        liveness_instructions: @[LivenessInstructionSpan],
-        operands: @[OperandRef],
-        instruction_index: u64,
-        instruction_end: u64,
-        registers: @[RegisterMetadata],
-        candidate_fp_class: u32,
-        fp_register_slot_scratch: @mutable [u32],
-        touched_fp_registers_scratch: @mutable [u64],
-        touched_count: u64
-    ) -> u64
-        requires instruction_index <= instruction_end && instruction_end <= liveness_instructions.length
-        requires
-        registers.length <= MAX_HOIST_REGISTERS
-        requires fp_register_slot_scratch.length ==
-        registers.length
-        requires touched_fp_registers_scratch.length >=
-        registers.length
-        requires touched_count <=
-        registers.length
-        ensures result <=
-        registers.length
-        terminates by instruction_end - instruction_index {
-        transition instruction_index < instruction_end {
-            false -> touched_count,
-            true -> {
-                let inst_span: LivenessInstructionSpan = liveness_instructions[instruction_index];
-                let op_start: u64 = inst_span.operand_start as u64;
-                let op_count: u64 = inst_span.operand_count as u64;
-                match op_start <= operands.length && op_count <= operands.length - op_start {
-                    false ->
-                        assign_block_instruction_slots(
-                            liveness_instructions,
-                            operands,
-                            instruction_index + 1u64,
-                            instruction_end,
-                            registers,
-                            candidate_fp_class,
-                            fp_register_slot_scratch,
-                            touched_fp_registers_scratch,
-                            touched_count
-                        ),
-                    true -> {
-                        let next_touched: u64 = assign_operand_range_slots(
-                            operands,
-                            op_start,
-                            op_start + op_count,
-                            registers,
-                            candidate_fp_class,
-                            fp_register_slot_scratch,
-                            touched_fp_registers_scratch,
-                            touched_count
-                        );
-                        assign_block_instruction_slots(
-                            liveness_instructions,
-                            operands,
-                            instruction_index + 1u64,
-                            instruction_end,
-                            registers,
-                            candidate_fp_class,
-                            fp_register_slot_scratch,
-                            touched_fp_registers_scratch,
-                            next_touched
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    machine assign_loop_fp_slots(
-        loop_blocks: @[u64],
-        has_block_params: bool8,
-        block_param_offsets: @[u64],
-        block_param_registers: @[u32],
-        liveness_blocks: @[LivenessBlockSpan],
-        liveness_instructions: @[LivenessInstructionSpan],
-        operands: @[OperandRef],
-        terminator_uses: @[u32],
-        edge_arguments: @[u32],
-        registers: @[RegisterMetadata],
-        candidate_fp_class: u32,
-        fp_register_slot_scratch: @mutable [u32],
-        touched_fp_registers_scratch: @mutable [u64],
-        loop_position: u64,
-        touched_count: u64
-    ) -> u64
-        requires loop_position <= loop_blocks.length
-        requires
-        registers.length <= MAX_HOIST_REGISTERS
-        requires fp_register_slot_scratch.length ==
-        registers.length
-        requires touched_fp_registers_scratch.length >=
-        registers.length
-        requires touched_count <=
-        registers.length
-        ensures result <=
-        registers.length
-        terminates by loop_blocks.length - loop_position {
-        transition loop_position < loop_blocks.length {
-            false -> touched_count,
-            true -> {
-                let block_index: u64 = loop_blocks[loop_position];
-                match block_index < liveness_blocks.length {
-                    false ->
-                        assign_loop_fp_slots(
-                            loop_blocks,
-                            has_block_params,
-                            block_param_offsets,
-                            block_param_registers,
-                            liveness_blocks,
-                            liveness_instructions,
-                            operands,
-                            terminator_uses,
-                            edge_arguments,
-                            registers,
-                            candidate_fp_class,
-                            fp_register_slot_scratch,
-                            touched_fp_registers_scratch,
-                            loop_position + 1u64,
-                            touched_count
-                        ),
-                    true -> {
-                        let after_params: u64 = assign_block_params_slots(
-                            has_block_params,
-                            block_index,
-                            block_param_offsets,
-                            block_param_registers,
-                            registers,
-                            candidate_fp_class,
-                            fp_register_slot_scratch,
-                            touched_fp_registers_scratch,
-                            touched_count
-                        );
-                        let live_block: LivenessBlockSpan = liveness_blocks[block_index];
-                        let after_insts: u64 = assign_block_insts_wrapper(
-                            liveness_instructions,
-                            operands,
-                            live_block.instruction_start as u64,
-                            live_block.instruction_count as u64,
-                            registers,
-                            candidate_fp_class,
-                            fp_register_slot_scratch,
-                            touched_fp_registers_scratch,
-                            after_params
-                        );
-                        let after_term: u64 = assign_list_wrapper(
-                            terminator_uses,
-                            live_block.terminator_use_start as u64,
-                            live_block.terminator_use_count as u64,
-                            registers,
-                            candidate_fp_class,
-                            fp_register_slot_scratch,
-                            touched_fp_registers_scratch,
-                            after_insts
-                        );
-                        let after_edges: u64 = assign_list_wrapper(
-                            edge_arguments,
-                            live_block.edge_argument_start as u64,
-                            live_block.edge_argument_count as u64,
-                            registers,
-                            candidate_fp_class,
-                            fp_register_slot_scratch,
-                            touched_fp_registers_scratch,
-                            after_term
-                        );
-                        assign_loop_fp_slots(
-                            loop_blocks,
-                            has_block_params,
-                            block_param_offsets,
-                            block_param_registers,
-                            liveness_blocks,
-                            liveness_instructions,
-                            operands,
-                            terminator_uses,
-                            edge_arguments,
-                            registers,
-                            candidate_fp_class,
-                            fp_register_slot_scratch,
-                            touched_fp_registers_scratch,
-                            loop_position + 1u64,
-                            after_edges
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    machine assign_block_params_slots(
-        has_block_params: bool8,
-        block_index: u64,
-        block_param_offsets: @[u64],
-        block_param_registers: @[u32],
-        registers: @[RegisterMetadata],
-        candidate_fp_class: u32,
-        fp_register_slot_scratch: @mutable [u32],
-        touched_fp_registers_scratch: @mutable [u64],
-        touched_count: u64
-    ) -> u64
-        requires
-        registers.length <= MAX_HOIST_REGISTERS
-        requires fp_register_slot_scratch.length ==
-        registers.length
-        requires touched_fp_registers_scratch.length >=
-        registers.length
-        requires touched_count <=
-        registers.length
-        ensures result <=
-        registers.length {
-        match has_block_params && block_index <= MAX_HOIST_BLOCKS && block_index + 1u64 < block_param_offsets.length {
-            false -> touched_count,
-            true -> {
-                let param_start: u64 = block_param_offsets[block_index];
-                let param_end: u64 = block_param_offsets[block_index + 1u64];
-                match param_start <= param_end && param_end <= block_param_registers.length {
-                    false -> touched_count,
-                    true ->
-                        assign_register_list_slots(
-                            block_param_registers,
-                            param_start,
-                            param_end,
-                            registers,
-                            candidate_fp_class,
-                            fp_register_slot_scratch,
-                            touched_fp_registers_scratch,
-                            touched_count
-                        )
-                }
-            }
-        }
-    }
-
-    machine assign_block_insts_wrapper(
-        liveness_instructions: @[LivenessInstructionSpan],
-        operands: @[OperandRef],
-        inst_start: u64,
-        inst_count: u64,
-        registers: @[RegisterMetadata],
-        candidate_fp_class: u32,
-        fp_register_slot_scratch: @mutable [u32],
-        touched_fp_registers_scratch: @mutable [u64],
-        touched_count: u64
-    ) -> u64
-        requires
-        registers.length <= MAX_HOIST_REGISTERS
-        requires fp_register_slot_scratch.length ==
-        registers.length
-        requires touched_fp_registers_scratch.length >=
-        registers.length
-        requires touched_count <=
-        registers.length
-        ensures result <=
-        registers.length {
-        match inst_start <= liveness_instructions.length && inst_count <= liveness_instructions.length - inst_start {
-            false -> touched_count,
-            true ->
-                assign_block_instruction_slots(
-                    liveness_instructions,
-                    operands,
-                    inst_start,
-                    inst_start + inst_count,
-                    registers,
-                    candidate_fp_class,
-                    fp_register_slot_scratch,
-                    touched_fp_registers_scratch,
-                    touched_count
-                )
-        }
-    }
-
-    machine assign_list_wrapper(
-        register_list: @[u32],
-        list_start: u64,
-        list_count: u64,
-        registers: @[RegisterMetadata],
-        candidate_fp_class: u32,
-        fp_register_slot_scratch: @mutable [u32],
-        touched_fp_registers_scratch: @mutable [u64],
-        touched_count: u64
-    ) -> u64
-        requires
-        registers.length <= MAX_HOIST_REGISTERS
-        requires fp_register_slot_scratch.length ==
-        registers.length
-        requires touched_fp_registers_scratch.length >=
-        registers.length
-        requires touched_count <=
-        registers.length
-        ensures result <=
-        registers.length {
-        match list_start <= register_list.length && list_count <= register_list.length - list_start {
-            false -> touched_count,
-            true ->
-                assign_register_list_slots(
-                    register_list,
-                    list_start,
-                    list_start + list_count,
-                    registers,
-                    candidate_fp_class,
-                    fp_register_slot_scratch,
-                    touched_fp_registers_scratch,
-                    touched_count
-                )
         }
     }
 
@@ -3290,7 +3596,7 @@ public machine compute_loop_fp_liveness_multi_word(
                 let block_index: u64 = loop_blocks[loop_position];
                 match block_index < liveness_blocks.length {
                     true -> {
-                        match has_block_params && block_index <= MAX_HOIST_BLOCKS && block_index < block_param_offsets.length && block_index + 1u64 < block_param_offsets.length {
+                        match has_block_params && block_index <= INDEX_EXTENT && block_index < block_param_offsets.length && block_index + 1u64 < block_param_offsets.length {
                             true -> {
                                 let param_start: u64 = block_param_offsets[block_index];
                                 let param_end: u64 = block_param_offsets[block_index + 1u64];
@@ -3460,7 +3766,7 @@ public machine compute_loop_fp_liveness_multi_word(
         any_changed: bool8
     ) -> bool8
         requires succ_start <= succ_end && succ_end <= successor_pool.length
-        requires word_index <= word_count && word_count <= MAX_HOIST_BITSET_WORDS
+        requires word_index <= word_count && word_count <= SLOT_WORD_EXTENT
         terminates by word_count - word_index {
         transition word_index < word_count {
             false -> any_changed,
@@ -3523,7 +3829,7 @@ public machine compute_loop_fp_liveness_multi_word(
         remaining_blocks: u64,
         any_changed: bool8
     ) -> bool8
-        requires word_count <= MAX_HOIST_BITSET_WORDS && remaining_blocks <= loop_blocks.length
+        requires word_count <= SLOT_WORD_EXTENT && remaining_blocks <= loop_blocks.length
         terminates by remaining_blocks {
         transition remaining_blocks > 0u64 {
             false -> any_changed,
@@ -3617,7 +3923,7 @@ public machine compute_loop_fp_liveness_multi_word(
         live_out_bits: @mutable [u64],
         remaining_rounds: u64
     )
-        requires word_count <= MAX_HOIST_BITSET_WORDS
+        requires word_count <= SLOT_WORD_EXTENT
         terminates by remaining_rounds {
         transition remaining_rounds > 0u64 {
             false -> {},
@@ -3666,7 +3972,7 @@ public machine compute_loop_fp_liveness_multi_word(
         live_words: @mutable [u64],
         live_count: u64
     ) -> u64
-        requires word_index <= word_count && word_count <= live_words.length && word_count <= MAX_HOIST_BITSET_WORDS
+        requires word_index <= word_count && word_count <= live_words.length && word_count <= SLOT_WORD_EXTENT
         terminates by word_count - word_index {
         transition word_index < word_count {
             false -> live_count,
@@ -3813,7 +4119,7 @@ public machine compute_loop_fp_liveness_multi_word(
         loop_position: u64,
         peaks: MultiWordLivenessPeaks
     ) -> MultiWordLivenessPeaks
-        requires word_count <= live_words.length && word_count <= MAX_HOIST_BITSET_WORDS
+        requires word_count <= live_words.length && word_count <= SLOT_WORD_EXTENT
         requires loop_position <= loop_blocks.length
         terminates by loop_blocks.length - loop_position {
         transition loop_position < loop_blocks.length {
@@ -3867,6 +4173,7 @@ public machine compute_loop_fp_liveness_multi_word(
                             false -> start_acc
                         };
                         let next_peaks: MultiWordLivenessPeaks = MultiWordLivenessPeaks {
+                            supported: true,
                             peak_live_fp: end_acc.peak_live_fp,
                             peak_live_across_call: end_acc.peak_live_across_call,
                             word_count: word_count

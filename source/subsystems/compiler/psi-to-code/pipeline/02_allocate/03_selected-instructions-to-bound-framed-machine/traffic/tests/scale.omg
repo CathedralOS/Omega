@@ -1,0 +1,26 @@
+use accounting/schedule.omg;
+use traffic.omg;
+
+public machine request_bounds(
+) -> bool8 {
+    mutable requests: [|schedule|::SpillRequest; 257];
+    mutable slots: [u32; 257];
+    mutable first: [|schedule|::StateEntry; 3];
+    mutable second: [|schedule|::StateEntry; 3];
+    requests[256u64] = |schedule|::SpillRequest { slot: 0u32, writes: true };
+    let full: |schedule|::MinimumTrafficResult = |traffic|::traffic_minimum_spill_traffic_with_scratch(
+        @requests[..],
+        257u64,
+        @mutable slots[..],
+        @mutable first[..],
+        @mutable second[..]
+    );
+    let short: |schedule|::MinimumTrafficResult = |traffic|::traffic_minimum_spill_traffic_with_scratch(
+        @requests[..],
+        257u64,
+        @mutable slots[0u64..256u64],
+        @mutable first[..],
+        @mutable second[..]
+    );
+    full.supported && full.optimum.stores == 1u64 && full.optimum.reloads == 1u64 && !short.supported
+}

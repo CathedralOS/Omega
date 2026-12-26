@@ -20,237 +20,191 @@ use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
-data ProjectedUseFrame [copy] {
-    root_slot: u64;
-    scan_slot: u64;
-    found_count: u64;
-}
+// Walk SSA uses backwards. When a record projection is visited, all its
+// later uses have already been classified. An invalid use dominates any
+// number of valid scalar projections. Unknown operations and malformed
+// argument spans invalidate all earlier roots.
+const SCALAR_PROJECTION: u8 = 1u8;
+const OTHER_USE: u8 = 2u8;
 
-machine has_projected_scalar_field_use(
+public machine mark_projections(
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
-    root_slot: u64
-) -> bool8 {
-    let inst_count: u64 = program.inst_count as u64;
-    let bound_len: u64 = match inst_count <= program.insts.length {
-        true -> inst_count,
-        false -> program.insts.length
-    };
-    let limit: u64 = match bound_len <= 4294967294u64 {
-        true -> bound_len,
-        false -> 4294967294u64
-    };
-    transition root_slot >= limit {
-        true -> false,
+    marks: @mutable [u8],
+    end: u64
+)
+    requires end <= marks.length && end <= program.insts.length
+    terminates by end {
+    transition end == 0 {
+        true -> {},
         false -> {
-            mutable stack: [ProjectedUseFrame; 8];
-            let start: ProjectedUseFrame = ProjectedUseFrame {
-                root_slot: root_slot,
-                scan_slot: root_slot + 1u64,
-                found_count: 0u64
-            };
-            let budget: u64 = (limit *| 8u64) +| 16u64;
-            walk(typed, program, @mutable stack[..], 0u64, start, limit, budget)
+            let slot: u64 = end - 1;
+            let row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+            transition record_uses(typed, program, marks, slot, row) {
+                true -> mark_projections(typed, program, marks, slot),
+                false -> invalidate_prefix(marks, slot)
+            }
         }
     }
 
-    machine walk(
-        typed: @|typed_table|::LoweredTypes,
-        program: @|lowered_ir|::LoweredProgram,
-        stack: @mutable [ProjectedUseFrame],
-        depth: u64,
-        current: ProjectedUseFrame,
-        limit: u64,
-        budget: u64
-    ) -> bool8
-        requires depth < 8u64 && stack.length == 8u64 && limit <= 4294967294u64 && current.root_slot < limit
-        terminates by budget {
-        let target_id: u32 = (current.root_slot + 1u64) as u32;
-        transition {
-            current.scan_slot >= limit -> {
-                transition {
-                    current.found_count == 0u64 -> false,
-                    depth == 0u64 -> true,
-                    budget == 0u64 -> false,
-                    _ -> {
-                        let parent: ProjectedUseFrame = stack[depth - 1u64];
-                        transition parent.root_slot >= limit {
-                            true -> false,
-                            false ->
-                                walk(
-                                    typed,
-                                    program,
-                                    stack,
-                                    depth - 1u64,
-                                    ProjectedUseFrame {
-                                        root_slot: parent.root_slot,
-                                        scan_slot: parent.scan_slot,
-                                        found_count: parent.found_count +| 1u64
-                                    },
-                                    limit,
-                                    budget - 1u64
-                                )
-                        }
-                    }
-                }
-            },
-            budget == 0u64 -> false,
-            _ -> {
-                let row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, current.scan_slot);
-                let uses_root: bool8 = inst_uses_value(program, row, target_id);
-                transition !uses_root {
-                    true ->
-                        walk(
-                            typed,
-                            program,
-                            stack,
-                            depth,
-                            ProjectedUseFrame {
-                                root_slot: current.root_slot,
-                                scan_slot: current.scan_slot + 1u64,
-                                found_count: current.found_count
-                            },
-                            limit,
-                            budget - 1u64
-                        ),
-                    false -> {
-                        transition {
-                            (row.op == |lowered_ir|::OP_FIELD_READ || row.op == |lowered_ir|::OP_FIELD_WRITE) && row.arg_a == target_id && row.arg_b != target_id && |storage|::scalar_field(typed, row.type_id as u32) ->
-                                walk(
-                                    typed,
-                                    program,
-                                    stack,
-                                    depth,
-                                    ProjectedUseFrame {
-                                        root_slot: current.root_slot,
-                                        scan_slot: current.scan_slot + 1u64,
-                                        found_count: current.found_count +| 1u64
-                                    },
-                                    limit,
-                                    budget - 1u64
-                                ),
-                            row.op == |lowered_ir|::OP_FIELD_READ && row.arg_a == target_id && row.arg_b != target_id && depth + 1u64 < 8u64 && |projection|::nominal(@typed.pool, row.type_id as u32) -> {
-                                stack[depth] = ProjectedUseFrame {
-                                    root_slot: current.root_slot,
-                                    scan_slot: current.scan_slot + 1u64,
-                                    found_count: current.found_count
-                                };
-                                walk(
-                                    typed,
-                                    program,
-                                    stack,
-                                    depth + 1u64,
-                                    ProjectedUseFrame {
-                                        root_slot: current.scan_slot,
-                                        scan_slot: current.scan_slot + 1u64,
-                                        found_count: 0u64
-                                    },
-                                    limit,
-                                    budget - 1u64
-                                )
-                            },
-                            _ -> false
-                        }
-                    }
-                }
+    machine invalidate_prefix(
+        marks: @mutable [u8],
+        left: u64
+    )
+        requires left <= marks.length
+        terminates by left {
+        transition left == 0 {
+            true -> {},
+            false -> {
+                marks[left - 1] = OTHER_USE;
+                invalidate_prefix(marks, left - 1)
             }
         }
     }
 }
 
-machine args_contain_value(
-    program: @|lowered_ir|::LoweredProgram,
-    start: u64,
-    count: u64,
-    target_id: u32
-) -> bool8
-    terminates by count {
-    transition {
-        count == 0u64 -> false,
-        start >= (program.arg_count as u64) || start >= program.args.length -> true,
-        |lowered_ir|::args_at(program, start) == target_id -> true,
-        _ -> args_contain_value(program, start + 1u64, count - 1u64, target_id)
-    }
-}
-
-machine inst_uses_value(
-    program: @|lowered_ir|::LoweredProgram,
-    row: |lowered_ir|::LoweredInst,
-    target_id: u32
+machine invalid_use(
+    marks: @mutable [u8],
+    slot: u64,
+    value: u64
 ) -> bool8 {
-    match row.op {
-        |lowered_ir|::OP_NONE -> false,
-        |lowered_ir|::OP_CONST_UINT -> false,
-        |lowered_ir|::OP_CONST_INT -> false,
-        |lowered_ir|::OP_CONST_INTEGER128 -> false,
-        |lowered_ir|::OP_CONST_BOOL -> false,
-        |lowered_ir|::OP_CONST_FLOAT -> false,
-        |lowered_ir|::OP_CONST_BYTES -> false,
-        |lowered_ir|::OP_BLOCK_PARAM -> false,
-        |lowered_ir|::OP_PARAM -> false,
-        |lowered_ir|::OP_LOAD_LOCAL -> false,
-        |lowered_ir|::OP_MACHINE_VALUE -> false,
-        |lowered_ir|::OP_SIZE_OF -> false,
-        |lowered_ir|::OP_ALIGN_OF -> false,
-        |lowered_ir|::OP_CPU_SUPPORTS -> false,
-        |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> false,
-        |lowered_ir|::OP_STORE_LOCAL -> row.arg_b == target_id,
-        |lowered_ir|::OP_SCALAR_BIT -> row.arg_b == target_id,
-        |lowered_ir|::OP_BIT_NOT -> row.arg_a == target_id,
-        |lowered_ir|::OP_LOG_NOT -> row.arg_a == target_id,
-        |lowered_ir|::OP_DEREF -> row.arg_a == target_id,
-        |lowered_ir|::OP_CAST -> row.arg_a == target_id,
-        |lowered_ir|::OP_BORROW -> row.arg_a == target_id,
-        |lowered_ir|::OP_COLLECTION_LENGTH -> row.arg_a == target_id,
-        |lowered_ir|::OP_STORAGE_ALIGNMENT -> row.arg_a == target_id,
-        |lowered_ir|::OP_STORAGE_ADDRESS -> row.arg_a == target_id,
-        |lowered_ir|::OP_BYTE_PREDICATE -> row.arg_a == target_id,
-        |lowered_ir|::OP_FIELD_READ -> row.arg_a == target_id,
-        |lowered_ir|::OP_CASE_TEST -> row.arg_a == target_id,
-        |lowered_ir|::OP_ADD -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_SUB -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_MUL -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_DIV -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_MOD -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_BIT_AND -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_BIT_OR -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_BIT_XOR -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_SHL -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_SHR -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_EQ -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_NE -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_LT -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_LE -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_GT -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_GE -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_LOG_AND -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_LOG_OR -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_FIELD_WRITE -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_INDEX_READ -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_BYTE_WORD_READ -> row.arg_a == target_id || row.arg_b == target_id,
-        |lowered_ir|::OP_INDEX_WRITE -> row.arg_a == target_id || row.arg_b == target_id || row.imm_u64 == (target_id as u64),
-        |lowered_ir|::OP_BYTE_WORD_WRITE -> row.arg_a == target_id || row.arg_b == target_id || row.imm_u64 == (target_id as u64),
-        |lowered_ir|::OP_COLLECTION_WINDOW -> row.arg_a == target_id || row.arg_b == target_id || row.imm_u64 == (target_id as u64),
-        |lowered_ir|::OP_CALL -> args_contain_value(program, row.arg_b as u64, row.imm_u64, target_id),
-        |lowered_ir|::OP_BOUNDARY_CALL -> args_contain_value(program, row.arg_b as u64, row.imm_u64, target_id),
-        |lowered_ir|::OP_AUTHORED_ASSEMBLY -> args_contain_value(program, row.arg_b as u64, row.imm_u64, target_id),
-        |lowered_ir|::OP_ATOMIC_OP -> args_contain_value(program, row.arg_b as u64, row.imm_u64, target_id),
-        |lowered_ir|::OP_FLOAT_OPERATION -> args_contain_value(program, row.arg_b as u64, row.imm_u64, target_id),
-        |lowered_ir|::OP_INDIRECT_CALL -> row.arg_a == target_id || args_contain_value(program, row.arg_b as u64, row.imm_u64, target_id),
-        |lowered_ir|::OP_STRUCT_INIT -> args_contain_value(program, row.arg_a as u64, row.arg_b as u64, target_id),
-        |lowered_ir|::OP_ARRAY_INIT -> args_contain_value(program, row.arg_a as u64, row.arg_b as u64, target_id),
-        |lowered_ir|::OP_CASE_INIT -> args_contain_value(program, row.arg_a as u64, row.arg_b as u64, target_id),
+    transition {
+        value == 0 || value > slot -> true,
+        value > marks.length -> false,
         _ -> {
-            // Conservatively treat unknown opcodes as potentially reading the value.
-            let unknown_opcode_may_use: bool8 = true;
-            unknown_opcode_may_use
+            marks[value - 1] = OTHER_USE;
+            true
         }
     }
 }
 
-machine should_defer_record_projection(
+machine field_use(
+    typed: @|typed_table|::LoweredTypes,
+    marks: @mutable [u8],
+    slot: u64,
+    row: |lowered_ir|::LoweredInst
+) -> bool8 {
+    let value: u64 = row.arg_a as u64;
+    transition {
+        value == 0 || value > slot -> true,
+        slot >= marks.length || value > marks.length -> false,
+        marks[value - 1] == OTHER_USE -> true,
+        _ -> {
+            let scalar: bool8 = |storage|::scalar_field(typed, row.type_id as u32);
+            let nested: bool8 = row.op == |lowered_ir|::OP_FIELD_READ && marks[slot] == SCALAR_PROJECTION && |projection|::nominal(
+                @typed.pool,
+                row.type_id as u32
+            );
+            marks[value - 1] = match row.arg_b != row.arg_a && (scalar || nested) {
+                true -> SCALAR_PROJECTION,
+                false -> OTHER_USE
+            };
+            true
+        }
+    }
+}
+
+machine mark_args(
+    program: @|lowered_ir|::LoweredProgram,
+    marks: @mutable [u8],
+    slot: u64,
+    start: u64,
+    count: u64
+) -> bool8
+    terminates by count {
+    transition {
+        count == 0 -> true,
+        start >= program.arg_count as u64 || start >= program.args.length -> false,
+        !invalid_use(marks, slot, |lowered_ir|::args_at(program, start) as u64) -> false,
+        _ -> mark_args(program, marks, slot, start + 1, count - 1)
+    }
+}
+
+machine record_uses(
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
+    marks: @mutable [u8],
+    slot: u64,
+    row: |lowered_ir|::LoweredInst
+) -> bool8 {
+    match row.op {
+        |lowered_ir|::OP_NONE -> true,
+        |lowered_ir|::OP_CONST_UINT -> true,
+        |lowered_ir|::OP_CONST_INT -> true,
+        |lowered_ir|::OP_CONST_INTEGER128 -> true,
+        |lowered_ir|::OP_CONST_BOOL -> true,
+        |lowered_ir|::OP_CONST_FLOAT -> true,
+        |lowered_ir|::OP_CONST_BYTES -> true,
+        |lowered_ir|::OP_BLOCK_PARAM -> true,
+        |lowered_ir|::OP_PARAM -> true,
+        |lowered_ir|::OP_LOAD_LOCAL -> true,
+        |lowered_ir|::OP_MACHINE_VALUE -> true,
+        |lowered_ir|::OP_SIZE_OF -> true,
+        |lowered_ir|::OP_ALIGN_OF -> true,
+        |lowered_ir|::OP_CPU_SUPPORTS -> true,
+        |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
+        |lowered_ir|::OP_STORE_LOCAL -> invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_SCALAR_BIT -> invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_BIT_NOT -> invalid_use(marks, slot, row.arg_a as u64),
+        |lowered_ir|::OP_LOG_NOT -> invalid_use(marks, slot, row.arg_a as u64),
+        |lowered_ir|::OP_DEREF -> invalid_use(marks, slot, row.arg_a as u64),
+        |lowered_ir|::OP_CAST -> invalid_use(marks, slot, row.arg_a as u64),
+        |lowered_ir|::OP_BORROW -> invalid_use(marks, slot, row.arg_a as u64),
+        |lowered_ir|::OP_COLLECTION_LENGTH -> invalid_use(marks, slot, row.arg_a as u64),
+        |lowered_ir|::OP_STORAGE_ALIGNMENT -> invalid_use(marks, slot, row.arg_a as u64),
+        |lowered_ir|::OP_STORAGE_ADDRESS -> invalid_use(marks, slot, row.arg_a as u64),
+        |lowered_ir|::OP_BYTE_PREDICATE -> invalid_use(marks, slot, row.arg_a as u64),
+        |lowered_ir|::OP_FIELD_READ -> field_use(typed, marks, slot, row),
+        |lowered_ir|::OP_CASE_TEST -> invalid_use(marks, slot, row.arg_a as u64),
+        |lowered_ir|::OP_ADD -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_SUB -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_MUL -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_DIV -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_MOD -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_BIT_AND -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_BIT_OR -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_BIT_XOR -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_SHL -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_SHR -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_EQ -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_NE -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_LT -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_LE -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_GT -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_GE -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_LOG_AND -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_LOG_OR -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_FIELD_WRITE -> field_use(typed, marks, slot, row) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_INDEX_READ -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_BYTE_WORD_READ -> invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64),
+        |lowered_ir|::OP_INDEX_WRITE ->
+            invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64) && invalid_use(marks, slot, row.imm_u64),
+        |lowered_ir|::OP_BYTE_WORD_WRITE ->
+            invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64) && invalid_use(marks, slot, row.imm_u64),
+        |lowered_ir|::OP_COLLECTION_WINDOW ->
+            invalid_use(marks, slot, row.arg_a as u64) && invalid_use(marks, slot, row.arg_b as u64) && invalid_use(marks, slot, row.imm_u64),
+        |lowered_ir|::OP_CALL -> mark_args(program, marks, slot, row.arg_b as u64, row.imm_u64),
+        |lowered_ir|::OP_BOUNDARY_CALL -> mark_args(program, marks, slot, row.arg_b as u64, row.imm_u64),
+        |lowered_ir|::OP_AUTHORED_ASSEMBLY -> mark_args(program, marks, slot, row.arg_b as u64, row.imm_u64),
+        |lowered_ir|::OP_ATOMIC_OP -> mark_args(program, marks, slot, row.arg_b as u64, row.imm_u64),
+        |lowered_ir|::OP_FLOAT_OPERATION -> mark_args(program, marks, slot, row.arg_b as u64, row.imm_u64),
+        |lowered_ir|::OP_INDIRECT_CALL -> invalid_use(marks, slot, row.arg_a as u64) && mark_args(program, marks, slot, row.arg_b as u64, row.imm_u64),
+        |lowered_ir|::OP_STRUCT_INIT -> mark_args(program, marks, slot, row.arg_a as u64, row.arg_b as u64),
+        |lowered_ir|::OP_ARRAY_INIT -> mark_args(program, marks, slot, row.arg_a as u64, row.arg_b as u64),
+        |lowered_ir|::OP_CASE_INIT -> mark_args(program, marks, slot, row.arg_a as u64, row.arg_b as u64),
+        _ -> false
+    }
+}
+
+machine has_projected_scalar_field_use(
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    slot: u64
+) -> bool8 {
+    let marks: @[u8] = |dyn|::as_slice::<u8>(@arenas.block.projections);
+    slot < marks.length && marks[slot] == SCALAR_PROJECTION
+}
+
+machine should_defer_record_projection(
     slot: u64,
     read: bool8,
     projected: bool8,
@@ -262,19 +216,17 @@ machine should_defer_record_projection(
         false -> false,
         true ->
             workspace.input.structural_types[record - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE || workspace.input.structural_types[record - 1].multiplicity == |declaration|::MULTIPLICITY_LINEAR
-                || has_projected_scalar_field_use(typed, program, slot)
+                || has_projected_scalar_field_use(arenas, slot)
     }
 }
 
 machine defer_record_element_projection(
-    typed: @|typed_table|::LoweredTypes,
-    program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     record: u64,
     work_state: |block_state|::MachineBlockState,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
-    match has_projected_scalar_field_use(typed, program, slot) {
+    match has_projected_scalar_field_use(arenas, slot) {
         false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         true -> {
             |arenas_mod|::set_value_places(arenas, slot, |projection|::Place { storage: record, access: |declaration|::ACCESS_SHARED_BORROW,.. });

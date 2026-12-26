@@ -1,8 +1,14 @@
+use {system}/virtual_memory/virtual_memory.omg;
+use {omega}/build/dependency.omg;
+use tests/dynamic_storage_test.omg as scale;
 use float_constant_hoist_test.omg as tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "float_constant_hoist" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_services[..]);
+    _ = builder.tests.group::<|scale|::HoistStorageTests::run, |scale|::run_storage_test>();
     _ = builder.tests.group::<|tests|::FloatConstantHoistTests::run, |tests|::run_float_constant_hoist_test>();
 }

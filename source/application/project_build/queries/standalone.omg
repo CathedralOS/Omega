@@ -1636,7 +1636,6 @@ data SnapshotBuffers [linear] {
     product_typed: |typing|::TypedBatch;
     product_prepared: |preparation|::PreparedBatch;
     product_pool: |db|::DynamicBuffer<u8>;
-    product_successor_pool: |db|::DynamicBuffer<u8>;
 }
 
 data SnapshotBuffersOutcome {
@@ -1682,24 +1681,13 @@ machine allocate_snapshot_tail(
                     SnapshotBuffersOutcome::Failed
                 },
                 |db|::CreateOutcome::<u8>::Ok { buffer as product_pool } ->
-                    match |db|::allocate_zeroed::<u8>(0u64) {
-                        |db|::CreateOutcome::<u8>::Failed -> {
-                            |db|::release::<u8>(move product_pool);
-                            |preparation|::release_batch(move product_prepared);
-                            |typing|::release_batch(move product_typed);
-                            |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move product_bindings);
-                            SnapshotBuffersOutcome::Failed
-                        },
-                        |db|::CreateOutcome::<u8>::Ok { buffer as product_successor_pool } ->
-                            SnapshotBuffersOutcome::Ok {
-                                buffers: SnapshotBuffers {
-                                    product_bindings: move product_bindings,
-                                    product_typed: move product_typed,
-                                    product_prepared: move product_prepared,
-                                    product_pool: move product_pool,
-                                    product_successor_pool: move product_successor_pool
-                                }
-                            }
+                    SnapshotBuffersOutcome::Ok {
+                        buffers: SnapshotBuffers {
+                            product_bindings: move product_bindings,
+                            product_typed: move product_typed,
+                            product_prepared: move product_prepared,
+                            product_pool: move product_pool
+                        }
                     }
             }
     }
@@ -1735,14 +1723,12 @@ machine check_snapshot(
                 product_bindings as owned_bindings,
                 product_typed as owned_typed,
                 product_prepared as owned_prepared,
-                product_pool as owned_pool,
-                product_successor_pool as owned_successor
+                product_pool as owned_pool
             } = move owned_snap;
             mutable product_bindings: |vm_pages|::PageBuffer<|resolver|::ResolvedPage> = move owned_bindings;
             mutable product_typed: |typing|::TypedBatch = move owned_typed;
             mutable product_prepared: |preparation|::PreparedBatch = move owned_prepared;
             mutable product_pool: |db|::DynamicBuffer<u8> = move owned_pool;
-            mutable product_successor_pool: |db|::DynamicBuffer<u8> = move owned_successor;
             let sel: Selection = match |project|::check_snapshot(
                     inputs,
                     page_product_pool,
@@ -1756,8 +1742,7 @@ machine check_snapshot(
                     @mutable product_typed,
                     @mutable product_prepared,
                     product_scratch,
-                    |db|::as_mut_slice::<u8>(@mutable product_pool),
-                    |db|::as_slice::<u8>(@product_successor_pool),
+                    @mutable product_pool,
                     pages,
                     packages_bufs,
                     selections,
@@ -1771,7 +1756,6 @@ machine check_snapshot(
                 |bound|::Preparation::Ready -> Selection::Checked,
                 _ -> Selection::Incomplete
             };
-            |db|::release::<u8>(move product_successor_pool);
             |db|::release::<u8>(move product_pool);
             |preparation|::release_batch(move product_prepared);
             |typing|::release_batch(move product_typed);

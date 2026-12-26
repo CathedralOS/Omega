@@ -146,7 +146,7 @@ public machine propagate_base_views(
     edge_bindings: @[EdgeParameterBinding],
     base_views: @mutable [BaseViewBinding]
 ) -> u64
-    requires base_views.length <= 1048576u64 {
+    requires base_views.length <= |vdl|::INDEX_EXTENT {
     match copy_edges.length == 0u64 && edge_bindings.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -293,8 +293,8 @@ public machine propagate_base_views(
         rounds_done: u64,
         budget: u64
     ) -> u64
-        requires rounds_done <= 1048576u64 && budget <= 1048576u64
-        requires rounds_done + budget <= 1048576u64
+        requires rounds_done <= |vdl|::INDEX_EXTENT && budget <= |vdl|::INDEX_EXTENT
+        requires rounds_done + budget <= |vdl|::INDEX_EXTENT
         terminates by budget {
         transition (budget == 0u64) {
             true -> rounds_done,
@@ -323,7 +323,7 @@ public machine collect_and_select_hoist_candidates(
     candidates: @mutable [HoistCandidateSlot],
     hoist_selected: @mutable [bool8]
 ) -> u64
-    requires entry_param_count <= 1048576u64
+    requires entry_param_count <= |vdl|::INDEX_EXTENT
     requires entry_param_count * 2u64 <= candidates.length
     requires entry_param_count * 2u64 <= hoist_selected.length {
     let total_slots: u64 = entry_param_count * 2u64;
@@ -363,7 +363,7 @@ public machine collect_and_select_hoist_candidates(
         candidates: @mutable [HoistCandidateSlot],
         event_index: u64
     )
-        requires entry_param_count <= 1048576u64
+        requires entry_param_count <= |vdl|::INDEX_EXTENT
         requires entry_param_count * 2u64 <= candidates.length
         requires event_index <= load_events.length
         terminates by load_events.length - event_index {
@@ -414,7 +414,6 @@ public machine collect_and_select_hoist_candidates(
         slot_index: u64,
         selected_count: u64
     ) -> u64
-        requires total_slots <= 2097152u64
         requires total_slots <= candidates.length && total_slots <= hoist_selected.length
         requires slot_index <= total_slots && selected_count <= slot_index
         terminates by total_slots - slot_index {
@@ -912,7 +911,7 @@ public machine scan_block_pure_cse(
     extended_fp_consts: @mutable [u32],
     substitutions: @mutable [u32]
 ) -> PureCseBlockResult
-    requires instructions.length <= 1048576u64
+    requires instructions.length <= |vdl|::INDEX_EXTENT
     requires initial_dom_expr_count <= dom_exprs.length {
     let empty_marks: [bool8; 0] = [];
     scan_block_pure_cse_with_edge_transport(
@@ -946,7 +945,7 @@ public machine scan_block_pure_cse_with_edge_transport(
     extended_fp_consts: @mutable [u32],
     substitutions: @mutable [u32]
 ) -> PureCseBlockResult
-    requires instructions.length <= 1048576u64
+    requires instructions.length <= |vdl|::INDEX_EXTENT
     requires initial_dom_expr_count <= dom_exprs.length {
     let initial_counts: PureCseLoopCounts = PureCseLoopCounts {
         reused_count: 0u64,
@@ -1060,7 +1059,7 @@ public machine scan_block_pure_cse_with_edge_transport(
         inst_index: u64,
         counts: PureCseLoopCounts
     ) -> PureCseLoopCounts
-        requires instructions.length <= 1048576u64
+        requires instructions.length <= |vdl|::INDEX_EXTENT
         requires inst_index <= instructions.length
         requires counts.reused_count <= inst_index
         requires counts.call_epoch <= inst_index

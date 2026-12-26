@@ -227,8 +227,8 @@ machine emit_element_view(
                                             invalid,
                                         // A field read or write on a record element projects directly
                                         // through the checked element view without copying the record.
-                                        |view_writes|::should_defer_record_projection(typed, program, slot, read, projected, record, workspace, arenas) ->
-                                            |view_writes|::defer_record_element_projection(typed, program, slot, record, work_state, arenas),
+                                        |view_writes|::should_defer_record_projection(slot, read, projected, record, workspace, arenas) ->
+                                            |view_writes|::defer_record_element_projection(slot, record, work_state, arenas),
                                         length -> emit_measure(slot, source, tag, work_state, workspace, arenas),
                                         !|collection_views|::measure_with_access(@mutable workspace.input, source, measure_access, tag, work_state.next_op_id, measured) ->
                                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),

@@ -1,0 +1,103 @@
+use packed_integer_and_float.omg as pif;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public trait PackedStorageTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+public data StorageTest = machine() reaches |vm|::OsPageMemory crashes? Trap;
+
+public machine run_storage_test<const Test: StorageTest>()
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packed_output_at_large_offsets()
+    satisfies PackedStorageTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let add_gpr_request: |pif|::Packed128LoweringRequest = |pif|::Packed128LoweringRequest {
+        operation: |pif|::Packed128OpKind::WrappingAddI16x8,
+        result_place_id: 3u32,
+        result_slot_id: 7u32,
+        result_byte_size: 16u32,
+        immediate_control: 0u64,
+        shuffle_is_fast: false,
+        returns_in_gprs: true,
+        local_vector_only: false,
+        has_claims_or_qualifications: false,
+        has_reg_equivalent_key: true,
+        input_0: |pif|::PackedInputOperand {
+            place_id: 1u32,
+            is_shared_borrow: true,
+            in_vector_register: false,
+            register_id: 10u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        },
+        input_1: |pif|::PackedInputOperand {
+            place_id: 2u32,
+            is_shared_borrow: true,
+            in_vector_register: true,
+            register_id: 20u32,
+            byte_offset: 0u32,
+            byte_size: 16u32
+        },
+        input_2: |pif|::blank_packed_input()
+    };
+    match |dyn|::allocate_zeroed::<|pif|::EmittedInstruction>(1048580u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_instructions } -> {
+            mutable instructions: |dyn|::DynamicBuffer<|pif|::EmittedInstruction> = move raw_instructions;
+            match |dyn|::allocate_zeroed::<|pif|::EmittedMemoryAccess>(1048577u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|pif|::EmittedInstruction>(move instructions);
+                    crash Trap;
+                },
+                |dyn|::CreateOutcome::Ok { buffer as raw_accesses } -> {
+                    mutable accesses: |dyn|::DynamicBuffer<|pif|::EmittedMemoryAccess> = move raw_accesses;
+                    mutable state: |pif|::EmissionState = |pif|::initial_emission_state(100u32);
+                    state.instruction_count = 1048576u64;
+                    state.memory_access_count = 1048576u64;
+                    let status: |pif|::LoweringDiagnostic = |pif|::lower_packed_128_instruction(
+                        |pif|::x86_64_baseline_capabilities(),
+                        add_gpr_request,
+                        |dyn|::as_mut_slice::<|pif|::EmittedInstruction>(@mutable instructions),
+                        |dyn|::as_mut_slice::<|pif|::EmittedMemoryAccess>(@mutable accesses),
+                        @mutable state
+                    );
+                    let full: |pif|::LoweringDiagnostic = |pif|::lower_packed_128_instruction(
+                        |pif|::x86_64_baseline_capabilities(),
+                        add_gpr_request,
+                        |dyn|::as_mut_slice::<|pif|::EmittedInstruction>(@mutable instructions),
+                        |dyn|::as_mut_slice::<|pif|::EmittedMemoryAccess>(@mutable accesses),
+                        @mutable state
+                    );
+                    |dyn|::release::<|pif|::EmittedMemoryAccess>(move accesses);
+                    |dyn|::release::<|pif|::EmittedInstruction>(move instructions);
+                    check(status in |pif|::LoweringDiagnostic::Ok);
+                    check(full in |pif|::LoweringDiagnostic::OutputBufferFull);
+                    check(state.instruction_count == 1048580u64 && state.memory_access_count == 1048577u64);
+                }
+            }
+        }
+    }
+}

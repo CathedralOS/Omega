@@ -11,7 +11,7 @@ public machine count_with_scratch(
     implicit: bool8,
     build_files: u64,
     product_files: u64,
-    imports: @|catalog|::EntryImports,
+    imports: @[|catalog|::Occurrence],
     selected: @|contracts|::EntryContractSelection,
     roots: @mutable [|catalog|::Occurrence],
     active: @mutable [bool8],
@@ -32,10 +32,10 @@ public machine count_with_scratch(
             }
     };
     transition {
-        build == 0 || product_files == 0 || mask == 0 || imports.count > imports.edges.length -> 0,
+        build == 0 || product_files == 0 || mask == 0 -> 0,
         _ -> {
             let firmware: bool8 = (mask & |contracts|::contract_bit(|contracts|::CONTRACT_UEFI_X64)) != 0;
-            let end: u64 = collect(imports, firmware, roots, 0, 0);
+            let end: u64 = collect(imports, firmware, roots, |catalog|::FILE_COUNT +| imports.length, 0, 0);
             mutable chosen: |catalog|::SelectionHeader;
             let header: |catalog|::EntryImportsHeader = |catalog|::EntryImportsHeader { count: end, .. };
             match |catalog|::closure_slices(header, roots, 0, @mutable chosen, active, edges, expanded, true) {
@@ -50,7 +50,7 @@ machine count_dynamic(
     implicit: bool8,
     build_files: u64,
     product_files: u64,
-    imports: @|catalog|::EntryImports,
+    imports: @[|catalog|::Occurrence],
     selected: @|contracts|::EntryContractSelection,
     occurrence_capacity: u64
 ) -> u64
@@ -113,24 +113,17 @@ public machine count(
     implicit: bool8,
     build_files: u64,
     product_files: u64,
-    imports: @|catalog|::EntryImports,
+    imports: @[|catalog|::Occurrence],
+    count: u64,
     selected: @|contracts|::EntryContractSelection
 ) -> u64
     reaches |vm|::OsPageMemory {
     transition {
         build_files == 0 && !implicit -> 0,
-        product_files == 0 || imports.count > imports.edges.length -> 0,
+        product_files == 0 || count > imports.length -> 0,
         _ -> {
-            let needed: u64 = |catalog|::FILE_COUNT +| imports.count;
-            let initial: u64 = match needed > 0u64 {
-                true -> needed,
-                false -> 1u64
-            };
-            let first: u64 = count_dynamic(implicit, build_files, product_files, imports, selected, initial);
-            match first != 0u64 {
-                true -> first,
-                false -> count_dynamic(implicit, build_files, product_files, imports, selected, |catalog|::IMPORT_CAPACITY +| |catalog|::FILE_COUNT)
-            }
+            let needed: u64 = |catalog|::FILE_COUNT +| count +| |catalog|::CATALOG_IMPORT_COUNT;
+            count_dynamic(implicit, build_files, product_files, @imports[..count], selected, needed)
         }
     }
 }
@@ -156,16 +149,18 @@ machine entry_root(
 // This projection needs only installed targets. The capture queue already
 // counted local files once per owner, regardless of how many aliases name them.
 machine collect(
-    imports: @|catalog|::EntryImports,
+    imports: @[|catalog|::Occurrence],
     firmware: bool8,
     roots: @mutable [|catalog|::Occurrence],
+    limit: u64,
     index: u64,
     used: u64
 ) -> u64
-    requires index <= |catalog|::FILE_COUNT + |catalog|::IMPORT_CAPACITY
-    terminates by |catalog|::FILE_COUNT + |catalog|::IMPORT_CAPACITY - index {
+    requires index <= limit
+    terminates by limit - index {
     transition {
-        used >= roots.length -> used,
+        index == limit -> used,
+        used >= roots.length -> 18446744073709551615u64,
         index < |catalog|::FILE_COUNT -> {
             let keep: bool8 = entry_root(|catalog|::unit_path(index), firmware);
             match keep {
@@ -178,6 +173,7 @@ machine collect(
                 imports,
                 firmware,
                 roots,
+                limit,
                 index + 1,
                 used +| match keep {
                     true -> 1u64,
@@ -188,12 +184,12 @@ machine collect(
         _ -> {
             let ordinal: u64 = index - |catalog|::FILE_COUNT;
             transition {
-                ordinal >= imports.count || ordinal >= imports.edges.length || ordinal >= |catalog|::IMPORT_CAPACITY -> used,
-                imports.edges[ordinal].target in |catalog|::Target::Installed -> {
-                    roots[used] = imports.edges[ordinal];
-                    collect(imports, firmware, roots, index + 1, used + 1)
+                ordinal >= imports.length -> used,
+                imports[ordinal].target in |catalog|::Target::Installed -> {
+                    roots[used] = imports[ordinal];
+                    collect(imports, firmware, roots, limit, index + 1, used + 1)
                 },
-                _ -> collect(imports, firmware, roots, index + 1, used)
+                _ -> collect(imports, firmware, roots, limit, index + 1, used)
             }
         }
     }

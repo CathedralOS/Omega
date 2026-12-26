@@ -5,10 +5,9 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public const MAX_TYPES: u64 = 65535u64;
-public const MAX_TYPE_ARGS: u64 = 524288u64;
-public const MAX_BUILD_SELECTIONS: u64 = 4096u64;
-public const MAX_ERASED_DATA: u64 = 256u64;
+// The verifier consumes u32 type IDs and argument offsets.
+public const MAX_TYPES: u64 = 4294967295u64;
+public const MAX_TYPE_ARGS: u64 = 4294967295u64;
 
 public const MAX_SYMBOLS: u64 = 1310720u64;
 public const TYPE_NONE: u32 = 0u32;

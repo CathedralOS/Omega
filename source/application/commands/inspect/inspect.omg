@@ -1154,7 +1154,7 @@ machine compile_and_inspect_source(
                                 true -> {
                                     match blocks? |source_owner|::direct(
                                             executable,
-                                            @scratch.build_inputs,
+                                            |build_sources|::product_view(@scratch.build_inputs, @owned_pages.scratch.sources),
                                             |page_slabs|::slice_bytes(@owned_pages.product_pool),
                                             @mutable scratch.children,
                                             @mutable scratch.owner,

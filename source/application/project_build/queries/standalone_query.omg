@@ -1521,6 +1521,7 @@ public data Attempt [copy] {
 machine reset_query_request_headers(
     inputs: @mutable |sources|::Workspace
 ) {
+    inputs.hosted_product = false;
     inputs.requests.capture_only = false;
     inputs.requests.count = 0u64;
     inputs.requests.used = 0u64;

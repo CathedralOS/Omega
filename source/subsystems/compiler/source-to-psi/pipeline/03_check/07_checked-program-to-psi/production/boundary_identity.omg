@@ -8,17 +8,48 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
-data Text {
-    bytes: [u8; 2048];
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+
+// Intermediate coordinates cannot exceed their enclosing name. Keep the
+// storage demand-paged and use the destination's byte limit throughout.
+data Text [linear] {
+    empty: [u8; 0];
+    bytes: |dyn|::CreateOutcome<u8>;
     writer: |encoding|::Writer;
 }
 
-machine text(
-    value: @Text
-) -> @[u8] {
-    transition value.writer.ok && value.writer.length <= value.bytes.length {
-        true -> @value.bytes[..value.writer.length],
-        false -> ""
+machine create_text(
+    limit: u64
+) -> Text {
+    Text {
+        empty: [],
+        bytes: |dyn|::allocate_zeroed::<u8>(limit),
+        writer: |encoding|::start()
+    }
+}
+
+machine release_text(
+    value: Text
+) {
+    let { bytes, .. } = move value;
+    transition move bytes {
+        |dyn|::CreateOutcome::Failed -> {},
+        |dyn|::CreateOutcome::Ok { buffer } -> |dyn|::release::<u8>(move buffer)
+    }
+}
+
+machine text<'view>(
+    value: @'view Text
+) -> @'view [u8] {
+    transition value.bytes in |dyn|::CreateOutcome::Ok {
+        false -> @value.empty[..],
+        true -> {
+            let bytes: @[u8] = |dyn|::as_slice::<u8>(@value.bytes.buffer);
+            transition value.writer.ok && value.writer.length <= bytes.length {
+                true -> @bytes[..value.writer.length],
+                false -> @bytes[..0]
+            }
+        }
     }
 }
 
@@ -26,7 +57,12 @@ machine append(
     value: @mutable Text,
     part: @[u8]
 ) {
-    |encoding|::append(@mutable value.bytes[..], @mutable value.writer, part)
+    transition value.bytes in |dyn|::CreateOutcome::Ok {
+        true -> |encoding|::append(|dyn|::as_mut_slice::<u8>(@mutable value.bytes.buffer), @mutable value.writer, part),
+        false -> {
+            value.writer.ok = false;
+        }
+    }
 }
 
 machine atom(
@@ -34,7 +70,61 @@ machine atom(
     tag: @[u8],
     part: @[u8]
 ) {
-    |encoding|::atom(@mutable value.bytes[..], @mutable value.writer, tag, part)
+    transition value.bytes in |dyn|::CreateOutcome::Ok {
+        true -> |encoding|::atom(|dyn|::as_mut_slice::<u8>(@mutable value.bytes.buffer), @mutable value.writer, tag, part),
+        false -> {
+            value.writer.ok = false;
+        }
+    }
+}
+
+machine write_nominal(
+    value: @mutable Text,
+    key: @[u8; 32],
+    path: @[u8]
+) {
+    transition value.bytes in |dyn|::CreateOutcome::Ok {
+        true -> |encoding|::nominal(|dyn|::as_mut_slice::<u8>(@mutable value.bytes.buffer), @mutable value.writer, key, path),
+        false -> {
+            value.writer.ok = false;
+        }
+    }
+}
+
+machine write_parameters(
+    value: @mutable Text,
+    input: @|codec|::CanonicalPublishInput,
+    order: u64,
+    scalar: u64,
+    structural: u64
+) {
+    transition value.bytes in |dyn|::CreateOutcome::Ok {
+        true ->
+            |codec|::boundary_parameter_coordinates(
+                input,
+                order,
+                scalar,
+                structural,
+                |dyn|::as_mut_slice::<u8>(@mutable value.bytes.buffer),
+                @mutable value.writer
+            ),
+        false -> {
+            value.writer.ok = false;
+        }
+    }
+}
+
+machine write_callable(
+    value: @mutable Text,
+    path: @[u8],
+    parameters: @[u8]
+) {
+    transition value.bytes in |dyn|::CreateOutcome::Ok {
+        true -> |encoding|::named_callable(|dyn|::as_mut_slice::<u8>(@mutable value.bytes.buffer), @mutable value.writer, path, parameters, ""),
+        false -> {
+            value.writer.ok = false;
+        }
+    }
 }
 
 machine nominal(
@@ -76,19 +166,22 @@ public machine format_service_identity(
     transition path.length == 0 || position > output.length {
         true -> 0,
         false -> {
-            mutable declaration: Text;
+            mutable declaration: Text = create_text(output.length -| position);
             declaration.writer = |encoding|::start();
-            |encoding|::nominal(@mutable declaration.bytes[..], @mutable declaration.writer, key, path);
-            mutable application: Text;
+            write_nominal(@mutable declaration, key, path);
+            mutable application: Text = create_text(output.length -| position);
             trait_application(text(@declaration), @mutable application);
             let encoded: @[u8] = text(@application);
-            transition !declaration.writer.ok || !application.writer.ok || encoded.length == 0 || encoded.length > output.length - position {
+            let outcome: u64 = match !declaration.writer.ok || !application.writer.ok || encoded.length == 0 || encoded.length > output.length - position {
                 true -> 0,
                 false -> {
                     copy_bytes(@mutable output[position..position + encoded.length], encoded, 0);
                     encoded.length
                 }
-            }
+            };
+            release_text(move application);
+            release_text(move declaration);
+            outcome
         }
     }
 
@@ -139,18 +232,21 @@ public machine encode_toolchain_storage(
     transition {
         first >= end || end > input.name_pool.length -> false,
         _ -> {
-            mutable declaration: Text;
+            mutable declaration: Text = create_text(input.name_pool.length -| first);
             nominal(@mutable declaration, @input.name_pool[first..end]);
-            mutable application: Text;
+            mutable application: Text = create_text(input.name_pool.length -| first);
             application.writer = |encoding|::start();
             atom(@mutable application, "name", text(@declaration));
-            transition declaration.writer.ok && application.writer.ok {
+            let outcome: bool8 = match declaration.writer.ok && application.writer.ok {
                 false -> false,
                 true -> {
                     input.name_len = first;
                     |codec|::push_name_bytes(input, text(@application)) == first
                 }
-            }
+            };
+            release_text(move application);
+            release_text(move declaration);
+            outcome
         }
     }
 }
@@ -163,19 +259,32 @@ public machine encode_local_storage(
     transition {
         first >= end || end > input.name_pool.length -> false,
         _ -> {
-            mutable application: Text;
+            mutable application: Text = create_text(input.name_pool.length -| first);
             application.writer = |encoding|::start();
             append(@mutable application, "name(");
             append(@mutable application, @input.name_pool[first..end]);
             append(@mutable application, ")");
-            transition application.writer.ok {
+            let outcome: bool8 = match application.writer.ok {
                 false -> false,
                 true -> {
                     input.name_len = first;
                     |codec|::push_name_bytes(input, text(@application)) == first
                 }
-            }
+            };
+            release_text(move application);
+            outcome
         }
+    }
+}
+
+machine write_application(
+    application: @mutable Text,
+    service: bool8,
+    declaration: @[u8]
+) {
+    transition service {
+        true -> trait_application(declaration, application),
+        false -> atom(application, "name", declaration)
     }
 }
 
@@ -189,24 +298,21 @@ machine package_application(
     transition {
         first >= end || end > input.name_pool.length -> false,
         _ -> {
-            mutable declaration: Text;
+            mutable declaration: Text = create_text(input.name_pool.length -| first);
             declaration.writer = |encoding|::start();
-            |encoding|::nominal(@mutable declaration.bytes[..], @mutable declaration.writer, key, @input.name_pool[first..end]);
-            mutable application: Text;
-            match service {
-                true -> trait_application(text(@declaration), @mutable application),
-                false -> {
-                    application.writer = |encoding|::start();
-                    atom(@mutable application, "name", text(@declaration));
-                }
-            };
-            transition declaration.writer.ok && application.writer.ok {
+            write_nominal(@mutable declaration, key, @input.name_pool[first..end]);
+            mutable application: Text = create_text(input.name_pool.length -| first);
+            write_application(@mutable application, service, text(@declaration));
+            let outcome: bool8 = match declaration.writer.ok && application.writer.ok {
                 false -> false,
                 true -> {
                     input.name_len = first;
                     |codec|::push_name_bytes(input, text(@application)) == first
                 }
-            }
+            };
+            release_text(move application);
+            release_text(move declaration);
+            outcome
         }
     }
 }
@@ -228,28 +334,33 @@ public machine encode_requirement(
     transition {
         first >= member || member >= end || end > input.name_pool.length -> invalid,
         _ -> {
-            mutable owner: Text;
+            mutable owner: Text = create_text(input.name_pool.length -| first);
             owner.writer = |encoding|::start();
-            |encoding|::nominal(@mutable owner.bytes[..], @mutable owner.writer, key, @input.name_pool[first..member]);
-            mutable path: Text;
+            write_nominal(@mutable owner, key, @input.name_pool[first..member]);
+            mutable path: Text = create_text(input.name_pool.length -| first);
             path.writer = |encoding|::start();
-            |encoding|::nominal(@mutable path.bytes[..], @mutable path.writer, key, @input.name_pool[first..end]);
-            mutable params: Text;
+            write_nominal(@mutable path, key, @input.name_pool[first..end]);
+            mutable params: Text = create_text(input.name_pool.length -| first);
             params.writer = |encoding|::start();
-            |codec|::boundary_parameter_coordinates(input, order, scalar, structural, @mutable params.bytes[..], @mutable params.writer);
-            mutable callable: Text;
+            write_parameters(@mutable params, input, order, scalar, structural);
+            mutable callable: Text = create_text(input.name_pool.length -| first);
             callable.writer = |encoding|::start();
-            |encoding|::named_callable(@mutable callable.bytes[..], @mutable callable.writer, text(@path), text(@params), "");
-            transition owner.writer.ok && path.writer.ok && params.writer.ok && callable.writer.ok {
+            write_callable(@mutable callable, text(@path), text(@params));
+            let outcome: u64 = match owner.writer.ok && path.writer.ok && params.writer.ok && callable.writer.ok {
                 false -> invalid,
                 true -> {
                     input.name_len = first;
-                    transition |codec|::push_name_bytes(input, text(@owner)) == first {
+                    match |codec|::push_name_bytes(input, text(@owner)) == first {
                         true -> |codec|::push_name_bytes(input, text(@callable)),
                         false -> invalid
                     }
                 }
-            }
+            };
+            release_text(move callable);
+            release_text(move params);
+            release_text(move path);
+            release_text(move owner);
+            outcome
         }
     }
 }
@@ -270,41 +381,50 @@ machine parameters(
     append(value, ")")
 }
 
+machine write_operand(
+    operand: @mutable Text,
+    access: u8,
+    coordinate: @[u8]
+) {
+    transition access == |tags|::ACCESS_MUTABLE_BORROW {
+        true -> {
+            append(operand, "ref-mut(");
+            append(operand, coordinate);
+            append(operand, ")");
+        },
+        false -> append(operand, coordinate)
+    }
+}
+
 machine encode(
     owner: @[u8],
     path: @[u8],
     targeted: bool8,
     coordinate: @[u8],
     access: u8,
-    result: @mutable Text
+    result: @mutable Text,
+    limit: u64
 ) -> bool8 {
     // The structural parameter names its referent. The applied type
     // argument includes the access granted by the formal as well.
-    mutable operand: Text;
+    mutable operand: Text = create_text(limit);
     operand.writer = |encoding|::start();
-    match access == |tags|::ACCESS_MUTABLE_BORROW {
-        true -> {
-            append(@mutable operand, "ref-mut(");
-            append(@mutable operand, coordinate);
-            append(@mutable operand, ")");
-        },
-        false -> append(@mutable operand, coordinate)
-    };
+    write_operand(@mutable operand, access, coordinate);
     let argument: @[u8] = text(@operand);
-    mutable declaration: Text;
+    mutable declaration: Text = create_text(limit);
     nominal(@mutable declaration, owner);
-    mutable application: Text;
+    mutable application: Text = create_text(limit);
     trait_application(text(@declaration), @mutable application);
-    mutable member: Text;
+    mutable member: Text = create_text(limit);
     nominal(@mutable member, path);
-    mutable formal: Text;
+    mutable formal: Text = create_text(limit);
     parameters(@mutable formal, targeted, "named(name($T0))");
-    mutable template: Text;
+    mutable template: Text = create_text(limit);
     template.writer = |encoding|::start();
-    |encoding|::named_callable(@mutable template.bytes[..], @mutable template.writer, text(@member), text(@formal), "");
-    mutable actual: Text;
+    write_callable(@mutable template, text(@member), text(@formal));
+    mutable actual: Text = create_text(limit);
     parameters(@mutable actual, targeted, argument);
-    mutable closed: Text;
+    mutable closed: Text = create_text(limit);
     closed.writer = |encoding|::start();
     append(@mutable closed, "closed-requirement(");
     atom(@mutable closed, "template", text(@template));
@@ -316,9 +436,18 @@ machine encode(
     atom(@mutable closed, "parameters", text(@actual));
     append(@mutable closed, ")");
     result.writer = |encoding|::start();
-    |encoding|::named_callable(@mutable result.bytes[..], @mutable result.writer, text(@member), text(@closed), "");
-    operand.writer.ok && declaration.writer.ok && application.writer.ok && member.writer.ok && formal.writer.ok && template.writer.ok && actual.writer.ok
-        && closed.writer.ok && result.writer.ok
+    write_callable(result, text(@member), text(@closed));
+    let ok: bool8 = operand.writer.ok && declaration.writer.ok && application.writer.ok && member.writer.ok && formal.writer.ok && template.writer.ok
+        && actual.writer.ok && closed.writer.ok && result.writer.ok;
+    release_text(move closed);
+    release_text(move actual);
+    release_text(move template);
+    release_text(move formal);
+    release_text(move member);
+    release_text(move application);
+    release_text(move declaration);
+    release_text(move operand);
+    ok
 }
 
 // The simple owner and member names have just been appended. The root
@@ -347,12 +476,26 @@ public machine append_application(
                     let record: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
                     let first: u64 = record.name_start;
                     let limit: u64 = first +| record.name_len;
-                    mutable encoded: Text;
-                    transition {
-                        record.id != id || !record.has_type_coordinate || first >= limit || limit > owner_start || limit > input.name_pool.length -> invalid,
-                        !encode(@input.name_pool[owner_start..owner_end], @input.name_pool[owner_start..end], scalars == 2, @input.name_pool[first..limit], input.boundary_struct_params[structural].access, @mutable encoded) ->
-                            invalid,
-                        _ -> |codec|::push_name_bytes(input, text(@encoded))
+                    transition record.id != id || !record.has_type_coordinate || first >= limit || limit > owner_start || limit > input.name_pool.length {
+                        true -> invalid,
+                        false -> {
+                            mutable encoded: Text = create_text(input.name_pool.length -| end);
+                            let ok: bool8 = encode(
+                                @input.name_pool[owner_start..owner_end],
+                                @input.name_pool[owner_start..end],
+                                scalars == 2,
+                                @input.name_pool[first..limit],
+                                input.boundary_struct_params[structural].access,
+                                @mutable encoded,
+                                input.name_pool.length -| end
+                            );
+                            let outcome: u64 = match ok {
+                                true -> |codec|::push_name_bytes(input, text(@encoded)),
+                                false -> invalid
+                            };
+                            release_text(move encoded);
+                            outcome
+                        }
                     }
                 }
             }

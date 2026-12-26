@@ -169,10 +169,8 @@ machine from_file(
         user && (!file.has_package_identity || !|provenance|::package_key_eq(file.package_identity, root)) ->
             Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
         !user && !|custody|::source_origin_is_toolchain(file.origin) -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
-        position.start > pool.length || position.len > pool.length - position.start || position.len > |custody|::MAX_BYTES_LEN ->
-            Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
-        range_value.start > pool.length || range_value.len > pool.length - range_value.start || range_value.len > |custody|::MAX_BYTES_LEN ->
-            Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+        position.start > pool.length || position.len > pool.length - position.start -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+        range_value.start > pool.length || range_value.len > pool.length - range_value.start -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
         span.start > pool.length || span.len > pool.length - span.start -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
         _ -> {
             let path: @[u8] = @pool[position.start..position.start + position.len];
