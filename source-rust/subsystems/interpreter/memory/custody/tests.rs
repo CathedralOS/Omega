@@ -884,7 +884,7 @@ fn a_linear_move_consumes_an_empty_case_but_requires_the_selected_payload() {
             .stage_constructor_operand(&source, &mut frontier, &mut consumed)
             .unwrap()
     );
-    assert_eq!(consumed, [source.clone()]);
+    assert_eq!(consumed, std::slice::from_ref(&source));
     assert_eq!(
         vacant.stage_constructor_operand(&source, &mut frontier, &mut consumed),
         Err(TerminalInterpretError::ClaimTransferMismatch)
