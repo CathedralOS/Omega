@@ -317,3 +317,73 @@ public machine test_case_artifact_retention_requires_a_nonempty_eligible_batch()
     assert_true(!|entry|::should_retain_case_artifacts(true, @blocked[..]));
     assert_true(!|entry|::should_retain_case_artifacts(false, @retainable[..]));
 }
+
+machine slices_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    match left.length == right.length {
+        false -> false,
+        true -> slices_equal_loop(left, right, 0u64)
+    }
+}
+
+machine slices_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    match index == left.length {
+        true -> true,
+        false ->
+            match left[index] == right[index] {
+                false -> false,
+                true -> slices_equal_loop(left, right, index + 1u64)
+            }
+    }
+}
+
+public machine test_forward_output_status_and_entry_ram_row_formatting()
+    satisfies RunAndSavedProgramTests::run
+    crashes? Trap {
+    // Positive: both stdout and stderr write exact counts -> 0.
+    assert_true(|entry|::forwarded_output_exit_status(true, 12u64, 12u64, true, 5u64, 5u64) == |rsp|::RUN_OK_EXIT);
+    assert_true(|entry|::forwarded_output_exit_status(true, 0u64, 0u64, true, 0u64, 0u64) == |rsp|::RUN_OK_EXIT);
+    // Negative: error or short write on either stream -> 200.
+    assert_true(|entry|::forwarded_output_exit_status(false, 12u64, 12u64, true, 5u64, 5u64) == |rsp|::RUN_FAILURE_EXIT);
+    assert_true(|entry|::forwarded_output_exit_status(true, 11u64, 12u64, true, 5u64, 5u64) == |rsp|::RUN_FAILURE_EXIT);
+    assert_true(|entry|::forwarded_output_exit_status(true, 12u64, 12u64, false, 5u64, 5u64) == |rsp|::RUN_FAILURE_EXIT);
+    assert_true(|entry|::forwarded_output_exit_status(true, 12u64, 12u64, true, 4u64, 5u64) == |rsp|::RUN_FAILURE_EXIT);
+
+    // Positive: empty and populated entry RAM rows match Rust format exactly.
+    mutable row_buf: [u8; 64] = zero_value::<[u8; 64]>();
+    let empty_bytes: [u8; 0] = [];
+    let empty_row: |obs|::FormatResult = |entry|::format_private_entry_ram_row(@mutable row_buf[..], 7u32, @empty_bytes[..]);
+    let expected_empty: @[u8] = "entry RAM 7: \n";
+    match empty_row.status == |obs|::FMT_OK && empty_row.len == expected_empty.length && empty_row.len <= row_buf.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            assert_true(slices_equal(@row_buf[0u64..empty_row.len], expected_empty));
+        }
+    };
+
+    let sample_bytes: [u8; 3] = [0x0au8, 0x5fu8, 0xffu8];
+    let filled_row: |obs|::FormatResult = |entry|::format_private_entry_ram_row(@mutable row_buf[..], 42u32, @sample_bytes[..]);
+    let expected_filled: @[u8] = "entry RAM 42: 0a5fff\n";
+    match filled_row.status == |obs|::FMT_OK && filled_row.len == expected_filled.length && filled_row.len <= row_buf.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            assert_true(slices_equal(@row_buf[0u64..filled_row.len], expected_filled));
+        }
+    };
+
+    // Negative: 1-byte-short buffer fails closed with FMT_ERR_CAPACITY.
+    let short_row: |obs|::FormatResult = |entry|::format_private_entry_ram_row(@mutable row_buf[0u64..expected_filled.length - 1u64], 42u32, @sample_bytes[..]);
+    assert_true(short_row.status == |obs|::FMT_ERR_CAPACITY && short_row.len == 0u64);
+}

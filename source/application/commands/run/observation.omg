@@ -9,6 +9,7 @@ use {omega_source}/source.omg as src;
 use {system}/arguments/arguments.omg as argv;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/console/console.omg as out;
 use {system}/console/stderr.omg as err;
 use {cli_execution}/run.omg as policy;
 
@@ -139,4 +140,151 @@ machine failed(
     |err|::ErrorConsole::write(": ");
     |err|::ErrorConsole::write_line(reason);
     |policy|::RUN_FAILURE_EXIT
+}
+
+machine io_error_reason(
+    kind: |fs|::ErrorKind
+) -> @[u8] {
+    match kind {
+        |fs|::ErrorKind::Other -> "other I/O error",
+        |fs|::ErrorKind::NotFound -> "not found",
+        |fs|::ErrorKind::PermissionDenied -> "permission denied",
+        |fs|::ErrorKind::AlreadyExists -> "already exists",
+        |fs|::ErrorKind::BadDescriptor -> "bad descriptor",
+        |fs|::ErrorKind::IsADirectory -> "is a directory",
+        |fs|::ErrorKind::WouldBlock -> "would block",
+        |fs|::ErrorKind::Unsupported -> "unsupported",
+        |fs|::ErrorKind::InvalidInput -> "invalid input",
+        |fs|::ErrorKind::WriteZero -> "write zero",
+        |fs|::ErrorKind::BrokenPipe -> "broken pipe",
+        |fs|::ErrorKind::Interrupted -> "interrupted"
+    }
+}
+
+machine forward_failed(
+    reason: @[u8]
+) -> i32
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write("cannot forward program output: ");
+    |err|::ErrorConsole::write_line(reason);
+    |policy|::RUN_FAILURE_EXIT
+}
+
+// Writes all buffered guest stdout bytes then stderr bytes to the host streams,
+// matching `source-rust/application/src/commands/run/run.rs::forward_output_or_exit`.
+public machine forward_output(
+    stdout: @[u8],
+    stderr: @[u8]
+) -> i32
+    reaches |process|::StandardOutput + |process|::StandardError {
+    match |out|::Console::write_stdout_bytes(stdout) {
+        |fs|::IoResult::Error { kind } -> forward_failed(io_error_reason(kind)),
+        |fs|::IoResult::Ok { count as out_count } ->
+            match out_count == stdout.length {
+                false -> forward_failed("short write to stdout"),
+                true ->
+                    match |err|::ErrorConsole::write_stderr_bytes(stderr) {
+                        |fs|::IoResult::Error { kind } -> forward_failed(io_error_reason(kind)),
+                        |fs|::IoResult::Ok { count as err_count } -> {
+                            let status: i32 = |policy|::forwarded_output_exit_status(true, out_count, stdout.length, true, err_count, stderr.length);
+                            match status == |policy|::RUN_OK_EXIT {
+                                true -> status,
+                                false -> forward_failed("short write to stderr")
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine lower_hex_digit(
+    value: u8
+) -> u8
+    requires value < 16u8 {
+    match value < 10u8 {
+        true -> 48u8 + value,
+        false -> 87u8 + value
+    }
+}
+
+machine encode_hex_chunk_loop(
+    source: @[u8],
+    dst: @mutable [u8],
+    out_pos: u64,
+    index: u64
+) -> u64
+    requires out_pos <= dst.length && index <= source.length
+    ensures result <= dst.length
+    terminates by source.length - index {
+    transition index < source.length {
+        false -> out_pos,
+        true ->
+            match dst.length >= 2u64 && out_pos <= dst.length - 2u64 {
+                false -> out_pos,
+                true -> {
+                    let byte: u8 = source[index];
+                    dst[out_pos] = lower_hex_digit((byte >> 4u8) & 15u8);
+                    dst[out_pos + 1u64] = lower_hex_digit(byte & 15u8);
+                    encode_hex_chunk_loop(source, dst, out_pos + 2u64, index + 1u64)
+                }
+            }
+    }
+}
+
+machine write_stderr_exact(
+    bytes: @[u8]
+) -> bool8
+    reaches |process|::StandardError {
+    match |err|::ErrorConsole::write_stderr_bytes(bytes) {
+        |fs|::IoResult::Error { kind as _ } -> false,
+        |fs|::IoResult::Ok { count } -> count == bytes.length
+    }
+}
+
+machine stream_hex_bytes(
+    contents: @[u8],
+    offset: u64
+) -> bool8
+    requires offset <= contents.length
+    reaches |process|::StandardError
+    terminates by contents.length - offset {
+    match offset == contents.length {
+        true -> true,
+        false -> {
+            let remaining: u64 = contents.length - offset;
+            let chunk_len: u64 = match remaining <= 128u64 {
+                true -> remaining,
+                false -> 128u64
+            };
+            mutable hex_chunk: [u8; 256];
+            let source_tail: @[u8] = @contents[offset..contents.length];
+            let encoded_len: u64 = encode_hex_chunk_loop(@source_tail[0u64..chunk_len], @mutable hex_chunk[..], 0u64, 0u64);
+            match write_stderr_exact(@hex_chunk[0u64..encoded_len]) {
+                false -> false,
+                true -> stream_hex_bytes(contents, offset + chunk_len)
+            }
+        }
+    }
+}
+
+// Writes `entry RAM <position>: <lowercase hex>\n` to stderr in fixed I/O chunks
+// with no upper bound on `contents.length`, matching `commands/run/run.rs::print_private_entry_ram`.
+public machine print_private_entry_ram_row(
+    position: u32,
+    contents: @[u8]
+) -> bool8
+    reaches |process|::StandardError {
+    mutable header: [u8; 32];
+    let after_prefix: u64 = |src|::append_bytes(@mutable header[..], 0u64, "entry RAM ");
+    let after_pos: u64 = |src|::append_u64_decimal(@mutable header[..], after_prefix, position as u64);
+    let header_len: u64 = |src|::append_bytes(@mutable header[..], after_pos, ": ");
+    let newline: [u8; 1] = [10u8];
+    match write_stderr_exact(@header[0u64..header_len]) {
+        false -> false,
+        true ->
+            match stream_hex_bytes(contents, 0u64) {
+                false -> false,
+                true -> write_stderr_exact(@newline[..])
+            }
+    }
 }

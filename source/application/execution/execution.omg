@@ -140,6 +140,14 @@ public machine format_case_output_filename(
     |obs|::format_case_output_filename(out, case_name, suffix)
 }
 
+public machine format_private_entry_ram_row(
+    out: @mutable [u8],
+    position: u32,
+    contents: @[u8]
+) -> |obs|::FormatResult {
+    |obs|::format_private_entry_ram_row(out, position, contents)
+}
+
 public machine contained_default_limits(
 ) -> |pol|::ContainedPolicyLimits {
     |pol|::contained_default_limits()
@@ -239,6 +247,17 @@ public machine cases_batch_exit_status(
     all_cases_complete: bool8
 ) -> i32 {
     |run_mod|::cases_batch_exit_status(all_cases_complete)
+}
+
+public machine forwarded_output_exit_status(
+    stdout_ok: bool8,
+    stdout_written: u64,
+    stdout_expected: u64,
+    stderr_ok: bool8,
+    stderr_written: u64,
+    stderr_expected: u64
+) -> i32 {
+    |run_mod|::forwarded_output_exit_status(stdout_ok, stdout_written, stdout_expected, stderr_ok, stderr_written, stderr_expected)
 }
 
 public machine has_stdin_extension(
