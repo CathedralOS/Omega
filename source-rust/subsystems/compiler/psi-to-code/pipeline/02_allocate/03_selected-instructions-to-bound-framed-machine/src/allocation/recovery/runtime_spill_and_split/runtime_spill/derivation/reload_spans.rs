@@ -138,7 +138,6 @@ pub(super) fn plan_reload_spans_with_snapshot(
     snapshot_slot: Option<&mut Option<ReloadSpanSnapshot>>,
 ) -> ReloadSpanPlan {
     let victim = scanned.victim;
-    let flexible_uses = &scanned.flexible_uses;
     let use_blocks = &scanned.use_blocks;
     let structural_uses = &scanned.structural_uses;
     let use_positions = &scanned.use_positions;
@@ -148,7 +147,7 @@ pub(super) fn plan_reload_spans_with_snapshot(
     let store = constraints.store;
     let bits_conversion = &constraints.bits_conversion;
     let allow_shared = span_policy != RuntimeSpillSpanPolicy::PerUse;
-    let any_flexible = allow_shared && flexible_uses.iter().any(|&flexible| flexible);
+    let any_flexible = allow_shared && use_positions.iter().any(|pos| pos.flexible);
     if !any_flexible && redefinitions.is_empty() && structural_uses.is_empty() {
         return ReloadSpanPlan {
             shared_reload: vec![false; function.blocks.len()],
@@ -316,9 +315,9 @@ pub(super) fn plan_reload_spans_with_snapshot(
                 &[],
             )
         };
-    let shared_reload: Vec<bool> = flexible_uses
+    let shared_reload: Vec<bool> = use_positions
         .iter()
-        .map(|&flexible| flexible && base_surviving_home)
+        .map(|pos| pos.flexible && base_surviving_home)
         .collect();
     let writes_class_unit = |instruction: &selected_instructions::SelectedInstruction| -> bool {
         instruction
@@ -880,9 +879,9 @@ mod cursor_tests {
             resident_bindings: Vec::new(),
             uses: 2,
             use_blocks: vec![0],
-            flexible_uses: vec![true],
             use_positions: vec![BlockUsePositions {
                 unpinned: vec![0, 1],
+                flexible: true,
                 ..Default::default()
             }],
             retained_uses: Vec::new(),
@@ -1311,11 +1310,11 @@ mod pressure_span_tests {
                 resident_bindings: Vec::new(),
                 uses: 6,
                 use_blocks: vec![1],
-                flexible_uses: vec![false, true, false],
                 use_positions: vec![
                     BlockUsePositions::default(),
                     BlockUsePositions {
                         unpinned: vec![0, 1, 2, burst2_start, burst2_start + 1, burst2_start + 2],
+                        flexible: true,
                         ..Default::default()
                     },
                     BlockUsePositions::default(),
@@ -1573,9 +1572,9 @@ mod pressure_span_tests {
             resident_bindings: Vec::new(),
             uses: 3,
             use_blocks: vec![0],
-            flexible_uses: vec![true],
             use_positions: vec![BlockUsePositions {
                 unpinned: vec![burst_start, burst_start + 1, burst_start + 2],
+                flexible: true,
                 ..Default::default()
             }],
             retained_uses: Vec::new(),
@@ -1724,9 +1723,9 @@ mod pressure_span_tests {
             resident_bindings: Vec::new(),
             uses: 4,
             use_blocks: vec![0],
-            flexible_uses: vec![true],
             use_positions: vec![BlockUsePositions {
                 unpinned: vec![0, 1, 3, 4],
+                flexible: true,
                 ..Default::default()
             }],
             retained_uses: Vec::new(),

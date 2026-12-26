@@ -989,6 +989,7 @@ mod tests {
                 pinned: Vec::new(),
                 dedicated: Vec::new(),
                 end_of_block: false,
+                flexible: false,
             },
             slot::BlockUsePositions::default(),
         ];

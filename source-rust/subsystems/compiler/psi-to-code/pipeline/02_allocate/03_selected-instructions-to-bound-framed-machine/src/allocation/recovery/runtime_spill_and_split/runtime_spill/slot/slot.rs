@@ -274,6 +274,7 @@ pub(crate) struct BlockUsePositions {
     pub pinned: Vec<usize>,   // Ascending instruction indices with fixed-view uses.
     pub dedicated: Vec<usize>, // Ascending instruction indices with early-clobber tied uses.
     pub end_of_block: bool,   // True when a terminator or outgoing edge binding reloads the victim.
+    pub flexible: bool,       // True when any use in the block has no fixed view.
 }
 
 impl BlockUsePositions {
@@ -296,16 +297,11 @@ impl BlockUsePositions {
         self.unpinned[first]
     }
 
-    pub(crate) fn record_use(
-        &mut self,
-        instruction_index: usize,
-        fixed_view: bool,
-        flexible: &mut bool,
-    ) {
+    pub(crate) fn record_use(&mut self, instruction_index: usize, fixed_view: bool) {
         let recorded = if fixed_view {
             &mut self.pinned
         } else {
-            *flexible = true;
+            self.flexible = true;
             &mut self.unpinned
         };
         if recorded.last() != Some(&instruction_index) {
