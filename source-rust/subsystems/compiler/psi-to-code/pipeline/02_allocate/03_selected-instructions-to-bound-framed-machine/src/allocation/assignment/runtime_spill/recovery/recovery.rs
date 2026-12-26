@@ -161,13 +161,15 @@ fn seal_recovery_facts(
     retain_liveness: bool,
 ) -> Result<RuntimeSpillFacts, RuntimeSpillAllocationError> {
     let (liveness, ranges, legality) = unsealed
-        .seal_with_anchor_counts(
+        .seal_from_anchor_counts(
             &source.anchor_range_counts,
             source.anchor_legality_counts.as_ref(),
-            selected,
-            &source.availability,
-            source.environment.identity(),
-            retain_liveness,
+            selected_instruction_analyses::RecoverySealTarget {
+                selected,
+                availability: &source.availability,
+                register_environment: source.environment.identity(),
+                materialize_liveness: retain_liveness,
+            },
         )
         .map_err(RuntimeSpillAllocationError::Legality)?;
     Ok(RuntimeSpillFacts {
