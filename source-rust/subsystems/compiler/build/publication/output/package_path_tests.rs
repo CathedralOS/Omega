@@ -70,12 +70,12 @@ fn report(
     package: NativePackagePublicationReceipt,
 ) -> CompletedProduct {
     CompletedProduct {
-        product: CompileProduct::NativeExecutable(Box::new(PublishedNativeProduct {
+        product: CompileProduct::NativeExecutable(PublishedNativeProduct {
             runtime_provisions: None,
             executable,
             package: Some(package),
             application,
-        })),
+        }),
         wrote_output: true,
     }
 }
@@ -154,12 +154,12 @@ fn package_path_requires_the_package_and_executable_receipts_to_agree() {
         assert_eq!(accepted.package_publication(), Some(&package));
 
         let flat_only = CompletedProduct {
-            product: CompileProduct::NativeExecutable(Box::new(PublishedNativeProduct {
+            product: CompileProduct::NativeExecutable(PublishedNativeProduct {
                 runtime_provisions: None,
                 executable: flat(),
                 package: None,
                 application: application.clone(),
-            })),
+            }),
             wrote_output: true,
         };
         assert_eq!(flat_only.checked_native_package_path(), None);

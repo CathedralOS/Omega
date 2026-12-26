@@ -100,7 +100,6 @@
 1 source-rust/subsystems/compiler/build/providers/plans/digest_encoder.rs
 1 source-rust/subsystems/compiler/build/providers/plans/service_schemas.rs
 14 source-rust/subsystems/compiler/build/providers/selections.rs
-1 source-rust/subsystems/compiler/build/publication/output.rs
 1 source-rust/subsystems/compiler/build/publication/publication.rs
 3 source-rust/subsystems/compiler/build/settings/normalized/settings.rs
 4 source-rust/subsystems/compiler/compiler.rs

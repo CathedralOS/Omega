@@ -10,7 +10,6 @@
 4 source-rust/subsystems/compiler/build/inputs/source/source_imports/files/core_files.rs
 1 source-rust/subsystems/compiler/build/planning/package_review/authority_review/native_execution.rs
 1 source-rust/subsystems/compiler/build/providers/plans/evaluated_bindings.rs
-10 source-rust/subsystems/compiler/build/publication/output.rs
 1 source-rust/subsystems/compiler/foundation/semantic-records/src/boundary/foreign_locator.rs
 2 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/float_integer_conversions/float_integer_conversions.rs
 13 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/integer_types/integer_types.rs
