@@ -297,6 +297,36 @@ fn caller_site_key(site: CallableInvocationSite) -> (u8, u64, u32) {
     }
 }
 
+const MACHINE_REACHED: u8 = 1 << 0;
+const MACHINE_ROOT: u8 = 1 << 1;
+
+#[derive(Clone, Copy)]
+struct ReachableMachineSlot {
+    incoming_edge_head: u32,
+    incoming_edge_tail: u32,
+    input_head: u32,
+    flags: u8,
+}
+
+impl ReachableMachineSlot {
+    const EMPTY: Self = Self {
+        incoming_edge_head: NO_INCOMING_EDGE,
+        incoming_edge_tail: NO_INCOMING_EDGE,
+        input_head: NO_INCOMING_EDGE,
+        flags: 0,
+    };
+
+    #[inline]
+    fn is_reached(self) -> bool {
+        (self.flags & MACHINE_REACHED) != 0
+    }
+
+    #[inline]
+    fn is_root(self) -> bool {
+        (self.flags & MACHINE_ROOT) != 0
+    }
+}
+
 struct ReachedSolver<'a, 'program> {
     program: CallableValueView<'program>,
     analysis: DescriptorAnalysis<'program>,
@@ -308,20 +338,12 @@ struct ReachedSolver<'a, 'program> {
     /// Dirty dynamic-site worklist and O(1) membership mask indexed by invocation index.
     dirty_dynamic_sites: VecDeque<u32>,
     site_in_dirty_queue: Vec<bool>,
-    /// Flat intrusive singly-linked incoming-edge lists per callee machine,
-    /// replacing `Vec<Vec<usize>>` across all program bodies.
-    incoming_edge_head: Vec<u32>,
-    incoming_edge_tail: Vec<u32>,
-    incoming_edge_nodes: Vec<(u32, u32)>,
-    /// Flat intrusive singly-linked list of formal-input IDs owned by each callee machine.
-    machine_input_head: Vec<u32>,
-    machine_input_nodes: Vec<(u32, u32)>,
-    /// Flat intrusive singly-linked dependent-site and dependent-input arenas per formal input,
-    /// replacing two per-entry heap `Vec<usize>` fields on `FormalInputEntry`.
-    dependent_site_nodes: Vec<(u32, u32)>,
-    dependent_input_nodes: Vec<(u32, u32)>,
-    reached_mask: Vec<bool>,
-    roots_mask: Vec<bool>,
+    /// Per-callee machine intrusive list heads and reached/root flags.
+    machines: Vec<ReachableMachineSlot>,
+    /// Shared intrusive singly-linked `(item_id, next_node)` node arena backing
+    /// per-machine incoming-edge lists, machine formal-input lists, and per-input
+    /// dependent-site / dependent-input lists.
+    list_nodes: Vec<(u32, u32)>,
     machine_queue: VecDeque<MachineId>,
     inputs: FormalInputTable,
     dirty_inputs: VecDeque<u32>,
@@ -368,9 +390,9 @@ impl ReachedSolver<'_, '_> {
     }
 
     fn enqueue_machine_inputs(&mut self, callee_index: usize) {
-        let mut cursor = self.machine_input_head[callee_index];
+        let mut cursor = self.machines[callee_index].input_head;
         while cursor != NO_INCOMING_EDGE {
-            let (formal_input_id, next_node) = self.machine_input_nodes[cursor as usize];
+            let (formal_input_id, next_node) = self.list_nodes[cursor as usize];
             cursor = next_node;
             self.enqueue_dirty_input(formal_input_id as usize);
         }
@@ -399,7 +421,7 @@ impl ReachedSolver<'_, '_> {
         for &dependency_input_id in dependency_ids {
             Self::push_unique_dependent(
                 &mut self.inputs.entries[dependency_input_id as usize].dependent_site_head,
-                &mut self.dependent_site_nodes,
+                &mut self.list_nodes,
                 site_u32,
             );
         }
@@ -411,7 +433,7 @@ impl ReachedSolver<'_, '_> {
         for &dependency_input_id in dependency_ids {
             Self::push_unique_dependent(
                 &mut self.inputs.entries[dependency_input_id as usize].dependent_input_head,
-                &mut self.dependent_input_nodes,
+                &mut self.list_nodes,
                 target_u32,
             );
         }
@@ -420,13 +442,13 @@ impl ReachedSolver<'_, '_> {
     fn notify_input_changed(&mut self, formal_input_id: usize) {
         let mut site_cursor = self.inputs.entries[formal_input_id].dependent_site_head;
         while site_cursor != NO_INCOMING_EDGE {
-            let (invocation_u32, next_node) = self.dependent_site_nodes[site_cursor as usize];
+            let (invocation_u32, next_node) = self.list_nodes[site_cursor as usize];
             site_cursor = next_node;
             self.enqueue_dirty_site(invocation_u32 as usize);
         }
         let mut dep_cursor = self.inputs.entries[formal_input_id].dependent_input_head;
         while dep_cursor != NO_INCOMING_EDGE {
-            let (dependent_input_u32, next_node) = self.dependent_input_nodes[dep_cursor as usize];
+            let (dependent_input_u32, next_node) = self.list_nodes[dep_cursor as usize];
             dep_cursor = next_node;
             self.enqueue_dirty_input(dependent_input_u32 as usize);
         }
@@ -434,20 +456,20 @@ impl ReachedSolver<'_, '_> {
 
     fn mark_reached(&mut self, machine: MachineId) -> CallableValueResult<bool> {
         let machine_slot = self.machine_index(machine)?;
-        if self.reached_mask[machine_slot] {
+        if self.machines[machine_slot].is_reached() {
             return Ok(false);
         }
-        self.reached_mask[machine_slot] = true;
+        self.machines[machine_slot].flags |= MACHINE_REACHED;
         self.machine_queue.push_back(machine);
         Ok(true)
     }
 
     fn mark_root(&mut self, machine: MachineId) -> CallableValueResult<bool> {
         let machine_slot = self.machine_index(machine)?;
-        if self.roots_mask[machine_slot] {
+        if self.machines[machine_slot].is_root() {
             return Ok(false);
         }
-        self.roots_mask[machine_slot] = true;
+        self.machines[machine_slot].flags |= MACHINE_ROOT;
         self.enqueue_machine_inputs(machine_slot);
         Ok(true)
     }
@@ -498,9 +520,9 @@ impl ReachedSolver<'_, '_> {
         }
         let machine_slot = self.machine_index(input.machine)?;
         if let CallableParameter::Structural { position, path } = &input.parameter {
-            let mut cursor = self.machine_input_head[machine_slot];
+            let mut cursor = self.machines[machine_slot].input_head;
             while cursor != NO_INCOMING_EDGE {
-                let (existing_id, next_node) = self.machine_input_nodes[cursor as usize];
+                let (existing_id, next_node) = self.list_nodes[cursor as usize];
                 cursor = next_node;
                 let previous = &self.inputs.entries[existing_id as usize].input;
                 if matches!(
@@ -525,20 +547,20 @@ impl ReachedSolver<'_, '_> {
             }
         }
         let mut value = CallableValuePossibilities::default();
-        let inserted_non_bottom = self.roots_mask[machine_slot];
+        let inserted_non_bottom = self.machines[machine_slot].is_root();
         if inserted_non_bottom {
             insert_ordered(&mut value.inputs, input.clone());
         }
         let formal_input_id = self.inputs.insert(input, value.clone());
         let formal_input_u32 =
             u32::try_from(formal_input_id).expect("callable reachable formal input id fits in u32");
-        let node_index = u32::try_from(self.machine_input_nodes.len())
+        let node_index = u32::try_from(self.list_nodes.len())
             .ok()
             .filter(|&raw| raw != NO_INCOMING_EDGE)
             .expect("callable reachable machine input node fits in u32");
-        self.machine_input_nodes
-            .push((formal_input_u32, self.machine_input_head[machine_slot]));
-        self.machine_input_head[machine_slot] = node_index;
+        let input_head = &mut self.machines[machine_slot].input_head;
+        self.list_nodes.push((formal_input_u32, *input_head));
+        *input_head = node_index;
         self.enqueue_dirty_input(formal_input_id);
         Ok((value, Some(formal_input_id), inserted_non_bottom))
     }
@@ -640,19 +662,19 @@ impl ReachedSolver<'_, '_> {
     fn push_incoming_edge(&mut self, callee_index: usize, invocation_index: usize) {
         let invocation_u32 = u32::try_from(invocation_index)
             .expect("callable reachable invocation index fits in u32");
-        let node_index = u32::try_from(self.incoming_edge_nodes.len())
+        let node_index = u32::try_from(self.list_nodes.len())
             .ok()
             .filter(|&raw| raw != NO_INCOMING_EDGE)
             .expect("callable reachable incoming edge node fits in u32");
-        self.incoming_edge_nodes
-            .push((invocation_u32, NO_INCOMING_EDGE));
-        let prev_tail = self.incoming_edge_tail[callee_index];
+        self.list_nodes.push((invocation_u32, NO_INCOMING_EDGE));
+        let slot = &mut self.machines[callee_index];
+        let prev_tail = slot.incoming_edge_tail;
         if prev_tail == NO_INCOMING_EDGE {
-            self.incoming_edge_head[callee_index] = node_index;
+            slot.incoming_edge_head = node_index;
         } else {
-            self.incoming_edge_nodes[prev_tail as usize].1 = node_index;
+            self.list_nodes[prev_tail as usize].1 = node_index;
         }
-        self.incoming_edge_tail[callee_index] = node_index;
+        slot.incoming_edge_tail = node_index;
         self.enqueue_machine_inputs(callee_index);
     }
 
@@ -740,14 +762,14 @@ impl ReachedSolver<'_, '_> {
         let input = self.inputs.entries[formal_input_id].input.clone();
         let mut result = CallableValuePossibilities::default();
         let callee_index = self.machine_index(input.machine)?;
-        if self.roots_mask[callee_index] {
+        if self.machines[callee_index].is_root() {
             insert_ordered(&mut result.inputs, input.clone());
         }
         dependency_ids.clear();
         let mut saw_fresh_non_bottom = false;
-        let mut edge_cursor = self.incoming_edge_head[callee_index];
+        let mut edge_cursor = self.machines[callee_index].incoming_edge_head;
         while edge_cursor != NO_INCOMING_EDGE {
-            let (invocation_u32, next_edge) = self.incoming_edge_nodes[edge_cursor as usize];
+            let (invocation_u32, next_edge) = self.list_nodes[edge_cursor as usize];
             edge_cursor = next_edge;
             let invocation_index = invocation_u32 as usize;
             let caller = self.invocations[invocation_index].caller;
@@ -1034,15 +1056,8 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         current_caller_sites: FlatQueryMap::new(),
         dirty_dynamic_sites: VecDeque::new(),
         site_in_dirty_queue: Vec::new(),
-        incoming_edge_head: vec![NO_INCOMING_EDGE; body_count],
-        incoming_edge_tail: vec![NO_INCOMING_EDGE; body_count],
-        incoming_edge_nodes: Vec::new(),
-        machine_input_head: vec![NO_INCOMING_EDGE; body_count],
-        machine_input_nodes: Vec::new(),
-        dependent_site_nodes: Vec::new(),
-        dependent_input_nodes: Vec::new(),
-        reached_mask: vec![false; body_count],
-        roots_mask: vec![false; body_count],
+        machines: vec![ReachableMachineSlot::EMPTY; body_count],
+        list_nodes: Vec::new(),
         machine_queue: VecDeque::new(),
         inputs: FormalInputTable::default(),
         dirty_inputs: VecDeque::new(),
@@ -1157,13 +1172,15 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         .bodies
         .iter()
         .enumerate()
-        .filter_map(|(entry_index, (id, _))| solver.reached_mask[entry_index].then_some(*id))
+        .filter_map(|(entry_index, (id, _))| {
+            solver.machines[entry_index].is_reached().then_some(*id)
+        })
         .collect();
     let roots = program
         .bodies
         .iter()
         .enumerate()
-        .filter_map(|(entry_index, (id, _))| solver.roots_mask[entry_index].then_some(*id))
+        .filter_map(|(entry_index, (id, _))| solver.machines[entry_index].is_root().then_some(*id))
         .collect();
     Ok(ReachableCallableInvocations {
         roots,

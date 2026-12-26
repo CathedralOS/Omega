@@ -364,8 +364,9 @@ fn overflow_entry_mut(
 
 struct TransportLocTable {
     locs: Vec<DescriptorLocation>, // Interned locations indexed by dense u32 ID.
-    loc_root_bits: Vec<u64>, // 64-bit Bloom bit per location root so steps not touching that root skip path matching.
-    loc_hashes: Vec<u64>,    // Cached hashes, populated once the open-addressed table activates.
+    /// `(root_bit, hash)` parallel to `locs`: 64-bit Bloom bit for fast root filtering
+    /// and cached location hash populated once the open-addressed table activates.
+    loc_meta: Vec<(u64, u64)>,
     loc_buckets: Vec<u32>, // Power-of-two bucket table storing location IDs or EMPTY_LOCATION_BUCKET.
     loc_table_active: bool, // False while locs.len() <= SMALL_LOC_LINEAR_LIMIT (linear scan).
 }
@@ -374,8 +375,7 @@ impl TransportLocTable {
     fn new() -> Self {
         Self {
             locs: Vec::new(),
-            loc_root_bits: Vec::new(),
-            loc_hashes: Vec::new(),
+            loc_meta: Vec::new(),
             loc_buckets: Vec::new(),
             loc_table_active: false,
         }
@@ -383,8 +383,7 @@ impl TransportLocTable {
 
     fn reset(&mut self) {
         self.locs.clear();
-        self.loc_root_bits.clear();
-        self.loc_hashes.clear();
+        self.loc_meta.clear();
         if self.loc_table_active {
             self.loc_buckets.fill(EMPTY_LOCATION_BUCKET);
             self.loc_table_active = false;
@@ -397,8 +396,7 @@ impl TransportLocTable {
         self.reset();
         if self.locs.capacity() > 16_384 {
             self.locs = Vec::new();
-            self.loc_root_bits = Vec::new();
-            self.loc_hashes = Vec::new();
+            self.loc_meta = Vec::new();
         }
         if self.loc_buckets.capacity() > 16_384 {
             self.loc_buckets = Vec::new();
@@ -410,7 +408,7 @@ impl TransportLocTable {
         debug_assert!(new_capacity.is_power_of_two());
         let mut new_buckets = vec![EMPTY_LOCATION_BUCKET; new_capacity];
         let mask = new_capacity - 1;
-        for (location_index, &hash) in self.loc_hashes.iter().enumerate() {
+        for (location_index, &(_, hash)) in self.loc_meta.iter().enumerate() {
             let mut bucket_index = transport_bucket_slot(hash, mask);
             while new_buckets[bucket_index] != EMPTY_LOCATION_BUCKET {
                 bucket_index = (bucket_index + 1) & mask;
@@ -422,10 +420,8 @@ impl TransportLocTable {
     }
 
     fn activate_table(&mut self) {
-        self.loc_hashes.clear();
-        self.loc_hashes.reserve(self.locs.len());
-        for existing in &self.locs {
-            self.loc_hashes.push(hash_transport_loc(existing));
+        for (existing, meta) in self.locs.iter().zip(&mut self.loc_meta) {
+            meta.1 = hash_transport_loc(existing);
         }
         let needed_capacity = (self.locs.len() * 2)
             .next_power_of_two()
@@ -433,7 +429,7 @@ impl TransportLocTable {
         if self.loc_buckets.len() >= needed_capacity {
             self.loc_buckets.fill(EMPTY_LOCATION_BUCKET);
             let mask = self.loc_buckets.len() - 1;
-            for (location_index, &hash) in self.loc_hashes.iter().enumerate() {
+            for (location_index, &(_, hash)) in self.loc_meta.iter().enumerate() {
                 let mut bucket_index = transport_bucket_slot(hash, mask);
                 while self.loc_buckets[bucket_index] != EMPTY_LOCATION_BUCKET {
                     bucket_index = (bucket_index + 1) & mask;
@@ -460,7 +456,7 @@ impl TransportLocTable {
                 return Err((hash, bucket_index));
             }
             let entry_index = slot as usize;
-            if self.loc_hashes[entry_index] == hash && self.locs[entry_index] == *location {
+            if self.loc_meta[entry_index].1 == hash && self.locs[entry_index] == *location {
                 return Ok(slot);
             }
             bucket_index = (bucket_index + 1) & mask;
@@ -474,7 +470,7 @@ impl TransportLocTable {
                 return id as u32;
             }
             let id = self.locs.len() as u32;
-            self.loc_root_bits.push(root_bit(loc.root));
+            self.loc_meta.push((root_bit(loc.root), 0));
             self.locs.push(loc);
             if self.locs.len() > SMALL_LOC_LINEAR_LIMIT {
                 self.activate_table();
@@ -485,8 +481,7 @@ impl TransportLocTable {
             Ok(existing_id) => existing_id,
             Err((hash, bucket_index)) => {
                 let id = self.locs.len() as u32;
-                self.loc_root_bits.push(root_bit(loc.root));
-                self.loc_hashes.push(hash);
+                self.loc_meta.push((root_bit(loc.root), hash));
                 self.locs.push(loc);
                 self.loc_buckets[bucket_index] = id;
                 id
@@ -512,7 +507,7 @@ impl TransportLocTable {
                 return None;
             }
             let entry_index = slot as usize;
-            if self.loc_hashes[entry_index] == hash && self.locs[entry_index] == *loc {
+            if self.loc_meta[entry_index].1 == hash && self.locs[entry_index] == *loc {
                 return Some(slot);
             }
             bucket_index = (bucket_index + 1) & mask;
@@ -520,14 +515,27 @@ impl TransportLocTable {
     }
 }
 
+#[derive(Clone)]
+struct TransportPosSlot {
+    established: LocSet,
+    stamp: u32,
+    in_worklist: bool,
+}
+
+impl TransportPosSlot {
+    const EMPTY: Self = Self {
+        established: LocSet::EMPTY,
+        stamp: 0,
+        in_worklist: false,
+    };
+}
+
 struct TransportScratch {
-    pos_count: usize, // Position count the per-position arrays are currently sized for.
+    pos_count: usize, // Position count the per-position slots are currently sized for.
     stamp: u32, // Generation counter so reset() clears established sets in O(1) without zeroing the whole Vec.
     loc_table: TransportLocTable,
-    established: Vec<LocSet>, // Indexed by position; valid only when established_stamp[i] == stamp.
-    established_stamp: Vec<u32>,
+    pos_slots: Vec<TransportPosSlot>, // Indexed by position: `(established, stamp, in_worklist)`.
     touched: Vec<u32>, // Position indices written in the current stamp so materialization skips untouched positions.
-    in_worklist: Vec<bool>, // Deduplicates worklist pushes in O(1).
     worklist: VecDeque<u32>,
     must_seeds: Vec<u32>, // Positions with multi-predecessor joins or multi-derivation steps that need must-refinement.
     candidates: Vec<DescriptorLocation>, // Reused scratch buffer for derived locations within a single step.
@@ -539,10 +547,8 @@ impl TransportScratch {
             pos_count: 0,
             stamp: 0,
             loc_table: TransportLocTable::new(),
-            established: Vec::new(),
-            established_stamp: Vec::new(),
+            pos_slots: Vec::new(),
             touched: Vec::new(),
-            in_worklist: Vec::new(),
             worklist: VecDeque::new(),
             must_seeds: Vec::new(),
             candidates: Vec::new(),
@@ -555,25 +561,20 @@ impl TransportScratch {
         self.must_seeds.clear();
         self.candidates.clear();
         if !self.worklist.is_empty() {
-            self.in_worklist.fill(false);
-            self.worklist.clear();
+            for pos_idx in self.worklist.drain(..) {
+                self.pos_slots[pos_idx as usize].in_worklist = false;
+            }
         }
 
         self.stamp = self.stamp.wrapping_add(1);
         if self.stamp == 0 || self.pos_count != pos_count {
             self.pos_count = pos_count;
             self.stamp = 1;
-            self.established.clear();
-            self.established_stamp.clear();
-            self.in_worklist.clear();
-            if self.established.capacity() > 16_384 {
-                self.established = Vec::new();
-                self.established_stamp = Vec::new();
-                self.in_worklist = Vec::new();
+            self.pos_slots.clear();
+            if self.pos_slots.capacity() > 16_384 {
+                self.pos_slots = Vec::new();
             }
-            self.established.resize(pos_count, LocSet::EMPTY);
-            self.established_stamp.resize(pos_count, 0);
-            self.in_worklist.resize(pos_count, false);
+            self.pos_slots.resize(pos_count, TransportPosSlot::EMPTY);
         }
     }
 
@@ -582,12 +583,10 @@ impl TransportScratch {
     fn release_oversized(&mut self) {
         self.loc_table.release_oversized();
         self.candidates.clear();
-        if self.established.capacity() > 16_384 {
+        if self.pos_slots.capacity() > 16_384 {
             self.pos_count = 0;
             self.stamp = 0;
-            self.established = Vec::new();
-            self.established_stamp = Vec::new();
-            self.in_worklist = Vec::new();
+            self.pos_slots = Vec::new();
             self.touched = Vec::new();
             self.worklist = VecDeque::new();
             self.must_seeds = Vec::new();
@@ -596,36 +595,35 @@ impl TransportScratch {
 
     #[inline]
     fn established_is_empty(&self, position_index: u32) -> bool {
-        let position_offset = position_index as usize;
-        self.established_stamp[position_offset] != self.stamp
-            || self.established[position_offset].is_empty()
+        let slot = &self.pos_slots[position_index as usize];
+        slot.stamp != self.stamp || slot.established.is_empty()
     }
 
     #[inline]
     fn established_mut(&mut self, position_index: u32) -> &mut LocSet {
-        let position_offset = position_index as usize;
-        if self.established_stamp[position_offset] != self.stamp {
-            self.established_stamp[position_offset] = self.stamp;
-            self.established[position_offset] = LocSet::EMPTY;
+        let slot = &mut self.pos_slots[position_index as usize];
+        if slot.stamp != self.stamp {
+            slot.stamp = self.stamp;
+            slot.established = LocSet::EMPTY;
             self.touched.push(position_index);
         }
-        &mut self.established[position_offset]
+        &mut slot.established
     }
 
     #[inline]
     fn set_established(&mut self, position_index: u32, value: LocSet) -> bool {
-        let position_offset = position_index as usize;
-        if self.established_stamp[position_offset] != self.stamp {
+        let slot = &mut self.pos_slots[position_index as usize];
+        if slot.stamp != self.stamp {
             if value.is_empty() {
                 return false;
             }
-            self.established_stamp[position_offset] = self.stamp;
-            self.established[position_offset] = value;
+            slot.stamp = self.stamp;
+            slot.established = value;
             self.touched.push(position_index);
             return true;
         }
-        if self.established[position_offset] != value {
-            self.established[position_offset] = value;
+        if slot.established != value {
+            slot.established = value;
             true
         } else {
             false
@@ -654,7 +652,7 @@ fn transport_authority_mask(
         before.clone()
     } else {
         before.filter_bits(|id| {
-            if (def_root_mask & loc_table.loc_root_bits[id as usize]) == 0 {
+            if (def_root_mask & loc_table.loc_meta[id as usize].0) == 0 {
                 return true;
             }
             let location = &loc_table.locs[id as usize];
@@ -666,7 +664,7 @@ fn transport_authority_mask(
     }
     candidates.clear();
     before.for_each_bit(|id| {
-        if (deriv_root_mask & loc_table.loc_root_bits[id as usize]) == 0 {
+        if (deriv_root_mask & loc_table.loc_meta[id as usize].0) == 0 {
             return;
         }
         let location = &loc_table.locs[id as usize];
@@ -722,7 +720,7 @@ fn snapshot_compact_loc_sets(
 ) -> CompactLocations {
     let mut by_pos = Vec::with_capacity(scratch.touched.len());
     for &pos_idx in &scratch.touched {
-        let set = &scratch.established[pos_idx as usize];
+        let set = &scratch.pos_slots[pos_idx as usize].established;
         if !set.is_empty() {
             by_pos.push((pos_idx, set.clone()));
         }
@@ -749,7 +747,10 @@ fn take_compact_loc_sets(
 ) -> CompactLocations {
     let mut by_pos = Vec::with_capacity(scratch.touched.len());
     for &pos_idx in &scratch.touched {
-        let set = std::mem::replace(&mut scratch.established[pos_idx as usize], LocSet::EMPTY);
+        let set = std::mem::replace(
+            &mut scratch.pos_slots[pos_idx as usize].established,
+            LocSet::EMPTY,
+        );
         if !set.is_empty() {
             by_pos.push((pos_idx, set));
         }
@@ -825,7 +826,7 @@ fn materialize_loc_sets(
 ) -> LocationsByPosition {
     let mut out = FlatIdMap::new();
     for &pos_idx in &scratch.touched {
-        let set = &scratch.established[pos_idx as usize];
+        let set = &scratch.pos_slots[pos_idx as usize].established;
         if !set.is_empty() {
             out.insert(
                 index.positions[pos_idx as usize],
@@ -967,13 +968,13 @@ fn run_forward_may_pass(
     }
 
     if let Some(birth_index) = birth_idx {
-        scratch.in_worklist[birth_index as usize] = true;
+        scratch.pos_slots[birth_index as usize].in_worklist = true;
         scratch.worklist.push_back(birth_index);
     }
     let mut needs_must_pass = false;
 
     while let Some(pos_idx) = scratch.worklist.pop_front() {
-        scratch.in_worklist[pos_idx as usize] = false;
+        scratch.pos_slots[pos_idx as usize].in_worklist = false;
         let position = index.positions[pos_idx as usize];
         let step = index.steps[pos_idx as usize];
         if step.authority_derivations.len() > 1 {
@@ -985,8 +986,8 @@ fn run_forward_may_pass(
             }
         }
         let needs_birth_insert = start == DescriptorStart::AfterDefinition && position == birth;
-        let before = if scratch.established_stamp[pos_idx as usize] == scratch.stamp {
-            &scratch.established[pos_idx as usize]
+        let before = if scratch.pos_slots[pos_idx as usize].stamp == scratch.stamp {
+            &scratch.pos_slots[pos_idx as usize].established
         } else {
             &LocSet::EMPTY
         };
@@ -998,7 +999,7 @@ fn run_forward_may_pass(
         } else if let LocSet::Small(bits) = *before
             && bits.is_power_of_two()
             && ((masks.definitions | masks.authority_derivations)
-                & scratch.loc_table.loc_root_bits[bits.trailing_zeros() as usize])
+                & scratch.loc_table.loc_meta[bits.trailing_zeros() as usize].0)
                 == 0
         {
             LocSet::Small(bits)
@@ -1053,9 +1054,9 @@ fn run_forward_may_pass(
                         scratch.must_seeds.push(target_idx);
                     }
                     if scratch.established_mut(target_idx).union_with(&kept)
-                        && !scratch.in_worklist[target_idx as usize]
+                        && !scratch.pos_slots[target_idx as usize].in_worklist
                     {
-                        scratch.in_worklist[target_idx as usize] = true;
+                        scratch.pos_slots[target_idx as usize].in_worklist = true;
                         scratch.worklist.push_back(target_idx);
                     }
                 } else {
@@ -1111,9 +1112,9 @@ fn run_forward_may_pass(
                     scratch.must_seeds.push(target_idx);
                 }
                 if scratch.established_mut(target_idx).union_with(&transported)
-                    && !scratch.in_worklist[target_idx as usize]
+                    && !scratch.pos_slots[target_idx as usize].in_worklist
                 {
-                    scratch.in_worklist[target_idx as usize] = true;
+                    scratch.pos_slots[target_idx as usize].in_worklist = true;
                     scratch.worklist.push_back(target_idx);
                 }
             } else {
@@ -1137,15 +1138,15 @@ fn run_must_refinement_pass(
         let position_index = scratch.must_seeds[seed_index];
         if Some(position_index) != birth_idx
             && !scratch.established_is_empty(position_index)
-            && !scratch.in_worklist[position_index as usize]
+            && !scratch.pos_slots[position_index as usize].in_worklist
         {
-            scratch.in_worklist[position_index as usize] = true;
+            scratch.pos_slots[position_index as usize].in_worklist = true;
             scratch.worklist.push_back(position_index);
         }
     }
     scratch.must_seeds.clear();
     while let Some(pos_idx) = scratch.worklist.pop_front() {
-        scratch.in_worklist[pos_idx as usize] = false;
+        scratch.pos_slots[pos_idx as usize].in_worklist = false;
         let position = index.positions[pos_idx as usize];
         let preds = index.pred_edges_for(pos_idx as usize);
         let any_empty_pred = preds.is_empty()
@@ -1162,8 +1163,8 @@ fn run_must_refinement_pass(
             let mut current: Option<LocSet> = None;
             for &(pred_idx, edge) in preds {
                 let pred_pos = index.positions[pred_idx as usize];
-                let before = if scratch.established_stamp[pred_idx as usize] == scratch.stamp {
-                    &scratch.established[pred_idx as usize]
+                let before = if scratch.pos_slots[pred_idx as usize].stamp == scratch.stamp {
+                    &scratch.pos_slots[pred_idx as usize].established
                 } else {
                     &LocSet::EMPTY
                 };
@@ -1175,7 +1176,7 @@ fn run_must_refinement_pass(
                 } else if let LocSet::Small(bits) = *before
                     && bits.is_power_of_two()
                     && ((masks.definitions | masks.authority_derivations)
-                        & scratch.loc_table.loc_root_bits[bits.trailing_zeros() as usize])
+                        & scratch.loc_table.loc_meta[bits.trailing_zeros() as usize].0)
                         == 0
                 {
                     LocSet::Small(bits)
@@ -1251,9 +1252,9 @@ fn run_must_refinement_pass(
                 if target_idx != u32::MAX
                     && Some(target_idx) != birth_idx
                     && !scratch.established_is_empty(target_idx)
-                    && !scratch.in_worklist[target_idx as usize]
+                    && !scratch.pos_slots[target_idx as usize].in_worklist
                 {
-                    scratch.in_worklist[target_idx as usize] = true;
+                    scratch.pos_slots[target_idx as usize].in_worklist = true;
                     scratch.worklist.push_back(target_idx);
                 }
             }

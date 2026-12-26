@@ -144,11 +144,9 @@ fn merge_sorted_unique<T: Ord>(dst: &mut Vec<T>, src: Vec<T>) {
 // so repeated backward reachability and version queries avoid map lookups.
 pub(crate) struct IncomingFlow {
     positions: Vec<DescriptorPosition>, // Sorted node coordinates; indices here are the dense node IDs used below.
-    offsets: Vec<usize>, // CSR row offsets into `edges` and `incoming_edge_ids` (len = node_count + 1).
-    edges: Vec<(usize, usize)>, // Incoming `(src_idx, successor_ordinal)` pairs grouped by destination node.
-    incoming_edge_ids: Vec<usize>, // Parallel to `edges`; maps each incoming edge to its forward edge ID.
-    forward_offsets: Vec<usize>,   // CSR row offsets into `forward_targets` (len = node_count + 1).
-    forward_targets: Vec<usize>,   // Destination node index for each forward edge ID.
+    node_offsets: Vec<(usize, usize)>, // CSR `(incoming_offset, forward_offset)` per node (len = node_count + 1).
+    edges: Vec<(usize, usize, usize)>, // Incoming `(src_idx, successor_ordinal, forward_edge_id)` grouped by destination node.
+    forward_targets: Vec<usize>,       // Destination node index for each forward edge ID.
     def_roots: Vec<semantic_vocabulary::PlaceId>, // Sorted unique roots appearing in any step's `definitions`.
     param_roots: Vec<semantic_vocabulary::PlaceId>, // Sorted unique roots appearing in any edge's `parameters`.
     derivation_nodes: Vec<usize>, // Dense indices of nodes whose step has at least one derivation.
@@ -167,13 +165,8 @@ impl IncomingFlow {
     }
 
     #[inline]
-    fn incoming_for(&self, dst_idx: usize) -> &[(usize, usize)] {
-        &self.edges[self.offsets[dst_idx]..self.offsets[dst_idx + 1]]
-    }
-
-    #[inline]
-    fn incoming_edge_ids_for(&self, dst_idx: usize) -> &[usize] {
-        &self.incoming_edge_ids[self.offsets[dst_idx]..self.offsets[dst_idx + 1]]
+    fn incoming_for(&self, dst_idx: usize) -> &[(usize, usize, usize)] {
+        &self.edges[self.node_offsets[dst_idx].0..self.node_offsets[dst_idx + 1].0]
     }
 
     #[inline]
@@ -183,7 +176,7 @@ impl IncomingFlow {
 
     #[inline]
     pub(crate) fn forward_range(&self, src_idx: usize) -> std::ops::Range<usize> {
-        self.forward_offsets[src_idx]..self.forward_offsets[src_idx + 1]
+        self.node_offsets[src_idx].1..self.node_offsets[src_idx + 1].1
     }
 
     #[inline]
@@ -253,15 +246,14 @@ pub(crate) fn incoming_flow(
 ) -> Option<IncomingFlow> {
     let node_count = flow.len();
     let positions: Vec<DescriptorPosition> = flow.keys().copied().collect();
-    let mut counts = vec![0usize; node_count];
-    let mut forward_offsets = Vec::with_capacity(node_count + 1);
+    let mut node_offsets = vec![(0usize, 0usize); node_count + 1];
     let mut forward_targets = Vec::new();
     let mut resolved = Vec::new();
     let mut def_roots = Vec::new();
     let mut param_roots = Vec::new();
     let mut derivation_nodes = Vec::new();
     for (src_idx, step) in flow.values().enumerate() {
-        forward_offsets.push(forward_targets.len());
+        node_offsets[src_idx].1 = forward_targets.len();
         if !step.derivations.is_empty() {
             derivation_nodes.push(src_idx);
         }
@@ -272,14 +264,14 @@ pub(crate) fn incoming_flow(
             let dst_idx = positions.binary_search(&edge.target).ok()?;
             let edge_id = forward_targets.len();
             forward_targets.push(dst_idx);
-            counts[dst_idx] += 1;
+            node_offsets[dst_idx + 1].0 += 1;
             resolved.push((dst_idx, src_idx, ordinal, edge_id));
             for param in &edge.parameters {
                 param_roots.push(param.root);
             }
         }
     }
-    forward_offsets.push(forward_targets.len());
+    node_offsets[node_count].1 = forward_targets.len();
     if def_roots.len() > 1 {
         def_roots.sort_unstable();
         def_roots.dedup();
@@ -288,28 +280,25 @@ pub(crate) fn incoming_flow(
         param_roots.sort_unstable();
         param_roots.dedup();
     }
-    let mut offsets = Vec::with_capacity(node_count + 1);
     let mut running = 0usize;
-    for count in counts {
-        offsets.push(running);
-        running += count;
+    for slot in &mut node_offsets {
+        running += slot.0;
+        slot.0 = running;
     }
-    offsets.push(running);
-    let mut cursors = offsets[..node_count].to_vec();
-    let mut edges = vec![(0usize, 0usize); running];
-    let mut incoming_edge_ids = vec![0usize; running];
+    let mut cursors: Vec<usize> = node_offsets[..node_count]
+        .iter()
+        .map(|&(inc, _)| inc)
+        .collect();
+    let mut edges = vec![(0usize, 0usize, 0usize); running];
     for (dst_idx, src_idx, ordinal, edge_id) in resolved {
         let slot = cursors[dst_idx];
-        edges[slot] = (src_idx, ordinal);
-        incoming_edge_ids[slot] = edge_id;
+        edges[slot] = (src_idx, ordinal, edge_id);
         cursors[dst_idx] = slot + 1;
     }
     Some(IncomingFlow {
         positions,
-        offsets,
+        node_offsets,
         edges,
-        incoming_edge_ids,
-        forward_offsets,
         forward_targets,
         def_roots,
         param_roots,
@@ -459,7 +448,7 @@ impl QueryFlow<'_> {
             in_queue[dst_idx] = false;
             let destination = incoming.positions[dst_idx];
             let dst_cond = conditions[dst_idx].as_ref()?.clone();
-            for &(src_idx, ordinal) in incoming.incoming_for(dst_idx) {
+            for &(src_idx, ordinal, _) in incoming.incoming_for(dst_idx) {
                 let position = incoming.positions[src_idx];
                 let Some(arrival) = self.before_edge(position, ordinal, destination, &dst_cond)
                 else {
@@ -491,7 +480,7 @@ impl QueryFlow<'_> {
             let mut edges = Vec::new();
             let mut pending = VecDeque::from([query_idx]);
             while let Some(dst_idx) = pending.pop_front() {
-                for &(src_idx, ordinal) in incoming.incoming_for(dst_idx) {
+                for &(src_idx, ordinal, _) in incoming.incoming_for(dst_idx) {
                     edges.push((incoming.positions[src_idx], ordinal));
                     if !visited[src_idx] {
                         visited[src_idx] = true;
@@ -523,7 +512,7 @@ impl QueryFlow<'_> {
             in_queue[dst_idx] = false;
             let destination = incoming.positions[dst_idx];
             let dst_cond = conditions[dst_idx].as_ref()?.clone();
-            for &(src_idx, ordinal) in incoming.incoming_for(dst_idx) {
+            for &(src_idx, ordinal, _) in incoming.incoming_for(dst_idx) {
                 let position = incoming.positions[src_idx];
                 let Some(arrival) = self.before_edge(position, ordinal, destination, &dst_cond)
                 else {
@@ -564,9 +553,7 @@ impl QueryFlow<'_> {
             visited[query_idx] = true;
             let mut pending = VecDeque::from([query_idx]);
             while let Some(dst_idx) = pending.pop_front() {
-                let incoming_edges = incoming.incoming_for(dst_idx);
-                let incoming_ids = incoming.incoming_edge_ids_for(dst_idx);
-                for (&(src_idx, _), &edge_id) in incoming_edges.iter().zip(incoming_ids) {
+                for &(src_idx, _, edge_id) in incoming.incoming_for(dst_idx) {
                     edge_mask[edge_id / 64] |= 1u64 << (edge_id % 64);
                     if !visited[src_idx] {
                         visited[src_idx] = true;
@@ -585,9 +572,7 @@ impl QueryFlow<'_> {
             in_queue[dst_idx] = false;
             let destination = incoming.positions[dst_idx];
             let dst_cond = conditions[dst_idx].as_ref()?.clone();
-            let incoming_edges = incoming.incoming_for(dst_idx);
-            let incoming_ids = incoming.incoming_edge_ids_for(dst_idx);
-            for (&(src_idx, ordinal), &edge_id) in incoming_edges.iter().zip(incoming_ids) {
+            for &(src_idx, ordinal, edge_id) in incoming.incoming_for(dst_idx) {
                 let position = incoming.positions[src_idx];
                 let Some(arrival) = self.before_edge(position, ordinal, destination, &dst_cond)
                 else {
@@ -746,8 +731,8 @@ mod flat_tests {
         let incoming = incoming_flow(&flow).expect("complete incoming flow");
         assert_eq!(incoming.len(), 3);
         assert_eq!(incoming.incoming_for(0), &[]);
-        assert_eq!(incoming.incoming_for(1), &[(0, 0)]);
-        assert_eq!(incoming.incoming_for(2), &[(0, 1), (1, 0)]);
+        assert_eq!(incoming.incoming_for(1), &[(0, 0, 0)]);
+        assert_eq!(incoming.incoming_for(2), &[(0, 1, 1), (1, 0, 2)]);
         assert_eq!(incoming.edge_count(), 3);
         assert!(incoming.is_entry_reachable(p0, 0));
         assert!(incoming.is_entry_reachable(p0, 1));
