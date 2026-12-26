@@ -21,9 +21,6 @@ enum SplitStore32Val {
 #[derive(Default)]
 pub(in crate::selected_rewrites::vector_promotion) struct SplitStoreScratch {
     frame_ptr: StampMap<(LocalStorageSlotId, u32)>,
-    escaped_local: Vec<LocalStorageSlotId>,
-    edge_only_escaped: Vec<LocalStorageSlotId>,
-    added_vregs: Vec<VirtualRegister>,
     obligation_read_insts: StampSet,
 }
 
@@ -282,10 +279,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
     // Determine which local slots never escape (never passed to calls, never
     // returned, never stored into memory, never used in successor edges, and
     // never derived into an untracked register).
-    let escaped_local = &mut scratch.escaped_local;
-    escaped_local.clear();
-    let edge_only_escaped = &mut scratch.edge_only_escaped;
-    edge_only_escaped.clear();
+    let mut escaped_local: Vec<LocalStorageSlotId> = Vec::new();
+    let mut edge_only_escaped: Vec<LocalStorageSlotId> = Vec::new();
     let mut mark_escaped = |slot: LocalStorageSlotId| {
         if !escaped_local.contains(&slot) {
             escaped_local.push(slot);
@@ -394,8 +389,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
 
     let u64_ty =
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"));
-    let added_vregs = &mut scratch.added_vregs;
-    added_vregs.clear();
+    let mut added_vregs: Vec<VirtualRegister> = Vec::new();
     let ranges_overlap = |a: u32, alen: u32, b: u32, blen: u32| -> bool {
         let a_end = u64::from(a) + u64::from(alen);
         let b_end = u64::from(b) + u64::from(blen);
@@ -1462,6 +1456,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
             exit_stores32[block_idx] = stores32.iter().map(|(&k, &v)| (k, v)).collect();
         }
     }
-    function.virtual_registers.append(added_vregs);
+    function.virtual_registers.append(&mut added_vregs);
     forwarded_slots
 }

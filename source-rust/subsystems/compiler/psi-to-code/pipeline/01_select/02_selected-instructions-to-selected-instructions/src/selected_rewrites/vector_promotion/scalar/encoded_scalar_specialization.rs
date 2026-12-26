@@ -158,16 +158,20 @@ const MAX_INTERPROCEDURAL_WORKLIST_POPS: u8 = 8;
 
 const LATTICE_BUCKET_EMPTY: u32 = u32::MAX;
 
-/// Lazy flat intrusive `u32` set bucket chain indexed by function ordinal,
-/// replacing `Vec<FlatSet<K>>` with at most two contiguous allocations (and
-/// zero allocations when empty).
-struct FunctionSetBuckets<K> {
+/// Lazy flat intrusive `u32` bucket chain indexed by function ordinal,
+/// backing both `FunctionSetBuckets<K>` (`V = usize`, storing the owning
+/// function ordinal) and `FunctionLatticeBuckets<K>` (`V = ConstLattice`)
+/// with at most two contiguous allocations (and zero allocations when empty).
+struct FunctionBuckets<K, V> {
     function_count: usize,
     heads: Vec<u32>,
-    nodes: Vec<(usize, K, u32)>,
+    nodes: Vec<(V, K, u32)>,
 }
 
-impl<K: Copy + Eq> FunctionSetBuckets<K> {
+type FunctionSetBuckets<K> = FunctionBuckets<K, usize>;
+type FunctionLatticeBuckets<K> = FunctionBuckets<K, ConstLattice>;
+
+impl<K, V> FunctionBuckets<K, V> {
     fn new(function_count: usize) -> Self {
         Self {
             function_count,
@@ -175,7 +179,9 @@ impl<K: Copy + Eq> FunctionSetBuckets<K> {
             nodes: Vec::new(),
         }
     }
+}
 
+impl<K: Copy + Eq> FunctionSetBuckets<K> {
     #[inline]
     fn contains(&self, func_idx: usize, key: K) -> bool {
         let Some(&head) = self.heads.get(func_idx) else {
@@ -219,24 +225,7 @@ impl<K: Copy + Eq> FunctionSetBuckets<K> {
     }
 }
 
-/// Lazy flat intrusive `u32` bucket chain indexed by function ordinal,
-/// replacing `Vec<FlatMap<K, ConstLattice>>` with at most two contiguous
-/// allocations (and zero allocations when no non-`Bottom` entry is joined).
-struct FunctionLatticeBuckets<K> {
-    function_count: usize,
-    heads: Vec<u32>,
-    nodes: Vec<(K, ConstLattice, u32)>,
-}
-
 impl<K: Copy + Eq> FunctionLatticeBuckets<K> {
-    fn new(function_count: usize) -> Self {
-        Self {
-            function_count,
-            heads: Vec::new(),
-            nodes: Vec::new(),
-        }
-    }
-
     #[inline]
     fn get(&self, func_idx: usize, key: K) -> ConstLattice {
         let Some(&head) = self.heads.get(func_idx) else {
@@ -244,7 +233,7 @@ impl<K: Copy + Eq> FunctionLatticeBuckets<K> {
         };
         let mut cursor = head;
         while cursor != LATTICE_BUCKET_EMPTY {
-            let (node_key, node_value, next) = self.nodes[cursor as usize];
+            let (node_value, node_key, next) = self.nodes[cursor as usize];
             if node_key == key {
                 return node_value;
             }
@@ -264,11 +253,11 @@ impl<K: Copy + Eq> FunctionLatticeBuckets<K> {
         }
         let mut cursor = self.heads[func_idx];
         while cursor != LATTICE_BUCKET_EMPTY {
-            let (node_key, node_value, next) = self.nodes[cursor as usize];
+            let (node_value, node_key, next) = self.nodes[cursor as usize];
             if node_key == key {
                 let next_val = node_value.join(incoming);
                 if next_val != node_value {
-                    self.nodes[cursor as usize].1 = next_val;
+                    self.nodes[cursor as usize].0 = next_val;
                     return true;
                 }
                 return false;
@@ -282,13 +271,13 @@ impl<K: Copy + Eq> FunctionLatticeBuckets<K> {
             "codec lattice bucket sentinel overflow"
         );
         let prev_head = self.heads[func_idx];
-        self.nodes.push((key, incoming, prev_head));
+        self.nodes.push((incoming, key, prev_head));
         self.heads[func_idx] = node_id;
         true
     }
 
     fn poison_all(&mut self) {
-        for (_, node_value, _) in &mut self.nodes {
+        for (node_value, _, _) in &mut self.nodes {
             *node_value = ConstLattice::Top;
         }
     }
