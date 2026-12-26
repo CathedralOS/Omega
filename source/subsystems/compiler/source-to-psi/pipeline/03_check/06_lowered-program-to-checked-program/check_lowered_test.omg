@@ -3191,6 +3191,11 @@ public machine test_comparison_outcomes_in_distinct_block_words()
     require_ok(!nonzero.equal && nonzero.less && nonzero.greater);
     let positive: |bounds|::BlockSet = |bounds|::include(empty, 0);
     let neither: |bounds|::BlockSet = |bounds|::intersect(negative, positive);
+    mutable merged: |bounds|::BlockSet = |bounds|::include(negative, 0);
+    |bounds|::intersect_in_place(@mutable merged, @positive);
+    require_ok(|bounds|::has_block(@merged, 0) && !|bounds|::has_block(@merged, 128));
+    |bounds|::include_in_place(@mutable merged, 190);
+    require_ok(|bounds|::has_block(@merged, 190) && !|bounds|::has_block(@merged, 128));
     let equal: |bounds|::Order = |bounds|::relative(@branches[..], @positive, @neither, value, zero);
     require_ok(equal.equal && !equal.less && !equal.greater);
 }

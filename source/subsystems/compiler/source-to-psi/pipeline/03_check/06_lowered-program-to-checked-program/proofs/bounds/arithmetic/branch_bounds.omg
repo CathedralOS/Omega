@@ -996,24 +996,33 @@ public machine intersect_in_place(
     output: @mutable BlockSet,
     other: @BlockSet
 ) {
-    let lim: u64 = match output.limit < other.limit {
-        true -> output.limit,
+    // A later include can extend the frontier again. Drop every word
+    // retired by the intersection before publishing the shorter limit.
+    let prior_limit: u64 = output.limit;
+    let limit: u64 = match prior_limit < other.limit {
+        true -> prior_limit,
         false -> other.limit
     };
-    output.limit = lim;
-    and_words(output, other, 0u64);
+    intersect_words(output, other, prior_limit, limit, 0u64);
+    output.limit = limit;
 
-    machine and_words(
+    machine intersect_words(
         output: @mutable BlockSet,
         other: @BlockSet,
-        i: u64
+        prior_limit: u64,
+        limit: u64,
+        word: u64
     )
-        requires i <= WORDS
-        terminates by WORDS - i {
-        transition i < WORDS && (i << 6u64) < output.limit {
+        requires word <= WORDS
+        terminates by WORDS - word {
+        let first: u64 = word << 6u64;
+        transition word < WORDS && first < prior_limit {
             true -> {
-                output.words[i] = output.words[i] & other.words[i];
-                and_words(output, other, i + 1u64)
+                output.words[word] = match first < limit {
+                    true -> output.words[word] & other.words[word],
+                    false -> 0u64
+                };
+                intersect_words(output, other, prior_limit, limit, word + 1u64)
             },
             false -> {}
         }
@@ -1076,7 +1085,7 @@ public machine has_block(
     slot: u64
 ) -> bool8 {
     let word: u64 = slot >> 6u64;
-    word < set.words.length && (set.words[word] & (1u64 << (slot & 63u64))) != 0
+    slot < set.limit && word < set.words.length && (set.words[word] & (1u64 << (slot & 63u64))) != 0
 }
 
 // A tested field can be read again through its original SSA value when
