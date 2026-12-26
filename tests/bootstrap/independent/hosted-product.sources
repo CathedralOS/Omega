@@ -77,11 +77,6 @@ edge	alpha_native_pipeline	psi_artifact_wire	psi_artifact_wire
 edge	alpha_native_pipeline	psiart_to_admitted_input	psiart_to_admitted_input
 edge	alpha_native_pipeline	select_native_pipeline	select_native_pipeline
 edge	alpha_native_pipeline	system	system
-edge	application_incremental	build_evaluation_activation	build_evaluation_activation
-edge	application_incremental	omega_arena	omega_arena
-edge	application_incremental	product_publication	product_publication
-edge	application_incremental	psi_artifact_wire	psi_artifact_wire
-edge	application_incremental	wire	wire
 edge	application_source_to_native	backend_target	backend_target
 edge	application_source_to_native	build_inputs_package_selection_and_generated	build_inputs_package_selection_and_generated
 edge	application_source_to_native	compiler_facade	compiler_facade
@@ -798,7 +793,6 @@ edge	object_file	backend_calling_conventions	backend_calling_conventions
 edge	object_file	published_object	published_object
 edge	object_file	wire	wire
 edge	omega	alpha_entry	alpha_entry
-edge	omega	application_incremental	application_incremental
 edge	omega	application_source_to_native	application_source_to_native
 edge	omega	application_test_groups	application_test_groups
 edge	omega	backend_target	backend_target
@@ -1640,7 +1634,6 @@ package	aggregate_array_and_zeroed_inputs	source/subsystems/compiler/psi-to-code
 package	allocate_native_pipeline	source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline
 package	alpha_entry	source/application/execution/alpha_entry
 package	alpha_native_pipeline	source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline
-package	application_incremental	source/application/project_build/incremental
 package	application_source_to_native	source/application/project_build/source_to_native
 package	application_test_groups	source/application/project_build/test_groups
 package	arithmetic_policies_and_shifts	source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/arithmetic_policies_and_shifts
