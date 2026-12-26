@@ -293,7 +293,7 @@ fn a_source_arm_with_two_entries_requires_two_refutations_and_warns_once() {
     });
     let impossible = blocks.map(|block| ImpossibleArm {
         block,
-        premises: Vec::new(),
+        premises: std::sync::Arc::from([]),
     });
     assert_eq!(
         impossible_authored_arms(&branches, &impossible[..1]).count(),
@@ -331,15 +331,15 @@ fn a_source_arm_with_two_entries_requires_two_refutations_and_warns_once() {
     let mixed_impossible = [
         ImpossibleArm {
             block: BlockId::new(12).unwrap(),
-            premises: Vec::new(),
+            premises: std::sync::Arc::from([]),
         },
         ImpossibleArm {
             block: BlockId::new(10).unwrap(),
-            premises: Vec::new(),
+            premises: std::sync::Arc::from([]),
         },
         ImpossibleArm {
             block: BlockId::new(11).unwrap(),
-            premises: Vec::new(),
+            premises: std::sync::Arc::from([]),
         },
     ];
     let mixed_blocks: Vec<_> = impossible_authored_arms(&mixed_branches, &mixed_impossible)

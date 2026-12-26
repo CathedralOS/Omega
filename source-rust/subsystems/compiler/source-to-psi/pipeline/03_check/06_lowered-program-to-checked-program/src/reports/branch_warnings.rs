@@ -257,7 +257,7 @@ impl<'machine> Analysis<'machine> {
             else {
                 continue;
             };
-            let premises = rows
+            let premises: std::sync::Arc<[_]> = rows
                 .iter()
                 .filter_map(|row| tables.knowledge.get(*row))
                 .map(|row| row.justification)

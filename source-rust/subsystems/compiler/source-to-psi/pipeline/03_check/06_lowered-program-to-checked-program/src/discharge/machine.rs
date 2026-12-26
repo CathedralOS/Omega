@@ -383,18 +383,8 @@ fn check_prepared_machine(
         || lowered
             .boundary_invocations()
             .any(|call| !call.requirement_obligations.is_empty());
-    let (layout_calls_vec, return_conditions, content_returns) = if let Some(precomputed) =
-        precomputed_conditions
-    {
-        (
-            if has_call_requirements {
-                precomputed.layout_calls
-            } else {
-                Vec::new()
-            },
-            precomputed.layout_returns,
-            precomputed.content_returns,
-        )
+    let conditions = if let Some(precomputed) = precomputed_conditions {
+        precomputed
     } else {
         let layout_calls_vec = if has_call_requirements {
             terminal_semantics::layout_call_conditions_in(analyses, lowered).map_err(|detail| {
@@ -430,9 +420,21 @@ fn check_prepared_machine(
                     failure.detail,
                 ),
             })?;
-        (layout_calls_vec, return_conditions, content_returns)
+        super::PrecomputedMachineConditions::new(
+            layout_calls_vec,
+            return_conditions,
+            content_returns,
+        )
     };
-    let mut layout_conditions = layout_calls_vec.into_iter().peekable();
+    let layout_calls_slice: &[(ObligationId, terminal_psi::ScalarPredicateCondition)] =
+        if has_call_requirements {
+            conditions.layout_calls.as_ref()
+        } else {
+            &[]
+        };
+    let return_conditions = conditions.layout_returns.as_ref();
+    let content_returns = conditions.content_returns.as_ref();
+    let mut layout_conditions = layout_calls_slice.iter().peekable();
     let mut target_ranges = terminal_semantics::target_scalar_ranges_in(analyses, lowered, types)
         .map_err(|detail| {
             refusal(
@@ -537,7 +539,7 @@ fn check_prepared_machine(
         if let ObligationKind::WellFoundedness { component } = row.kind {
             decided[index] = Some(
                 rankings::well_founded(lowered, ranking_bindings, obligation, component)
-                    .map(|ranking| Discharged::FiniteIntegerRanking(Box::new(ranking))),
+                    .map(|ranking| Discharged::FiniteIntegerRanking(std::sync::Arc::new(ranking))),
             );
             continue;
         }
@@ -574,8 +576,8 @@ fn check_prepared_machine(
                     "layout condition names a different obligation",
                 ));
             }
-            decided[index] = Some(Ok(Discharged::TargetCondition(Box::new(
-                TargetCondition::Predicate(condition),
+            decided[index] = Some(Ok(Discharged::TargetCondition(std::sync::Arc::new(
+                TargetCondition::Predicate(condition.clone()),
             ))));
             continue;
         }
@@ -601,9 +603,9 @@ fn check_prepared_machine(
             && let Ok(index_in_returns) =
                 content_returns.binary_search_by_key(&(clause as usize), |&(ordinal, _)| ordinal)
         {
-            decided[index] = Some(Ok(Discharged::ConservedContent(
-                content_returns[index_in_returns].1.clone(),
-            )));
+            decided[index] = Some(Ok(Discharged::ConservedContent(std::sync::Arc::clone(
+                &content_returns[index_in_returns].1,
+            ))));
             continue;
         }
         // A proof for the body's clause cannot establish a different public contract.
@@ -611,7 +613,7 @@ fn check_prepared_machine(
             && tables.has_body_law_contract
             && let Some((_, law)) = proved.iter().find(|(_, law)| law.clause == clause)
         {
-            decided[index] = Some(Ok(Discharged::Law(Box::new((*law).clone()))));
+            decided[index] = Some(Ok(Discharged::Law(std::sync::Arc::new((*law).clone()))));
             continue;
         }
         let formed_goal = {
@@ -678,7 +680,7 @@ fn check_prepared_machine(
                 ) {
                     decided[index] = Some(Ok(
                         if keep_proof_evidence(retention, tables, obligation, &row.kind) {
-                            Discharged::ProofEvidence(Box::new(proved_guard))
+                            Discharged::ProofEvidence(std::sync::Arc::new(proved_guard))
                         } else {
                             Discharged::Verified
                         },
@@ -712,7 +714,7 @@ fn check_prepared_machine(
         {
             decided[index] = Some(Ok(
                 if keep_proof_evidence(retention, tables, obligation, &row.kind) {
-                    Discharged::ProofEvidence(Box::new(unreachable))
+                    Discharged::ProofEvidence(std::sync::Arc::new(unreachable))
                 } else {
                     Discharged::Verified
                 },
@@ -834,7 +836,7 @@ fn check_prepared_machine(
                             None,
                             &mut at_exit,
                         )
-                        .map(|judgment| Discharged::Identity(Box::new(judgment)))
+                        .map(|judgment| Discharged::Identity(std::sync::Arc::new(judgment)))
                     }
                     ObligationKind::Claim { .. }
                     | ObligationKind::Loan { .. }
@@ -869,7 +871,7 @@ fn check_prepared_machine(
                         auto_licenses,
                         &mut storage.at_entry(references, tables),
                     )
-                    .map(|judgment| Discharged::Identity(Box::new(judgment))),
+                    .map(|judgment| Discharged::Identity(std::sync::Arc::new(judgment))),
                 });
             }
             if matches!(goal, Proposition::Conjunction(_))
@@ -902,7 +904,7 @@ fn check_prepared_machine(
                                 None,
                                 &mut at_exit,
                             )
-                            .map(|judgment| Discharged::Identity(Box::new(judgment)))
+                            .map(|judgment| Discharged::Identity(std::sync::Arc::new(judgment)))
                         }
                         ObligationKind::Claim { .. }
                         | ObligationKind::Loan { .. }
@@ -937,11 +939,15 @@ fn check_prepared_machine(
                             None,
                             &mut storage.at_entry(references, tables),
                         )
-                        .map(|judgment| Discharged::Identity(Box::new(judgment))),
+                        .map(|judgment| Discharged::Identity(std::sync::Arc::new(judgment))),
                     })?;
                     match discharged {
-                        Discharged::Identity(judgment) => identities.push(*judgment),
-                        Discharged::ProofEvidence(evidence) => proof_evidence.push(*evidence),
+                        Discharged::Identity(judgment) => {
+                            identities.push(std::sync::Arc::unwrap_or_clone(judgment));
+                        }
+                        Discharged::ProofEvidence(evidence) => {
+                            proof_evidence.push(std::sync::Arc::unwrap_or_clone(evidence));
+                        }
                         other @ Discharged::RetainedMembership
                         | other @ Discharged::SpecializedIndex(_)
                         | other @ Discharged::Identities(_)
@@ -964,13 +970,13 @@ fn check_prepared_machine(
                         Proposition::Conjunction(other_parts)
                     };
                     if let Discharged::ProofEvidence(evidence) = certify(scalar_goal)? {
-                        proof_evidence.push(*evidence);
+                        proof_evidence.push(std::sync::Arc::unwrap_or_clone(evidence));
                     }
                 }
-                return Ok(Discharged::MixedConjunction(Box::new(
+                return Ok(Discharged::MixedConjunction(std::sync::Arc::new(
                     crate::MixedConjunction {
-                        proof_evidence,
-                        identities,
+                        proof_evidence: std::sync::Arc::from(proof_evidence),
+                        identities: std::sync::Arc::from(identities),
                     },
                 )));
             }
@@ -984,7 +990,7 @@ fn check_prepared_machine(
                     goal.clone(),
                 )
             {
-                return Ok(Discharged::ProofEvidence(Box::new(evidence)));
+                return Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence)));
             }
             // Map boolean results of user comparisons back to equality over the call
             // (`contracts.md#equality-bridges-and-comparison-facts`): `v` is `v == true`,
@@ -1235,8 +1241,8 @@ fn check_prepared_machine(
                         identities.push(identity.map_err(|_| unproved.clone())?);
                     }
                     Ok(match <[_; 1]>::try_from(identities) {
-                        Ok([identity]) => Discharged::Identity(Box::new(identity)),
-                        Err(identities) => Discharged::Identities(identities),
+                        Ok([identity]) => Discharged::Identity(std::sync::Arc::new(identity)),
+                        Err(identities) => Discharged::Identities(std::sync::Arc::from(identities)),
                     })
                 }
                 decided => decided,
@@ -1344,7 +1350,7 @@ fn check_prepared_machine(
             Some(Err(ref refused)) if matches!(refused.reason, RefusalReason::Unproved(_))
         ) {
             counterexamples.retain(|(entry, _)| *entry != obligation);
-            decided[index] = Some(Ok(Discharged::TargetCondition(Box::new(
+            decided[index] = Some(Ok(Discharged::TargetCondition(std::sync::Arc::new(
                 TargetCondition::Range(range),
             ))));
         }
@@ -1557,7 +1563,7 @@ fn check_prepared_machine(
                     .iter()
                     .find(|(edge, ordinal, _)| *edge == exit && *ordinal == clause)
             {
-                decided[index] = Some(Ok(Discharged::TargetCondition(Box::new(
+                decided[index] = Some(Ok(Discharged::TargetCondition(std::sync::Arc::new(
                     TargetCondition::Predicate(condition.clone()),
                 ))));
             }
@@ -1712,7 +1718,7 @@ fn check_prepared_machine(
                         owner,
                         origin,
                     )?;
-                    Ok(Discharged::Window(Box::new(unproved)))
+                    Ok(Discharged::Window(std::sync::Arc::new(unproved)))
                 }
             }
             verdict => verdict,

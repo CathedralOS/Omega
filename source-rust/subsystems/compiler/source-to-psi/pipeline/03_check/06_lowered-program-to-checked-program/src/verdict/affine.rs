@@ -239,7 +239,7 @@ pub(super) fn check_affine(
     Ok((
         affine_unestablished,
         crate::VerifiedAffine {
-            borrow_ends: verified_borrow_ends,
+            borrow_ends: std::sync::Arc::from(verified_borrow_ends),
             claims,
         },
         empty_candidates,
@@ -279,7 +279,8 @@ impl AffineRefusal {
 /// before collecting across the module.
 struct VerifiedMachineAffine {
     unavailable: Vec<terminal_semantics::plain_affine::Unavailable>,
-    borrowed_header_ends: Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)>,
+    borrowed_header_ends:
+        std::sync::Arc<[(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)]>,
     claims: crate::minted::ReceivedClaims,
 }
 
@@ -307,7 +308,7 @@ fn plan_affine_machines(
         {
             return Ok(VerifiedMachineAffine {
                 unavailable: Vec::new(),
-                borrowed_header_ends: entry.borrowed_header_ends.to_vec(),
+                borrowed_header_ends: std::sync::Arc::from(entry.borrowed_header_ends),
                 claims: entry.claims.clone(),
             });
         }
@@ -404,7 +405,7 @@ fn affine_plan(
     let claims = received.map_err(|error| crate::minted::affine_refusal(machine, error));
     Ok(VerifiedMachineAffine {
         unavailable: plan.unavailable,
-        borrowed_header_ends: plan.borrowed_header_ends,
+        borrowed_header_ends: std::sync::Arc::from(plan.borrowed_header_ends),
         claims,
     })
 }

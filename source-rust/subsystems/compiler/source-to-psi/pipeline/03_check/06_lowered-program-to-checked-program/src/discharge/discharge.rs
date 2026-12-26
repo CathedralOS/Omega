@@ -107,7 +107,7 @@ use terminal_psi::{TerminalMachine, TerminalModule};
 pub(crate) struct VerifiedAffine {
     /// Borrowed names that each machine's verified ownership walk ends, grouped by edge
     /// (only machines that end borrows appear, sorted by machine).
-    pub(crate) borrow_ends: Vec<(MachineId, Vec<(EdgeId, PlaceId)>)>,
+    pub(crate) borrow_ends: std::sync::Arc<[(MachineId, std::sync::Arc<[(EdgeId, PlaceId)]>)]>,
     /// Each machine's received claims (`minted::ReceivedClaims`), sorted by machine.
     pub(crate) claims: Vec<(MachineId, minted::ReceivedClaims)>,
 }
@@ -116,9 +116,9 @@ pub(crate) struct VerifiedAffine {
 /// reusing an optimization-untouched machine's discharge, seals, and facts.
 pub(crate) struct PassOneMachineSnapshot {
     pub(crate) obligations_len: usize,
-    pub(crate) beyond: Vec<ValueId>,
-    pub(crate) call_witnesses: Vec<prove::CallResultWitness>,
-    pub(crate) borrow_ends: Vec<(EdgeId, PlaceId)>,
+    pub(crate) beyond: std::sync::Arc<[ValueId]>,
+    pub(crate) call_witnesses: std::sync::Arc<[prove::CallResultWitness]>,
+    pub(crate) borrow_ends: std::sync::Arc<[(EdgeId, PlaceId)]>,
     pub(crate) claims_ok: bool,
     pub(crate) entry_claims_len: usize,
     pub(crate) block_entry_claims_len: usize,
@@ -146,8 +146,8 @@ pub(crate) enum PassOneProofPayload {
 /// Compacted assumption and axiom propositions paired with their non-zero
 /// lookup hashes (`assumption_count` splits assumptions from axioms).
 pub(super) struct HashedPremises {
-    propositions: Vec<Proposition>,
-    hashes: Vec<u64>,
+    propositions: std::sync::Arc<[Proposition]>,
+    hashes: std::sync::Arc<[u64]>,
     assumption_count: u32,
 }
 
@@ -159,12 +159,12 @@ impl HashedPremises {
         let mut propositions = used_assumptions;
         propositions.extend(used_axioms);
         let hasher = arena::BuildIndexHasher;
-        let hashes = propositions
+        let hashes: std::sync::Arc<[u64]> = propositions
             .iter()
             .map(|prop| hasher.hash_one(prop) | 1)
             .collect();
         Self {
-            propositions,
+            propositions: std::sync::Arc::from(propositions),
             hashes,
             assumption_count,
         }
@@ -279,7 +279,7 @@ impl PassOneProofHint {
 pub(crate) struct PassOneCapturedMachineHints {
     pub(crate) context: Option<semantic_vocabulary::PropositionContext>,
     pub(crate) proof_hints: Vec<(ObligationId, ProgramPoint, PassOneProofHint)>,
-    pub(crate) settled_joins: Option<Vec<(BlockId, Proposition)>>,
+    pub(crate) settled_joins: Option<std::sync::Arc<[(BlockId, Proposition)]>>,
     pub(crate) settled_preserving: Option<std::sync::Arc<[ObligationId]>>,
 }
 
@@ -288,13 +288,13 @@ pub(crate) struct PassOneCapturedMachineHints {
 /// while preserving distinct goals and keeping the latest entry per `(id, point, goal)`.
 pub(crate) struct PassOneMachineHints {
     context: Option<semantic_vocabulary::PropositionContext>,
-    entries: Vec<(ObligationId, ProgramPoint, PassOneProofHint)>,
+    entries: std::sync::Arc<[(ObligationId, ProgramPoint, PassOneProofHint)]>,
     /// Secondary index `(goal_hash, entry_index)` sorted by `(goal_hash, entry_index)`
     /// so Pass 2 obligations whose `ObligationId` or `ProgramPoint` shifted after
     /// optimization still find exact-goal Pass 1 proofs in O(log N) when
     /// `context_matches(context)` holds.
-    by_goal: Vec<(u64, u32)>,
-    pub(crate) settled_joins: Option<Vec<(BlockId, Proposition)>>,
+    by_goal: std::sync::Arc<[(u64, u32)]>,
+    pub(crate) settled_joins: Option<std::sync::Arc<[(BlockId, Proposition)]>>,
     pub(crate) settled_preserving: Option<std::sync::Arc<[ObligationId]>>,
 }
 
@@ -359,8 +359,8 @@ impl PassOneMachineHints {
         }
         Some(Self {
             context,
-            entries: compacted,
-            by_goal,
+            entries: std::sync::Arc::from(compacted),
+            by_goal: std::sync::Arc::from(by_goal),
             settled_joins,
             settled_preserving,
         })
@@ -433,7 +433,7 @@ pub(crate) enum MachineProofHints<'a> {
 /// no transitive callee changed CFG/non-scalar ops, and Pass 2's fresh
 /// `reference_ends` candidate set is also empty.
 pub(crate) struct PassOneAffineEntry {
-    pub(crate) borrowed_header_ends: Vec<(EdgeId, PlaceId)>,
+    pub(crate) borrowed_header_ends: std::sync::Arc<[(EdgeId, PlaceId)]>,
     pub(crate) claims: minted::ReceivedClaims,
 }
 
@@ -442,9 +442,29 @@ pub(crate) struct PassOneAffineEntry {
 /// so each machine computes them at most once.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct PrecomputedMachineConditions {
-    pub(crate) layout_calls: Vec<(ObligationId, terminal_psi::ScalarPredicateCondition)>,
-    pub(crate) layout_returns: Vec<(EdgeId, u32, terminal_psi::ScalarPredicateCondition)>,
-    pub(crate) content_returns: Vec<(usize, Vec<semantic_vocabulary::ClaimId>)>,
+    pub(crate) layout_calls:
+        std::sync::Arc<[(ObligationId, terminal_psi::ScalarPredicateCondition)]>,
+    pub(crate) layout_returns:
+        std::sync::Arc<[(EdgeId, u32, terminal_psi::ScalarPredicateCondition)]>,
+    pub(crate) content_returns:
+        std::sync::Arc<[(usize, std::sync::Arc<[semantic_vocabulary::ClaimId]>)]>,
+}
+
+impl PrecomputedMachineConditions {
+    pub(crate) fn new(
+        layout_calls: Vec<(ObligationId, terminal_psi::ScalarPredicateCondition)>,
+        layout_returns: Vec<(EdgeId, u32, terminal_psi::ScalarPredicateCondition)>,
+        content_returns: Vec<(usize, Vec<semantic_vocabulary::ClaimId>)>,
+    ) -> Self {
+        Self {
+            layout_calls: std::sync::Arc::from(layout_calls),
+            layout_returns: std::sync::Arc::from(layout_returns),
+            content_returns: content_returns
+                .into_iter()
+                .map(|(ordinal, claims)| (ordinal, std::sync::Arc::from(claims)))
+                .collect(),
+        }
+    }
 }
 
 /// Pass 1 immutable `StoragePlan` and storage-only body knowledge captured for
@@ -525,11 +545,11 @@ pub(crate) struct PassOneReuseSlot {
 /// fails closed to full Pass 2 proof checking.
 pub(crate) struct PassOneMachineReuse {
     /// Kept as `&[bool]` because `terminal_semantics` validation hooks take a slice.
-    pub(crate) changed_cfg_or_non_scalar: Vec<bool>,
-    pub(crate) slots: Vec<PassOneReuseSlot>,
+    pub(crate) changed_cfg_or_non_scalar: std::sync::Arc<[bool]>,
+    pub(crate) slots: std::sync::Arc<[PassOneReuseSlot]>,
     /// Flat CSR pool of Pass 1 seals for changed machines, indexed by
     /// `slots[slot].seals_start..slots[slot].seals_end`.
-    pub(crate) machine_seals: Vec<ObligationEvidenceSeal>,
+    pub(crate) machine_seals: std::sync::Arc<[ObligationEvidenceSeal]>,
 }
 
 impl PassOneMachineReuse {
@@ -774,9 +794,9 @@ impl PassOneMachineReuse {
             )
             .collect();
         Self {
-            changed_cfg_or_non_scalar,
+            changed_cfg_or_non_scalar: std::sync::Arc::from(changed_cfg_or_non_scalar),
             slots,
-            machine_seals,
+            machine_seals: std::sync::Arc::from(machine_seals),
         }
     }
 }
@@ -932,10 +952,10 @@ pub struct Evidence {
     /// Goal the kernel checked over this machine's values.
     pub goal: Proposition,
     /// Knowledge rows passed as proof evidence assumptions, by index.
-    pub assumptions: Vec<KnowledgeId>,
+    pub assumptions: std::sync::Arc<[KnowledgeId]>,
     /// Program-point semantic axioms, in proof evidence order. Verification appends
     /// intrinsic bounds of the consumer's goal after these rows.
-    pub axioms: Vec<KnowledgeId>,
+    pub axioms: std::sync::Arc<[KnowledgeId]>,
     pub proof_evidence: ProofEvidenceEnvelope,
     /// Kernel acceptance result, including whether the math core checked the
     /// proof evidence or refused an unsupported rule family.
@@ -960,8 +980,8 @@ pub struct SpecializedIndex {
 /// clauses proved by proof evidence records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MixedConjunction {
-    pub proof_evidence: Vec<Evidence>,
-    pub identities: Vec<equality::Judgment>,
+    pub proof_evidence: std::sync::Arc<[Evidence]>,
+    pub identities: std::sync::Arc<[equality::Judgment]>,
 }
 
 /// How the checker proved one requirement.
@@ -970,19 +990,19 @@ pub enum Discharged {
     /// Dataflow across all reaching edges proved this nominal membership.
     RetainedMembership,
     /// Typed source `Identity` checked against its mathematical term.
-    Identity(Box<equality::Judgment>),
+    Identity(std::sync::Arc<equality::Judgment>),
     /// The proof evidence proves the generic equality. The checker verified that
     /// substituting this machine's static arguments yields the concrete goal.
-    SpecializedIndex(Box<SpecializedIndex>),
+    SpecializedIndex(std::sync::Arc<SpecializedIndex>),
     /// Conjunction of same-type integer comparisons proved by operand identity.
-    Identities(Vec<equality::Judgment>),
+    Identities(std::sync::Arc<[equality::Judgment]>),
     /// Conjunction combining typed declaration identities with scalar or
     /// structural clauses proved by proof evidence records.
-    MixedConjunction(Box<MixedConjunction>),
+    MixedConjunction(std::sync::Arc<MixedConjunction>),
     /// The result conserves the declared projection of every listed owned entry claim on all normal returns.
-    ConservedContent(Vec<semantic_vocabulary::ClaimId>),
+    ConservedContent(std::sync::Arc<[semantic_vocabulary::ClaimId]>),
     /// Proof evidence accepted by the kernel.
-    ProofEvidence(Box<Evidence>),
+    ProofEvidence(std::sync::Arc<Evidence>),
     /// A `NormalGuarantee` of a theorem over value-indexed data. The theorem's
     /// body is an induction over erased evidence that never runs; the math
     /// signature proves the clause for all formal values and the kernel checks
@@ -991,13 +1011,13 @@ pub enum Discharged {
     /// ordinary statement call cites a checked theorem. Establish its
     /// `requires` under exact operand substitution before importing its
     /// `ensures`").
-    Law(Box<laws::LawJudgment>),
+    Law(std::sync::Arc<laws::LawJudgment>),
     /// Ground prerequisite still needed in its concrete target closure.
-    TargetCondition(Box<TargetCondition>),
+    TargetCondition(std::sync::Arc<TargetCondition>),
     /// A `PublishedGuarantee` whose `NormalGuarantee` on every normal return
     /// edge has a proof evidence record (listed here). Empty when the machine has no
     /// normal return, where the clause holds vacuously.
-    EveryExit(Vec<ObligationId>),
+    EveryExit(std::sync::Arc<[ObligationId]>),
     /// A `DataDomain` clause that a store or zero-initialization did not prove,
     /// with the refusal reason: the write opens an invariant window
     /// (`wiki/spec/language/dependent_values.md`, "Invariant windows": "A write
@@ -1014,7 +1034,7 @@ pub enum Discharged {
     /// establishing a value." and "If zero satisfies the default domain, the
     /// value is zero-constructible. Otherwise the type is gated: construction
     /// or checked qualification must establish the domain before observation."
-    Window(Box<Refusal>),
+    Window(std::sync::Arc<Refusal>),
     /// A `DataDomain` clause on a store that writes no storage the clause
     /// reads (`Storage::untouched`): the clause stays true, so the store
     /// neither opens nor closes a window (dependent_values.md: "A write known
@@ -1031,7 +1051,7 @@ pub enum Discharged {
     /// Canonical finite integer relation and its authenticated private bindings.
     /// Each internal edge comparison has its own kernel proof evidence; no `Truth`
     /// proposition stands in for well-foundedness.
-    FiniteIntegerRanking(Box<FiniteIntegerRanking>),
+    FiniteIntegerRanking(std::sync::Arc<FiniteIntegerRanking>),
     /// Proved obligation whose heavyweight `Evidence` / proof tree was already
     /// sealed (when required) and released eagerly after machine verification.
     Verified,
@@ -1127,7 +1147,7 @@ pub struct MachineDischarge {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImpossibleArm {
     pub block: BlockId,
-    pub premises: Vec<Justification>,
+    pub premises: std::sync::Arc<[Justification]>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1479,7 +1499,7 @@ fn build_machine_seals(
                 };
                 seal_items.push(MachineSealWork::OperationSafety {
                     obligation,
-                    evidence: *evidence,
+                    evidence: std::sync::Arc::unwrap_or_clone(evidence),
                 });
             }
             ObligationKind::CollectionRequirement { contract, .. } => {
@@ -1501,7 +1521,7 @@ fn build_machine_seals(
                 seal_items.push(MachineSealWork::CollectionRequirement {
                     obligation,
                     site: contract_row.site,
-                    evidence: *evidence,
+                    evidence: std::sync::Arc::unwrap_or_clone(evidence),
                 });
             }
             ObligationKind::Claim { .. }
@@ -1708,8 +1728,8 @@ fn project_proof(
 /// obligations so each seal resolves its operation, block, and value types in O(1).
 struct CollectionSealLookup {
     scalar_types: IdTable<ValueId, semantic_vocabulary::ScalarType>, // Dense value -> ScalarType mirror of tables.values.
-    operation_locations: Vec<Option<(usize, usize)>>, // OperationId - 1 -> (block_index, operation_index).
-    block_locations: Vec<Option<usize>>,              // BlockId - 1 -> block_index.
+    operation_locations: std::sync::Arc<[Option<(usize, usize)>]>, // OperationId - 1 -> (block_index, operation_index).
+    block_locations: std::sync::Arc<[Option<usize>]>,              // BlockId - 1 -> block_index.
 }
 
 impl CollectionSealLookup {
@@ -1743,8 +1763,8 @@ impl CollectionSealLookup {
         }
         Self {
             scalar_types,
-            operation_locations,
-            block_locations,
+            operation_locations: std::sync::Arc::from(operation_locations),
+            block_locations: std::sync::Arc::from(block_locations),
         }
     }
 
@@ -1889,11 +1909,11 @@ pub(crate) struct PreparedDischarge<'l> {
     structures: Option<MachineStructures>,
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     unreached: Unreached,
-    law_instances: Vec<MachineId>,
+    law_instances: std::sync::Arc<[MachineId]>,
     /// The Identity table of a generic check form with const record
     /// parameters, checked once; `None` for any other module.
     identities: Option<equality::IdentityTables>,
-    theorems: Vec<(MachineId, &'l laws::LawJudgment)>,
+    theorems: std::sync::Arc<[(MachineId, &'l laws::LawJudgment)]>,
 }
 
 impl PreparedDischarge<'_> {
@@ -2077,9 +2097,9 @@ pub(crate) fn prepare_discharge_collecting<'l>(
         structures,
         inhabitation,
         unreached,
-        law_instances,
+        law_instances: std::sync::Arc::from(law_instances),
         identities,
-        theorems,
+        theorems: std::sync::Arc::from(theorems),
     })
 }
 
@@ -2296,10 +2316,10 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 if let Some((machine, slice)) = ends.get(direct_slot)
                     && *machine == id
                 {
-                    slice.as_slice()
+                    slice.as_ref()
                 } else {
                     ends.binary_search_by_key(&id, |(machine, _)| *machine)
-                        .map_or(&[][..], |position| ends[position].1.as_slice())
+                        .map_or(&[][..], |position| ends[position].1.as_ref())
                 }
             });
             let machine_slot = usize::try_from(id.get() - 1).unwrap_or(usize::MAX);
@@ -2326,9 +2346,9 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 let (claims_ok, entry_claims_len, block_entry_claims_len) =
                     claims_summary_for_machine(verified, id);
                 let fast_match = tables.obligations.len() == entry.snapshot.obligations_len
-                    && pass2_borrow_ends == entry.snapshot.borrow_ends.as_slice()
-                    && beyond == entry.snapshot.beyond
-                    && call_witnesses == entry.snapshot.call_witnesses
+                    && pass2_borrow_ends == entry.snapshot.borrow_ends.as_ref()
+                    && beyond.as_slice() == entry.snapshot.beyond.as_ref()
+                    && call_witnesses.as_slice() == entry.snapshot.call_witnesses.as_ref()
                     && claims_ok == entry.snapshot.claims_ok
                     && entry_claims_len == entry.snapshot.entry_claims_len
                     && block_entry_claims_len == entry.snapshot.block_entry_claims_len;
@@ -2346,9 +2366,9 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                         claims_summary_for_machine(verified, id);
                     PassOneMachineSnapshot {
                         obligations_len: tables.obligations.len(),
-                        beyond: beyond.clone(),
-                        call_witnesses: call_witnesses.clone(),
-                        borrow_ends: borrow_ends.unwrap_or(&[]).to_vec(),
+                        beyond: std::sync::Arc::from(beyond.as_slice()),
+                        call_witnesses: std::sync::Arc::from(call_witnesses.as_slice()),
+                        borrow_ends: std::sync::Arc::from(borrow_ends.unwrap_or(&[])),
                         claims_ok,
                         entry_claims_len,
                         block_entry_claims_len,
@@ -2365,11 +2385,11 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     ),
                 )
             {
-                pass1_conditions = Some(PrecomputedMachineConditions {
+                pass1_conditions = Some(PrecomputedMachineConditions::new(
                     layout_calls,
                     layout_returns,
                     content_returns,
-                });
+                ));
             }
             let captured_structure = if capture_body_storage
                 && machine_slot < module.machines.len()
@@ -2432,11 +2452,11 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     else {
                         return false;
                     };
-                    let cond = PrecomputedMachineConditions {
+                    let cond = PrecomputedMachineConditions::new(
                         layout_calls,
                         layout_returns,
                         content_returns,
-                    };
+                    );
                     let matched = cond == saved.conditions;
                     precomputed_conditions = Some(cond);
                     matched
@@ -2490,21 +2510,16 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             {
                 local_body_storage_sink.and_then(|mut saved| {
                     let conditions = pass1_conditions.take().or_else(|| {
-                        Some(PrecomputedMachineConditions {
-                            layout_calls: terminal_semantics::layout_call_conditions_in(
-                                analyses, lowered,
-                            )
-                            .ok()?,
-                            layout_returns: terminal_semantics::layout_return_conditions_in(
-                                analyses, lowered,
-                            )
-                            .ok()?,
-                            content_returns:
-                                terminal_semantics::content_transformations::forwarding::checked_returns_in(
-                                    analyses, lowered,
-                                )
+                        Some(PrecomputedMachineConditions::new(
+                            terminal_semantics::layout_call_conditions_in(analyses, lowered)
                                 .ok()?,
-                        })
+                            terminal_semantics::layout_return_conditions_in(analyses, lowered)
+                                .ok()?,
+                            terminal_semantics::content_transformations::forwarding::checked_returns_in(
+                                analyses, lowered,
+                            )
+                            .ok()?,
+                        ))
                     });
                     saved.conditions = conditions?;
                     Some(saved)

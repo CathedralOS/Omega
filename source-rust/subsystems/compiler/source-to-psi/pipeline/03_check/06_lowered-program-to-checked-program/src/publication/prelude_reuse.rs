@@ -788,7 +788,7 @@ requires input < 50u64
         preludes.freeze(VerifiedBuildPrelude {
             closure: pending.closure,
             affine: VerifiedAffine {
-                borrow_ends: Vec::new(),
+                borrow_ends: std::sync::Arc::from([]),
                 claims: vec![(helper, Ok(Default::default()))],
             },
             discharges: IdTable::from_rows([(helper, empty)]).expect("one row"),
