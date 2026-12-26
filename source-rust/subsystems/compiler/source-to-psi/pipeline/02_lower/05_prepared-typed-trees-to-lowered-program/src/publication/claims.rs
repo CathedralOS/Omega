@@ -15,7 +15,7 @@ use terminal_psi::{
 // directly. Only sparse or reordered modules need an owned lookup table.
 enum MachineOrdinals {
     Dense(usize), // Machine IDs are 1..=len in publication order, so slot = id - 1.
-    Sparse(Vec<(MachineId, usize)>), // Sorted by MachineId for binary search when IDs are sparse or reordered.
+    Sparse(arena::FlatFnvMap<u64, usize>), // O(1) lookup by MachineId when IDs are sparse or reordered.
 }
 
 impl MachineOrdinals {
@@ -28,36 +28,21 @@ impl MachineOrdinals {
         {
             return Some(Self::Dense(module.machines.len()));
         }
-        let mut pairs: Vec<_> = module
-            .machines
-            .iter()
-            .enumerate()
-            .map(|(ordinal, machine)| (machine.id, ordinal))
-            .collect();
-        if !pairs.is_sorted_by(|left, right| left.0 < right.0) {
-            pairs.sort_unstable_by_key(|&(id, _)| id);
-            if pairs.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        let mut map = arena::FlatFnvMap::with_capacity(module.machines.len());
+        for (ordinal, machine) in module.machines.iter().enumerate() {
+            if map.insert(machine.id.get(), ordinal).is_some() {
                 return None;
             }
         }
-        Some(Self::Sparse(pairs))
+        Some(Self::Sparse(map))
     }
 
     fn get(&self, machine: MachineId) -> Option<usize> {
-        let candidate = usize::try_from(machine.get() - 1).ok();
         match self {
-            Self::Dense(count) => candidate.filter(|ordinal| ordinal < count),
-            Self::Sparse(pairs) => {
-                if let Some(&(id, ordinal)) = candidate.and_then(|slot| pairs.get(slot))
-                    && id == machine
-                {
-                    return Some(ordinal);
-                }
-                pairs
-                    .binary_search_by_key(&machine, |&(id, _)| id)
-                    .ok()
-                    .map(|slot| pairs[slot].1)
-            }
+            Self::Dense(count) => usize::try_from(machine.get() - 1)
+                .ok()
+                .filter(|ordinal| ordinal < count),
+            Self::Sparse(map) => map.get(machine.get()).copied(),
         }
     }
 }

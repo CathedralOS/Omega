@@ -7,6 +7,8 @@
 // contracts, `method_arguments`, and `operational_dependencies` once every
 // lowered machine contract has settled (post-elaboration).
 
+use std::sync::Arc;
+
 use super::*;
 
 #[derive(Clone, Debug)]
@@ -16,17 +18,18 @@ pub(in super::super) struct MappedCrashDelegation {
     /// `Some(terms)` for `crashes? Cause from A(arg1, ...)` when every scalar
     /// parameter of the callback lowered cleanly in the boundary's scalar
     /// parameter scope; `None` for unmapped `from A` or conservative fallback.
-    pub(in super::super) mapped_arguments: Option<Vec<Option<semantic_vocabulary::ScalarTerm>>>,
+    pub(in super::super) mapped_arguments: Option<Arc<[Option<semantic_vocabulary::ScalarTerm>]>>,
 }
 
 #[derive(Clone, Debug)]
 pub(in super::super) struct BoundaryDelegationEvaluation {
-    pub(in super::super) axes_by_type_param: [terminal_psi::ContractDependency<bool, Vec<u32>>; 5],
+    pub(in super::super) axes_by_type_param:
+        [terminal_psi::ContractDependency<bool, Arc<[u32]>>; 5],
     /// Sorted by `type_param_index`: `(type_param_index, raw_type_arg)`.
-    pub(in super::super) delegated_callbacks: Vec<(u32, u32)>,
-    pub(in super::super) type_args: Vec<u32>,
-    pub(in super::super) fixed_crashes: Vec<terminal_psi::CrashRouteBucket>,
-    pub(in super::super) mapped_crashes: Vec<MappedCrashDelegation>,
+    pub(in super::super) delegated_callbacks: Arc<[(u32, u32)]>,
+    pub(in super::super) type_args: Arc<[u32]>,
+    pub(in super::super) fixed_crashes: Arc<[terminal_psi::CrashRouteBucket]>,
+    pub(in super::super) mapped_crashes: Arc<[MappedCrashDelegation]>,
 }
 
 #[derive(Clone, Debug)]
@@ -39,9 +42,9 @@ struct CallbackSnapshot {
     suspends: bool,
     blocks: bool,
     terminates: bool,
-    crash_routes: Vec<terminal_psi::CrashRouteBucket>,
-    formal_values: Option<Vec<Option<semantic_vocabulary::ValueId>>>,
-    formal_scalars: Option<Vec<Option<semantic_vocabulary::ScalarType>>>,
+    crash_routes: Arc<[terminal_psi::CrashRouteBucket]>,
+    formal_values: Option<Arc<[Option<semantic_vocabulary::ValueId>]>>,
+    formal_scalars: Option<Arc<[Option<semantic_vocabulary::ScalarType>]>>,
 }
 
 fn ast_callback_crashes(
@@ -92,7 +95,7 @@ fn callback_snapshot(
                 .unwrap_or_default(),
         };
         let formal_values = sig.formal_values();
-        let formal_scalars = sig
+        let formal_scalars: Arc<[_]> = sig
             .parameters
             .iter()
             .map(|ty| match ty {
@@ -104,8 +107,8 @@ fn callback_snapshot(
             suspends,
             blocks,
             terminates,
-            crash_routes,
-            formal_values: Some(formal_values),
+            crash_routes: Arc::from(crash_routes),
+            formal_values: Some(Arc::from(formal_values)),
             formal_scalars: Some(formal_scalars),
         });
     }
@@ -114,7 +117,7 @@ fn callback_snapshot(
         suspends: decl.suspends,
         blocks: decl.blocks,
         terminates: decl.terminates_guarantee,
-        crash_routes: ast_callback_crashes(context.syntax, decl),
+        crash_routes: Arc::from(ast_callback_crashes(context.syntax, decl)),
         formal_values: None,
         formal_scalars: None,
     })
@@ -262,7 +265,8 @@ pub(super) fn apply_boundary_delegations(
 
         if let BoundaryDelegatedAxis::Crashes(cause) = axis {
             let snapshot = callback_snapshot(context, signatures, raw_arg, type_args);
-            let mapped_arguments = if mapped {
+            let mapped_arguments: Option<Arc<[Option<semantic_vocabulary::ScalarTerm>]>> = if mapped
+            {
                 let facts = context.syntax.items.proof_facts(contract.facts);
                 snapshot.as_ref().and_then(|snap| {
                     let formals = snap.formal_values.as_deref()?;
@@ -290,7 +294,7 @@ pub(super) fn apply_boundary_delegations(
                             lowered_args.push(None);
                         }
                     }
-                    Some(lowered_args)
+                    Some(Arc::from(lowered_args))
                 })
             } else {
                 None
@@ -331,7 +335,7 @@ pub(super) fn apply_boundary_delegations(
         callback_snapshot(context, signatures, raw_arg, type_args)
     };
 
-    let mut axes_by_type_param: [ContractDependency<bool, Vec<u32>>; 5] = Default::default();
+    let mut axes_by_type_param: [ContractDependency<bool, Arc<[u32]>>; 5] = Default::default();
 
     // Axis 0: Suspends
     if !delegated_axis_params[0].is_empty() {
@@ -341,12 +345,12 @@ pub(super) fn apply_boundary_delegations(
         signature.operational.suspension = Some(any_suspends);
         axes_by_type_param[0] = ContractDependency {
             concrete: false,
-            parameters: std::mem::take(&mut delegated_axis_params[0]),
+            parameters: Arc::from(std::mem::take(&mut delegated_axis_params[0])),
         };
     } else {
         axes_by_type_param[0] = ContractDependency {
             concrete: signature.operational.suspension.unwrap_or(false),
-            parameters: Vec::new(),
+            parameters: Arc::from([]),
         };
     }
 
@@ -358,12 +362,12 @@ pub(super) fn apply_boundary_delegations(
         signature.operational.blocking = Some(any_blocks);
         axes_by_type_param[1] = ContractDependency {
             concrete: false,
-            parameters: std::mem::take(&mut delegated_axis_params[1]),
+            parameters: Arc::from(std::mem::take(&mut delegated_axis_params[1])),
         };
     } else {
         axes_by_type_param[1] = ContractDependency {
             concrete: signature.operational.blocking.unwrap_or(false),
-            parameters: Vec::new(),
+            parameters: Arc::from([]),
         };
     }
 
@@ -376,17 +380,17 @@ pub(super) fn apply_boundary_delegations(
         if has_fixed {
             axes_by_type_param[axis_idx] = ContractDependency {
                 concrete: true,
-                parameters: Vec::new(),
+                parameters: Arc::from([]),
             };
         } else if !delegated_axis_params[axis_idx].is_empty() {
             axes_by_type_param[axis_idx] = ContractDependency {
                 concrete: false,
-                parameters: std::mem::take(&mut delegated_axis_params[axis_idx]),
+                parameters: Arc::from(std::mem::take(&mut delegated_axis_params[axis_idx])),
             };
         } else {
             axes_by_type_param[axis_idx] = ContractDependency {
                 concrete: false,
-                parameters: Vec::new(),
+                parameters: Arc::from([]),
             };
         }
     }
@@ -403,21 +407,21 @@ pub(super) fn apply_boundary_delegations(
         };
         axes_by_type_param[4] = ContractDependency {
             concrete: false,
-            parameters: std::mem::take(&mut delegated_axis_params[4]),
+            parameters: Arc::from(std::mem::take(&mut delegated_axis_params[4])),
         };
     } else {
         axes_by_type_param[4] = ContractDependency {
             concrete: !matches!(signature.termination, crate::body::Termination::Promised),
-            parameters: Vec::new(),
+            parameters: Arc::from([]),
         };
     }
 
     Ok(Some(BoundaryDelegationEvaluation {
         axes_by_type_param,
-        delegated_callbacks,
-        type_args: type_args.to_vec(),
-        fixed_crashes,
-        mapped_crashes,
+        delegated_callbacks: Arc::from(delegated_callbacks),
+        type_args: Arc::from(type_args),
+        fixed_crashes: Arc::from(fixed_crashes),
+        mapped_crashes: Arc::from(mapped_crashes),
     }))
 }
 
@@ -438,15 +442,15 @@ pub(in super::super) fn finalize_delegated_boundaries(
         suspends: bool,
         blocks: bool,
         terminates: bool,
-        crash_routes: Vec<terminal_psi::CrashRouteBucket>,
-        formal_values: Vec<Option<semantic_vocabulary::ValueId>>,
+        crash_routes: Arc<[terminal_psi::CrashRouteBucket]>,
+        formal_values: Arc<[Option<semantic_vocabulary::ValueId>]>,
     }
 
     for record in &context.delegated_boundaries {
         let eval = &record.evaluation;
         let mut workers: Vec<ResolvedWorker> = Vec::with_capacity(eval.delegated_callbacks.len());
         let mut all_resolved = true;
-        for &(param_index, raw_arg) in &eval.delegated_callbacks {
+        for &(param_index, raw_arg) in eval.delegated_callbacks.iter() {
             let Some(worker_id) = context.callback_machine(raw_arg, &eval.type_args) else {
                 all_resolved = false;
                 break;
@@ -483,8 +487,8 @@ pub(in super::super) fn finalize_delegated_boundaries(
                 suspends: decl.published_may_suspend,
                 blocks: decl.published_may_block,
                 terminates: worker.contract.termination == Termination::Terminates,
-                crash_routes: worker.crash_routes.clone(),
-                formal_values,
+                crash_routes: Arc::from(worker.crash_routes.as_slice()),
+                formal_values: Arc::from(formal_values),
             });
         }
         if !all_resolved {
@@ -533,8 +537,8 @@ pub(in super::super) fn finalize_delegated_boundaries(
                     worker_for(param_index).is_some_and(|worker| !worker.terminates)
                 });
 
-        let mut crash_routes = eval.fixed_crashes.clone();
-        for mapped in &eval.mapped_crashes {
+        let mut crash_routes = eval.fixed_crashes.to_vec();
+        for mapped in eval.mapped_crashes.iter() {
             let Some(worker) = worker_for(mapped.type_param_index) else {
                 continue;
             };
