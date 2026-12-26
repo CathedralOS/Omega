@@ -2227,7 +2227,8 @@ pub(crate) fn lower_declarations_and_signatures(
     )?;
     for spec in closed_native_specializations {
         if context.specialized_boundary_methods.iter().any(|entry| {
-            entry.requirement == spec.requirement && entry.const_overrides == spec.const_overrides
+            entry.requirement == spec.requirement
+                && entry.const_overrides.as_ref() == spec.const_overrides.as_slice()
         }) {
             continue;
         }
@@ -2292,10 +2293,10 @@ pub(crate) fn lower_declarations_and_signatures(
             .push(super::context::SpecializedBoundaryMethod {
                 requirement: spec.requirement,
                 boundary_id: id,
-                type_args,
-                type_arg_refs: Vec::new(),
-                type_arg_domains: Vec::new(),
-                const_overrides: spec.const_overrides.clone(),
+                type_args: std::sync::Arc::from(type_args),
+                type_arg_refs: std::sync::Arc::from([]),
+                type_arg_domains: std::sync::Arc::from([]),
+                const_overrides: std::sync::Arc::from(spec.const_overrides.as_slice()),
             });
     }
 
@@ -2357,7 +2358,7 @@ pub(crate) fn lower_declarations_and_signatures(
             None
         };
         let mut authorized_consumers: Vec<MachineId> = Vec::new();
-        for sym in pending.consumer_symbols {
+        for &sym in pending.consumer_symbols.iter() {
             if let Some(source) = context.machine_source_for_symbol(sym.raw()) {
                 let sources = super::access::machine_and_nested_sources(context, source);
                 for candidate_source in sources {

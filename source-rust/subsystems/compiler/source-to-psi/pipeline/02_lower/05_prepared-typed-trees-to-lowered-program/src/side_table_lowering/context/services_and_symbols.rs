@@ -260,8 +260,8 @@ impl<'a> SideTableContext<'a> {
         members.sort_by(|left, right| left.0.cmp(&right.0));
         Some(CanonicalGenericArg::ConformanceValue {
             trait_symbol,
-            trait_args,
-            members,
+            trait_args: std::sync::Arc::from(trait_args),
+            members: std::sync::Arc::from(members),
         })
     }
 
@@ -449,7 +449,7 @@ impl<'a> SideTableContext<'a> {
                     return (
                         CanonicalGenericArg::GenericInstance {
                             owner_symbol,
-                            args: nested_args,
+                            args: std::sync::Arc::from(nested_args),
                         },
                         substituted_any,
                     );
@@ -1685,7 +1685,7 @@ impl<'a> SideTableContext<'a> {
                 let Some(sym) = SymbolId::new(row.data_first) else {
                     return ServiceArgKey::Type(ty_raw);
                 };
-                let args: Vec<ServiceArgKey> = self
+                let args: std::sync::Arc<[ServiceArgKey]> = self
                     .typed
                     .type_pool
                     .arguments_slice(row.data_second, row.data_third)
@@ -1780,7 +1780,7 @@ impl<'a> SideTableContext<'a> {
         handle: TypeReferenceHandle,
         param_names: &[&str],
         type_args: &[ServiceArgKey],
-    ) -> Option<Vec<ServiceArgKey>> {
+    ) -> Option<std::sync::Arc<[ServiceArgKey]>> {
         let arg_handles = self.type_reference_arg_handles(handle);
         if arg_handles.is_empty() {
             return None;

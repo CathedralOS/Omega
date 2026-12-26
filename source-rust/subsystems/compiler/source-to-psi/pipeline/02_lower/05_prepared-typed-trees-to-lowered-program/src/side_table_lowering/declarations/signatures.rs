@@ -129,7 +129,7 @@ pub(super) fn plan_machine_states(
                         context
                             .synthetic_conformance_specs
                             .get(spec_index)
-                            .map(|spec| spec.type_args.clone())
+                            .map(|spec| spec.type_args.to_vec())
                             .unwrap_or_default()
                     } else {
                         Vec::new()
@@ -546,7 +546,7 @@ pub(crate) fn lower_machine_signature(
         context
             .synthetic_conformance_specs
             .get(synth_idx)
-            .map(|spec| spec.type_args.clone())
+            .map(|spec| spec.type_args.to_vec())
             .unwrap_or_default()
     } else {
         Vec::new()
@@ -761,7 +761,7 @@ fn lower_machine_signature_body(
             && let Some(spec) = context.synthetic_conformance_specs.get(spec_index)
             && !spec.symbolic_const_params.is_empty()
         {
-            for &(_, int_ty) in &spec.symbolic_const_params {
+            for &(_, int_ty) in spec.symbolic_const_params.iter() {
                 parameters.push(crate::body::ValueType::plain(
                     semantic_vocabulary::ScalarType::Integer(int_ty),
                 ));

@@ -418,7 +418,8 @@ pub(super) fn finalize_provider_roots(
             .iter()
             .find(|method| method.boundary_id == row.boundary)
         {
-            row.constants.clone_from(&method.const_overrides);
+            row.constants.clear();
+            row.constants.extend_from_slice(&method.const_overrides);
             for (slot, &argument) in method.type_args.iter().enumerate() {
                 if !row.constants.iter().any(|&(index, _)| index == slot)
                     && let Some(ty) = typed_trees::side_table::TypeId::new(argument)

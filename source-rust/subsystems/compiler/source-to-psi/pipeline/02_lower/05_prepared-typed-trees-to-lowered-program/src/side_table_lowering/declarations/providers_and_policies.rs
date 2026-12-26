@@ -249,7 +249,9 @@ pub(super) fn plan_specialized_provider_conformance_members(
                                         >= sel.subject_type_arg_domains.len()
                                         && boundary_spec.type_arg_domains
                                             [..sel.subject_type_arg_domains.len()]
-                                            == sel.subject_type_arg_domains[..])))
+                                            .iter()
+                                            .zip(sel.subject_type_arg_domains.iter())
+                                            .all(|(lhs, rhs)| lhs.as_ref() == rhs.as_slice()))))
                 });
             let has_applied_selection_for_conformance =
                 context.prepared_provider_selections.iter().any(|sel| {
@@ -263,9 +265,9 @@ pub(super) fn plan_specialized_provider_conformance_members(
             let (mapped_type_args, mapped_type_arg_refs, mapped_const_overrides) =
                 if conformance_type_params.is_empty() && trait_param_count == 0 {
                     (
-                        boundary_spec.type_args.clone(),
-                        boundary_spec.type_arg_refs.clone(),
-                        boundary_spec.const_overrides.clone(),
+                        boundary_spec.type_args.to_vec(),
+                        boundary_spec.type_arg_refs.to_vec(),
+                        boundary_spec.const_overrides.to_vec(),
                     )
                 } else {
                     // Boundary specializations index arguments by `[trait_params..., method_params...]`,
@@ -474,12 +476,12 @@ pub(super) fn plan_specialized_provider_conformance_members(
                 .collect();
             context.synthetic_conformance_specs.push(
                 super::super::context::SyntheticConformanceSpec {
-                    type_args: mapped_type_args,
-                    type_arg_refs: mapped_type_arg_refs,
-                    const_overrides: mapped_const_overrides.clone(),
+                    type_args: std::sync::Arc::from(mapped_type_args),
+                    type_arg_refs: std::sync::Arc::from(mapped_type_arg_refs),
+                    const_overrides: std::sync::Arc::from(mapped_const_overrides.as_slice()),
                     boundary_id: Some(boundary_spec.boundary_id),
                     calling_policy_owner_trait: None,
-                    symbolic_const_params: Vec::new(),
+                    symbolic_const_params: std::sync::Arc::from([]),
                 },
             );
             if let Some(entries) = planned_by_source.get_mut(member_source) {
@@ -526,9 +528,11 @@ pub(super) fn plan_specialized_provider_conformance_members(
                     let sym_idx = context.synthetic_conformance_specs.len();
                     context.synthetic_conformance_specs.push(
                         super::super::context::SyntheticConformanceSpec {
-                            type_args: symbolic_type_args,
-                            type_arg_refs: symbolic_type_arg_refs,
-                            const_overrides: symbolic_method_consts.clone(),
+                            type_args: std::sync::Arc::from(symbolic_type_args),
+                            type_arg_refs: std::sync::Arc::from(symbolic_type_arg_refs),
+                            const_overrides: std::sync::Arc::from(
+                                symbolic_method_consts.as_slice(),
+                            ),
                             boundary_id: None,
                             calling_policy_owner_trait: None,
                             symbolic_const_params: symbolic_const_params
@@ -711,12 +715,12 @@ pub(super) fn plan_specialized_calling_policy_members(
         context
             .synthetic_conformance_specs
             .push(super::super::context::SyntheticConformanceSpec {
-                type_args: mapped_types,
-                type_arg_refs: Vec::new(),
-                const_overrides: mapped_consts.clone(),
+                type_args: std::sync::Arc::from(mapped_types),
+                type_arg_refs: std::sync::Arc::from([]),
+                const_overrides: std::sync::Arc::from(mapped_consts.as_slice()),
                 boundary_id: None,
                 calling_policy_owner_trait: Some(spec.owner_trait_symbol),
-                symbolic_const_params: Vec::new(),
+                symbolic_const_params: std::sync::Arc::from([]),
             });
         let prev_overrides = std::mem::replace(&mut context.active_const_overrides, mapped_consts);
         let plan_result = plan_machine_states(

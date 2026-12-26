@@ -159,7 +159,7 @@ impl BodyLowerer<'_, '_> {
                         .cloned()
                     && sym == domain.declaration.arena_index()
                 {
-                    let mut new_ids = arg_identities.clone();
+                    let mut new_ids = arg_identities.to_vec();
                     let mut id_changed = false;
                     for id_str in &mut new_ids {
                         for (formal_id, actual_id) in &replacements {
@@ -172,6 +172,8 @@ impl BodyLowerer<'_, '_> {
                         }
                     }
                     if id_changed {
+                        let new_ids: std::sync::Arc<[std::sync::Arc<str>]> =
+                            std::sync::Arc::from(new_ids);
                         let new_pos = if let Some(existing) = context
                             .generic_access_domains
                             .iter()

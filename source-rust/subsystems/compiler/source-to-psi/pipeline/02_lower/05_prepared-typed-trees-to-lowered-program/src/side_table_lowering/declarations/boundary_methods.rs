@@ -1034,9 +1034,9 @@ pub(super) fn register_specialized_generic_boundary_methods(
         .map(|entry| {
             (
                 entry.requirement.signature,
-                entry.type_args.clone(),
-                entry.type_arg_refs.clone(),
-                entry.const_overrides.clone(),
+                entry.type_args.to_vec(),
+                entry.type_arg_refs.to_vec(),
+                entry.const_overrides.to_vec(),
                 entry.boundary_id,
             )
         })
@@ -1116,9 +1116,9 @@ pub(super) fn register_specialized_generic_boundary_methods(
                 ) => {
                     let synth = &context.synthetic_conformance_specs[synthetic_index];
                     (
-                        synth.type_args.clone(),
-                        synth.type_arg_refs.clone(),
-                        synth.const_overrides.clone(),
+                        synth.type_args.to_vec(),
+                        synth.type_arg_refs.to_vec(),
+                        synth.const_overrides.to_vec(),
                     )
                 }
                 super::super::context::BoundaryCallSiteScope::Unspecialized => {
@@ -1757,7 +1757,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
                             {
                                 super::super::context::ServiceArgKey::Qualified(
                                     std::sync::Arc::new(base),
-                                    domains.clone(),
+                                    std::sync::Arc::from(domains.as_slice()),
                                 )
                             } else {
                                 base
@@ -1791,10 +1791,13 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     super::super::context::SpecializedBoundaryMethod {
                         requirement,
                         boundary_id: id,
-                        type_args: type_args.clone(),
-                        type_arg_refs: type_arg_refs.clone(),
-                        type_arg_domains,
-                        const_overrides: const_overrides.clone(),
+                        type_args: std::sync::Arc::from(type_args.as_slice()),
+                        type_arg_refs: std::sync::Arc::from(type_arg_refs.as_slice()),
+                        type_arg_domains: type_arg_domains
+                            .into_iter()
+                            .map(std::sync::Arc::from)
+                            .collect(),
+                        const_overrides: std::sync::Arc::from(const_overrides.as_slice()),
                     },
                 );
                 registered_specializations.push((

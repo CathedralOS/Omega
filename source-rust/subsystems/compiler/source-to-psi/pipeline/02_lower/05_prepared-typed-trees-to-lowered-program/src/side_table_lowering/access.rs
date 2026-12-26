@@ -1477,7 +1477,7 @@ pub(super) fn instance_with_argument_refs(
                 .iter()
                 .position(|(sym, args, _, ids)| {
                     *sym == symbol
-                        && args == &canonical_args
+                        && args.as_ref() == canonical_args.as_slice()
                         && ids.len() == arg_identities.len()
                         && ids
                             .iter()
@@ -1494,7 +1494,7 @@ pub(super) fn instance_with_argument_refs(
             .map_err(|_| unsupported(machine))?;
         context.generic_access_domains.push((
             symbol,
-            canonical_args,
+            std::sync::Arc::from(canonical_args),
             std::sync::Arc::from(format!("<{}>", labels.join(", "))),
             arg_identities
                 .into_iter()
@@ -1819,7 +1819,7 @@ pub(super) fn declarations(
                 return Err(unsupported(machine));
             }
             let mut types = Vec::with_capacity(arguments.len());
-            for argument in arguments {
+            for argument in arguments.iter() {
                 match argument {
                     super::context::CanonicalGenericArg::Raw(raw) => types.push(*raw),
                     super::context::CanonicalGenericArg::ValueIndex => types.push(0),
@@ -1838,7 +1838,7 @@ pub(super) fn declarations(
             super::contracts::domain_predicate(context, machine, definition, predicate_carrier)?
         };
         let application =
-            application_index.map(|index| context.generic_access_domains[index].3.as_slice());
+            application_index.map(|index| context.generic_access_domains[index].3.as_ref());
         let issuers = |routes: Vec<ExpressionHandle>| -> Checked<Vec<Issuer>> {
             let mut resolved = Vec::new();
             for route in routes {

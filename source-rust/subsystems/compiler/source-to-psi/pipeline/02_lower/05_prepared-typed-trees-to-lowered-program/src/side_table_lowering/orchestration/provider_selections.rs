@@ -152,7 +152,9 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers_with_tail(
                                 || entry.type_arg_domains.len()
                                     >= sel.subject_type_arg_domains.len()
                                     && entry.type_arg_domains[..sel.subject_type_arg_domains.len()]
-                                        == sel.subject_type_arg_domains[..])
+                                        .iter()
+                                        .zip(sel.subject_type_arg_domains.iter())
+                                        .all(|(lhs, rhs)| lhs.as_ref() == rhs.as_slice()))
                     })
                     .map(|entry| entry.boundary_id)
                     .collect()

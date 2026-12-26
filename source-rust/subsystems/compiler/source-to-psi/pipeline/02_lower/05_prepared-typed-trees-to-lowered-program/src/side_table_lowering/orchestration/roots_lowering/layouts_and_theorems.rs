@@ -390,7 +390,7 @@ pub(super) fn publish_layouts_and_theorems(
             .filter(|entry| {
                 entry.value_symbol_id == layout_row.value_symbol_id
                     && entry.policy_symbol_id == layout_row.policy_symbol_id
-                    && entry.policy_const_args == layout_row.policy_const_args
+                    && entry.policy_const_args.as_slice() == layout_row.policy_const_args.as_ref()
             })
             .collect();
         // On an executable product, uncalled primary-file helpers lowered only for
