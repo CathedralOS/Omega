@@ -50,59 +50,6 @@ use source_compiler::representations::source_inputs::SourceMap;
 use std::{path::Path, sync::Arc};
 use target::TargetProfile;
 
-impl crate::SettledDependency {
-    /// Write the Build choices that determine the dependency handoff. File
-    /// numbers belong to this compilation's catalogue. Keep the actual author
-    /// files and byte ranges when numbering selection operands for comparison.
-    pub fn write_handoff_observations(
-        &self,
-        output: &mut record_storage::RecordWriter,
-    ) -> Option<()> {
-        use record_storage::Record;
-        let source = self.source.as_ref()?;
-        let authors = source.query_authors.as_ref()?;
-        let mut evaluated = self.evaluated().clone();
-        let build = Arc::make_mut(&mut evaluated.configuration);
-        // As in same_product_and_observations, resource usage belongs to
-        // the current invocation. Never replace its accounting on a hit.
-        build.evaluation_usage = None;
-        let mut files = Vec::new();
-        let mut invalid = false;
-        let mut remap = |span: source_text::SourceSpan| {
-            let Some(file) = authors.file_at(span) else {
-                invalid = true;
-                return span;
-            };
-            let mut file = file.clone();
-            file.source_id = source_text::SourceId(0);
-            let index = files
-                .iter()
-                .position(|saved| saved == &file)
-                .unwrap_or_else(|| {
-                    files.push(file);
-                    files.len() - 1
-                });
-            source_text::SourceSpan::new(source_text::SourceId(index), span.span)
-        };
-        for request in &mut build.declared_product_selections {
-            Arc::make_mut(request).remap_source_spans(&mut remap);
-        }
-        for event in &mut build.product_selection_requests {
-            Arc::make_mut(&mut event.request).remap_source_spans(&mut remap);
-            event.selecting_machine = event.selecting_machine.map(&mut remap);
-            if let Some(environment) = &mut event.static_environment {
-                Arc::make_mut(environment).remap_source_spans(&mut remap);
-            }
-        }
-        if invalid {
-            return None;
-        }
-        files.write(output).ok()?;
-        crate::build_evaluation_result::bundled_record::write_evaluated_build(&evaluated, output)
-            .ok()
-    }
-}
-
 pub enum PlanningSources<'a> {
     Captured(&'a CapturedLocalSource),
     /// The receiving Build has no declaration owner yet. Each library already has its own.

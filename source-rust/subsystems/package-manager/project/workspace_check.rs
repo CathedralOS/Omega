@@ -70,7 +70,7 @@ pub fn open_graph_subjects<'a>(
         timings,
         directory,
         inputs,
-        OpenPurpose::Graph(write_log, None),
+        OpenPurpose::Graph(write_log),
     )?;
     match opened {
         OpenedRoot::Graph(graph) => Ok(vec![GraphSubject {
@@ -124,27 +124,6 @@ pub fn open_check_subjects<'a>(
     inputs: super::RootBuildInputs,
     write_log: &'a dyn Fn(&[u8]) -> std::io::Result<()>,
 ) -> Result<impl Iterator<Item = CheckSubject> + 'a, Vec<Diagnostic>> {
-    check_subjects(
-        root,
-        profiles,
-        (offline, None),
-        timings,
-        directory,
-        inputs,
-        write_log,
-    )
-}
-
-pub(super) fn check_subjects<'a>(
-    root: &Path,
-    profiles: &'a [TargetProfile],
-    mode: (bool, Option<super::check_handoffs::Handoffs>),
-    timings: bool,
-    directory: &'a Path,
-    inputs: super::RootBuildInputs,
-    write_log: &'a dyn Fn(&[u8]) -> std::io::Result<()>,
-) -> Result<impl Iterator<Item = CheckSubject> + 'a, Vec<Diagnostic>> {
-    let (offline, batch) = mode;
     let selected = inputs
         .snapshot
         .as_ref()
@@ -163,19 +142,8 @@ pub(super) fn check_subjects<'a>(
         timings,
         directory,
         inputs,
-        OpenPurpose::Check(write_log, batch.as_ref()),
+        OpenPurpose::Check(write_log),
     )?;
-    if let (Some(batch), OpenedRoot::Product(products, _)) = (batch, &opened) {
-        // All requested targets must settle before a later root can reuse
-        // any of these handoffs. Keep individual failures on their targets.
-        let mut complete = !profiles.is_empty();
-        for &target in profiles {
-            complete &= products.settle_rechecks(target).is_ok() && products.select(target).is_ok();
-        }
-        if complete {
-            batch.publish();
-        }
-    }
     let (single, workspace) = match opened {
         OpenedRoot::Graph(_) => {
             return Err(vec![

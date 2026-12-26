@@ -18,8 +18,7 @@
 //
 // `open_products` runs the root Build once for all requested targets, settles
 // lockfile deployment policies, validates explicitly selected dependencies
-// (`validation.rs`), forms dependency Build handoffs (optionally reusing
-// bounded offline check handoffs from `check_handoffs.rs`), and returns a
+// (`validation.rs`), forms dependency Build handoffs, and returns a
 // `ProjectProducts` bundle whose pending Build rechecks settle before reporting.
 
 // Scope Boundary
@@ -30,8 +29,6 @@
 // (`crate::transaction`). Workspace catalogs are admitted only through the
 // check entry points (`workspace_check.rs`), never `open_products`.
 mod bundled_store;
-mod check_handoffs;
-pub use check_handoffs::OfflineCheckBatch;
 mod dependency_executions;
 mod services;
 mod stages;
@@ -1250,8 +1247,8 @@ pub fn open_products(
 /// Workspace catalogs are allowed only for check invocations.
 enum OpenPurpose<'a> {
     Product,
-    Check(BuildLogSink<'a>, Option<&'a check_handoffs::Handoffs>),
-    Graph(BuildLogSink<'a>, Option<&'a check_handoffs::Handoffs>),
+    Check(BuildLogSink<'a>),
+    Graph(BuildLogSink<'a>),
     Member(
         &'a AcquiredBuildSource,
         &'a Arc<crate::resolution::source::LocalWorkspaceMembers>,
@@ -1356,14 +1353,6 @@ fn open_products_with_scoped(
     let snapshot = root_inputs.snapshot;
     let alongside = !matches!(purpose, OpenPurpose::Product);
     let graph_only = matches!(purpose, OpenPurpose::Graph(..));
-    let batch = if let OpenPurpose::Check(_, Some(batch)) | OpenPurpose::Graph(_, Some(batch)) =
-        purpose
-        && offline
-    {
-        Some(batch)
-    } else {
-        None
-    };
     use crate::operations::begin_local_project_preparation;
     use package_compilation::build_execution::BuildSnapshotCapture;
     let mut open_timings = planning_timings(timings);
@@ -1453,8 +1442,8 @@ fn open_products_with_scoped(
             keep_live_bundled_builds: true,
             check_log: match purpose {
                 OpenPurpose::Product => None,
-                OpenPurpose::Check(log, _)
-                | OpenPurpose::Graph(log, _)
+                OpenPurpose::Check(log)
+                | OpenPurpose::Graph(log)
                 | OpenPurpose::Member(_, _, log) => Some(log),
             },
             root_programs: root_inputs.programs,
@@ -1628,9 +1617,6 @@ fn open_products_with_scoped(
                                 timings,
                             };
                             let mut dependencies = sources.deployment_products(&root, target);
-                            if accepted.is_none() {
-                                dependencies.check_handoffs = batch.cloned();
-                            }
                             let resolved_inputs = sources
                                 .validate_dependencies(&root, target, &mut dependencies)
                                 .and_then(|()| {
@@ -1696,9 +1682,6 @@ fn open_products_with_scoped(
                         };
                         // The same Build host can have different accepted bindings per section.
                         let mut dependencies = sources.deployment_products(&root, target);
-                        if accepted.is_none() {
-                            dependencies.check_handoffs = batch.cloned();
-                        }
                         let opened = sources
                             .validate_dependencies(&root, target, &mut dependencies)
                             .and_then(|()| {
