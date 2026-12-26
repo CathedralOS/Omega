@@ -117,49 +117,30 @@ pub(crate) fn register_argument_count(call: &LegalizedScalarCall) -> usize {
 // parameter order, so we partition argument indices into those two passes.
 const INLINE_ARG_CAP: usize = 16;
 
-enum SmallArgOrder {
-    Inline {
-        items: [usize; INLINE_ARG_CAP],
-        len: usize,
-    },
-    Heap(Vec<usize>),
-}
-
-impl SmallArgOrder {
-    fn as_slice(&self) -> &[usize] {
-        match self {
-            Self::Inline { items, len } => &items[..*len],
-            Self::Heap(items) => items.as_slice(),
-        }
-    }
-}
-
-fn collect_register_argument_order(call: &LegalizedScalarCall) -> SmallArgOrder {
+fn register_argument_indices(call: &LegalizedScalarCall) -> impl Iterator<Item = usize> + '_ {
     let is_fp_or_vec = |argument: &LegalizedScalarArgument| {
         matches!(
             argument.placement().shape.class,
             calling_conventions::ValueClass::Float | calling_conventions::ValueClass::Vector128
         )
     };
-    if call.arguments.len() <= INLINE_ARG_CAP {
-        let mut items = [0usize; INLINE_ARG_CAP];
-        let mut len = 0usize;
-        for (index, argument) in call.arguments.iter().enumerate() {
-            if placement_register_count(argument.placement()) != 0 && !is_fp_or_vec(argument) {
-                items[len] = index;
-                len += 1;
-            }
-        }
-        for (index, argument) in call.arguments.iter().enumerate() {
-            if placement_register_count(argument.placement()) != 0 && is_fp_or_vec(argument) {
-                items[len] = index;
-                len += 1;
-            }
-        }
-        SmallArgOrder::Inline { items, len }
-    } else {
-        SmallArgOrder::Heap(register_argument_order(call))
-    }
+    let int_args = call
+        .arguments
+        .iter()
+        .enumerate()
+        .filter(move |(_, argument)| {
+            placement_register_count(argument.placement()) != 0 && !is_fp_or_vec(argument)
+        })
+        .map(|(index, _)| index);
+    let fp_args = call
+        .arguments
+        .iter()
+        .enumerate()
+        .filter(move |(_, argument)| {
+            placement_register_count(argument.placement()) != 0 && is_fp_or_vec(argument)
+        })
+        .map(|(index, _)| index);
+    int_args.chain(fp_args)
 }
 
 pub(crate) fn register_argument_order(call: &LegalizedScalarCall) -> Vec<usize> {
@@ -271,7 +252,6 @@ pub(crate) fn tail_call_key_indexed(
     environment: &ValidatedTargetRegisterEnvironment,
     key_index: &key_index::CallKeyIndex,
 ) -> Option<RegisterConstraintKey> {
-    let order = collect_register_argument_order(call);
     let use_vector128_bank = call_uses_vector128_arg_bank(call);
     let mut inline_views = [register_model::RegisterViewId(0); INLINE_ARG_CAP];
     let mut inline_len = 0usize;
@@ -290,9 +270,9 @@ pub(crate) fn tail_call_key_indexed(
             overflow_views.push(view);
         }
     };
-    for index in order.as_slice() {
-        let placement = call.arguments[*index].placement();
-        if matches!(&call.arguments[*index], LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)
+    for index in register_argument_indices(call) {
+        let placement = call.arguments[index].placement();
+        if matches!(&call.arguments[index], LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)
             || placement.shape.byte_size > 8
         {
             for location in &placement.locations {
@@ -378,7 +358,6 @@ fn invocation_key_indexed(
     environment: &ValidatedTargetRegisterEnvironment,
     key_index: &key_index::CallKeyIndex,
 ) -> Option<RegisterConstraintKey> {
-    let order = collect_register_argument_order(call);
     let use_vector128_bank = call_uses_vector128_arg_bank(call);
     let mut inline_views = [register_model::RegisterViewId(0); INLINE_ARG_CAP];
     let mut inline_len = 0usize;
@@ -397,9 +376,9 @@ fn invocation_key_indexed(
             overflow_views.push(view);
         }
     };
-    for index in order.as_slice() {
-        let placement = call.arguments[*index].placement();
-        if matches!(&call.arguments[*index], LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)
+    for index in register_argument_indices(call) {
+        let placement = call.arguments[index].placement();
+        if matches!(&call.arguments[index], LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)
             || placement.shape.byte_size > 8
         {
             for location in &placement.locations {
@@ -762,7 +741,6 @@ pub(crate) fn validate_with_resolved_key(
     if result != call.result_placement.as_ref() {
         return Err(invalid());
     }
-    let order = collect_register_argument_order(call);
     let mut inline_starts = [None; INLINE_ARG_CAP];
     let mut overflow_starts = Vec::new();
     let operand_starts: &mut [Option<usize>] = if count <= INLINE_ARG_CAP {
@@ -772,7 +750,7 @@ pub(crate) fn validate_with_resolved_key(
         overflow_starts.as_mut_slice()
     };
     let mut running_operand = 0usize;
-    for &argument_index in order.as_slice() {
+    for argument_index in register_argument_indices(call) {
         operand_starts[argument_index] = Some(running_operand);
         running_operand += placement_register_count(call.arguments[argument_index].placement());
     }

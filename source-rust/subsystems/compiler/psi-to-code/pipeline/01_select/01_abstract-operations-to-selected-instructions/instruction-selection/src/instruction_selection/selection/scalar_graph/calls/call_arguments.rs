@@ -203,7 +203,7 @@ pub(crate) fn marshal_validated(
                 target,
                 indices,
             } => {
-                let registers = structural_argument(
+                structural_argument(
                     source,
                     operation,
                     argument_index,
@@ -211,10 +211,8 @@ pub(crate) fn marshal_validated(
                     target,
                     indices,
                     builder,
+                    |register| operands.push((argument_index, register)),
                 )?;
-                for &register in registers.as_slice() {
-                    operands.push((argument_index, register));
-                }
                 continue;
             }
             LegalizedScalarArgument::Scalar {
@@ -469,6 +467,7 @@ fn scalar_argument_for_call(
     Ok(Some(output))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn structural_argument(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     operation: &impl InvocationArgumentSource,
@@ -477,7 +476,8 @@ pub(crate) fn structural_argument(
     target: &target_vocabulary::TargetStructuralArgument,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
     builder: &mut Builder<'_>,
-) -> Result<ArgRegisters, SelectedInstructionError> {
+    mut emit: impl FnMut(VirtualRegisterId),
+) -> Result<(), SelectedInstructionError> {
     if semantic.place != target.place
         || semantic.path != target.path
         || semantic.access != target.access
@@ -485,7 +485,7 @@ pub(crate) fn structural_argument(
         return Err(SelectedInstructionError::custody());
     }
     if semantic.access == StructuralAccess::Owned {
-        return super::super::aggregate_argument::argument(
+        for register in super::super::aggregate_argument::argument(
             source,
             operation,
             argument_index,
@@ -493,8 +493,10 @@ pub(crate) fn structural_argument(
             target,
             indices,
             builder,
-        )
-        .map(ArgRegisters::from_vec);
+        )? {
+            emit(register);
+        }
+        return Ok(());
     }
     if target.destination.shape.class != calling_conventions::ValueClass::BorrowedReference
         && source.structural.as_ref().is_some_and(|signature| {
@@ -536,7 +538,7 @@ pub(crate) fn structural_argument(
             structural::PresentedDescriptor::Address(address) => (Some(address), None),
             structural::PresentedDescriptor::Words(words) => (None, Some(words)),
         };
-        return super::super::aggregate_argument::transport(
+        for register in super::super::aggregate_argument::transport(
             operation,
             argument_index,
             target,
@@ -546,47 +548,23 @@ pub(crate) fn structural_argument(
             words,
             block,
             builder,
-        )
-        .map(ArgRegisters::from_vec);
-    }
-    Ok(
-        match argument_pointer(
-            builder,
-            source,
-            operation,
-            argument_index,
-            semantic,
-            target,
-            indices,
         )? {
-            Some(register) => ArgRegisters::One(register),
-            None => ArgRegisters::Empty,
-        },
-    )
-}
-
-pub(crate) enum ArgRegisters {
-    Empty,
-    One(VirtualRegisterId),
-    Many(Vec<VirtualRegisterId>),
-}
-
-impl ArgRegisters {
-    fn from_vec(values: Vec<VirtualRegisterId>) -> Self {
-        match values.as_slice() {
-            [] => Self::Empty,
-            [single] => Self::One(*single),
-            _ => Self::Many(values),
+            emit(register);
         }
+        return Ok(());
     }
-
-    pub(crate) fn as_slice(&self) -> &[VirtualRegisterId] {
-        match self {
-            Self::Empty => &[],
-            Self::One(single) => std::slice::from_ref(single),
-            Self::Many(values) => values.as_slice(),
-        }
+    if let Some(register) = argument_pointer(
+        builder,
+        source,
+        operation,
+        argument_index,
+        semantic,
+        target,
+        indices,
+    )? {
+        emit(register);
     }
+    Ok(())
 }
 
 fn argument_pointer(

@@ -319,13 +319,6 @@ pub(crate) fn select_function(
             &place_aliasing,
             publication,
         );
-    let mut escaped_address_places: Vec<semantic_vocabulary::PlaceId> = place_facts
-        .iter()
-        .filter(|fact| fact.escapes_address)
-        .map(|fact| fact.place)
-        .collect();
-    escaped_address_places.sort_unstable();
-    escaped_address_places.dedup();
     let vector_ssa = structural::vector_ssa::VectorSsaPlan::analyze(
         source,
         place_facts,
@@ -454,7 +447,8 @@ pub(crate) fn select_function(
             place_aliasing,
             byte_slice_aliases,
             vector_ssa,
-            escaped_address_places,
+            place_facts,
+            place_facts_sorted: place_facts.is_sorted_by_key(|fact| fact.place),
             ..structural::Transport::default()
         },
     };
@@ -1888,7 +1882,7 @@ pub(crate) struct Builder<'a> {
     )>, // Tracks the owning source block for the active operation so `retain_result` resolves in O(1).
     pub(crate) current_operation_id: Option<semantic_vocabulary::OperationId>,
     pub(crate) current_inlined_machine: Option<semantic_vocabulary::MachineId>,
-    pub(crate) transport: structural::Transport,
+    pub(crate) transport: structural::Transport<'a>,
     pub(crate) registers: Vec<VirtualRegister>, // Indexed by `VirtualRegisterId.0`.
     pub(crate) activation_owner: Option<VirtualRegisterId>, // Lazily materialized fixed callee-saved execution-owner register for suspension-crossing calls.
     pub(crate) pending_result_origins: Vec<VirtualRegisterId>, // Result regs awaiting their defining `SelectedInstructionId`; must be empty at block close.
