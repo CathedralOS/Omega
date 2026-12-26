@@ -9,7 +9,7 @@ use terminal_semantics::{ReferenceStorageGeometry, ReferenceStorageRegion, Stora
 
 #[derive(Clone, Copy)]
 pub(crate) struct ImageGeometry<'execution, 'program> {
-    execution: &'execution TerminalExecution<'program>,
+    pub(super) execution: &'execution TerminalExecution<'program>,
     carriers: Result<Option<TargetCarrierLayout>, StorageGeometryError>, // Deferred carrier error so target-independent queries still succeed.
 }
 
@@ -159,7 +159,7 @@ impl<'execution, 'program> ImageGeometry<'execution, 'program> {
 macro_rules! query_geometry {
     ($self:expr, $method:ident($($arg:expr),* $(,)?)) => {{
         let types = $self.execution.structural_types();
-        ReferenceStorageGeometry::new(types.values(), unresolved)
+        ReferenceStorageGeometry::new(types, unresolved)
             .with_target_carriers($self.available_carriers())
             .$method($($arg),*)
     }};

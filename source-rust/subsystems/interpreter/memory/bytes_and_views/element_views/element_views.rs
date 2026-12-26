@@ -114,7 +114,7 @@ impl<'a> Iterator for ElementViewImmutableIter<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::Slice(iter) => iter.next(),
-            Self::Provider(iter) => iter.next(),
+            Self::Provider(iter) => iter.next().map(|(_, value)| value),
         }
     }
 }
@@ -205,7 +205,7 @@ impl ElementView {
                 return;
             }
             ElementViewBacking::ProviderElements(elements) => {
-                for element in elements.iter_range(self.window.clone()) {
+                for (_, element) in elements.iter_range(self.window.clone()) {
                     retained.value(element);
                 }
                 return;
@@ -365,6 +365,21 @@ impl ElementView {
             descriptor_home: Some(descriptor),
             access: StructuralAccess::SharedBorrow,
         }
+    }
+
+    pub(crate) fn pending_resident(
+        &self,
+        index: usize,
+    ) -> Option<(
+        crate::storage_providers::windowed_sequence::PlainElementSequence,
+        usize,
+    )> {
+        let ElementViewBacking::ProviderElements(elements) = &self.backing else {
+            return None;
+        };
+        let position = self.window.start.checked_add(index)?;
+        (self.window.contains(&position) && elements.element(position).is_none())
+            .then(|| (elements.clone(), position))
     }
 
     pub(crate) fn provider_elements(
@@ -712,12 +727,12 @@ impl ElementView {
     pub(crate) fn lends_structural_storage(&self, selected: &TerminalStructuralValue) -> bool {
         if let ElementViewBacking::ProviderElements(elements) = &self.backing {
             return self.access == StructuralAccess::MutableBorrow
-                && self.window.clone().any(|position| {
-                    elements.element(position).is_some_and(|element| {
+                && elements
+                    .iter_range(self.window.clone())
+                    .any(|(_, element)| {
                         element.opaque_identity == selected.opaque_identity
                             && selected.path.starts_with(&element.path)
-                    })
-                });
+                    });
         }
         let ElementViewBacking::Structural { collection } = &self.backing else {
             return false;
@@ -753,11 +768,10 @@ impl ElementView {
         if let ElementViewBacking::ProviderElements(elements) = &self.backing {
             return elements
                 .iter_range(self.window.clone())
-                .enumerate()
-                .find_map(|(offset, element)| {
+                .find_map(|(position, element)| {
                     (element.opaque_identity == selected.opaque_identity
                         && selected.path.starts_with(&element.path))
-                    .then(|| u64::try_from(offset).ok())
+                    .then(|| u64::try_from(position - self.window.start).ok())
                     .flatten()
                 });
         }

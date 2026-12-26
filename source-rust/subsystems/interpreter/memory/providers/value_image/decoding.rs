@@ -8,10 +8,12 @@ use crate::boundary::values::{
     StructuralRuntimePlace, StructuralScalarRuntimeField, TerminalScalarValue,
 };
 use crate::engine::execution::TerminalExecution;
+use crate::storage::flat_ordered_map::FlatOrderedMap;
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 use crate::storage::record::storage::ConstructorStorage;
-use layout_plans::ByteOrder;
+use layout_plans::{AggregateFieldSchema, ByteOrder, ConventionalSumGeometry, LayoutPlanReport};
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
+use std::sync::Arc;
 use terminal_psi::{StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeShape};
 
 pub(crate) fn restore_structure(
@@ -38,20 +40,57 @@ pub(crate) fn restore_structure_into(
         Some(_) => ImageGeometry::new(execution, target)?,
         None => ImageGeometry::for_execution(execution),
     };
-    let mut decoder = ValueImageDecoder {
-        execution,
-        storage,
-        home,
-        active: Vec::new(),
+    DecodePlans::default().decode(
         geometry,
-        byte_order: super::byte_order(execution, target),
-    };
-    decoder.structure(ty, image)
+        ty,
+        image,
+        home,
+        Some(storage),
+        super::byte_order(execution, target),
+    )
+}
+
+// Keep the cache local to one program and carrier layout. Explicit target
+// overrides above always get their own plans.
+#[derive(Default)]
+pub(in crate::memory::providers) struct DecodePlans {
+    sizes: FlatOrderedMap<StructuralTypeId, (u64, u64)>,
+    records: FlatOrderedMap<StructuralTypeId, Arc<RecordPlan>>,
+    sums: FlatOrderedMap<StructuralTypeId, Arc<ConventionalSumGeometry>>,
+}
+
+struct RecordPlan {
+    layout: LayoutPlanReport,
+    schemas: Arc<[AggregateFieldSchema]>,
+}
+
+impl DecodePlans {
+    pub(in crate::memory::providers) fn decode(
+        &mut self,
+        geometry: ImageGeometry<'_, '_>,
+        ty: StructuralTypeId,
+        image: &[u8],
+        home: StructuralRuntimePlace,
+        storage: Option<&mut ConstructorStorage>,
+        byte_order: ByteOrder,
+    ) -> Result<(), TerminalInterpretError> {
+        ValueImageDecoder {
+            execution: geometry.execution,
+            storage,
+            plans: self,
+            home,
+            active: Vec::new(),
+            geometry,
+            byte_order,
+        }
+        .structure(ty, image)
+    }
 }
 
 struct ValueImageDecoder<'execution, 'program, 'storage> {
     execution: &'execution TerminalExecution<'program>,
-    storage: &'storage mut ConstructorStorage,
+    storage: Option<&'storage mut ConstructorStorage>,
+    plans: &'storage mut DecodePlans,
     home: StructuralRuntimePlace, // Mutated in place as recursion descends and pops segments.
     active: Vec<StructuralTypeId>, // Ancestor stack for cycle and depth-128 detection.
     geometry: ImageGeometry<'execution, 'program>,
@@ -93,7 +132,10 @@ impl ValueImageDecoder<'_, '_, '_> {
             if !value.satisfies_field(&field.field_type) {
                 return Err(malformed());
             }
-            self.storage.stage_scalar_endpoint(
+            let Some(storage) = &mut self.storage else {
+                return Ok(());
+            };
+            storage.stage_scalar_endpoint(
                 &PrimitiveStorageEndpoint::ScalarField(match case {
                     Some(_) => {
                         StructuralScalarRuntimeField::case_payload(self.home.clone(), field.id)
@@ -131,7 +173,14 @@ impl ValueImageDecoder<'_, '_, '_> {
         self.active.push(root);
         let types = self.execution.structural_types();
         let declaration = types.declaration(&root)?;
-        let (size, alignment) = self.geometry.layout(root)?;
+        let (size, alignment) = match self.plans.sizes.get(&root) {
+            Some(size) => *size,
+            None => {
+                let size = self.geometry.layout(root)?;
+                self.plans.sizes.insert(root, size);
+                size
+            }
+        };
         if u64::try_from(bytes.len()).ok() != Some(size) {
             return Err(malformed());
         }
@@ -145,10 +194,12 @@ impl ValueImageDecoder<'_, '_, '_> {
                 {
                     return Err(malformed());
                 }
-                self.storage.stage_scalar_endpoint(
-                    &PrimitiveStorageEndpoint::Scalar(self.home.clone()),
-                    value,
-                )?;
+                if let Some(storage) = &mut self.storage {
+                    storage.stage_scalar_endpoint(
+                        &PrimitiveStorageEndpoint::Scalar(self.home.clone()),
+                        value,
+                    )?;
+                }
             }
             StructuralTypeShape::FixedArray {
                 element,
@@ -168,7 +219,10 @@ impl ValueImageDecoder<'_, '_, '_> {
                 if let Some(element_decl) = types.get(element)
                     && let StructuralTypeShape::PrimitiveScalar(carrier) = element_decl.shape
                 {
-                    let mut values = Vec::with_capacity(expected_count);
+                    let mut values = self
+                        .storage
+                        .as_ref()
+                        .map(|_| Vec::with_capacity(expected_count));
                     for chunk in bytes.chunks_exact(stride) {
                         let value = decode_scalar(carrier, chunk, self.byte_order)?;
                         if element_decl
@@ -178,10 +232,13 @@ impl ValueImageDecoder<'_, '_, '_> {
                         {
                             return Err(malformed());
                         }
-                        values.push(value);
+                        if let Some(values) = &mut values {
+                            values.push(value);
+                        }
                     }
-                    self.storage
-                        .stage_array(self.execution, root, &values, &self.home)?;
+                    if let (Some(storage), Some(values)) = (&mut self.storage, values) {
+                        storage.stage_array(self.execution, root, &values, &self.home)?;
+                    }
                 } else {
                     for element_index in 0..*length {
                         let start = usize::try_from(element_index)
@@ -198,27 +255,40 @@ impl ValueImageDecoder<'_, '_, '_> {
                 }
             }
             StructuralTypeShape::Record { fields, storage } => {
-                require_runtime_fields(&self.geometry, fields)?;
-                let layout = record_layout(
-                    self.execution,
-                    &self.geometry,
-                    root,
-                    fields,
-                    storage,
-                    size,
-                    alignment,
-                )?;
-                for field in fields {
-                    let name = format!("field:{:?}", field.id);
-                    let schema = field_schema(self.execution, &self.geometry, field, &name, None)?;
+                let plan = match self.plans.records.get(&root) {
+                    Some(plan) => Arc::clone(plan),
+                    None => {
+                        require_runtime_fields(&self.geometry, fields)?;
+                        let layout = record_layout(
+                            self.execution,
+                            &self.geometry,
+                            root,
+                            fields,
+                            storage,
+                            size,
+                            alignment,
+                        )?;
+                        let schemas = fields
+                            .iter()
+                            .map(|field| {
+                                let name = format!("field:{:?}", field.id);
+                                field_schema(self.execution, &self.geometry, field, &name, None)
+                            })
+                            .collect::<Result<_, _>>()?;
+                        let plan = Arc::new(RecordPlan { layout, schemas });
+                        self.plans.records.insert(root, Arc::clone(&plan));
+                        plan
+                    }
+                };
+                for (field, schema) in fields.iter().zip(plan.schemas.iter()) {
                     // Fields up to 16 bytes decode into a stack scratch buffer to avoid a
                     // metered `ByteSequenceStorage` allocation on every scalar or small field.
                     if schema.byte_size <= 16 {
                         let len = schema.byte_size as usize;
                         let mut stack_buf = [0_u8; 16];
                         crate::storage_materialization::decode_aggregate_field_into(
-                            &layout,
-                            &schema,
+                            &plan.layout,
+                            schema,
                             self.byte_order,
                             bytes,
                             &mut stack_buf[..len],
@@ -229,8 +299,8 @@ impl ValueImageDecoder<'_, '_, '_> {
                         let mut contents =
                             zeroed(schema.byte_size, self.execution.account.as_ref())?;
                         crate::storage_materialization::decode_aggregate_field_into(
-                            &layout,
-                            &schema,
+                            &plan.layout,
+                            schema,
                             self.byte_order,
                             bytes,
                             contents.bytes_mut(),
@@ -274,7 +344,14 @@ impl ValueImageDecoder<'_, '_, '_> {
         cases: &[terminal_psi::StructuralCaseDeclaration],
         bytes: &[u8],
     ) -> Result<(), TerminalInterpretError> {
-        let layout = self.geometry.sum_layout(root)?;
+        let layout = match self.plans.sums.get(&root) {
+            Some(layout) => Arc::clone(layout),
+            None => {
+                let layout = Arc::new(self.geometry.sum_layout(root)?);
+                self.plans.sums.insert(root, Arc::clone(&layout));
+                layout
+            }
+        };
         match layout.discriminant {
             layout_plans::SumDiscriminantEncoding::Tagged => {
                 let case_position =
@@ -293,7 +370,9 @@ impl ValueImageDecoder<'_, '_, '_> {
                     .case_field_offsets
                     .get(case_position)
                     .ok_or(malformed())?;
-                self.storage.stage_case(self.home.clone(), root, case.id)?;
+                if let Some(storage) = &mut self.storage {
+                    storage.stage_case(self.home.clone(), root, case.id)?;
+                }
                 self.sum_fields(common, &layout.common_field_offsets, bytes, None)?;
                 self.sum_fields(&case.fields, case_offsets, bytes, Some(case.id))
             }
@@ -304,7 +383,9 @@ impl ValueImageDecoder<'_, '_, '_> {
                 }
                 let case_position = usize::from(!bytes.iter().all(|&byte| byte == 0));
                 let case = cases.get(case_position).ok_or(malformed())?;
-                self.storage.stage_case(self.home.clone(), root, case.id)?;
+                if let Some(storage) = &mut self.storage {
+                    storage.stage_case(self.home.clone(), root, case.id)?;
+                }
                 if case_position == 1 {
                     let case_offsets = layout
                         .case_field_offsets
@@ -491,6 +572,47 @@ mod tests {
         assert!(
             restore_structure(&execution, None, restricted_record_id, &[10], home.clone()).is_ok()
         );
+        let mut plans = DecodePlans::default();
+        let geometry = ImageGeometry::for_execution(&execution);
+        let order = super::super::byte_order(&execution, None);
+        plans
+            .decode(
+                geometry,
+                restricted_record_id,
+                &[10],
+                home.clone(),
+                None,
+                order,
+            )
+            .unwrap();
+        let original = Arc::clone(plans.records.get(&restricted_record_id).unwrap());
+        assert!(
+            plans
+                .decode(
+                    geometry,
+                    restricted_record_id,
+                    &[0],
+                    home.clone(),
+                    None,
+                    order
+                )
+                .is_err()
+        );
+        let mut stored = ConstructorStorage::new(None);
+        plans
+            .decode(
+                geometry,
+                restricted_record_id,
+                &[6],
+                home.clone(),
+                Some(&mut stored),
+                order,
+            )
+            .unwrap();
+        assert!(Arc::ptr_eq(
+            &original,
+            plans.records.get(&restricted_record_id).unwrap()
+        ));
         assert!(restore_structure(&execution, None, restricted_record_id, &[0], home).is_err());
     }
 }

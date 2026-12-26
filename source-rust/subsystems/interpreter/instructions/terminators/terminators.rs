@@ -171,19 +171,13 @@ impl TerminalExecution<'_> {
             cleanup_actions,
         } = successor;
         let mut selected_arguments;
-        let structural_arguments = if structural_arguments.iter().any(|declared| {
-            declared
-                .path
-                .iter()
-                .any(|segment| segment.runtime_index().is_some())
-        }) {
+        let structural_arguments = if structural_arguments
+            .iter()
+            .any(|declared| self.needs_index_selection(&declared.path))
+        {
             selected_arguments = structural_arguments.to_vec();
             for (declared, selected) in structural_arguments.iter().zip(&mut selected_arguments) {
-                if declared
-                    .path
-                    .iter()
-                    .any(|segment| segment.runtime_index().is_some())
-                {
+                if self.needs_index_selection(&declared.path) {
                     self.select_runtime_projection(
                         declared.place,
                         self.live_structural_type(declared.place)?,
@@ -275,7 +269,7 @@ impl TerminalExecution<'_> {
         // an edge. Use the same checked runtime projection as ordinary reads;
         // the retained terminator and its obligation coordinates stay unchanged.
         let mut selected_path;
-        let path = if path.iter().any(|segment| segment.runtime_index().is_some()) {
+        let path = if self.needs_index_selection(path) {
             selected_path = path.clone();
             self.select_runtime_projection(
                 *source,

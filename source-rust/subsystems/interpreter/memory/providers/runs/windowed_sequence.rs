@@ -1,99 +1,165 @@
-// Immutable plain-element sequence backing `ElementViewBacking::ProviderElements`
-// for `CoreResident` borrowed element slices.
+// A borrow and all its windows share stable references to the resident cells
+// they have projected. The address table owns the actual mutable contents.
 
+use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalStructuralValue;
-use crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence;
+use crate::storage::element_views::immutable_sequence::ImmutableSequence;
+use build_model::accounting::EvaluationInvocationAccount;
+use semantic_vocabulary::StructuralTypeId;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-#[derive(Clone, Default)]
-pub(crate) struct PlainElementSequence {
-    sequence: Option<Arc<ImmutableStructuralSequence>>,
+const PAGE: usize = 64;
+
+type Page = ImmutableSequence<OnceLock<TerminalStructuralValue>>;
+
+struct Sequence {
+    base: u64,
+    stride: u64,
+    element: StructuralTypeId,
+    length: usize,
+    pages: ImmutableSequence<OnceLock<Page>>,
 }
 
+fn slots<T>(
+    length: usize,
+    account: Option<&EvaluationInvocationAccount>,
+) -> Result<ImmutableSequence<OnceLock<T>>, TerminalInterpretError> {
+    ImmutableSequence::collect(length, (0..length).map(|_| Ok(OnceLock::new())), account)
+}
+
+#[derive(Clone)]
+pub(crate) struct PlainElementSequence(Arc<Sequence>);
+
 impl PlainElementSequence {
-    pub(crate) fn from_sequence(sequence: Arc<ImmutableStructuralSequence>) -> Self {
-        if sequence.len() == 0 {
-            Self::default()
-        } else {
-            Self {
-                sequence: Some(sequence),
-            }
-        }
+    pub(crate) fn new(
+        base: u64,
+        stride: u64,
+        element: StructuralTypeId,
+        length: usize,
+        account: Option<&EvaluationInvocationAccount>,
+    ) -> Result<Self, TerminalInterpretError> {
+        let pages = slots(length.div_ceil(PAGE), account)?;
+        Ok(Self(Arc::new(Sequence {
+            base,
+            stride,
+            element,
+            length,
+            pages,
+        })))
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.sequence.as_ref().map_or(0, |sequence| sequence.len())
+        self.0.length
+    }
+    pub(crate) fn stride(&self) -> u64 {
+        self.0.stride
     }
 
     pub(crate) fn element(&self, position: usize) -> Option<&TerminalStructuralValue> {
-        self.sequence.as_deref()?.element(position)
+        self.0
+            .pages
+            .element(position / PAGE)?
+            .get()?
+            .element(position % PAGE)?
+            .get()
+    }
+
+    pub(crate) fn prepare(
+        &self,
+        position: usize,
+        account: Option<&EvaluationInvocationAccount>,
+    ) -> Result<(u64, StructuralTypeId, &OnceLock<TerminalStructuralValue>), TerminalInterpretError>
+    {
+        if position >= self.len() {
+            return Err(malformed());
+        }
+        let address = self
+            .0
+            .base
+            .checked_add(
+                self.0
+                    .stride
+                    .checked_mul(position as u64)
+                    .ok_or(malformed())?,
+            )
+            .ok_or(malformed())?;
+        let page = &self.0.pages.as_slice()[position / PAGE];
+        if page.get().is_none() {
+            let length = PAGE.min(self.len() - position / PAGE * PAGE);
+            page.set(slots(length, account)?).map_err(|_| malformed())?;
+        }
+        Ok((
+            address,
+            self.0.element,
+            &page.get().ok_or(malformed())?.as_slice()[position % PAGE],
+        ))
     }
 
     pub(crate) fn iter_range(&self, range: Range<usize>) -> PlainElementIter<'_> {
-        let slice = match &self.sequence {
-            Some(sequence) => {
-                let clamped_start = range.start.min(sequence.len());
-                let clamped_end = range.end.min(sequence.len()).max(clamped_start);
-                &sequence.as_slice()[clamped_start..clamped_end]
-            }
-            None => &[],
-        };
-        PlainElementIter { iter: slice.iter() }
+        PlainElementIter {
+            sequence: self,
+            positions: range.start..range.end.min(self.len()),
+        }
     }
 }
 
 pub(crate) struct PlainElementIter<'a> {
-    iter: std::slice::Iter<'a, TerminalStructuralValue>,
+    sequence: &'a PlainElementSequence,
+    positions: Range<usize>,
 }
 
 impl<'a> Iterator for PlainElementIter<'a> {
-    type Item = &'a TerminalStructuralValue;
+    type Item = (usize, &'a TerminalStructuralValue);
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.iter.next()
+        while let Some(position) = self.positions.next() {
+            if let Some(page) = self.sequence.0.pages.as_slice()[position / PAGE].get() {
+                if let Some(value) = page.as_slice()[position % PAGE].get() {
+                    return Some((position, value));
+                }
+            } else {
+                self.positions.start = (position / PAGE + 1) * PAGE;
+            }
+        }
+        None
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::PlainElementSequence;
-    use crate::boundary::values::TerminalStructuralValue;
-    use crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence;
-    use semantic_vocabulary::StructuralTypeId;
-    use std::sync::Arc;
-
-    fn dummy_structural_value(ordinal: u64) -> TerminalStructuralValue {
-        TerminalStructuralValue {
-            opaque_identity: ordinal,
-            path: Vec::new(),
-            structural_type: StructuralTypeId::new(1).unwrap(),
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-        }
-    }
+    use super::*;
 
     #[test]
-    fn plain_element_sequence_indexes_and_iterates_windowed_ranges() {
-        let count = 16usize;
-        let backing = Arc::new(
-            ImmutableStructuralSequence::from_values(
-                count,
-                (0..count).map(|ordinal| Ok(dummy_structural_value(ordinal as u64))),
-                None,
-            )
-            .unwrap(),
+    fn windows_share_only_touched_pages_and_preserve_sparse_positions() {
+        let ty = StructuralTypeId::new(1).unwrap();
+        let sequence = PlainElementSequence::new(1024, 8, ty, 49_152, None).unwrap();
+        let window = sequence.clone();
+        assert!(window.iter_range(0..usize::MAX).next().is_none());
+        for position in [5, 74, 49_151] {
+            let (address, element, slot) = sequence.prepare(position, None).unwrap();
+            assert_eq!((address, element), (1024 + 8 * position as u64, ty));
+            slot.set(TerminalStructuralValue::minted(address, ty, Vec::new()))
+                .unwrap();
+            assert_eq!(window.element(position).unwrap().opaque_identity, address);
+        }
+        assert_eq!(
+            sequence
+                .0
+                .pages
+                .as_slice()
+                .iter()
+                .filter(|page| page.get().is_some())
+                .count(),
+            3
         );
-        let sequence = PlainElementSequence::from_sequence(backing);
-        assert_eq!(sequence.len(), count);
-        assert_eq!(sequence.element(7).unwrap().opaque_identity, 7);
-        assert!(sequence.element(count).is_none());
-        let observed: Vec<_> = sequence
-            .iter_range(3..7)
-            .map(|value| value.opaque_identity)
-            .collect();
-        assert_eq!(observed, vec![3, 4, 5, 6]);
-        assert_eq!(PlainElementSequence::default().len(), 0);
-        assert_eq!(PlainElementSequence::default().iter_range(0..4).count(), 0);
+        assert!(sequence.prepare(sequence.len(), None).is_err());
+        assert_eq!(
+            window
+                .iter_range(6..49_151)
+                .map(|(position, _)| position)
+                .collect::<Vec<_>>(),
+            [74]
+        );
     }
 }
