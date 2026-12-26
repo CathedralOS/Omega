@@ -230,7 +230,7 @@ pub(super) fn zero_defaults_supported(
 
 pub(crate) fn compute_type_defaults(
     types: &[StructuralTypeDeclaration],
-) -> Result<Box<[bool]>, &'static str> {
+) -> Result<Vec<bool>, &'static str> {
     let mut computed = vec![None; types.len()];
     let mut active = vec![false; types.len()];
     for position in 0..types.len() {

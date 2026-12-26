@@ -36,7 +36,7 @@ fn hash_comparison(comparison: Comparison) -> u64 {
 #[derive(Default)]
 struct SeenComparisonSet {
     entries: Vec<Comparison>, // Linearly scanned up to `SEEN_COMPARISON_INLINE_LIMIT` before promoting.
-    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index (`EMPTY_SLOT = u32::MAX`) once promoted.
+    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressed index (`EMPTY_SLOT = u32::MAX`) once promoted.
 }
 
 impl SeenComparisonSet {
@@ -56,7 +56,8 @@ impl SeenComparisonSet {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("SeenComparisonSet slots uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_position = (hash_comparison(comparison) as usize) & mask;
         loop {
@@ -75,7 +76,7 @@ impl SeenComparisonSet {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, &entry_comparison) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_comparison(entry_comparison) as usize) & mask;
@@ -84,7 +85,7 @@ impl SeenComparisonSet {
             }
             slots[slot_position] = entry_index as u32;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 

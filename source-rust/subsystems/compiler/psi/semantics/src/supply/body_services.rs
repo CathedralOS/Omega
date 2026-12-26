@@ -491,10 +491,10 @@ struct CallerLink {
 #[derive(Default)]
 pub struct ServiceCallers {
     machine_count: usize,
-    slots: Box<[CallerSlot]>, // Lazily allocated on first non-self edge; indexed by callee position.
-    links: Vec<CallerLink>,   // Pooled reverse-edge nodes addressed by 1-based handles in `slots`.
-    first_pending: usize,     // 1-based head of the intrusive FIFO worklist (0 = empty).
-    last_pending: usize,      // 1-based tail of the intrusive FIFO worklist (0 = empty).
+    slots: std::sync::Arc<[CallerSlot]>, // Lazily allocated on first non-self edge; indexed by callee position.
+    links: Vec<CallerLink>, // Pooled reverse-edge nodes addressed by 1-based handles in `slots`.
+    first_pending: usize,   // 1-based head of the intrusive FIFO worklist (0 = empty).
+    last_pending: usize,    // 1-based tail of the intrusive FIFO worklist (0 = empty).
 }
 
 impl ServiceCallers {
@@ -512,7 +512,7 @@ impl ServiceCallers {
             return;
         }
         if self.slots.is_empty() {
-            self.slots = vec![CallerSlot::default(); self.machine_count].into_boxed_slice();
+            self.slots = std::sync::Arc::from(vec![CallerSlot::default(); self.machine_count]);
         }
         let previous = self.slots[callee].first_caller;
         if previous == 0 {
@@ -523,7 +523,9 @@ impl ServiceCallers {
             return;
         }
         self.links.push(CallerLink { caller, previous });
-        self.slots[callee].first_caller = self.links.len();
+        std::sync::Arc::get_mut(&mut self.slots).expect("ServiceCallers slots uniquely owned")
+            [callee]
+            .first_caller = self.links.len();
     }
 
     fn enqueue(&mut self, slot: usize) {
@@ -535,14 +537,20 @@ impl ServiceCallers {
         if self.last_pending == 0 {
             self.first_pending = handle;
         } else {
-            self.slots[self.last_pending - 1].next_pending = handle;
+            std::sync::Arc::get_mut(&mut self.slots)
+                .expect("ServiceCallers slots uniquely owned")[self.last_pending - 1]
+                .next_pending = handle;
         }
         self.last_pending = handle;
     }
 
     fn pop(&mut self) -> Option<usize> {
         let slot = self.first_pending.checked_sub(1)?;
-        self.first_pending = std::mem::take(&mut self.slots[slot].next_pending);
+        self.first_pending = std::mem::take(
+            &mut std::sync::Arc::get_mut(&mut self.slots)
+                .expect("ServiceCallers slots uniquely owned")[slot]
+                .next_pending,
+        );
         if self.first_pending == 0 {
             self.last_pending = 0;
         }

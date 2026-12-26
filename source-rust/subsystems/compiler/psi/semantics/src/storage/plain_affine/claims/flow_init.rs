@@ -391,7 +391,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         sort_dedup_if_needed(&mut disposable_type_parameters);
         Ok((
             Self {
-                resident_claim_words: Box::default(),
+                resident_claim_words: Arc::default(),
                 mode,
                 catalogues: catalogue,
                 fresh_results,

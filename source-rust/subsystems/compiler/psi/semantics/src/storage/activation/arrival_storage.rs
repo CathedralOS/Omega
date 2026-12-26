@@ -579,7 +579,7 @@ impl<'a> StoragePredecessors<'a> {
 #[derive(Default)]
 struct SeenBlockRoots {
     inline: Vec<(BlockId, PlaceId)>, // Linear scan while `<= INLINE_LIMIT`; drained into `slots` on promotion.
-    slots: Option<Box<[Option<(BlockId, PlaceId)>]>>, // Power-of-two open-addressed table, grown at 75% load.
+    slots: Option<std::sync::Arc<[Option<(BlockId, PlaceId)>]>>, // Power-of-two open-addressed table, grown at 75% load.
     occupied: usize,
 }
 
@@ -597,7 +597,7 @@ impl SeenBlockRoots {
 
     #[cold]
     fn promote_or_grow(&mut self, next_slot_count: usize) {
-        let mut next_slots = vec![None; next_slot_count].into_boxed_slice();
+        let mut next_slots = vec![None; next_slot_count];
         let mask = next_slot_count - 1;
         if let Some(previous) = self.slots.take() {
             for entry in previous.iter().flatten().copied() {
@@ -616,7 +616,7 @@ impl SeenBlockRoots {
                 next_slots[slot_index] = Some(entry);
             }
         }
-        self.slots = Some(next_slots);
+        self.slots = Some(std::sync::Arc::from(next_slots));
     }
 
     fn insert(&mut self, entry: (BlockId, PlaceId)) -> bool {
@@ -636,7 +636,8 @@ impl SeenBlockRoots {
         {
             self.promote_or_grow(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("SeenBlockRoots slots uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_index = Self::mix_entry(entry) & mask;
         loop {

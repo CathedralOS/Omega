@@ -293,7 +293,7 @@ impl ClaimsState {
     pub(in crate::storage::plain_affine) fn check_resident_claims(
         &self,
         installed: impl Iterator<Item = ClaimId>,
-        words: &mut Box<[u64]>,
+        words: &mut Arc<[u64]>,
     ) -> Result<(), Error> {
         let mut installed = installed.peekable();
         if installed.peek().is_none() {
@@ -302,10 +302,13 @@ impl ClaimsState {
         // Slots are dense even when published claim identities are sparse.
         let word_count = self.claim_ids.len().div_ceil(64);
         if words.len() == word_count {
-            words.fill(0);
+            Arc::get_mut(words)
+                .expect("resident_claim_words uniquely owned")
+                .fill(0);
         } else {
-            *words = vec![0; word_count].into_boxed_slice();
+            *words = Arc::from(vec![0; word_count]);
         }
+        let words = Arc::get_mut(words).expect("resident_claim_words uniquely owned");
         let mut local_overlap = false;
         for identity in installed {
             let slot = self.claim_slot(identity)?;

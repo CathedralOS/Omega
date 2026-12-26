@@ -38,7 +38,7 @@ impl From<Check> for CheckKey {
 type Branches = FlatMap<(Subject, CheckKey), ()>;
 
 pub(super) struct UnrestrictedBranches {
-    shards: Box<[RefCell<Branches>]>,
+    shards: std::sync::Arc<[RefCell<Branches>]>,
     shard_limit: usize,
     pub(super) parameters: super::BareParameters,
 }

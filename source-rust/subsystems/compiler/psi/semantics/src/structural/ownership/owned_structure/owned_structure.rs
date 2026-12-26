@@ -542,7 +542,7 @@ struct ClaimFrontier<'a> {
     suffix: &'a [&'a [StructuralPathSegment]], // Sorted, deduplicated remaining claim paths.
     matched: usize,                            // Count of out-of-order slots marked in the bitset.
     first_word: u64,                           // Inline bitset for slots 0..64.
-    other_words: Box<[u64]>,                   // Lazily allocated overflow bitset for slots >= 64.
+    other_words: std::sync::Arc<[u64]>,        // Lazily allocated overflow bitset for slots >= 64.
 }
 
 impl<'a> ClaimFrontier<'a> {
@@ -557,7 +557,7 @@ impl<'a> ClaimFrontier<'a> {
             suffix: paths,
             matched: 0,
             first_word: 0,
-            other_words: Box::default(),
+            other_words: std::sync::Arc::default(),
         })
     }
 
@@ -573,9 +573,11 @@ impl<'a> ClaimFrontier<'a> {
             &mut self.first_word
         } else {
             if self.other_words.is_empty() {
-                self.other_words = vec![0; self.suffix.len().div_ceil(64) - 1].into_boxed_slice();
+                self.other_words =
+                    std::sync::Arc::from(vec![0; self.suffix.len().div_ceil(64) - 1]);
             }
-            &mut self.other_words[slot / 64 - 1]
+            &mut std::sync::Arc::get_mut(&mut self.other_words)
+                .expect("ClaimFrontier other_words uniquely owned")[slot / 64 - 1]
         };
         let bit = 1u64 << (slot % 64);
         if *word & bit != 0 {

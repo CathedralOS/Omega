@@ -40,7 +40,7 @@ const EMPTY_SLOT: u32 = u32::MAX;
 /// Flat inline-16-to-open-addressed table for ancestry & retirement traversals.
 pub(super) struct TraversalTable<K, V> {
     entries: Vec<(K, V)>, // Insertion-ordered (key, value) pairs; scanned linearly while <= 16 entries.
-    slots: Option<Box<[u32]>>, // Power-of-two linear-probing index into `entries` once > 16 entries; EMPTY_SLOT = u32::MAX.
+    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two linear-probing index into `entries` once > 16 entries; EMPTY_SLOT = u32::MAX.
 }
 
 impl<K, V> Default for TraversalTable<K, V> {
@@ -80,7 +80,7 @@ impl<K: Copy + Eq + std::hash::Hash, V> TraversalTable<K, V> {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, (existing_key, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (Self::key_hash(existing_key) as usize) & slot_mask;
@@ -89,7 +89,7 @@ impl<K: Copy + Eq + std::hash::Hash, V> TraversalTable<K, V> {
             }
             slots[slot_position] = entry_index as u32;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     pub(super) fn get(&self, target_key: &K) -> Option<&V> {
@@ -108,11 +108,13 @@ impl<K: Copy + Eq + std::hash::Hash, V> TraversalTable<K, V> {
         }
         let entry_index = self.entries.len();
         self.entries.push((target_key, value));
-        if let Some(slots) = self.slots.as_deref_mut() {
+        if let Some(slots) = self.slots.as_mut() {
             if self.entries.len() * 2 >= slots.len() {
                 let next_slot_count = (slots.len() * 2).max(32);
                 self.rebuild_slots(next_slot_count);
             } else {
+                let slots =
+                    std::sync::Arc::get_mut(slots).expect("TraversalTable slots uniquely owned");
                 let slot_mask = slots.len() - 1;
                 let mut slot_position = (Self::key_hash(&target_key) as usize) & slot_mask;
                 while slots[slot_position] != EMPTY_SLOT {

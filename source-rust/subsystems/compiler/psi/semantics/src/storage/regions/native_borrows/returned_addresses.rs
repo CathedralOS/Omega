@@ -205,7 +205,7 @@ fn return_machine_hash(machine: MachineId) -> u64 {
 #[derive(Default)]
 pub(super) struct ReturnSources {
     summaries: Vec<(MachineId, ReturnInputs)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl ReturnSources {
@@ -239,7 +239,7 @@ impl ReturnSources {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_RETURN_SUMMARY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_RETURN_SUMMARY_SLOT; slot_count];
         let mask = slot_count - 1;
         for (row_position, (candidate, _)) in self.summaries.iter().enumerate() {
             let mut slot_position = (return_machine_hash(*candidate) as usize) & mask;
@@ -248,7 +248,7 @@ impl ReturnSources {
             }
             slots[slot_position] = Self::encode_slot(row_position);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn index_new_summary(&mut self, row_position: usize) {
@@ -258,6 +258,7 @@ impl ReturnSources {
                 self.rebuild_slots(next_slot_count);
                 return;
             }
+            let slots = std::sync::Arc::get_mut(slots).expect("ReturnSources slots uniquely owned");
             let mask = slots.len() - 1;
             let mut slot_position =
                 (return_machine_hash(self.summaries[row_position].0) as usize) & mask;

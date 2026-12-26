@@ -128,7 +128,7 @@ impl<'a> DefaultRequirements<'a> {
             domains,
             machine,
             declared: Declared::new(machine)?,
-            type_defaults: std::borrow::Cow::Owned(computed.into_vec()),
+            type_defaults: std::borrow::Cow::Owned(computed),
         })
     }
 

@@ -43,7 +43,7 @@ const EMPTY_SLOT: u32 = u32::MAX;
 // for the small tables that dominate per-rule judgments.
 struct FlatMap<K, V> {
     rows: Vec<(u64, K, V)>, // Dense insertion-order `(hash, key, value)` entries.
-    slots: Option<Box<[u32]>>, // Power-of-two linear-probing index into `rows`; `None` while `rows.len() <= FLAT_MAP_INLINE_LIMIT`.
+    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two linear-probing index into `rows`; `None` while `rows.len() <= FLAT_MAP_INLINE_LIMIT`.
 }
 
 impl<K, V> Default for FlatMap<K, V> {
@@ -90,7 +90,7 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let mask = slot_count - 1;
         for (row_index, (entry_hash, _, _)) in self.rows.iter().enumerate() {
             let mut slot_index = (*entry_hash as usize) & mask;
@@ -99,7 +99,7 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
             }
             slots[slot_index] = row_index as u32;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn insert(&mut self, key: K, value: V) {
@@ -117,7 +117,8 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
                         let next_slot_count = slots.len() * 2;
                         self.rebuild_slots(next_slot_count);
                     } else {
-                        slots[slot_index] = row_index as u32;
+                        std::sync::Arc::get_mut(slots).expect("FlatMap slots uniquely owned")
+                            [slot_index] = row_index as u32;
                     }
                     return;
                 }
@@ -154,7 +155,9 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
     fn clear(&mut self) {
         self.rows.clear();
         if let Some(slots) = &mut self.slots {
-            slots.fill(EMPTY_SLOT);
+            std::sync::Arc::get_mut(slots)
+                .expect("FlatMap slots uniquely owned")
+                .fill(EMPTY_SLOT);
         }
     }
 }
@@ -451,7 +454,7 @@ fn whole_bits(is_incoming: bool, may_write: bool) -> (u8, u8, u8) {
 #[derive(Default)]
 struct BareParameters {
     machines: Vec<BareInputs>,
-    whole_states: Box<[std::cell::Cell<u8>]>,
+    whole_states: std::sync::Arc<[std::cell::Cell<u8>]>,
 }
 
 struct BareInputs {
@@ -556,7 +559,7 @@ struct UnrestrictedBinding {
 }
 
 struct PermissionsContext<'a> {
-    shared_callers: Box<[std::cell::RefCell<CallerShard>]>,
+    shared_callers: std::sync::Arc<[std::cell::RefCell<CallerShard>]>,
     unrestricted: UnrestrictedBranches,
     module: &'a TerminalModule,
     any_scalar_rules: bool,
