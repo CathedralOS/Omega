@@ -55,6 +55,7 @@ pub(crate) fn restore_structure_into(
 #[derive(Default)]
 pub(in crate::memory::providers) struct DecodePlans {
     sizes: FlatOrderedMap<StructuralTypeId, (u64, u64)>,
+    declared_zero_arrays: FlatOrderedMap<StructuralTypeId, bool>,
     records: FlatOrderedMap<StructuralTypeId, Arc<RecordPlan>>,
     sums: FlatOrderedMap<StructuralTypeId, Arc<ConventionalSumGeometry>>,
 }
@@ -160,6 +161,19 @@ impl ValueImageDecoder<'_, '_, '_> {
         }
     }
 
+    fn use_declared_zeroes(&mut self, root: StructuralTypeId) -> bool {
+        if let Some(eligible) = self.plans.declared_zero_arrays.get(&root) {
+            return *eligible;
+        }
+        let eligible = terminal_semantics::zeroed_structural_storage(
+            self.execution.structural_types().values(), root, &[],
+        ).is_some_and(|storage| {
+            matches!(storage.arrays.as_slice(), [array] if array.path.is_empty() && array.array_type == root)
+        });
+        self.plans.declared_zero_arrays.insert(root, eligible);
+        eligible
+    }
+
     fn structure(
         &mut self,
         root: StructuralTypeId,
@@ -216,7 +230,21 @@ impl ValueImageDecoder<'_, '_, '_> {
                 if expected_count.checked_mul(stride) != Some(bytes.len()) {
                     return Err(malformed());
                 }
-                if let Some(element_decl) = types.get(element)
+                // An outer resident may itself contain large zero-filled
+                // arrays. Validate a representative element through the same
+                // image decoder, then use the ordinary zeroed-array backing.
+                if expected_count > 1
+                    && bytes.iter().all(|byte| *byte == 0)
+                    && (self.storage.is_none() || self.use_declared_zeroes(root))
+                {
+                    let destination = self.storage.take();
+                    let validation = self.structure(*element, &bytes[..stride]);
+                    self.storage = destination;
+                    validation?;
+                    if let Some(storage) = &mut self.storage {
+                        storage.stage_zeroed_elements(self.home.clone(), root)?;
+                    }
+                } else if let Some(element_decl) = types.get(element)
                     && let StructuralTypeShape::PrimitiveScalar(carrier) = element_decl.shape
                 {
                     let mut values = self
@@ -515,7 +543,24 @@ mod tests {
             None,
         ));
 
-        let execution = TerminalExecution::start_with_program(
+        let record = StructuralTypeId::new(13).unwrap();
+        let array = StructuralTypeId::new(14).unwrap();
+        let mut plain_record = module.types.structural_types.last().unwrap().clone();
+        plain_record.id = record;
+        let StructuralTypeShape::Record { fields, .. } = &mut plain_record.shape else {
+            unreachable!()
+        };
+        fields[0].field_type = StructuralFieldType::Scalar(ScalarType::Integer(u8_type));
+        module.types.structural_types.push(plain_record);
+        module.types.structural_types.push(make_decl(
+            array,
+            StructuralTypeShape::FixedArray {
+                element: record,
+                length: ArrayExtent::Literal(128),
+            },
+            None,
+        ));
+        let mut execution = TerminalExecution::start_with_program(
             program,
             &[],
             crate::TerminalStructuralInputs::default(),
@@ -613,6 +658,25 @@ mod tests {
             &original,
             plans.records.get(&restricted_record_id).unwrap()
         ));
+        assert!(
+            restore_structure(&execution, None, restricted_array_id, &[0, 0], home.clone())
+                .is_err()
+        );
+        let storage = restore_structure(&execution, None, array, &[0; 128], home.clone()).unwrap();
+        storage
+            .into_detached()
+            .unwrap()
+            .install(&mut execution)
+            .unwrap();
+        assert!(execution.structural_scalar_fields.is_empty());
+        let mut selected = home.clone();
+        selected.path.push(StructuralPathSegment::FixedIndex(127));
+        let field =
+            StructuralScalarRuntimeField::member(selected, StructuralFieldId::new(1).unwrap());
+        assert_eq!(
+            execution.scalar_field_contents(&field).unwrap(),
+            TerminalScalarValue::zero(ScalarType::Integer(u8_type))
+        );
         assert!(restore_structure(&execution, None, restricted_record_id, &[0], home).is_err());
     }
 }
