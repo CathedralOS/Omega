@@ -23,26 +23,22 @@ pub(in crate::allocation::home_assignment::compute) fn refine(
     {
         return;
     }
-    let mut colors_buf = colors.to_vec();
-    let mut changes_buf = Vec::with_capacity(MAX_GROUP + 2);
-    let mut epoch_buf = vec![0; domains.len()];
-    let mut current_epoch = 0u32;
-    let mut missed_buf = Vec::new();
+    let mut scratch = ExchangeScratch {
+        colors: colors.to_vec(),
+        changes: Vec::with_capacity(MAX_GROUP + 2),
+        membership: StampSet::with_capacity(domains.len()),
+    };
     let mut trial = Trial {
         domains,
         conflicts,
         copies,
-        colors: &mut colors_buf,
-        changes: &mut changes_buf,
-        membership_epoch: &mut epoch_buf,
-        current_epoch: &mut current_epoch,
-        missed: &mut missed_buf,
+        scratch: &mut scratch,
         remaining: budget.min(8192),
     };
     if trial.groups(preference).is_none() {
         trial.undo(0);
     }
-    colors.copy_from_slice(&colors_buf);
+    colors.copy_from_slice(&scratch.colors);
 }
 
 impl Trial<'_, '_, '_> {
@@ -63,21 +59,20 @@ impl Trial<'_, '_, '_> {
         &mut self,
         index: usize,
         target: RegisterViewId,
-        group_epoch: u32,
         displaced: &mut Option<usize>,
         gain: &mut (i32, i32),
     ) -> Option<bool> {
         if !self.accepts(index, target) || *displaced == Some(index) {
             return Some(false);
         }
-        if self.colors[index] == target {
+        if self.scratch.colors[index] == target {
             return Some(true);
         }
         let mut blocker = *displaced;
         for (peer, pair) in self.conflicts.get_constrained_neighbors_with_pair(index) {
             self.charge()?;
             if self.blocked(pair, target, peer) {
-                if self.membership_epoch[peer] == group_epoch
+                if self.scratch.membership.contains(peer as u32)
                     || blocker.is_some_and(|other| other != peer)
                 {
                     return Some(false);
@@ -100,12 +95,12 @@ impl Trial<'_, '_, '_> {
         let mut displaced = None;
         let mut members = [0; MAX_GROUP];
         members[..2].copy_from_slice(&endpoints);
-        let group_epoch = self.advance_epoch();
-        self.membership_epoch[endpoints[0]] = group_epoch;
-        self.membership_epoch[endpoints[1]] = group_epoch;
+        self.scratch.membership.clear();
+        self.scratch.membership.insert(endpoints[0] as u32);
+        self.scratch.membership.insert(endpoints[1] as u32);
         let mut count = 2;
         for index in endpoints {
-            if !self.join(index, target, group_epoch, &mut displaced, &mut gain)? {
+            if !self.join(index, target, &mut displaced, &mut gain)? {
                 return Some(false);
             }
         }
@@ -116,11 +111,11 @@ impl Trial<'_, '_, '_> {
             for edge in self.copies.get_domain_affinities(index) {
                 self.charge()?;
                 if let Some(peer) = edge.partner_domain_index()
-                    && self.membership_epoch[peer] != group_epoch
-                    && self.join(peer, target, group_epoch, &mut displaced, &mut gain)?
+                    && !self.scratch.membership.contains(peer as u32)
+                    && self.join(peer, target, &mut displaced, &mut gain)?
                 {
                     members[count] = peer;
-                    self.membership_epoch[peer] = group_epoch;
+                    self.scratch.membership.insert(peer as u32);
                     count += 1;
                     if count == MAX_GROUP {
                         break;
@@ -145,20 +140,20 @@ impl Trial<'_, '_, '_> {
             // A neutral rotation may have vacated a register needed by
             // another copy. Try one last move before accepting or undoing it.
             if gain.0 == 0 {
-                let (seed, old) = self.changes[0];
+                let (seed, old) = self.scratch.changes[0];
                 for peer in self.conflicts.get_constrained_neighbors(seed) {
                     self.charge()?;
                     if peer == blocker
-                        || self.membership_epoch[peer] == group_epoch
+                        || self.scratch.membership.contains(peer as u32)
                         || !self.accepts(peer, old)
-                        || self.colors[peer] == old
+                        || self.scratch.colors[peer] == old
                         || self.votes(peer, old)?.0 == 0
                         || !self.available(peer, old)?
                     {
                         continue;
                     }
                     let mut proposal = gain;
-                    let before = self.changes.len();
+                    let before = self.scratch.changes.len();
                     self.move_to(peer, old, &mut proposal)?;
                     if proposal.0 > 0 && proposal.1 >= 0 {
                         return Some(true);
@@ -178,8 +173,8 @@ impl Trial<'_, '_, '_> {
                 let Some(peer) = edge.partner_domain_index() else {
                     continue;
                 };
-                let original = self.colors[index];
-                let other = self.colors[peer];
+                let original = self.scratch.colors[index];
+                let other = self.scratch.colors[peer];
                 if original == other {
                     continue;
                 }
@@ -195,7 +190,7 @@ impl Trial<'_, '_, '_> {
                         continue;
                     }
                     if self.group([index, peer], target, preference)? {
-                        self.changes.clear();
+                        self.scratch.changes.clear();
                         used = self.occupied();
                         break;
                     }
@@ -212,7 +207,7 @@ impl Trial<'_, '_, '_> {
             let mut members = [0; MAX_GROUP];
             let mut count = 0;
             let mut common = RegisterMask::ALL;
-            for (index, &color) in self.colors.iter().enumerate() {
+            for (index, &color) in self.scratch.colors.iter().enumerate() {
                 if color == old {
                     if count == MAX_GROUP {
                         common = RegisterMask::EMPTY;
@@ -236,7 +231,7 @@ impl Trial<'_, '_, '_> {
                     }
                     self.change(index, view);
                 }
-                self.changes.clear();
+                self.scratch.changes.clear();
                 break;
             }
         }
@@ -244,8 +239,11 @@ impl Trial<'_, '_, '_> {
     }
 
     fn occupied(&self) -> RegisterMask {
-        self.colors.iter().fold(RegisterMask::EMPTY, |mask, view| {
-            mask | RegisterMask::bit(usize::from(view.0))
-        })
+        self.scratch
+            .colors
+            .iter()
+            .fold(RegisterMask::EMPTY, |mask, view| {
+                mask | RegisterMask::bit(usize::from(view.0))
+            })
     }
 }
