@@ -116,10 +116,10 @@ machine segment_eq(
 machine backing_index_selector(
     seg: BackingSegment
 ) -> u64 {
-    match seg.kind == SEG_RUNTIME_INDEX {
+    match seg.kind == SEG_RUNTIME_INDEX && seg.value < FIXED_SELECTOR_BASE {
         true -> seg.value,
         false ->
-            match seg.kind == SEG_FIXED_INDEX && seg.value <= |lat|::NO_ID - FIXED_SELECTOR_BASE {
+            match seg.kind == SEG_FIXED_INDEX && seg.value < |lat|::NO_ID - FIXED_SELECTOR_BASE {
                 true -> FIXED_SELECTOR_BASE + seg.value,
                 false -> |lat|::NO_ID
             }

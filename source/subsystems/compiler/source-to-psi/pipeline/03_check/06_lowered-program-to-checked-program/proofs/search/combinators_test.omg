@@ -304,3 +304,54 @@ public machine vacuous_implication_triggers_modus_ponens()
     expect(|structural|::initialize(@mutable rows[..], 7u64));
     expect(!|splitting|::prove_under(@mutable rows[..], req, 12u64));
 }
+
+public machine matching_literal_definitions_close_later_disjunct()
+    satisfies CombinatorTests::run
+    crashes? Trap {
+    // 0: left, 1: right, 2: zero, 3: one, 4: nine
+    // 5: left == zero (premise), 6: right == zero (premise)
+    // 7: left == nine, 8: left == right, 9: left == left
+    // 10: (left == right) && (left == left)
+    // 11: (left == nine) || ((left == right) && (left == left))
+    mutable rows: [|graph|::Cell; 12] = [
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        pair(|tables|::PROP_EQUAL, 0u32, 2u32, true),
+        pair(|tables|::PROP_EQUAL, 1u32, 2u32, true),
+        pair(|tables|::PROP_EQUAL, 0u32, 4u32, false),
+        pair(|tables|::PROP_EQUAL, 0u32, 1u32, false),
+        pair(|tables|::PROP_EQUAL, 0u32, 0u32, false),
+        pair(|tables|::PROP_CONJUNCTION, 8u32, 9u32, false),
+        pair(|tables|::PROP_DISJUNCTION, 7u32, 10u32, false)
+    ];
+    let req: |graph|::Frame = |graph|::Frame { goal: 11u32, extra: |graph|::INVALID, cases: 1u64, .. };
+    // Positive (`feb5e6b2e`): closes on the first step with `cases = 1, fuel = 1`.
+    expect(|structural|::initialize(@mutable rows[..], 12u64));
+    expect(|splitting|::prove_under(@mutable rows[..], req, 1u64));
+
+    // Positive displaced twin: `left + 1 == zero + 5` and `right + 2 == zero + 6` prove `left + 3 == right + 3`.
+    rows[5].node.left = |graph|::Endpoint { subject: 0u32, offset: 1i64 };
+    rows[5].node.right = |graph|::Endpoint { subject: 2u32, offset: 5i64 };
+    rows[6].node.left = |graph|::Endpoint { subject: 1u32, offset: 2i64 };
+    rows[6].node.right = |graph|::Endpoint { subject: 2u32, offset: 6i64 };
+    rows[8].node.left = |graph|::Endpoint { subject: 0u32, offset: 3i64 };
+    rows[8].node.right = |graph|::Endpoint { subject: 1u32, offset: 3i64 };
+    expect(|structural|::initialize(@mutable rows[..], 12u64));
+    expect(|splitting|::prove_under(@mutable rows[..], req, 1u64));
+
+    // Negative twin: pruned shared-anchor premise must NOT prove `left == right`.
+    rows[6].pruned = true;
+    expect(|structural|::initialize(@mutable rows[..], 12u64));
+    expect(!|splitting|::prove_under(@mutable rows[..], req, 200u64));
+
+    // Negative twin: distinct literal definitions (`right == one`) fail even with full budget.
+    rows[5] = pair(|tables|::PROP_EQUAL, 0u32, 2u32, true);
+    rows[6] = pair(|tables|::PROP_EQUAL, 1u32, 3u32, true);
+    rows[8] = pair(|tables|::PROP_EQUAL, 0u32, 1u32, false);
+    expect(|structural|::initialize(@mutable rows[..], 12u64));
+    let full_req: |graph|::Frame = |graph|::Frame { goal: 11u32, extra: |graph|::INVALID, cases: 64u64, .. };
+    expect(!|splitting|::prove_under(@mutable rows[..], full_req, 200u64));
+}
