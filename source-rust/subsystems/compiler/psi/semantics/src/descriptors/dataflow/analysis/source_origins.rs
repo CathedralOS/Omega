@@ -677,7 +677,7 @@ impl<'a, 'b> BackingState<'a, 'b> {
                             ..
                         }) => position_roots.push(source),
                         DescriptorSourceOrigin::OwnerBacking(held) => {
-                            origins_buf.push(*held.owner);
+                            origins_buf.push(std::sync::Arc::unwrap_or_clone(held.owner));
                         }
                         DescriptorSourceOrigin::IncomingSlot(source) => {
                             position_roots.push(source.root);
