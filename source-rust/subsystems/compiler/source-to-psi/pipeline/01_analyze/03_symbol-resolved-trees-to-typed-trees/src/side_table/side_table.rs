@@ -973,11 +973,11 @@ enum CanonicalBinderType {
     Reference {
         access: ReferenceAccess,
         lifetime: CanonicalLifetime,
-        referee: Box<CanonicalBinderType>,
+        referee: std::sync::Arc<CanonicalBinderType>,
     },
-    Slice(Box<CanonicalBinderType>),
+    Slice(std::sync::Arc<CanonicalBinderType>),
     FixedArray {
-        element: Box<CanonicalBinderType>,
+        element: std::sync::Arc<CanonicalBinderType>,
         length: Option<usize>,
     },
     Generic {

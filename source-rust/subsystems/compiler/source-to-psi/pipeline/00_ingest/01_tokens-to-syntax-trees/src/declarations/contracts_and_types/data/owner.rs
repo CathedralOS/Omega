@@ -235,7 +235,7 @@ type BinderSlot<'a> = Option<(Namespace, &'a str)>;
 
 enum BinderNames<'a> {
     Inline([BinderSlot<'a>; INLINE_BINDERS]), // Linear scan for scopes with <= 8 total binders; zero heap allocation.
-    Hashed(Box<[BinderSlot<'a>]>), // Power-of-two FNV-1a open-addressed table sized for <= 2/3 load factor.
+    Hashed(std::sync::Arc<[BinderSlot<'a>]>), // Power-of-two FNV-1a open-addressed table sized for <= 2/3 load factor.
 }
 
 impl<'a> BinderNames<'a> {
@@ -250,7 +250,7 @@ impl<'a> BinderNames<'a> {
             Self::Inline([None; INLINE_BINDERS])
         } else {
             let capacity = (count + count.div_ceil(2)).next_power_of_two();
-            Self::Hashed(vec![None; capacity].into_boxed_slice())
+            Self::Hashed(std::sync::Arc::from(vec![None; capacity]))
         }
     }
 
@@ -275,7 +275,8 @@ impl<'a> BinderNames<'a> {
             Self::Inline(slots) => (slots.as_mut_slice(), 0),
             Self::Hashed(slots) => {
                 let start = Self::hash_key(namespace, spelling) & (slots.len() - 1);
-                (slots.as_mut(), start)
+                let slots = std::sync::Arc::get_mut(slots).expect("unique BinderNames table");
+                (slots, start)
             }
         };
         let (before, after) = slots.split_at_mut(start);

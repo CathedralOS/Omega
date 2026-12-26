@@ -270,7 +270,7 @@ struct BindingSubjectSlot<'a> {
 
 enum FlatBindingSubjectSet<'a> {
     Inline([BindingSubjectSlot<'a>; INLINE_BINDING_CAPACITY]), // Linear scan for <= 8 bindings; zero heap allocation.
-    Hashed(Box<[BindingSubjectSlot<'a>]>), // Open-addressed power-of-two table sized for <= 2/3 occupancy.
+    Hashed(std::sync::Arc<[BindingSubjectSlot<'a>]>), // Open-addressed power-of-two table sized for <= 2/3 occupancy.
 }
 
 impl<'a> FlatBindingSubjectSet<'a> {
@@ -280,7 +280,10 @@ impl<'a> FlatBindingSubjectSet<'a> {
         } else {
             // The row is already parsed. Reserve once for at most two-thirds occupancy.
             let capacity = (binding_count + binding_count.div_ceil(2)).next_power_of_two();
-            Self::Hashed(vec![BindingSubjectSlot::default(); capacity].into_boxed_slice())
+            Self::Hashed(std::sync::Arc::from(vec![
+                BindingSubjectSlot::default();
+                capacity
+            ]))
         }
     }
 
@@ -304,7 +307,9 @@ impl<'a> FlatBindingSubjectSet<'a> {
         if !previous.is_valid() {
             let slots = match self {
                 Self::Inline(slots) => slots.as_mut_slice(),
-                Self::Hashed(slots) => slots.as_mut(),
+                Self::Hashed(slots) => {
+                    std::sync::Arc::get_mut(slots).expect("unique FlatBindingSubjectSet table")
+                }
             };
             slots[index] = BindingSubjectSlot { name, subject };
         }
