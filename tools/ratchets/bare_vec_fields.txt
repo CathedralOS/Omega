@@ -444,7 +444,6 @@
 2 source-rust/subsystems/compiler/psi-to-code/psi_to_code.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/src/current_ownership/storage_regions.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/src/descriptor_results/access_results.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/src/descriptor_results/descriptor_results.rs
 8 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/src/descriptor_results/scalar_expressions.rs
 4 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/src/dominance.rs
 19 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/src/graph.rs
