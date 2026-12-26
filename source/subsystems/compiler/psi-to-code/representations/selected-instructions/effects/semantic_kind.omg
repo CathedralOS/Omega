@@ -1,0 +1,138 @@
+// Semantic-kind descriptor, indexed-load width queries, and dynamic payload families.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/effects/catalog/semantic_kind.rs` 1:1.
+
+use {native_machine_forms}/instruction_forms.omg as forms;
+
+// MachineSemanticKind category/variant tags covering fixed, family, and dynamic forms.
+public const MSK_UNKNOWN: u16 = 0u16;
+// Barriers, privileged, control, hosted I/O, floating control, calls (1..=48)
+public const MSK_GLOBAL_DESCRIPTOR_TABLE_LOAD: u16 = 1u16;
+public const MSK_GLOBAL_DESCRIPTOR_TABLE_STORE: u16 = 2u16;
+public const MSK_FX_STATE_SAVE: u16 = 3u16;
+public const MSK_FX_STATE_RESTORE: u16 = 4u16;
+public const MSK_PRIVILEGE_INTERRUPT_RETURN: u16 = 5u16;
+public const MSK_PRIVILEGE_INTERRUPT_RETURN_FULL_CONTEXT: u16 = 6u16;
+public const MSK_PRIVILEGE_SYSTEM_RETURN: u16 = 7u16;
+public const MSK_PRIVILEGE_SYSTEM_RETURN_FULL_CONTEXT: u16 = 8u16;
+public const MSK_TASK_REGISTER_ACTIVATE: u16 = 9u16;
+public const MSK_TASK_REGISTER_READ: u16 = 10u16;
+public const MSK_INSTALLED_INTERRUPT_CPU_CHECK: u16 = 11u16;
+public const MSK_INSTALLED_INTERRUPT_TASK_COMMIT: u16 = 12u16;
+public const MSK_INSTALLED_INTERRUPT_TABLE_PUBLICATION: u16 = 13u16;
+public const MSK_CODE_SEGMENT_RELOAD: u16 = 14u16;
+public const MSK_DATA_SEGMENT_RELOAD: u16 = 15u16;
+public const MSK_SEGMENT_SELECTOR_READ: u16 = 16u16;
+public const MSK_CONTROL_REGISTER_READ: u16 = 17u16;
+public const MSK_CONTROL_REGISTER_WRITE: u16 = 18u16;
+public const MSK_PORT_WRITE: u16 = 19u16;
+public const MSK_SYSTEM_REGISTER_READ: u16 = 20u16;
+public const MSK_SYSTEM_REGISTER_WRITE: u16 = 21u16;
+public const MSK_PORT_REGISTER_READ: u16 = 22u16;
+public const MSK_PORT_REGISTER_WRITE: u16 = 23u16;
+public const MSK_MODEL_SPECIFIC_READ: u16 = 24u16;
+public const MSK_MODEL_SPECIFIC_WRITE: u16 = 25u16;
+public const MSK_PROCESSOR_HALT: u16 = 26u16;
+public const MSK_SWAP_GS_BASE: u16 = 27u16;
+public const MSK_CPU_FEATURE_PROBE: u16 = 28u16;
+public const MSK_TIME_STAMP_COUNTER_READ: u16 = 29u16;
+public const MSK_SOFTWARE_INTERRUPT: u16 = 30u16;
+public const MSK_INTERRUPT_CONTROL: u16 = 31u16;
+public const MSK_MEMORY_FENCE: u16 = 32u16;
+public const MSK_CPU_PAUSE: u16 = 33u16;
+public const MSK_PREFETCH_READ: u16 = 34u16;
+public const MSK_ATOMIC_FENCE: u16 = 35u16;
+public const MSK_CRASH: u16 = 36u16;
+public const MSK_PRIVILEGED_CRASH: u16 = 37u16;
+public const MSK_HOSTED_WRITE_BYTE_I32: u16 = 38u16;
+public const MSK_HOSTED_EXIT_PROCESS_I32: u16 = 39u16;
+public const MSK_SAVE_FLOATING_CONTROL: u16 = 40u16;
+public const MSK_RESTORE_FLOATING_CONTROL: u16 = 41u16;
+public const MSK_CALL_UNIT: u16 = 42u16;
+public const MSK_CALL_SCALAR: u16 = 43u16;
+public const MSK_CALL_AGGREGATE: u16 = 44u16;
+public const MSK_NORMALIZED_FOREIGN_CALL: u16 = 45u16;
+public const MSK_INVOKE_NO_NORMAL: u16 = 46u16;
+public const MSK_TAIL_CALL: u16 = 47u16;
+// Indexed loads (48..=55)
+public const MSK_LOAD8_INDEXED: u16 = 48u16;
+public const MSK_LOAD_INDEXED8: u16 = 49u16;
+public const MSK_LOAD16_INDEXED: u16 = 50u16;
+public const MSK_LOAD_INDEXED16: u16 = 51u16;
+public const MSK_LOAD32_INDEXED: u16 = 52u16;
+public const MSK_LOAD_INDEXED32: u16 = 53u16;
+public const MSK_LOAD64_INDEXED: u16 = 54u16;
+public const MSK_LOAD_INDEXED64: u16 = 55u16;
+// Non-barrier ordinary, bulk, branch, packed fixed forms (56..=63)
+public const MSK_ORDINARY_SCALAR_OR_BRANCH: u16 = 56u16;
+public const MSK_BULK_MEMORY: u16 = 57u16;
+public const MSK_PACKED_FIXED: u16 = 58u16;
+public const MSK_SATURATING_ADD: u16 = 59u16;
+public const MSK_SATURATING_SUBTRACT: u16 = 60u16;
+public const MSK_SATURATING_DIVIDE: u16 = 61u16;
+public const MSK_SATURATING_REMAINDER: u16 = 62u16;
+public const MSK_SATURATING_MULTIPLY: u16 = 63u16;
+// Dynamic payload forms (64..=68)
+public const MSK_TRAPPING_INTEGER: u16 = 64u16;
+public const MSK_ATOMIC_ACCESS: u16 = 65u16;
+public const MSK_NEAREST_IEEE_FLOAT_ARITHMETIC: u16 = 66u16;
+public const MSK_FLOAT_RESULT_POLICY: u16 = 67u16;
+public const MSK_ACCESSOR_SCALAR_ACCESS: u16 = 68u16;
+
+public const MSK_MAX_TAG: u16 = 68u16;
+
+public data SemanticKindDesc [copy] {
+    tag: u16;
+    payload: u16;
+    carrier: u8;
+    accessor_form: |forms|::AccessorScalarForm;
+    float_policy_form: |forms|::FloatResultPolicyForm;
+}
+
+public data OptU16 [copy] {
+    some: bool8;
+    value: u16;
+}
+
+public machine semantic_kind_is_valid(
+    desc: SemanticKindDesc
+) -> bool8 {
+    transition desc.tag == MSK_UNKNOWN || desc.tag > MSK_MAX_TAG {
+        true -> false,
+        false ->
+            match desc.tag == MSK_ACCESSOR_SCALAR_ACCESS {
+                true -> |forms|::accessor_scalar_ordinal(desc.accessor_form) != 255u8,
+                false ->
+                    match desc.tag == MSK_FLOAT_RESULT_POLICY {
+                        true -> |forms|::float_policy_from_payload(|forms|::float_policy_ordinal(desc.float_policy_form)).present,
+                        false -> true
+                    }
+            }
+    }
+}
+
+public machine semantic_kind_is_dynamic(
+    tag: u16
+) -> bool8 {
+    tag >= MSK_TRAPPING_INTEGER && tag <= MSK_ACCESSOR_SCALAR_ACCESS
+}
+
+public machine semantic_kind_indexed_load_bytes(
+    tag: u16
+) -> OptU16 {
+    transition tag == MSK_LOAD8_INDEXED || tag == MSK_LOAD_INDEXED8 {
+        true -> OptU16 { some: true, value: 1u16 },
+        false ->
+            match tag == MSK_LOAD16_INDEXED || tag == MSK_LOAD_INDEXED16 {
+                true -> OptU16 { some: true, value: 2u16 },
+                false ->
+                    match tag == MSK_LOAD32_INDEXED || tag == MSK_LOAD_INDEXED32 {
+                        true -> OptU16 { some: true, value: 4u16 },
+                        false ->
+                            match tag == MSK_LOAD64_INDEXED || tag == MSK_LOAD_INDEXED64 {
+                                true -> OptU16 { some: true, value: 8u16 },
+                                false -> OptU16 { some: false, value: 0u16 }
+                            }
+                    }
+            }
+    }
+}

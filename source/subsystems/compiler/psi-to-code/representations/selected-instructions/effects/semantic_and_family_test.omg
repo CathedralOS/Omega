@@ -1,0 +1,123 @@
+// Unit tests for `semantic_kind.omg` and `alternative_family.omg`.
+
+use {native_machine_forms}/instruction_forms.omg as forms;
+use alternative_family.omg as af;
+use semantic_kind.omg as sk;
+
+public data SemanticAndFamilyTestBufs {
+    sentinel: u8;
+}
+
+public trait SemanticAndFamilyTests {
+    machine run(
+        bufs: @mutable SemanticAndFamilyTestBufs
+    )
+        crashes? Trap;
+}
+
+public data SemanticAndFamilyTestFn = machine(bufs: @mutable SemanticAndFamilyTestBufs) crashes? Trap;
+
+public machine with_semantic_and_family_bufs<const Test: SemanticAndFamilyTestFn>()
+    crashes? Trap {
+    mutable bufs: SemanticAndFamilyTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool8
+)
+    crashes? Trap {
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_semantic(
+    tag: u16
+) -> |sk|::SemanticKindDesc {
+    |sk|::SemanticKindDesc {
+        tag: tag,
+        payload: 0u16,
+        carrier: 0u8,
+        accessor_form: |forms|::AccessorScalarForm { write: false, bytes: 0u8 },
+        float_policy_form: |forms|::FloatResultPolicyForm { policy: 0u8, format: 0u8 }
+    }
+}
+
+public machine test_semantic_indexed_loads_and_dynamic_forms(
+    bufs: @mutable SemanticAndFamilyTestBufs
+)
+    satisfies SemanticAndFamilyTests::run
+    crashes? Trap {
+    let _unused: u8 = bufs.sentinel;
+    require_true(|sk|::semantic_kind_indexed_load_bytes(|sk|::MSK_LOAD8_INDEXED).some && |sk|::semantic_kind_indexed_load_bytes(|sk|::MSK_LOAD8_INDEXED).value == 1u16);
+    require_true(|sk|::semantic_kind_indexed_load_bytes(|sk|::MSK_LOAD_INDEXED16).some && |sk|::semantic_kind_indexed_load_bytes(|sk|::MSK_LOAD_INDEXED16).value == 2u16);
+    require_true(|sk|::semantic_kind_indexed_load_bytes(|sk|::MSK_LOAD32_INDEXED).some && |sk|::semantic_kind_indexed_load_bytes(|sk|::MSK_LOAD32_INDEXED).value == 4u16);
+    require_true(|sk|::semantic_kind_indexed_load_bytes(|sk|::MSK_LOAD_INDEXED64).some && |sk|::semantic_kind_indexed_load_bytes(|sk|::MSK_LOAD_INDEXED64).value == 8u16);
+    require_true(!|sk|::semantic_kind_indexed_load_bytes(|sk|::MSK_ORDINARY_SCALAR_OR_BRANCH).some);
+
+    require_true(|sk|::semantic_kind_is_dynamic(|sk|::MSK_ATOMIC_ACCESS));
+    require_true(|sk|::semantic_kind_is_dynamic(|sk|::MSK_ACCESSOR_SCALAR_ACCESS));
+    require_true(!|sk|::semantic_kind_is_dynamic(|sk|::MSK_ATOMIC_FENCE));
+
+    let bad_accessor: |sk|::SemanticKindDesc = mk_semantic(|sk|::MSK_ACCESSOR_SCALAR_ACCESS);
+    let ok_accessor: |sk|::SemanticKindDesc = |sk|::SemanticKindDesc {
+        tag: |sk|::MSK_ACCESSOR_SCALAR_ACCESS,
+        accessor_form: |forms|::AccessorScalarForm { write: true, bytes: 4u8 },
+        ..
+    };
+    require_true(!|sk|::semantic_kind_is_valid(bad_accessor));
+    require_true(|sk|::semantic_kind_is_valid(ok_accessor));
+    let ok_fp: |sk|::SemanticKindDesc = |sk|::SemanticKindDesc {
+        tag: |sk|::MSK_FLOAT_RESULT_POLICY,
+        float_policy_form: |forms|::FloatResultPolicyForm {
+            policy: |forms|::FLOAT_POLICY_TRAPPING,
+            format: |forms|::IEEE_FORMAT_BINARY32
+        },
+        ..
+    };
+    let bad_fp: |sk|::SemanticKindDesc = |sk|::SemanticKindDesc {
+        tag: |sk|::MSK_FLOAT_RESULT_POLICY,
+        float_policy_form: |forms|::FloatResultPolicyForm { policy: 250u8, format: 250u8 },
+        ..
+    };
+    require_true(|sk|::semantic_kind_is_valid(ok_fp));
+    require_true(!|sk|::semantic_kind_is_valid(bad_fp));
+    require_true(!|sk|::semantic_kind_is_valid(mk_semantic(|sk|::MSK_UNKNOWN)));
+    require_true(!|sk|::semantic_kind_is_valid(mk_semantic(9999u16)));
+}
+
+public machine test_alternative_family_barriers_and_conversion(
+    bufs: @mutable SemanticAndFamilyTestBufs
+)
+    satisfies SemanticAndFamilyTests::run
+    crashes? Trap {
+    let _unused: u8 = bufs.sentinel;
+    let gdt: |af|::OptAlternativeFamily = |af|::alternative_family_from_semantic(mk_semantic(|sk|::MSK_GLOBAL_DESCRIPTOR_TABLE_LOAD));
+    let tail: |af|::OptAlternativeFamily = |af|::alternative_family_from_semantic(mk_semantic(|sk|::MSK_TAIL_CALL));
+    let atomic: |af|::OptAlternativeFamily = |af|::alternative_family_from_semantic(mk_semantic(|sk|::MSK_ATOMIC_ACCESS));
+    let accessor: |af|::OptAlternativeFamily = |af|::alternative_family_from_semantic(|sk|::SemanticKindDesc {
+        tag: |sk|::MSK_ACCESSOR_SCALAR_ACCESS,
+        accessor_form: |forms|::AccessorScalarForm { write: false, bytes: 8u8 },
+        ..
+    });
+    require_true(gdt.some && |af|::is_external_effect_barrier(gdt.family));
+    require_true(tail.some && |af|::is_external_effect_barrier(tail.family));
+    require_true(atomic.some && |af|::is_external_effect_barrier(atomic.family));
+    require_true(accessor.some && |af|::is_external_effect_barrier(accessor.family));
+
+    let ordinary: |af|::OptAlternativeFamily = |af|::alternative_family_from_semantic(mk_semantic(|sk|::MSK_ORDINARY_SCALAR_OR_BRANCH));
+    let packed: |af|::OptAlternativeFamily = |af|::alternative_family_from_semantic(mk_semantic(|sk|::MSK_PACKED_FIXED));
+    let trapping: |af|::OptAlternativeFamily = |af|::alternative_family_from_semantic(mk_semantic(|sk|::MSK_TRAPPING_INTEGER));
+    require_true(ordinary.some && !|af|::is_external_effect_barrier(ordinary.family));
+    require_true(packed.some && !|af|::is_external_effect_barrier(packed.family));
+    require_true(trapping.some && !|af|::is_external_effect_barrier(trapping.family));
+
+    // Unknown/invalid semantic kinds refuse conversion and unknown families fail closed as barriers.
+    require_true(!|af|::alternative_family_from_semantic(mk_semantic(9999u16)).some);
+    let unknown_fam: |af|::AlternativeFamilyDesc = |af|::AlternativeFamilyDesc { tag: 9999u16, .. };
+    require_true(|af|::is_external_effect_barrier(unknown_fam));
+}

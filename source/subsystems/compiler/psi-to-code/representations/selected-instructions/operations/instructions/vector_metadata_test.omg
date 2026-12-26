@@ -1,6 +1,8 @@
-// Unit tests for `vector_metadata.omg` and `evex.omg`.
+// Unit tests for `vector_metadata.omg`, `evex.omg`, and `scheduling_class.omg`.
 
 use instructions/evex.omg;
+use instructions/instruction_introspection.omg as ii;
+use instructions/scheduling_class.omg as sc;
 use instructions/vector_metadata.omg as vm;
 
 public data VectorMetadataTestBufs {
@@ -123,4 +125,45 @@ public machine test_evex_vl_and_bw_requirements(
     require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC128_PURE_BASE)) == |evex|::EVEX_REQ_NONE);
     require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC512_STORE)) == |evex|::EVEX_REQ_NONE);
     require_true(|evex|::evex_vl_requirement(mk_op(9999u16)) == |evex|::EVEX_REQ_NONE);
+}
+
+public machine test_scheduling_classes_dense_and_fail_closed(
+    bufs: @mutable VectorMetadataTestBufs
+)
+    satisfies VectorMetadataTests::run
+    crashes? Trap {
+    let _unused: u8 = bufs.sentinel;
+    require_true(|sc|::scheduling_class_is_valid(|sc|::SCHED_ZERO_IDIOM));
+    require_true(|sc|::scheduling_class_is_valid(|sc|::SCHED_CALL_OR_BARRIER));
+    require_true(!|sc|::scheduling_class_is_valid(|sc|::SCHED_CLASS_COUNT));
+    require_true(!|sc|::scheduling_class_is_valid(|sc|::SCHED_CLASS_INVALID));
+
+    require_true(|sc|::classify_ieee_float_operation(|sc|::FP_SCHED_FMA) == |sc|::SCHED_SCALAR_FP_FMA);
+    require_true(|sc|::classify_ieee_float_operation(250u8) == |sc|::SCHED_CLASS_INVALID);
+    require_true(|sc|::classify_integer_binary_512(|sc|::BIN512_SCHED_NARROW) == |sc|::SCHED_VEC_NARROW);
+    require_true(|sc|::classify_integer_binary_512(250u8) == |sc|::SCHED_CLASS_INVALID);
+    require_true(|sc|::classify_integer_unary_512(|sc|::UN512_SCHED_SHIFT) == |sc|::SCHED_VEC_SHIFT);
+    require_true(|sc|::classify_integer_unary_512(250u8) == |sc|::SCHED_CLASS_INVALID);
+    require_true(|sc|::classify_sse_integer_op(|sc|::SSE_BIN_SCHED_F32_MUL) == |sc|::SCHED_VEC_F32_MUL);
+    require_true(|sc|::classify_sse_integer_op(250u8) == |sc|::SCHED_CLASS_INVALID);
+    require_true(|sc|::classify_sse_unary_op(|sc|::SSE_UN_SCHED_WIDEN) == |sc|::SCHED_VEC_WIDEN);
+    require_true(|sc|::classify_sse_unary_op(250u8) == |sc|::SCHED_CLASS_INVALID);
+    require_true(|sc|::classify_packed_pure_op(|sc|::PACKED_PURE_TERNLOG) == |sc|::SCHED_VEC_TERNLOG);
+    require_true(|sc|::classify_packed_pure_op(250u8) == |sc|::SCHED_CLASS_INVALID);
+
+    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_COPY_I64, 0u8) == |sc|::SCHED_SCALAR_MOVE);
+    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_ADDRESS_OFFSET, 0u8) == |sc|::SCHED_SCALAR_LEA);
+    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_LOAD8, 0u8) == |sc|::SCHED_SCALAR_LOAD);
+    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_STORE, 0u8) == |sc|::SCHED_SCALAR_STORE);
+    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_JUMP, 0u8) == |sc|::SCHED_BRANCH);
+    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_VZEROUPPER, 0u8) == |sc|::SCHED_CALL_OR_BARRIER);
+    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_PACKED_PURE_REG, |sc|::PACKED_PURE_CRYPTO) == |sc|::SCHED_VEC_CRYPTO);
+    require_true(|sc|::instruction_scheduling_class(|ii|::SIK_NEAREST_IEEE_FLOAT_ARITHMETIC, |sc|::FP_SCHED_DIV_OR_SQRT) == |sc|::SCHED_SCALAR_FP_DIV);
+    require_true(|sc|::instruction_scheduling_class(9999u16, 0u8) == |sc|::SCHED_CLASS_INVALID);
+
+    require_true(|sc|::vector_op_scheduling_class(mk_op(|vm|::VOP_VPTERNLOGD_256), 0u8) == |sc|::SCHED_VEC_TERNLOG);
+    require_true(|sc|::vector_op_scheduling_class(mk_op(|vm|::VOP_VEC512_INTEGER_BINARY), |sc|::BIN512_SCHED_MLA_I16) == |sc|::SCHED_VEC_MLA_I16);
+    require_true(|sc|::vector_op_scheduling_class(mk_op(|vm|::VOP_VEC512_STORE), 0u8) == |sc|::SCHED_VEC_STORE);
+    require_true(|sc|::vector_op_scheduling_class(mk_op(|vm|::VOP_VEC256_LOAD_VL), 0u8) == |sc|::SCHED_VEC_LOAD);
+    require_true(|sc|::vector_op_scheduling_class(mk_op(9999u16), 0u8) == |sc|::SCHED_CLASS_INVALID);
 }
