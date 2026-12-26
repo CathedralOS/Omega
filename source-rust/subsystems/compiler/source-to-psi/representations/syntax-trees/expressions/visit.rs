@@ -89,7 +89,7 @@ fn visit_statement_expressions(
             // Subjectless dispatches are ordered guard ladders: skip arms whose
             // guard evaluates statically false, and stop after the first arm proven true.
             if dispatch.subjects.is_empty() {
-                for arm in &dispatch.arms {
+                for arm in dispatch.arms.iter() {
                     let selected = match arm.guard {
                         TransitionGuardNode::Always => Some(true),
                         TransitionGuardNode::When(guard) => {

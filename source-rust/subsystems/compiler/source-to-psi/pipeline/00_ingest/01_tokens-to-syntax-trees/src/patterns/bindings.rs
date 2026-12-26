@@ -1077,7 +1077,7 @@ fn rewrite_dispatch_statement(
                 trees
                     .statements
                     .dispatch_arm_mut(dispatch, arm_index)
-                    .patterns[pattern_index]
+                    .patterns_mut()[pattern_index]
                     .pattern = pattern;
             }
         }

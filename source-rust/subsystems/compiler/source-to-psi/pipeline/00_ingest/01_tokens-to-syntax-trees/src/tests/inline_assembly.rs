@@ -94,7 +94,7 @@ fn preserves_authored_mnemonics_operands_and_facts() {
         panic!("ordinary operands");
     };
     assert_eq!(args.len(), 2);
-    for arg in args {
+    for arg in args.iter() {
         assert!(matches!(
             tree.expressions.expression(*arg),
             ExpressionNode::Member(_)

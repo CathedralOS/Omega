@@ -26,19 +26,19 @@ fn only_a_single_destructure_exposes_its_proof_selector_span() {
         ..Default::default()
     };
     let mut arm = DispatchArm {
-        patterns: Box::new([selected]),
+        patterns: std::sync::Arc::from([selected]),
         guard: TransitionGuardNode::Always,
         target: Default::default(),
         source_span: Default::default(),
     };
     assert_eq!(arm.proof_selectors(), selectors);
-    arm.patterns = Box::new([selected, wildcard]);
+    arm.patterns = std::sync::Arc::from([selected, wildcard]);
     assert_eq!(arm.proof_selectors(), HandleSpan::empty());
-    arm.patterns = Box::new([value]);
+    arm.patterns = std::sync::Arc::from([value]);
     assert_eq!(arm.proof_selectors(), HandleSpan::empty());
-    arm.patterns = Box::new([wildcard]);
+    arm.patterns = std::sync::Arc::from([wildcard]);
     assert_eq!(arm.proof_selectors(), HandleSpan::empty());
-    arm.patterns = Box::default();
+    arm.patterns = std::sync::Arc::from([]);
     assert_eq!(arm.proof_selectors(), HandleSpan::empty());
 }
 

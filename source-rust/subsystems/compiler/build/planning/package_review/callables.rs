@@ -871,7 +871,7 @@ fn collect_traits_in_statement(
             for &subject in ast.expressions.expression_handles(dispatch.subjects) {
                 collect_traits_in_expression(declarations, subject, visited, out_traits);
             }
-            for arm in &dispatch.arms {
+            for arm in dispatch.arms.iter() {
                 if let syntax_trees::statement::TransitionGuardNode::When(cond) = arm.guard {
                     collect_traits_in_expression(declarations, cond, visited, out_traits);
                 }

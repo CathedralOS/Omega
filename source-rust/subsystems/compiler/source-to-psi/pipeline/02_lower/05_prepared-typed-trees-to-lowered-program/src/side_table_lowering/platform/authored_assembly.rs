@@ -63,7 +63,7 @@ pub(super) fn lower_authored_assembly(
         Vec::new();
 
     // 1. Bind any explicit register initializers.
-    for (reg_ident, reg_expr_handle) in &authored.registers {
+    for (reg_ident, reg_expr_handle) in authored.registers.iter() {
         if reg_expr_handle.is_valid() {
             let reg_source = SourceOrigin::of(reg_ident.source_span());
             let reg_name = reg_ident.as_str(lowerer.context.syntax).to_owned();
@@ -162,11 +162,11 @@ pub(super) fn lower_authored_assembly(
     let mut has_flags_snapshot = false;
     let mut has_flags_restore = false;
     let mut has_block_clauses = !authored.requires.is_empty() || !authored.ensures.is_empty();
-    for block in &authored.blocks {
+    for block in authored.blocks.iter() {
         if !block.requires.is_empty() || !block.ensures.is_empty() {
             has_block_clauses = true;
         }
-        for instr in &block.instructions {
+        for instr in block.instructions.iter() {
             let spelling = instr.mnemonic.as_str(lowerer.context.syntax);
             if let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(spelling) {
                 match contract.shape {
@@ -304,7 +304,7 @@ pub(super) fn lower_authored_assembly(
 
         let mut requires = Vec::new();
         if block_index == 0 {
-            for &req_handle in &authored.requires {
+            for &req_handle in authored.requires.iter() {
                 requires.push(lower_asm_proposition(
                     lowerer,
                     &clause_env,
@@ -313,7 +313,7 @@ pub(super) fn lower_authored_assembly(
                 )?);
             }
         }
-        for &req_handle in &block.requires {
+        for &req_handle in block.requires.iter() {
             requires.push(lower_asm_proposition(
                 lowerer,
                 &clause_env,
@@ -323,7 +323,7 @@ pub(super) fn lower_authored_assembly(
         }
 
         let mut ensures = Vec::new();
-        for &ens_handle in &block.ensures {
+        for &ens_handle in block.ensures.iter() {
             ensures.push(lower_asm_proposition(
                 lowerer,
                 &clause_env,
@@ -512,7 +512,7 @@ fn lower_block_instructions(
     let u64_ty = ValueType::plain(u64_scalar);
     let bool_ty = ValueType::plain(ScalarType::Boolean);
 
-    for instr in &block.instructions {
+    for instr in block.instructions.iter() {
         let instr_source = SourceOrigin::of(instr.source_span);
         if exit != AssemblyGraphExit::Fallthrough {
             return Err(reject(

@@ -87,7 +87,7 @@ pub fn root_binding_declaration(
             .expressions
             .identifier_path_members(path.to_owned())
             .to_vec()
-            .into_boxed_slice())
+            .into())
     };
     // Keep `implementation_operand` for non-name expressions and bare non-`self`
     // identifiers (which may refer to a local description value); qualified or
@@ -121,7 +121,7 @@ pub fn root_binding_declaration(
         ) {
             operand(*implementation)?
         } else {
-            Box::default()
+            std::sync::Arc::from([])
         },
         implementation_operand: described_operand(*implementation),
         source_span: call.target.source_span(),

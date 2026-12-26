@@ -367,45 +367,81 @@ impl SyntaxCopy<'_> {
     pub(crate) fn copy_authored_assembly(
         &mut self,
         other: &SyntaxTrees,
-        mut assembly: crate::statement::AuthoredAssembly,
+        assembly: &crate::statement::AuthoredAssembly,
     ) -> crate::statement::AuthoredAssembly {
-        for expression in assembly
+        let requires = assembly
             .requires
-            .iter_mut()
-            .chain(assembly.ensures.iter_mut())
-            .chain(assembly.registers.iter_mut().map(|(_, value)| value))
-        {
-            *expression = self.copy_expression_handle(other, *expression);
+            .iter()
+            .map(|&expr| self.copy_expression_handle(other, expr))
+            .collect();
+        let ensures = assembly
+            .ensures
+            .iter()
+            .map(|&expr| self.copy_expression_handle(other, expr))
+            .collect();
+        let registers = assembly
+            .registers
+            .iter()
+            .map(|(name, value)| (name.clone(), self.copy_expression_handle(other, *value)))
+            .collect();
+        let blocks = assembly
+            .blocks
+            .iter()
+            .map(|block| crate::statement::AuthoredAssemblyBlock {
+                parent: block.parent,
+                adjacent: block.adjacent.clone(),
+                label: block.label.clone(),
+                requires: block
+                    .requires
+                    .iter()
+                    .map(|&expr| self.copy_expression_handle(other, expr))
+                    .collect(),
+                ensures: block
+                    .ensures
+                    .iter()
+                    .map(|&expr| self.copy_expression_handle(other, expr))
+                    .collect(),
+                ranking: block
+                    .ranking
+                    .map(|expr| self.copy_expression_handle(other, expr)),
+                instructions: block
+                    .instructions
+                    .iter()
+                    .map(|instruction| crate::statement::AssemblyInstruction {
+                        mnemonic: instruction.mnemonic.clone(),
+                        operands: self.copy_assembly_operands(other, &instruction.operands),
+                        source_span: instruction.source_span,
+                    })
+                    .collect(),
+            })
+            .collect();
+        crate::statement::AuthoredAssembly {
+            source_span: assembly.source_span,
+            requires,
+            ensures,
+            registers,
+            blocks,
         }
-        for block in &mut assembly.blocks {
-            for expression in block
-                .requires
-                .iter_mut()
-                .chain(block.ensures.iter_mut())
-                .chain(block.ranking.iter_mut())
-            {
-                *expression = self.copy_expression_handle(other, *expression);
-            }
-            for instruction in &mut block.instructions {
-                self.copy_assembly_operands(other, &mut instruction.operands);
-            }
-        }
-        assembly
     }
 
     pub(crate) fn copy_assembly_operands(
         &mut self,
         other: &SyntaxTrees,
-        operands: &mut crate::statement::AssemblyOperands,
-    ) {
+        operands: &crate::statement::AssemblyOperands,
+    ) -> crate::statement::AssemblyOperands {
         match operands {
             crate::statement::AssemblyOperands::Expressions(values) => {
-                for value in values {
-                    *value = self.copy_expression_handle(other, *value);
-                }
+                crate::statement::AssemblyOperands::Expressions(
+                    values
+                        .iter()
+                        .map(|&value| self.copy_expression_handle(other, value))
+                        .collect(),
+                )
             }
             crate::statement::AssemblyOperands::Transition(target) => {
-                *target = self.copy_transition_target(other, *target);
+                crate::statement::AssemblyOperands::Transition(
+                    self.copy_transition_target(other, *target),
+                )
             }
         }
     }
@@ -417,10 +453,8 @@ impl SyntaxCopy<'_> {
     ) -> StatementNode {
         match statement {
             StatementNode::AuthoredAssembly(handle) => {
-                let assembly = self.copy_authored_assembly(
-                    other,
-                    other.statements.authored_assembly(*handle).clone(),
-                );
+                let assembly =
+                    self.copy_authored_assembly(other, other.statements.authored_assembly(*handle));
                 StatementNode::AuthoredAssembly(self.statements.insert_authored_assembly(assembly))
             }
             StatementNode::Assembly(handle) => {

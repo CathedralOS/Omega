@@ -217,7 +217,7 @@ fn collect_statement_expressions<'a>(
         StatementNode::Dispatch(dispatch_handle) => {
             let dispatch = syntax.statements.dispatch(*dispatch_handle);
             if dispatch.subjects.is_empty() {
-                for arm in &dispatch.arms {
+                for arm in dispatch.arms.iter() {
                     let selected = match arm.guard {
                         TransitionGuardNode::Always => Some(true),
                         TransitionGuardNode::When(guard) => {

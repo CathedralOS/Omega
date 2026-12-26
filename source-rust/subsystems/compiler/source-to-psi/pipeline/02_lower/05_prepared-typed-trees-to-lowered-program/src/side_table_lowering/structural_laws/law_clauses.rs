@@ -134,7 +134,7 @@ pub(super) fn expand_binary_relation_operands(
         return None;
     };
     let mut true_case = None;
-    for arm in &dispatch.arms {
+    for arm in dispatch.arms.iter() {
         let target = syntax
             .statements
             .transition_target(arm.target)

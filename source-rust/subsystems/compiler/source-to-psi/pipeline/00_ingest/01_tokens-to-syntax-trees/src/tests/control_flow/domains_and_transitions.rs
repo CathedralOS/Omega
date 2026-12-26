@@ -1314,7 +1314,7 @@ fn parses_outcome_arm_payload_and_erased_proof_selectors() {
                 .items
                 .statements(parsed.items.state(*state).statements)
         })
-        .flat_map(|statement| &crate::tests::dispatch(&parsed, *statement).arms)
+        .flat_map(|statement| crate::tests::dispatch(&parsed, *statement).arms.iter())
         .find(|arm| !arm.proof_selectors().is_empty())
         .expect("one transition arm with erased selectors");
     let selectors = parsed

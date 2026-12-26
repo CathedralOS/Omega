@@ -423,7 +423,7 @@ pub(super) fn lower_width_and_layout_forms(
                         for &subject in syntax.statements.expression_handles(dispatch.subjects) {
                             collect_width_parameters_in_expr(context, subject, const_params, used);
                         }
-                        for arm in &dispatch.arms {
+                        for arm in dispatch.arms.iter() {
                             if let TransitionGuardNode::When(expr) = arm.guard {
                                 collect_width_parameters_in_expr(context, expr, const_params, used);
                             }

@@ -375,7 +375,7 @@ pub(in crate::side_table_lowering) fn prepare_callback_plans(
                             for &subj in syntax.statements.expression_handles(dispatch.subjects) {
                                 collect_callback_calls(syntax, parameters, subj, out);
                             }
-                            for arm in &dispatch.arms {
+                            for arm in dispatch.arms.iter() {
                                 if let Some(expr) =
                                     syntax.statements.transition_target(arm.target).expression()
                                 {

@@ -449,7 +449,7 @@ impl<'input> SideTableTyper<'input> {
                 for &subject in self.ast.statements.expression_handles(dispatch.subjects) {
                     subject_types.push(self.type_expression(subject, None).map(|ty| (subject, ty)));
                 }
-                for arm in &dispatch.arms {
+                for arm in dispatch.arms.iter() {
                     let saved_scope_depth = self.local_bindings.len();
                     let saved_equations = self.active_type_equations.len();
                     let saved_variants = self.active_match_variants.len();

@@ -17,10 +17,10 @@ use arena::{Handle, HandleSpan};
 )]
 pub struct AuthoredAssembly {
     pub source_span: source_text::SourceSpan,
-    pub requires: Box<[ExpressionHandle]>, // Entry contract expressions on the outer `asm` block.
-    pub ensures: Box<[ExpressionHandle]>,  // Exit contract expressions on the outer `asm` block.
-    pub registers: Box<[(Identifier, ExpressionHandle)]>, // Authored `(register_name, operand)` entry bindings.
-    pub blocks: Box<[AuthoredAssemblyBlock]>, // Labeled/nested blocks in lexical preorder.
+    pub requires: std::sync::Arc<[ExpressionHandle]>, // Entry contract expressions on the outer `asm` block.
+    pub ensures: std::sync::Arc<[ExpressionHandle]>, // Exit contract expressions on the outer `asm` block.
+    pub registers: std::sync::Arc<[(Identifier, ExpressionHandle)]>, // Authored `(register_name, operand)` entry bindings.
+    pub blocks: std::sync::Arc<[AuthoredAssemblyBlock]>, // Labeled/nested blocks in lexical preorder.
 }
 
 impl AuthoredAssembly {
@@ -32,24 +32,24 @@ impl AuthoredAssembly {
         for &operand in self
             .requires
             .iter()
-            .chain(&self.ensures)
+            .chain(self.ensures.iter())
             .chain(self.registers.iter().map(|(_, value)| value))
         {
             visit(operand);
         }
-        for block in &self.blocks {
+        for block in self.blocks.iter() {
             for &operand in block
                 .requires
                 .iter()
-                .chain(&block.ensures)
+                .chain(block.ensures.iter())
                 .chain(&block.ranking)
             {
                 visit(operand);
             }
-            for instruction in &block.instructions {
+            for instruction in block.instructions.iter() {
                 match &instruction.operands {
                     AssemblyOperands::Expressions(values) => {
-                        for &operand in values {
+                        for &operand in values.iter() {
                             visit(operand);
                         }
                     }
@@ -78,12 +78,12 @@ pub struct AuthoredAssemblyBlock {
     pub parent: Option<u32>,
     pub adjacent: Option<Identifier>,
     pub label: Option<Identifier>,
-    pub requires: Box<[ExpressionHandle]>,
-    pub ensures: Box<[ExpressionHandle]>,
+    pub requires: std::sync::Arc<[ExpressionHandle]>,
+    pub ensures: std::sync::Arc<[ExpressionHandle]>,
     /// The register a cyclic `asm machine` block ranks its loop by
     /// (`terminates by eax -> |nat|::Nat::Descending`).
     pub ranking: Option<ExpressionHandle>,
-    pub instructions: Box<[AssemblyInstruction]>,
+    pub instructions: std::sync::Arc<[AssemblyInstruction]>,
 }
 
 #[derive(
@@ -107,7 +107,7 @@ pub struct AssemblyInstruction {
     record_storage::Record,
 )]
 pub enum AssemblyOperands {
-    Expressions(Box<[ExpressionHandle]>),
+    Expressions(std::sync::Arc<[ExpressionHandle]>),
     Transition(crate::statement::TransitionTargetHandle),
 }
 
@@ -122,7 +122,7 @@ pub enum AssemblyOperands {
 )]
 pub struct AssemblyControlFlow {
     /// Sorted register writes inferred from entry bindings and the instruction catalog.
-    pub realized_clobbers: Box<[Box<str>]>,
+    pub realized_clobbers: std::sync::Arc<[std::sync::Arc<str>]>,
     pub target_requirement: language_core::inline_assembly::AsmTargetApplicability,
     pub primitives: HandleSpan<ExpressionHandle>, // Lowered primitive operand expressions referenced by block instructions.
     pub scratch: [ExpressionHandle; language_core::inline_assembly::ASM_SCRATCH_SLOT_COUNT], // Unused slots hold `ExpressionHandle::invalid()`.
@@ -131,7 +131,7 @@ pub struct AssemblyControlFlow {
 impl Default for AssemblyControlFlow {
     fn default() -> Self {
         Self {
-            realized_clobbers: Box::default(),
+            realized_clobbers: std::sync::Arc::from([]),
             target_requirement: Default::default(),
             primitives: Default::default(),
             scratch: [ExpressionHandle::invalid();
@@ -204,10 +204,10 @@ impl AssemblyTableArenas {
 pub(crate) struct AssemblyTable {
     first_generation: u32,
     current_generation: u32,
-    arenas: Option<Box<AssemblyTableArenas>>,
+    arenas: Option<std::sync::Arc<AssemblyTableArenas>>,
 }
 
-pub(crate) struct AssemblyTableAppendCheckpoint(Option<Box<AssemblyTableArenasAppendCheckpoint>>);
+pub(crate) struct AssemblyTableAppendCheckpoint(Option<AssemblyTableArenasAppendCheckpoint>);
 
 impl crate::SyntaxEquivalent for AssemblyTable {
     fn same_syntax(
@@ -250,7 +250,7 @@ impl record_storage::Record for AssemblyTable {
             if first_generation == 0 || current_generation < first_generation {
                 return Err(input.error("assembly table has invalid page generations"));
             }
-            let arenas = Option::<Box<AssemblyTableArenas>>::read(input)?;
+            let arenas = Option::<std::sync::Arc<AssemblyTableArenas>>::read(input)?;
             Ok(Self {
                 first_generation,
                 current_generation,
@@ -276,13 +276,14 @@ impl AssemblyTable {
     fn materialize_arenas(&mut self) -> &mut AssemblyTableArenas {
         let first = self.first_generation;
         let current = self.current_generation;
-        self.arenas.get_or_insert_with(|| {
-            let mut arenas = Box::new(AssemblyTableArenas::new_with_generation(first));
+        let arc = self.arenas.get_or_insert_with(|| {
+            let mut arenas = AssemblyTableArenas::new_with_generation(first);
             if current > first {
                 arenas.begin_page(current);
             }
-            arenas
-        })
+            std::sync::Arc::new(arenas)
+        });
+        std::sync::Arc::make_mut(arc)
     }
 
     #[inline]
@@ -290,9 +291,7 @@ impl AssemblyTable {
         if self.arenas.is_none() {
             return self.materialize_arenas();
         }
-        self.arenas
-            .as_deref_mut()
-            .expect("materialized assembly arenas")
+        std::sync::Arc::make_mut(self.arenas.as_mut().expect("materialized assembly arenas"))
     }
 
     #[inline]
@@ -300,7 +299,7 @@ impl AssemblyTable {
         AssemblyTableAppendCheckpoint(
             self.arenas
                 .as_deref()
-                .map(|arenas| Box::new(arenas.append_checkpoint())),
+                .map(AssemblyTableArenas::append_checkpoint),
         )
     }
 
@@ -308,13 +307,15 @@ impl AssemblyTable {
     pub(crate) fn rewind_appended(&mut self, checkpoint: AssemblyTableAppendCheckpoint) {
         match checkpoint.0 {
             Some(cp) => {
-                self.arenas
-                    .as_deref_mut()
-                    .expect("assembly checkpoint requires materialized arenas")
-                    .rewind_appended(*cp);
+                std::sync::Arc::make_mut(
+                    self.arenas
+                        .as_mut()
+                        .expect("assembly checkpoint requires materialized arenas"),
+                )
+                .rewind_appended(cp);
             }
             None => {
-                if let Some(arenas) = self.arenas.as_deref_mut() {
+                if let Some(arenas) = self.arenas.as_mut().map(std::sync::Arc::make_mut) {
                     let empty = AssemblyTableArenas::new_with_generation(self.first_generation);
                     if self.current_generation == self.first_generation {
                         arenas.reset_retain_capacity_with_generation(self.first_generation);
@@ -329,7 +330,7 @@ impl AssemblyTable {
     }
 
     pub(crate) fn share_pages(&mut self) {
-        if let Some(arenas) = self.arenas.as_deref_mut() {
+        if let Some(arenas) = self.arenas.as_mut().map(std::sync::Arc::make_mut) {
             arenas.share_pages();
         }
     }
@@ -339,12 +340,16 @@ impl AssemblyTable {
         let other_first = other.first_generation;
         match (&mut self.arenas, other.arenas) {
             (None, None) => {}
-            (Some(left), Some(right)) => left.adopt(*right),
+            (Some(left), Some(right)) => {
+                std::sync::Arc::make_mut(left).adopt(std::sync::Arc::unwrap_or_clone(right));
+            }
             (None, Some(right)) => {
-                self.materialize_arenas().adopt(*right);
+                self.materialize_arenas()
+                    .adopt(std::sync::Arc::unwrap_or_clone(right));
             }
             (Some(left), None) => {
-                left.adopt(AssemblyTableArenas::new_with_generation(other_first));
+                std::sync::Arc::make_mut(left)
+                    .adopt(AssemblyTableArenas::new_with_generation(other_first));
             }
         }
         self.current_generation = self.current_generation.max(other_current);
@@ -356,7 +361,7 @@ impl AssemblyTable {
             generation > self.first_generation,
             "assembly table extension must exceed first generation"
         );
-        if let Some(arenas) = self.arenas.as_deref_mut() {
+        if let Some(arenas) = self.arenas.as_mut().map(std::sync::Arc::make_mut) {
             arenas.begin_page(generation);
         }
         self.current_generation = generation;
@@ -366,7 +371,7 @@ impl AssemblyTable {
         &mut self,
         relocation: &crate::PageRelocation,
     ) -> Result<(), &'static str> {
-        if let Some(arenas) = self.arenas.as_deref_mut() {
+        if let Some(arenas) = self.arenas.as_mut().map(std::sync::Arc::make_mut) {
             arenas.relocate_page(relocation)?;
         } else if self.current_generation != self.first_generation {
             return Err("only a single-page arena set can move generation");
@@ -380,7 +385,7 @@ impl AssemblyTable {
         assert!(generation != 0, "assembly table generation must be nonzero");
         self.first_generation = generation;
         self.current_generation = generation;
-        if let Some(arenas) = self.arenas.as_deref_mut() {
+        if let Some(arenas) = self.arenas.as_mut().map(std::sync::Arc::make_mut) {
             arenas.reset_retain_capacity_with_generation(generation);
         }
     }

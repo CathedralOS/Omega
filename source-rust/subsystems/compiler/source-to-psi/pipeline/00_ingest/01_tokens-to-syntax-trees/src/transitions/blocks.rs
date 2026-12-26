@@ -96,7 +96,7 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
             TransitionGuardNode::When(condition)
         };
         arms.push(DispatchArm {
-            patterns: patterns.into_boxed_slice(),
+            patterns: patterns.into(),
             guard,
             target,
             source_span,
@@ -121,7 +121,7 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
     let dispatch = syntax_trees.statements.insert_dispatch(TableDispatch {
         subjects,
         subjects_span,
-        arms: arms.into_boxed_slice(),
+        arms: arms.into(),
         source_span: transition_start_cursor.source_span_until(input),
     });
     let statement = syntax_trees

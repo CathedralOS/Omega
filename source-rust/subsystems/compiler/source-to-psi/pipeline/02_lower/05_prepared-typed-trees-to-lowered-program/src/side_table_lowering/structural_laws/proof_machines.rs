@@ -1333,7 +1333,7 @@ pub(super) fn emit_call_premise_laws<'syntax>(
                 for &subj in syntax.statements.expression_handles(dispatch.subjects) {
                     collect_premise_calls(context, subj, &mut calls);
                 }
-                for arm in &dispatch.arms {
+                for arm in dispatch.arms.iter() {
                     if let Some(expr) = syntax.statements.transition_target(arm.target).expression()
                     {
                         collect_premise_calls(context, expr, &mut calls);

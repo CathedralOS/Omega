@@ -495,7 +495,7 @@ impl Reader<'_, '_, '_> {
                         _ => None,
                     };
                     if let Some((selected, fields)) = selection {
-                        for arm in &dispatch.arms {
+                        for arm in dispatch.arms.iter() {
                             let [pattern] = arm.patterns.as_ref() else {
                                 return None;
                             };
