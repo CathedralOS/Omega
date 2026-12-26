@@ -1,7 +1,6 @@
 // Resolve and type the selected inline forwarding call against its helper.
 // After the shared module imports are bound, finish the target helper body
 // and nested declarations using the parameters from that first demand.
-use {omega}/language/core/collections/slice.omg;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {lowered_program_to_checked_program}/check_lowered.omg as checker;
 use source-syntax/scalar_syntax.omg as syntax;
@@ -440,7 +439,7 @@ machine type_fields_in(
             |pages|::load_binding(@scratch.imported_binding, table);
             clear_typed_prefix(typed, prov_exprs, prov_rows);
             begin_entry_page(roots, table, typed);
-            clear_u32_slice(@mutable records_page.binding.root_syms[..], 0u64, records_page.binding.root_syms.length);
+            clear_u32_slice(@mutable records_page.binding.root_syms[..], 0u64);
             let ready: bool8 = type_field_decls(source, roots, scope, table, typed, 0) && predicates(
                 source,
                 roots,
@@ -467,16 +466,15 @@ machine type_fields_in(
 
     machine clear_u32_slice(
         values: @mutable [u32],
-        index: u64,
-        limit: u64
+        index: u64
     )
-        requires index <= limit && limit <= values.length
-        terminates by limit - index {
-        transition index == limit {
+        requires index <= values.length
+        terminates by values.length - index {
+        transition index == values.length {
             true -> {},
             false -> {
                 values[index] = 0u32;
-                clear_u32_slice(values, index + 1u64, limit)
+                clear_u32_slice(values, index + 1u64)
             }
         }
     }

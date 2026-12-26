@@ -48,7 +48,7 @@ public data Result [copy] {
 
 // Allocate alongside child pages, off the command stack. The parent never
 // lends its arguments or source inventory to a child.
-public data Cursor {
+public data Cursor [copy] {
     key: |checked|::Key;
     path: [u8; 12288];
     base: [u8; 4096];

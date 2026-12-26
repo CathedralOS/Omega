@@ -239,7 +239,7 @@ machine issue(
             let middle: u64 = row.locator.offset;
             let end: u64 = middle +| row.locator.length;
             transition {
-                start > middle || middle >= end || end > host.used || end > host_text.length || middle - start != row.alias.length || end - middle != row.locator.length ->
+                start > middle || middle >= end || middle > host_text.length || end > host.used || end > host_text.length || middle - start != row.alias.length || end - middle != row.locator.length ->
                     false,
                 _ -> {
                     let alias: @[u8] = @host_text[start..middle];

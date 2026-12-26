@@ -145,12 +145,19 @@ public machine answer_captured(
         |tracked|::TraceBuffersOutcome::Failed -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
         |tracked|::TraceBuffersOutcome::Ok { buffers as owned_trace } -> {
             mutable trace_buffers: |tracked|::TraceBuffers = move owned_trace;
-            let result: |receiver|::Invocation = match |packages|::allocate_closure_buffers() {
-                |packages|::ClosureBuffersOutcome::Failed -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
+            transition |packages|::allocate_closure_buffers() {
+                |packages|::ClosureBuffersOutcome::Failed -> {
+                    |tracked|::release_trace_buffers(move trace_buffers);
+                    stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity)
+                },
                 |packages|::ClosureBuffersOutcome::Ok { buffers as owned_dep_pkgs } -> {
                     mutable dep_packages_bufs: |packages|::ClosureBuffers = move owned_dep_pkgs;
-                    let inner_res: |receiver|::Invocation = match |frontend|::stage03_workspace_create() {
-                        |frontend|::Stage03WorkspaceCreateOutcome::Failed -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
+                    transition |frontend|::stage03_workspace_create() {
+                        |frontend|::Stage03WorkspaceCreateOutcome::Failed -> {
+                            |packages|::release_closure_buffers(move dep_packages_bufs);
+                            |tracked|::release_trace_buffers(move trace_buffers);
+                            stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity)
+                        },
                         |frontend|::Stage03WorkspaceCreateOutcome::Ok { workspace as owned_product } -> {
                             mutable product: |frontend|::Stage03Workspace = move owned_product;
                             let inner: |receiver|::Invocation = match drive(
@@ -183,15 +190,13 @@ public machine answer_captured(
                                 Progress::Grow { .. } -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity)
                             };
                             |frontend|::stage03_workspace_release(move product);
+                            |packages|::release_closure_buffers(move dep_packages_bufs);
+                            |tracked|::release_trace_buffers(move trace_buffers);
                             inner
                         }
-                    };
-                    |packages|::release_closure_buffers(move dep_packages_bufs);
-                    inner_res
+                    }
                 }
-            };
-            |tracked|::release_trace_buffers(move trace_buffers);
-            result
+            }
         }
     }
 }
@@ -1458,6 +1463,7 @@ machine reply_with_discovered_page(
                 @mutable work.encoded[..],
                 @mutable work.payload[..],
                 execution,
+                |installed|::calls_slice(session_buffers),
                 @session_buffers.catalog_bufs,
                 vm
             );
@@ -2326,6 +2332,7 @@ machine reply_with_typed_pages(
                 @mutable work.encoded[..],
                 @mutable work.payload[..],
                 execution,
+                |installed|::calls_slice(session_buffers),
                 @session_buffers.catalog_bufs,
                 vm
             );

@@ -168,6 +168,21 @@ machine revision(
         entry_mut: @mutable [u8]
     ) -> |provenance|::DigestResult
         requires relative.length <= 1048576 {
+        let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
+        transition starts_mut.length != lengths_mut.length {
+            true -> failed,
+            false -> revision_wide_try_matched(relative, source, starts_mut, lengths_mut, entry_mut)
+        }
+    }
+
+    machine revision_wide_try_matched(
+        relative: @[u8],
+        source: @[u8],
+        starts_mut: @mutable [u64],
+        lengths_mut: @mutable [u64],
+        entry_mut: @mutable [u8]
+    ) -> |provenance|::DigestResult
+        requires relative.length <= 1048576 && starts_mut.length == lengths_mut.length {
         mutable encoder: |digest|::DomainDigestEncoder;
         let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
         let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(relative, 0, starts_mut, lengths_mut);

@@ -349,7 +349,7 @@ machine walk(
                         storage,
                         locator
                     );
-                    transition valid_commit {
+                    transition index < pairs.length && valid_commit {
                         false -> false,
                         true -> walk(calls, names, pairs, session, buffers, resolved, typed, pending, cursor + 1, prepared, slot + 1, index + 1)
                     }
@@ -366,14 +366,14 @@ machine verify_commit_native(
     pairs: @[|tickets|::Pair],
     session: @|installed|::Session,
     buffers: @|installed|::SessionBuffers,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|typing|::TypedSyntaxSideTable,
+    resolved: @|facts|::Publication,
+    typed: @|lowered|::LoweredTypes,
     pending: @mutable [bool8],
     cursor: u64,
     slot: u64,
     index: u64,
     row: |source|::Call,
-    occurrence: u64,
+    occurrence: u32,
     preparation: u64,
     storage: u64,
     locator: |native|::Locator

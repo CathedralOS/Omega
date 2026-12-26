@@ -1644,38 +1644,40 @@ machine audit_local_source_in_scratch(
             let kind: PathPresence = blocks? probe_path_presence(resolved_path);
             match kind {
                 PathPresence::Directory -> {
-                    let ok: bool8 = match allocate_audit_buffers() {
-                        PackageAuditBuffersOutcome::Failed -> false,
+                    transition allocate_audit_buffers() {
+                        PackageAuditBuffersOutcome::Failed -> {
+                            |err|::ErrorConsole::write_line("cannot inspect package source: incomplete or changed tree");
+                            1i32
+                        },
                         PackageAuditBuffersOutcome::Ok { buffers as owned } -> {
                             mutable audit_buffers: PackageAuditBuffers = move owned;
                             let captured: bool8 = blocks? capture_audit(resolved_path, scratch, @mutable audit_buffers);
                             release_audit_buffers(move audit_buffers);
-                            captured
-                        }
-                    };
-                    match ok {
-                        false -> {
-                            |err|::ErrorConsole::write_line("cannot inspect package source: incomplete or changed tree");
-                            1i32
-                        },
-                        true -> {
-                            let digest: [u8; 32] = |identity|::finish(@scratch.identity_state);
-                            transition allocate_bytes_buffer(REPORT_BUFFER_BYTES) {
-                                |db|::CreateOutcome::Failed -> {
-                                    |err|::ErrorConsole::write_line("cannot inspect package source: virtual memory allocation failed");
+                            transition captured {
+                                false -> {
+                                    |err|::ErrorConsole::write_line("cannot inspect package source: incomplete or changed tree");
                                     1i32
                                 },
-                                |db|::CreateOutcome::Ok { buffer } -> {
-                                    mutable active: |db|::DynamicBuffer<u8> = move buffer;
-                                    let code: i32 = audit_local_source_report(
-                                        resolved_path,
-                                        @digest,
-                                        scratch.file_count,
-                                        scratch.byte_count,
-                                        |db|::as_mut_slice::<u8>(@mutable active)
-                                    );
-                                    |db|::release::<u8>(move active);
-                                    code
+                                true -> {
+                                    let digest: [u8; 32] = |identity|::finish(@scratch.identity_state);
+                                    transition allocate_bytes_buffer(REPORT_BUFFER_BYTES) {
+                                        |db|::CreateOutcome::Failed -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect package source: virtual memory allocation failed");
+                                            1i32
+                                        },
+                                        |db|::CreateOutcome::Ok { buffer } -> {
+                                            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+                                            let code: i32 = audit_local_source_report(
+                                                resolved_path,
+                                                @digest,
+                                                scratch.file_count,
+                                                scratch.byte_count,
+                                                |db|::as_mut_slice::<u8>(@mutable active)
+                                            );
+                                            |db|::release::<u8>(move active);
+                                            code
+                                        }
+                                    }
                                 }
                             }
                         }

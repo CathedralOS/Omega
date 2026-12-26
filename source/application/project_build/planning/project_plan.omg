@@ -1643,12 +1643,12 @@ machine bind_services_loop(
 ) -> u64
     requires index <= count
     terminates by count - index {
-    let services_len: u64 = |ceilings|::services_slice(@packages_bufs.ceilings).length;
+    let services_view: @[|ceilings|::Service] = |ceilings|::services_slice(@packages_bufs.ceilings);
     transition {
         index == count -> count,
-        index >= services_len -> index,
+        index >= services_view.length -> index,
         _ -> {
-            let current_identity: |ceilings|::Identity = |ceilings|::services_slice(@packages_bufs.ceilings)[index].identity;
+            let current_identity: |ceilings|::Identity = services_view[index].identity;
             match current_identity {
                 |ceilings|::Identity::Reflected -> bind_services_loop(pages, packages_bufs, additional_bindings, resolved, index + 1, count),
                 |ceilings|::Identity::Selected { page, member } -> {

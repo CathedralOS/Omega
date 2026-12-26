@@ -239,18 +239,37 @@ public machine project_boundary(
     let definition: |declarations|::TraitDefinition = boundary(roots, table, symbol as u64);
     transition {
         !definition.is_boundary -> false,
-        !|dyn|::ensure_len_zeroed_in_place::<|scopes|::CollectedScopeEntry>(@mutable surface.scopes, 1u64) -> false,
+        !set_initial_scope(surface, symbol) -> false,
         _ -> {
-            let scopes_mut: @mutable [|scopes|::CollectedScopeEntry] = |dyn|::as_mut_slice::<|scopes|::CollectedScopeEntry>(@mutable surface.scopes);
-            scopes_mut[0] = local_scope(symbol);
-            surface.scope_count = 1;
             let collected: bool8 = collect(source, roots, table, surface, symbol, generation, definition.parents, 0);
             let scope_count: u64 = surface.scope_count;
             transition collected && index_scopes(source, roots, table, surface, generation, scope_count) {
                 false -> false,
                 true -> {
                     |typing|::init_typed_side_table(table, @mutable surface.types);
-                    type_signatures(roots, table, surface, 0)
+                    let requirement_count: u64 = surface.requirement_count;
+                    type_signatures(roots, table, surface, 0, requirement_count)
+                }
+            }
+        }
+    }
+}
+
+machine set_initial_scope(
+    surface: @mutable LocalSurface,
+    symbol: u32
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition !|dyn|::ensure_len_zeroed_in_place::<|scopes|::CollectedScopeEntry>(@mutable surface.scopes, 1u64) {
+        true -> false,
+        false -> {
+            let scopes_mut: @mutable [|scopes|::CollectedScopeEntry] = |dyn|::as_mut_slice::<|scopes|::CollectedScopeEntry>(@mutable surface.scopes);
+            transition scopes_mut.length < 1u64 {
+                true -> false,
+                false -> {
+                    scopes_mut[0] = local_scope(symbol);
+                    surface.scope_count = 1;
+                    true
                 }
             }
         }
@@ -522,13 +541,14 @@ machine type_signatures(
     roots: @|parser|::ParsedRootItems,
     table: @|symbols|::ResolvedSyntaxSideTable,
     surface: @mutable LocalSurface,
-    index: u64
+    index: u64,
+    requirement_count: u64
 ) -> bool8
-    requires index <= surface.requirement_count
-    terminates by surface.requirement_count - index {
+    requires index <= requirement_count
+    terminates by requirement_count - index {
     let reqs_ro: @[Requirement] = |dyn|::as_slice::<Requirement>(@surface.requirements);
     transition {
-        index == surface.requirement_count -> |typed|::is_ok(@surface.types),
+        index == requirement_count -> |typed|::is_ok(@surface.types),
         index >= reqs_ro.length -> false,
         _ -> {
             let method: Requirement = reqs_ro[index];
@@ -551,7 +571,7 @@ machine type_signatures(
                         true -> {
                             reqs_mut[index].machine_type = value;
                             transition |typed|::is_ok(@surface.types) && |typed|::type_kind(@surface.types.pool, value) == |typed|::TY_KIND_MACHINE {
-                                true -> type_signatures(roots, table, surface, index + 1),
+                                true -> type_signatures(roots, table, surface, index + 1, requirement_count),
                                 false -> false
                             }
                         }

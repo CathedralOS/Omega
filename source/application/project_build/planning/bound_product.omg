@@ -11,6 +11,7 @@ use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as pa
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/planning/local_build_imports.omg as local;
 use {build_entry}/product/local_product.omg as product;
+use {build_entry}/host/dependencies/package_closure.omg as packages;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_entry}/product/product_imports.omg as deferred;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
@@ -296,6 +297,7 @@ public machine captured(
 // Build. No path from the owner record is interpreted as a host path.
 public machine capture_snapshot(
     inputs: @|build|::Workspace,
+    inputs_packages_bufs: @|packages|::ClosureBuffers,
     inputs_pool: @[u8],
     inputs_successor_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -316,6 +318,7 @@ public machine capture_snapshot(
                     @inputs.successors,
                     inputs_successor_pool,
                     @inputs.packages,
+                    inputs_packages_bufs,
                     |build|::Retained::Bundled,
                     bytes,
                     entries,
@@ -588,12 +591,12 @@ machine select_entry_large(
         false -> workspace.imports.count
     };
     transition |db|::allocate_zeroed::<|product|::Parameters>(needed) {
-        |db|::CreateOutcome::<|product|::Parameters>::Failed -> Preparation::Refused,
+        |db|::CreateOutcome::<|product|::Parameters>::Failed -> Preparation::InvalidBinding,
         |db|::CreateOutcome::<|product|::Parameters>::Ok { buffer as owned_parameters } ->
             match |db|::allocate_zeroed::<|imported|::Page>(needed) {
                 |db|::CreateOutcome::<|imported|::Page>::Failed -> {
                     |db|::release::<|product|::Parameters>(move owned_parameters);
-                    Preparation::Refused
+                    Preparation::InvalidBinding
                 },
                 |db|::CreateOutcome::<|imported|::Page>::Ok { buffer as owned_rows } -> {
                     mutable parameters: |db|::DynamicBuffer<|product|::Parameters> = move owned_parameters;
@@ -601,7 +604,7 @@ machine select_entry_large(
                     let param_slice: @mutable [|product|::Parameters] = |db|::as_mut_slice::<|product|::Parameters>(@mutable parameters);
                     let row_slice: @mutable [|imported|::Page] = |db|::as_mut_slice::<|imported|::Page>(@mutable rows);
                     let result: Preparation = match param_slice.length >= 1u64 {
-                        false -> Preparation::Refused,
+                        false -> Preparation::InvalidBinding,
                         true ->
                             select_entry_in(
                                 inputs,
@@ -655,7 +658,8 @@ machine select_entry_in(
     let length: u64 = member.source.len;
     let used: u64 = workspace.files.used;
     transition {
-        used > bound_pool.length || start > used || length == 0 || length > used - start -> Preparation::InvalidSource,
+        used > bound_pool.length || start > used || start > bound_pool.length || length == 0 || length > used - start || length > bound_pool.length - start ->
+            Preparation::InvalidSource,
         inputs.source_length > inputs_pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(|packed|::view(additional)) ->
             Preparation::InvalidSources,
         workspace.imports.count != workspace.selected.count || workspace.imports.count > rows.length -> Preparation::InvalidBinding,
