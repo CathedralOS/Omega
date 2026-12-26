@@ -487,7 +487,11 @@ fn permission_history_cannot_extend_the_receiver_depth_budget() {
     // Simulate a published callee that would use the last depth slot.
     // The short actual graph lets us distinguish fallback from refusal.
     let middle = shared.rank(id(MIDDLE)).unwrap();
-    shared.tables.published[middle].get_mut().unwrap().height = Some(127);
+    shared.tables.slots[middle]
+        .published
+        .get_mut()
+        .unwrap()
+        .height = Some(127);
     let analysis = || {
         let mut analysis =
             DescriptorAnalysis::with_borrowed_storage_slots(&types, graph.as_slice());

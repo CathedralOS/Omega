@@ -81,8 +81,7 @@ const EMPTY_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct OccurrenceInterner {
-    entries: Vec<ResidenceOccurrence>, // Append-only table indexed by occurrence ID.
-    hashes: Vec<u64>, // Parallel to entries so probes reject mismatches before comparing locations.
+    entries: Vec<(u64, ResidenceOccurrence)>, // Append-only `(hash, occurrence)` table indexed by occurrence ID.
     slots: Option<Box<[u32]>>, // None while entries.len() <= 16 (linear scan); power-of-two table using EMPTY_SLOT once promoted.
 }
 
@@ -91,7 +90,7 @@ impl OccurrenceInterner {
     fn rebuild_slots(&mut self, slot_count: usize) {
         let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let mask = slot_count - 1;
-        for (entry_index, &entry_hash) in self.hashes.iter().enumerate() {
+        for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
             let entry_slot =
                 u32::try_from(entry_index).expect("occurrence interner exceeded u32 limit");
             assert!(
@@ -115,14 +114,13 @@ impl OccurrenceInterner {
     ) -> (usize, bool) {
         let hash = hash_residence_occurrence(&occurrence);
         if self.slots.is_none() {
-            for (entry_index, &entry_hash) in self.hashes.iter().enumerate() {
-                if entry_hash == hash && self.entries[entry_index] == occurrence {
+            for (entry_index, (entry_hash, existing)) in self.entries.iter().enumerate() {
+                if *entry_hash == hash && *existing == occurrence {
                     return (entry_index, false);
                 }
             }
             let entry_index = self.entries.len();
-            self.entries.push(occurrence);
-            self.hashes.push(hash);
+            self.entries.push((hash, occurrence));
             pred_head.push(u32::MAX);
             visited.push(false);
             if self.entries.len() > OCCURRENCE_INLINE_LIMIT {
@@ -148,15 +146,15 @@ impl OccurrenceInterner {
                     next_slot != EMPTY_SLOT,
                     "occurrence interner exceeded u32 limit"
                 );
-                self.entries.push(occurrence);
-                self.hashes.push(hash);
+                self.entries.push((hash, occurrence));
                 pred_head.push(u32::MAX);
                 visited.push(false);
                 slots[slot_index] = next_slot;
                 return (entry_index, true);
             }
             let entry_index = entry_slot as usize;
-            if self.hashes[entry_index] == hash && self.entries[entry_index] == occurrence {
+            let (entry_hash, existing) = &self.entries[entry_index];
+            if *entry_hash == hash && *existing == occurrence {
                 return (entry_index, false);
             }
             slot_index = (slot_index + 1) & mask;
@@ -293,7 +291,7 @@ pub(crate) fn descriptor_residence_live_positions(
             continue;
         }
         visited[occ_id] = true;
-        let (position, name) = occurrences.entries[occ_id].clone();
+        let (position, name) = occurrences.entries[occ_id].1.clone();
         let Some(step) = steps.get(&position) else {
             continue;
         };
@@ -406,7 +404,7 @@ pub(crate) fn descriptor_residence_live_positions(
     while let Some(occ_id) = observations.pop() {
         if !observed[occ_id] {
             observed[occ_id] = true;
-            live.push(occurrences.entries[occ_id].0);
+            live.push(occurrences.entries[occ_id].1.0);
             let mut edge_idx = pred_head[occ_id];
             while edge_idx != u32::MAX {
                 let source_occurrence = pred_src[edge_idx as usize] as usize;
