@@ -912,12 +912,14 @@ pub(super) fn lower_program(
         }
     }
     module.identities = std::mem::take(&mut qualifications.identities).build();
-    boundaries.publish_with_prelude(
+    boundaries.publish(
         diagnostic,
-        signatures.machines,
-        &outcomes,
-        &declared.records,
-        callables,
+        declare::boundaries::BoundaryPublishInputs {
+            signatures: signatures.machines,
+            outcomes: &outcomes,
+            records: &declared.records,
+            callables,
+        },
         &mut qualifications,
         &mut module,
         prelude_ledger,

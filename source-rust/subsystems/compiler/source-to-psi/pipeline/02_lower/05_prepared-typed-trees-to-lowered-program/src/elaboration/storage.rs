@@ -105,10 +105,12 @@ fn finish_storage_inner(
         tables,
         sources,
         carried,
-        &dirty,
-        finished_slots,
-        spliced_origins,
-        parallel,
+        references::default_obligations::DefaultObligationReuse {
+            dirty: &dirty,
+            finished_slots,
+            spliced_origins,
+            parallel,
+        },
     )?;
     elaboration.data_requires_origins = data_requires_origins;
     let (carried, ends_dirty) = references::ends::install(
@@ -560,15 +562,16 @@ fn finish_storage_inner(
     }
     let (carried, dirty) = publication::claims::publish(
         diagnostic,
-        publication::claims::ClaimOrigins { sources, names },
+        publication::claims::ClaimPublishInputs {
+            origins: publication::claims::ClaimOrigins { sources, names },
+            nominal_calls: &elaboration.nominal_calls,
+            finished_slots,
+        },
         module,
-        &elaboration.nominal_calls,
         carried,
         dirty,
-        finished_slots,
         Some(claim_type_flags),
         saved_claims,
-        parallel,
     )?;
     // Reuse already-built module analyses for write-frame inference, then
     // overlap dropping the retained analyses with suspension crossings and
@@ -579,11 +582,13 @@ fn finish_storage_inner(
         &elaboration.static_reach_parameters,
         &mut elaboration.generic_callable_declarations,
         carried,
-        &dirty.local_only,
-        &dirty.summary_changed,
-        dirty_local_is_cleanup_only,
-        finished_slots,
-        spliced_contract_updates,
+        lower::WriteFrameDirty {
+            local_only: &dirty.local_only,
+            summary_changed: &dirty.summary_changed,
+            cleanup_only_local: dirty_local_is_cleanup_only,
+            finished_slots,
+            spliced_contract_updates,
+        },
     )?;
     let finish_tail = |module: &mut terminal_psi::TerminalModule| -> Checked<()> {
         let _ = parallel;

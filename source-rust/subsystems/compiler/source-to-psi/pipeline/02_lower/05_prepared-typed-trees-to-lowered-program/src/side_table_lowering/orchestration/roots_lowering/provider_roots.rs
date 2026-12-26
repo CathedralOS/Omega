@@ -497,15 +497,17 @@ pub(super) fn finalize_provider_roots(
             added_id,
         ))
     });
-    attach_prepared_providers_with_tail(
+    attach_prepared_providers(
         entry,
         &mut elaboration,
-        prepared_provider_selections,
-        &conformance_members,
-        &context.lowered_requirements,
-        target.native_services,
-        &roots,
-        sources,
+        PreparedProviderInputs {
+            selections: prepared_provider_selections,
+            conformance_members: &conformance_members,
+            lowered_requirements: &context.lowered_requirements,
+            native_services: target.native_services,
+            roots: &roots,
+            sources,
+        },
         prelude_reuse.finished_storage,
         frozen_tail_hit
             .as_ref()

@@ -13,6 +13,14 @@ use terminal_psi::{
 
 use crate::{Outcome, Signature};
 
+#[derive(Clone, Copy)]
+pub struct BoundaryPublishInputs<'a> {
+    pub signatures: &'a IdTable<MachineId, Signature>,
+    pub outcomes: &'a IdTable<MachineId, Outcome>,
+    pub records: &'a crate::lower::places::Records<'a>,
+    pub callables: &'a crate::callables::CallableNamespace,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GeneratedAccessorBoundary {
     pub identity: std::sync::Arc<str>, // Interned callable identity for the generated accessor boundary.
@@ -84,18 +92,20 @@ impl BoundaryNamespace {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn publish_with_prelude(
+    pub fn publish(
         &self,
         context: MachineId,
-        signatures: &IdTable<MachineId, Signature>,
-        outcomes: &IdTable<MachineId, Outcome>,
-        records: &crate::lower::places::Records<'_>,
-        callables: &crate::callables::CallableNamespace,
+        inputs: BoundaryPublishInputs<'_>,
         qualifications: &mut crate::qualifications::Qualifications,
         module: &mut TerminalModule,
         prelude_ledger: Option<&crate::elaboration::prelude_storage::FinishedPreludeStorageLedger>,
     ) -> Checked<()> {
+        let BoundaryPublishInputs {
+            signatures,
+            outcomes,
+            records,
+            callables,
+        } = inputs;
         let foreign = |detail: &str| crate::publication::identity(context, detail);
         let refusal = |detail: &str| Refusal {
             site: terminal_check_tables::RefusalSite::Machine(context, Construct::Machine),

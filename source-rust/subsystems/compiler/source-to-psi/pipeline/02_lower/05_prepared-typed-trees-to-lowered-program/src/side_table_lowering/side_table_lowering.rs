@@ -727,17 +727,21 @@ pub fn lower_side_table_compilation(
     let (elaboration, calls, scratch_stats, extra_roots, requirements) =
         lower_from_side_tables_internal(
             input,
-            sources,
-            target,
-            roots,
-            provider_conformance_symbols,
-            calling_policy_specs,
-            prepared_provider_selections,
-            closed_native_specializations,
-            publication,
+            orchestration::SideTableLoweringContext {
+                sources,
+                target,
+                publication,
+                scope,
+                prelude_reuse,
+            },
+            orchestration::SideTableRootSelections {
+                extra_root_symbols: roots,
+                provider_conformance_symbols,
+                calling_policy_specs,
+                prepared_provider_selections,
+                closed_native_specializations,
+            },
             collect_mathematics.then_some(&mut mathematics),
-            scope,
-            prelude_reuse,
         )?;
     Ok(SideTableLoweredOutput {
         elaboration,

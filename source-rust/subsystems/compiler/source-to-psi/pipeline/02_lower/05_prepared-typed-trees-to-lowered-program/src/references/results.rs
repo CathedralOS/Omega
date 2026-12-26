@@ -96,16 +96,7 @@ pub(crate) fn publish(
     parallel: bool,
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     let published = (|| {
-        let carried = publish_results(
-            &mut elaboration.module,
-            selections,
-            &elaboration.nominal_calls,
-            &elaboration.static_schemas,
-            &elaboration.tables,
-            &elaboration.sources,
-            finished_slots,
-            seeded_semantics,
-        )?;
+        let carried = publish_results(elaboration, selections, finished_slots, seeded_semantics)?;
         let module = &elaboration.module;
         // Result publication can change contracts. From here to storage planning only
         // checker tables and source rows change, so keep one immutable module index.
@@ -882,17 +873,20 @@ fn capture_argument(
     Ok(captured)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn publish_results(
-    module: &mut TerminalModule,
+    elaboration: &mut crate::Elaboration,
     selections: &[crate::Selected],
-    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
-    schemas: &[terminal_check_tables::contracts::StaticSchemaQuestion],
-    tables: &terminal_check_tables::CheckTables,
-    sources: &arena::IdTable<MachineId, crate::MachineSources>,
     finished_slots: &[bool],
     seeded_semantics: &[(usize, terminal_semantics::BorrowedStorageMachineSemantics)],
 ) -> Checked<Option<(terminal_semantics::ReusableModuleAnalyses, Vec<usize>)>> {
+    let crate::Elaboration {
+        module,
+        nominal_calls,
+        static_schemas: schemas,
+        tables,
+        sources,
+        ..
+    } = elaboration;
     let selected: Vec<_> = module
         .machines
         .iter()
