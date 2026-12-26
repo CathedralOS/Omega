@@ -321,17 +321,19 @@ impl FunctionHomeReuse {
 
     /// Ensures `self.functions[index]` holds valid homes for `(legality, ranges)`
     /// without cloning `FunctionRegisterHomes` on success or `pressure` on failure.
-    #[allow(clippy::too_many_arguments)]
     fn probe_into_slot(
         &mut self,
-        register_environment: TargetRegisterEnvironmentIdentity,
-        index: usize,
-        legality: &Arc<FunctionAllocationLegality>,
+        inputs: FunctionReuseInputs<'_>,
         refined_legality: Option<FunctionAllocationLegality>,
-        ranges: &Arc<FunctionLiveRanges>,
-        selected: Option<&SelectedFunction>,
-        physical: &ValidatedPhysicalRegisterModel,
     ) -> Result<(), RegisterHomeError> {
+        let FunctionReuseInputs {
+            register_environment,
+            index,
+            legality,
+            ranges,
+            selected,
+            physical,
+        } = inputs;
         if self.register_environment != Some(register_environment) {
             self.register_environment = Some(register_environment);
             self.functions.clear();
@@ -400,41 +402,21 @@ impl FunctionHomeReuse {
         Ok(())
     }
 
-    #[cfg(test)]
     pub(crate) fn compute(
         &mut self,
-        register_environment: TargetRegisterEnvironmentIdentity,
-        index: usize,
-        legality: &Arc<FunctionAllocationLegality>,
-        ranges: &Arc<FunctionLiveRanges>,
-        selected: Option<&SelectedFunction>,
-        physical: &ValidatedPhysicalRegisterModel,
-    ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-        self.compute_with_refined(
-            register_environment,
-            index,
-            legality,
-            None,
-            ranges,
-            selected,
-            physical,
-            RegisterMask::EMPTY,
-            &[],
-        )
-    }
-
-    pub(crate) fn compute_with_refined(
-        &mut self,
-        register_environment: TargetRegisterEnvironmentIdentity,
-        index: usize,
-        legality: &Arc<FunctionAllocationLegality>,
+        inputs: FunctionReuseInputs<'_>,
         refined_legality: Option<&FunctionAllocationLegality>,
-        ranges: &Arc<FunctionLiveRanges>,
-        selected: Option<&SelectedFunction>,
-        physical: &ValidatedPhysicalRegisterModel,
         avoid_mask: RegisterMask,
         avoid_views: &[bool],
     ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+        let FunctionReuseInputs {
+            register_environment,
+            index,
+            legality,
+            ranges,
+            selected,
+            physical,
+        } = inputs;
         if self.register_environment != Some(register_environment) {
             self.register_environment = Some(register_environment);
             self.functions.clear();
@@ -540,17 +522,29 @@ impl FunctionHomeReuse {
                     }
                 });
             self.probe_into_slot(
-                register_environment,
-                index,
-                legality,
+                FunctionReuseInputs {
+                    register_environment,
+                    index,
+                    legality,
+                    ranges,
+                    selected,
+                    physical,
+                },
                 refined,
-                ranges,
-                selected,
-                physical,
             )?;
         }
         Ok(())
     }
+}
+
+/// Borrowed per-function inputs for [`FunctionHomeReuse::compute`] and slot probing.
+pub(crate) struct FunctionReuseInputs<'a> {
+    pub(crate) register_environment: TargetRegisterEnvironmentIdentity,
+    pub(crate) index: usize,
+    pub(crate) legality: &'a Arc<FunctionAllocationLegality>,
+    pub(crate) ranges: &'a Arc<FunctionLiveRanges>,
+    pub(crate) selected: Option<&'a SelectedFunction>,
+    pub(crate) physical: &'a ValidatedPhysicalRegisterModel,
 }
 
 pub(crate) fn compute_terminal_register_homes(
@@ -652,14 +646,16 @@ fn compute_terminal_register_homes_mode(
                             std::borrow::Cow::Borrowed(_) => None,
                         }
                     });
-                    let homes = reuse.compute_with_refined(
-                        register_environment,
-                        index,
-                        fn_legality,
+                    let homes = reuse.compute(
+                        FunctionReuseInputs {
+                            register_environment,
+                            index,
+                            legality: fn_legality,
+                            ranges: fn_ranges,
+                            selected,
+                            physical: environment.physical(),
+                        },
                         refined.as_ref(),
-                        fn_ranges,
-                        selected,
-                        environment.physical(),
                         avoid_mask,
                         avoid_views,
                     )?;
@@ -737,14 +733,16 @@ fn compute_terminal_register_homes_mode(
                     {
                         homes
                     } else {
-                        reuse.compute_with_refined(
-                            register_environment,
-                            index,
-                            fn_legality,
+                        reuse.compute(
+                            FunctionReuseInputs {
+                                register_environment,
+                                index,
+                                legality: fn_legality,
+                                ranges: fn_ranges,
+                                selected,
+                                physical: environment.physical(),
+                            },
                             None,
-                            fn_ranges,
-                            selected,
-                            environment.physical(),
                             RegisterMask::EMPTY,
                             &[],
                         )?
@@ -876,8 +874,16 @@ mod tests {
         check_pressure_probe(&legality, &ranges, env.physical());
 
         let mut reuse = FunctionHomeReuse::default();
+        let reuse_inputs = || super::FunctionReuseInputs {
+            register_environment: env.identity(),
+            index: 1,
+            legality: &legality,
+            ranges: &ranges,
+            selected: None,
+            physical: env.physical(),
+        };
         let error = reuse
-            .compute(env.identity(), 1, &legality, &ranges, None, env.physical())
+            .compute(reuse_inputs(), None, RegisterMask::EMPTY, &[])
             .expect_err("conflicting single-candidate pair must fail placement");
         assert!(matches!(
             error,
@@ -903,7 +909,7 @@ mod tests {
         );
 
         let err_again = reuse
-            .compute(env.identity(), 1, &legality, &ranges, None, env.physical())
+            .compute(reuse_inputs(), None, RegisterMask::EMPTY, &[])
             .unwrap_err();
         assert_eq!(err_again, error);
         reuse.insert_cached(
@@ -1026,19 +1032,17 @@ mod tests {
         // 1. A cached failure under unrefined legality must NOT block a more permissive
         //    refined legality that admits a valid coloring.
         let mut reuse = FunctionHomeReuse::default();
+        let conflict_inputs = || super::FunctionReuseInputs {
+            register_environment: env.identity(),
+            index: 0,
+            legality: &unrefined_conflict,
+            ranges: &ranges,
+            selected: None,
+            physical: env.physical(),
+        };
         assert!(
             reuse
-                .compute_with_refined(
-                    env.identity(),
-                    0,
-                    &unrefined_conflict,
-                    None,
-                    &ranges,
-                    None,
-                    env.physical(),
-                    RegisterMask::EMPTY,
-                    &[],
-                )
+                .compute(conflict_inputs(), None, RegisterMask::EMPTY, &[])
                 .is_err()
         );
         assert!(
@@ -1053,14 +1057,9 @@ mod tests {
                 .is_none()
         );
         let homes_a = reuse
-            .compute_with_refined(
-                env.identity(),
-                0,
-                &unrefined_conflict,
+            .compute(
+                conflict_inputs(),
                 Some(&refined_a_then_b),
-                &ranges,
-                None,
-                env.physical(),
                 RegisterMask::EMPTY,
                 &[],
             )
@@ -1088,14 +1087,9 @@ mod tests {
             &ranges,
         ));
         let homes_b = reuse
-            .compute_with_refined(
-                env.identity(),
-                0,
-                &unrefined_conflict,
+            .compute(
+                conflict_inputs(),
                 Some(&refined_b_then_a),
-                &ranges,
-                None,
-                env.physical(),
                 RegisterMask::EMPTY,
                 &[],
             )

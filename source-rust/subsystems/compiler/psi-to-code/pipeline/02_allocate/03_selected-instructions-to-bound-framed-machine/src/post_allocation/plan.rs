@@ -423,6 +423,14 @@ fn lower_functions(
         .fold((0, 0), |(blocks, instructions), block| {
             (blocks + 1, instructions + block.instructions.len() + 1)
         });
+    let lowering = LoweringContext {
+        effects,
+        views: InstructionLoweringViews {
+            physical,
+            view_info: &view_info,
+        },
+        rules,
+    };
     let mut rows =
         MachineRowsBuilder::with_capacity(selected.functions.len(), block_count, instruction_count);
     let mut runs = Vec::with_capacity(selected.functions.len());
@@ -438,19 +446,16 @@ fn lower_functions(
                 function: function_index,
             })
             .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
-        lower_function(
-            function_index,
-            function,
-            effects,
-            home_function,
-            physical,
-            &view_info,
-            rules,
-            &mut rows,
-            &mut candidates,
-            &mut scratch,
-        )
-        .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
+        lowering
+            .lower_function(
+                function_index,
+                function,
+                home_function,
+                &mut rows,
+                &mut candidates,
+                &mut scratch,
+            )
+            .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
         runs.push(
             rules
                 .run_with_candidates(function_index, function, &mut rows, &candidates)
@@ -460,84 +465,91 @@ fn lower_functions(
     Ok((rows.finish(), runs))
 }
 
-/// Append one function's baseline rows and record which of them a selected
-/// rule may rewrite.
-#[allow(clippy::too_many_arguments)]
-fn lower_function(
-    function_index: usize,
-    function: &SelectedFunction,
-    effects: &MachineEffectDerivation<'_>,
-    homes: &FunctionRegisterHomes,
-    physical: &ValidatedPhysicalRegisterModel,
-    view_info: &[ViewInfo],
-    rules: &DeclaredFormRules,
-    rows: &mut MachineRowsBuilder,
-    candidates: &mut Vec<FormCandidate>,
-    scratch: &mut LoweringScratch,
-) -> Result<(), PostAllocationMachineError> {
-    let LoweringScratch {
-        home_lookup,
-        unions,
-    } = scratch;
-    candidates.clear();
-    let effect_error = |error| {
-        PostAllocationMachineError::MachineEffects(MachineEffectStageError::Analysis(error))
-    };
-    let prepared_effects = effects
-        .prepare_function(function_index)
-        .map_err(effect_error)?;
-    let prepared_homes = home_lookup.prepare(homes);
-    rows.begin_function(
-        function.machine,
-        &function.local_storage_slots,
-        &function.outgoing_arguments,
-    )?;
-    for (block_index, block) in function.blocks.iter().enumerate() {
-        rows.begin_block(block.id)?;
-        for (instruction_index, instruction) in selected_instructions(block).enumerate() {
-            prepared_effects
-                .for_instruction(instruction, |alternatives| {
-                    append_instruction(
-                        function_index,
-                        instruction,
-                        alternatives,
-                        &prepared_homes,
-                        physical,
-                        view_info,
-                        rows,
-                        unions,
-                    )?;
-                    if rules.admits(instruction.kind) {
-                        candidates.push(FormCandidate {
-                            block: block_index,
-                            instruction: instruction_index,
-                            alternatives: Arc::from(alternatives),
-                        });
-                    }
-                    Ok::<(), PostAllocationMachineError>(())
-                })
-                .map_err(effect_error)??;
+#[derive(Clone, Copy)]
+struct InstructionLoweringViews<'a> {
+    physical: &'a ValidatedPhysicalRegisterModel,
+    view_info: &'a [ViewInfo],
+}
+
+struct LoweringContext<'a> {
+    effects: &'a MachineEffectDerivation<'a>,
+    views: InstructionLoweringViews<'a>,
+    rules: &'a DeclaredFormRules,
+}
+
+impl LoweringContext<'_> {
+    /// Append one function's baseline rows and record which of them a selected
+    /// rule may rewrite.
+    fn lower_function(
+        &self,
+        function_index: usize,
+        function: &SelectedFunction,
+        homes: &FunctionRegisterHomes,
+        rows: &mut MachineRowsBuilder,
+        candidates: &mut Vec<FormCandidate>,
+        scratch: &mut LoweringScratch,
+    ) -> Result<(), PostAllocationMachineError> {
+        let LoweringScratch {
+            home_lookup,
+            unions,
+        } = scratch;
+        candidates.clear();
+        let effect_error = |error| {
+            PostAllocationMachineError::MachineEffects(MachineEffectStageError::Analysis(error))
+        };
+        let prepared_effects = self
+            .effects
+            .prepare_function(function_index)
+            .map_err(effect_error)?;
+        let prepared_homes = home_lookup.prepare(homes);
+        rows.begin_function(
+            function.machine,
+            &function.local_storage_slots,
+            &function.outgoing_arguments,
+        )?;
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            rows.begin_block(block.id)?;
+            for (instruction_index, instruction) in selected_instructions(block).enumerate() {
+                prepared_effects
+                    .for_instruction(instruction, |alternatives| {
+                        append_instruction(
+                            function_index,
+                            instruction,
+                            alternatives,
+                            &prepared_homes,
+                            self.views,
+                            rows,
+                            unions,
+                        )?;
+                        if self.rules.admits(instruction.kind) {
+                            candidates.push(FormCandidate {
+                                block: block_index,
+                                instruction: instruction_index,
+                                alternatives: Arc::from(alternatives),
+                            });
+                        }
+                        Ok::<(), PostAllocationMachineError>(())
+                    })
+                    .map_err(effect_error)??;
+            }
         }
+        Ok(())
     }
-    Ok(())
 }
 
-fn selected_instructions(block: &SelectedBlock) -> impl Iterator<Item = &SelectedInstruction> {
-    let terminator = selected_instructions::terminator_instruction(&block.terminator);
-    block.instructions.iter().chain(std::iter::once(terminator))
-}
-
-#[allow(clippy::too_many_arguments)]
 fn append_instruction(
     function_index: usize,
     selected: &SelectedInstruction,
     alternatives: &[Arc<MachineAlternative>],
     homes: &PreparedHomes<'_, '_>,
-    physical: &ValidatedPhysicalRegisterModel,
-    view_info: &[ViewInfo],
+    views: InstructionLoweringViews<'_>,
     rows: &mut MachineRowsBuilder,
     unions: &mut UnitListUnions,
 ) -> Result<(), PostAllocationMachineError> {
+    let InstructionLoweringViews {
+        physical,
+        view_info,
+    } = views;
     let mismatch = PostAllocationMachineError::InstructionMismatch {
         function: function_index,
         instruction: selected.id.0,
@@ -610,6 +622,11 @@ fn append_instruction(
         },
     })?;
     Ok(())
+}
+
+fn selected_instructions(block: &SelectedBlock) -> impl Iterator<Item = &SelectedInstruction> {
+    let terminator = selected_instructions::terminator_instruction(&block.terminator);
+    block.instructions.iter().chain(std::iter::once(terminator))
 }
 
 const fn reads(access: RegisterOperandAccess) -> bool {
@@ -842,8 +859,10 @@ mod tests {
                 &selected,
                 &effects.alternatives,
                 &super::PreparedHomes::borrowed_slice(&[]),
-                physical(),
-                &[],
+                super::InstructionLoweringViews {
+                    physical: physical(),
+                    view_info: &[],
+                },
                 &mut Default::default(),
                 &mut Default::default(),
             ),
