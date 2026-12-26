@@ -335,6 +335,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedMulSubI16x8Reg
             | Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
             | Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
+            | Kind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { .. }
             | Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | Kind::PackedCopy128Reg
             | Kind::PackedConcatU8x8Reg

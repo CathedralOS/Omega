@@ -410,6 +410,7 @@ fn packed_128_forms() {
             PackedMulSubI16x8Reg,
             PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count: 1 },
             PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count: 1 },
+            PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count: 1 },
             PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: 1 },
             PackedCopy128Reg,
             PackedUnpackLowBytesU8x16Reg,

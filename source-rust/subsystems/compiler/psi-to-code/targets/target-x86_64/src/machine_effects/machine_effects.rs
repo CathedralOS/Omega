@@ -941,6 +941,7 @@ fn encoded_effects(
         | Semantic::PackedSubI32x4Reg
         | Semantic::PackedPackI32x4PairToI16x8SaturatingReg
         | Semantic::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg
+        | Semantic::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg
         | Semantic::PackedNarrowPairI16x8ToU8x16SaturatingReg => plain(vec![0, 1], vec![2]),
         Semantic::PackedShiftRightArithmeticI32x4Reg
         | Semantic::PackedSanitizeTblIndicesU8x16Reg
@@ -1419,6 +1420,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedMovemaskU64x2Reg
         | Semantic::PackedPackI32x4PairToI16x8SaturatingReg
         | Semantic::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg
+        | Semantic::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg
         | Semantic::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
             crate::encoder_resolved(4, Some(5))
         }

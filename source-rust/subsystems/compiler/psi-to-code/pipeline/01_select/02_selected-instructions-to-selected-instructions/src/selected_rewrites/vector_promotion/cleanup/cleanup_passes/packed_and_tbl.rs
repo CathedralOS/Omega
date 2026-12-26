@@ -23,6 +23,8 @@ use super::*;
 ///   -> `PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count }` (`sqshrun.8b` + `sqshrun2.16b`)
 /// - `PackedShiftRightArithmeticI16x8Reg { count } + PackedNarrowI16x8ToU8x8SaturatingReg`
 ///   -> `PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count }` (`sqshrun.8b`)
+/// - `2x PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count } + PackedConcatU8x8Reg`
+///   -> `PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count }` (`sqrshrun.8b` + `sqrshrun2.16b`)
 pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -53,17 +55,25 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                     .all(|operand| operand.class == first.class)
             })
     };
-    let inst_is_unconstrained = |inst: &SelectedInstruction| {
+    let inst_is_unconstrained = |inst: &SelectedInstruction, allow_def_early_clobber: bool| {
         inst.operands.len() >= 2
             && inst.implicit_uses.is_empty()
             && inst.implicit_defs.is_empty()
-            && inst.operands.iter().all(|operand| {
-                operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
-            })
             && inst.operands[..inst.operands.len() - 1]
                 .iter()
-                .all(|operand| operand.access == RegisterOperandAccess::Use)
-            && inst.operands[inst.operands.len() - 1].access == RegisterOperandAccess::Def
+                .all(|operand| {
+                    operand.access == RegisterOperandAccess::Use
+                        && operand.fixed_view.is_none()
+                        && operand.tied_to.is_none()
+                        && !operand.early_clobber
+                })
+            && {
+                let def_operand = &inst.operands[inst.operands.len() - 1];
+                def_operand.access == RegisterOperandAccess::Def
+                    && def_operand.fixed_view.is_none()
+                    && def_operand.tied_to.is_none()
+                    && (allow_def_early_clobber || !def_operand.early_clobber)
+            }
             && inst.operands.first().is_some_and(|first| {
                 inst.operands
                     .iter()
@@ -267,6 +277,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
     let mut widen_high_u8x16_defs: StampMap<(usize, VirtualRegisterId)> = StampMap::new();
     let mut srshr_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
     let mut sshr16_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
+    let mut sqrshrun16_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
 
     for block in &mut function.blocks {
         if has_settlements && settled_blocks.contains(block.id.0) {
@@ -291,9 +302,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
         widen_high_u8x16_defs.clear();
         srshr_defs.clear();
         sshr16_defs.clear();
+        sqrshrun16_defs.clear();
 
         for i_idx in 0..block.instructions.len() {
-            if !inst_is_unconstrained(&block.instructions[i_idx]) {
+            // `PackedConcatU8x8Reg` marks its Def operand `early_clobber` on AArch64;
+            // fusing it into the paired `sqrshrun` form replaces the constraint with
+            // `narrow_pair_row` (which uses q30/q31 scratch verified by `clobbers_safe_at`).
+            let allow_def_early_clobber = is_aarch64
+                && matches!(
+                    block.instructions[i_idx].kind,
+                    SelectedInstructionKind::PackedConcatU8x8Reg
+                );
+            if !inst_is_unconstrained(&block.instructions[i_idx], allow_def_early_clobber) {
                 continue;
             }
             let (kind, op_len, op_class) = {
@@ -450,6 +470,16 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                     let destination = inst.operands[1].virtual_register;
                     if trackable_producer(inst, destination, &[source]) {
                         sshr16_defs.insert(destination.0, (i_idx, count, source));
+                    }
+                }
+                SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+                    count,
+                } if is_aarch64 && (1..=8).contains(&count) && op_len == 2 => {
+                    let inst = &block.instructions[i_idx];
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if trackable_producer(inst, destination, &[source]) {
+                        sqrshrun16_defs.insert(destination.0, (i_idx, count, source));
                     }
                 }
                 SelectedInstructionKind::PackedAddU32x4Reg if op_len == 3 => {
@@ -866,6 +896,55 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                                 inst.clobbers = (row.clobbers.as_slice()).into();
                             }
                             transfer_producers(&mut block.instructions, &[s_idx], i_idx);
+                            changed = true;
+                        }
+                    }
+                }
+                SelectedInstructionKind::PackedConcatU8x8Reg if is_aarch64 && op_len == 3 => {
+                    if let (Some(key), Some(row)) = (narrow_pair_key, narrow_pair_row)
+                        && row.operands[0].class == op_class
+                    {
+                        let (left, right, destination) = {
+                            let inst = &block.instructions[i_idx];
+                            (
+                                inst.operands[0].virtual_register,
+                                inst.operands[1].virtual_register,
+                                inst.operands[2].virtual_register,
+                            )
+                        };
+                        if left != right
+                            && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
+                                (sqrshrun16_defs.get(left.0), sqrshrun16_defs.get(right.0))
+                            && l_count == r_count
+                            && !registers_redefined_between(
+                                &block.instructions,
+                                l_idx,
+                                i_idx,
+                                &[l_src],
+                            )
+                            && !registers_redefined_between(
+                                &block.instructions,
+                                r_idx,
+                                i_idx,
+                                &[r_src],
+                            )
+                            && clobbers_safe_at(block, i_idx, &row.clobbers)
+                            && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
+                        {
+                            {
+                                let inst = &mut block.instructions[i_idx];
+                                inst.kind =
+                                    SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
+                                        count: l_count,
+                                    };
+                                inst.constraint = key;
+                                inst.operands =
+                                    make_operands(row, &[l_src, r_src, destination]).into();
+                                inst.implicit_uses = (row.implicit_uses.as_slice()).into();
+                                inst.implicit_defs = (row.implicit_defs.as_slice()).into();
+                                inst.clobbers = (row.clobbers.as_slice()).into();
+                            }
+                            transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
                             changed = true;
                         }
                     }

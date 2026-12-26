@@ -360,6 +360,7 @@ machine_semantic_kinds! {
     { fixed PackedMulSubI16x8Reg },
     { fixed PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg },
     { fixed PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg },
+    { fixed PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg },
     { fixed PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg },
     { fixed PackedCopy128Reg },
     { fixed VZeroUpper },

@@ -914,6 +914,9 @@ impl SelectedInstructionKind {
             | Self::PackedNarrowPairI16x8ToU8x16SaturatingReg
             | Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
             | Self::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
+            | Self::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
+                ..
+            }
             | Self::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedPackI32x8ToI16x16Reg
             | Self::PackedNarrowI16x16ToU8x32Reg

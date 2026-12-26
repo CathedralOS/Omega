@@ -611,6 +611,31 @@ public machine shift_right_round_narrow_u8x8<const Count: u64>(
     bytes
 }
 
+// Narrow two i16x8 vectors with signed rounding and unsigned saturation into one u8x16 vector.
+// On AArch64 NEON, fuses to `sqrshrun.8b` + `sqrshrun2.16b` with no GPR or stack round-trip.
+public machine shift_right_round_narrow_pair_u8x16<const Count: u64>(
+    low: @|simd|::Lanes<i16, 8>,
+    high: @|simd|::Lanes<i16, 8>
+) -> |simd|::Lanes<u8, 16>
+    requires Count >= 1u64 && Count <= 8u64 {
+    mutable low_bytes: [u8; 8];
+    mutable high_bytes: [u8; 8];
+    vsqrshrun_i16x8::<Count>(@write low_bytes, low);
+    vsqrshrun_i16x8::<Count>(@write high_bytes, high);
+    mutable combined: [u8; 16];
+    vconcat_u8x8(@write combined, @low_bytes, @high_bytes);
+    |simd|::Lanes { values: combined }
+}
+
+asm machine vconcat_u8x8(
+    destination: @write [u8; 16],
+    left: @[u8; 8],
+    right: @[u8; 8]
+) {
+    vconcat_u8x8 $destination, left, right;
+    ret;
+}
+
 asm machine vsqrshrun_i16x8<const Count: u64>(
     destination: @write [u8; 8],
     left: @|simd|::Lanes<i16, 8>

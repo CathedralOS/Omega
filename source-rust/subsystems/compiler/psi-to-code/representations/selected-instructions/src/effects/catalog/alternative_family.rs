@@ -365,6 +365,7 @@ pub enum MachineAlternativeFamily {
     PackedMulSubI16x8Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
     PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg,
+    PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg,
     PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
     PackedCopy128Reg,
     VZeroUpper,
@@ -1211,6 +1212,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             }
             MachineSemanticKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg => {
                 Self::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg
+            }
+            MachineSemanticKind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg => {
+                Self::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg
             }
             MachineSemanticKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg => {
                 Self::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg

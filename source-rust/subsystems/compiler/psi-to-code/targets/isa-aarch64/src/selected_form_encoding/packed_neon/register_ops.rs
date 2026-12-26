@@ -1585,12 +1585,25 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
-        Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count } => {
-            check_alt(
-                physical,
-                alternative,
-                Fam::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg,
-            )?;
+        Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count }
+        | Kind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count } => {
+            let (family, lo_opcode, hi_opcode) = if matches!(
+                kind,
+                Kind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { .. }
+            ) {
+                (
+                    Fam::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg,
+                    0x2f00_8c00_u32,
+                    0x6f00_8c00_u32,
+                )
+            } else {
+                (
+                    Fam::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg,
+                    0x2f00_8400_u32,
+                    0x6f00_8400_u32,
+                )
+            };
+            check_alt(physical, alternative, family)?;
             if count == 0 || count > 8 {
                 return Err(Error::EncodedFormMismatch);
             }
@@ -1606,10 +1619,10 @@ pub(super) fn encode(
                 right,
                 destination,
                 |destination, source| {
-                    0x2f00_8400 | imm | (u32::from(source) << 5) | u32::from(destination)
+                    lo_opcode | imm | (u32::from(source) << 5) | u32::from(destination)
                 },
                 |destination, source| {
-                    0x6f00_8400 | imm | (u32::from(source) << 5) | u32::from(destination)
+                    hi_opcode | imm | (u32::from(source) << 5) | u32::from(destination)
                 },
             );
             Ok(make_encoded_bytes(

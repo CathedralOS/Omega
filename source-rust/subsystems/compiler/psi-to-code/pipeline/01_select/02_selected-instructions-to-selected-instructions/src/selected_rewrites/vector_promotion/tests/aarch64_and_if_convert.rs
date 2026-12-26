@@ -822,6 +822,124 @@ fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
 }
 
 #[test]
+fn fuse_packed_reg_ops_fuses_sqrshrun_pair_on_aarch64() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let packed_keys = super::PackedRegKeys::from_keys(&keys, &env).unwrap();
+    let narrow_pair_key = packed_keys.narrow_pair_i16x8_to_u8x16_reg.unwrap();
+    let narrow_u8x8_key = packed_keys.narrow_u8x8_reg;
+    let narrow_u8x8_row = env.constraint(narrow_u8x8_key).unwrap();
+    let concat_key = keys.packed_concat_u8x8_reg.unwrap();
+    let concat_row = env.constraint(concat_key).unwrap();
+    let vec_class = narrow_u8x8_row.operands[0].class;
+    let u128_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+    let vregs: Vec<VirtualRegister> = (0..=11_u32)
+        .map(|i| VirtualRegister {
+            id: VirtualRegisterId(i),
+            class: vec_class,
+            scalar_type: u128_type,
+            origin: if i <= 1 {
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(u64::from(i) + 1).unwrap(),
+                    parameter_index: i as usize,
+                }
+            } else {
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(i - 2),
+                    operand: 0,
+                }
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        })
+        .collect();
+    let mk_sqrshrun = |id: u32, src: u32, dst: u32, count: u8| {
+        SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+            count,
+        },
+        constraint: narrow_u8x8_key,
+        operands: vec![
+            op_from(narrow_u8x8_row, 0, VirtualRegisterId(src)),
+            op_from(narrow_u8x8_row, 1, VirtualRegisterId(dst)),
+        ]
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: (narrow_u8x8_row.clobbers.as_slice()).into(),
+        provenance: SelectedInstructionProvenance::default(),
+    }
+    };
+    let mk_concat = |id: u32, lo: u32, hi: u32, dst: u32| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::PackedConcatU8x8Reg,
+        constraint: concat_key,
+        operands: vec![
+            op_from(concat_row, 0, VirtualRegisterId(lo)),
+            op_from(concat_row, 1, VirtualRegisterId(hi)),
+            op_from(concat_row, 2, VirtualRegisterId(dst)),
+        ]
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: (concat_row.clobbers.as_slice()).into(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let insts = vec![
+        // Positive: matching count 5 fuses to paired sqrshrun.8b + sqrshrun2.16b.
+        mk_sqrshrun(0, 0, 2, 5),
+        mk_sqrshrun(1, 1, 3, 5),
+        mk_concat(2, 2, 3, 4),
+        // Negative 1: mismatched counts 5 vs 6 must remain unfused.
+        mk_sqrshrun(3, 0, 5, 5),
+        mk_sqrshrun(4, 1, 6, 6),
+        mk_concat(5, 5, 6, 7),
+        // Negative 2: identical operand (left == right) must remain unfused.
+        mk_sqrshrun(6, 0, 8, 5),
+        mk_concat(7, 8, 8, 9),
+        // Negative 3: count > 8 must remain unfused.
+        mk_sqrshrun(8, 0, 10, 9),
+        mk_sqrshrun(9, 1, 11, 9),
+        mk_concat(10, 10, 11, 4),
+    ];
+    let mut func = base_function(
+        vec![],
+        vregs,
+        insts,
+        SelectedInstructionId(11),
+        keys.return_unit,
+    );
+    let changed = super::cleanup::fuse_packed_reg_ops(&mut func, &env, &packed_keys, |_| false);
+    assert!(changed, "expected paired sqrshrun fusion");
+    let fused = &func.blocks[0].instructions[2];
+    assert_eq!(
+        fused.kind,
+        SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
+            count: 5
+        }
+    );
+    assert_eq!(fused.constraint, narrow_pair_key);
+    assert_eq!(fused.operands[0].virtual_register, VirtualRegisterId(0));
+    assert_eq!(fused.operands[1].virtual_register, VirtualRegisterId(1));
+    assert_eq!(fused.operands[2].virtual_register, VirtualRegisterId(4));
+    assert_eq!(
+        func.blocks[0].instructions[5].kind,
+        SelectedInstructionKind::PackedConcatU8x8Reg
+    );
+    assert_eq!(
+        func.blocks[0].instructions[7].kind,
+        SelectedInstructionKind::PackedConcatU8x8Reg
+    );
+    assert_eq!(
+        func.blocks[0].instructions[10].kind,
+        SelectedInstructionKind::PackedConcatU8x8Reg
+    );
+}
+
+#[test]
 fn if_convert_diamond_emits_select_i64_and_removes_conditional_branch() {
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
         check_scalar_diamonds(target);
