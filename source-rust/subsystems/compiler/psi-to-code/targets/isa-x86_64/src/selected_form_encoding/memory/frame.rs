@@ -395,41 +395,42 @@ fn fill_finish(
         ),
     };
     scratch.clear_effects();
-    scratch.register_reads.extend(
+    let footprint = &mut scratch.encoding.footprint;
+    footprint.register_reads.extend(
         reads
             .iter()
             .map(|&operand_index| operands[usize::from(operand_index)]),
     );
-    scratch.register_writes.extend(
+    footprint.register_writes.extend(
         writes
             .iter()
             .map(|&operand_index| operands[usize::from(operand_index)]),
     );
     // Over-aligned frame addresses emit an `and` mask that clobbers RFLAGS;
     // unaligned (`alignment_bytes == 1`) accesses use `lea` or `[rsp + disp]`.
-    scratch.writes_rflags = alignment_bytes != 1;
-    scratch
+    footprint.writes_rflags = alignment_bytes != 1;
+    footprint
         .encoded
         .external_operand_reads
         .extend_from_slice(reads);
-    scratch
+    footprint
         .encoded
         .external_operand_writes
         .extend_from_slice(writes);
-    scratch
+    footprint
         .encoded
         .implicit_unit_uses
         .extend_from_slice(&constraint.implicit_uses);
-    scratch
+    footprint
         .encoded
         .implicit_unit_defs
         .extend_from_slice(&constraint.implicit_defs);
-    scratch
+    footprint
         .encoded
         .implicit_unit_clobbers
         .extend_from_slice(&constraint.clobbers);
-    scratch.encoded.memory = memory;
-    scratch.encoded.trap = trap;
+    footprint.encoded.memory = memory;
+    footprint.encoded.trap = trap;
     Ok(())
 }
 
@@ -445,7 +446,8 @@ pub fn encode_into(
     check_activation_base(kind, displacement, alignment_bytes)?;
     let req = parse_request(physical, kind, alternative, operands)?;
     let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
-    scratch.bytes.clear();
+    let bytes = &mut scratch.encoding.bytes;
+    bytes.clear();
     match req.access {
         FrameAccess::Wide { width, load } => {
             if alignment_bytes != 1 {
@@ -457,7 +459,7 @@ pub fn encode_into(
                 disp,
                 width,
                 load,
-                &mut scratch.bytes,
+                bytes,
             )
             .map_err(|_| Error::EncodedFormMismatch)?;
         }
@@ -467,7 +469,7 @@ pub fn encode_into(
                     physical,
                     req.data_or_addr,
                     disp,
-                    &mut scratch.bytes,
+                    bytes,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
             } else {
@@ -480,7 +482,7 @@ pub fn encode_into(
                     req.member_offset,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
-                scratch.bytes.extend_from_slice(&address_bytes);
+                bytes.extend_from_slice(&address_bytes);
             }
         }
         FrameAccess::Load { width } => {
@@ -491,7 +493,7 @@ pub fn encode_into(
                     disp,
                     width,
                     true,
-                    &mut scratch.bytes,
+                    bytes,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
             } else {
@@ -504,8 +506,8 @@ pub fn encode_into(
                     req.member_offset,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
-                scratch.bytes.extend_from_slice(&address_bytes);
-                scratch.bytes.extend_from_slice(
+                bytes.extend_from_slice(&address_bytes);
+                bytes.extend_from_slice(
                     &crate::encode_x86_64_pointer_memory(
                         physical,
                         req.data_or_addr,
@@ -526,7 +528,7 @@ pub fn encode_into(
                     disp,
                     width,
                     false,
-                    &mut scratch.bytes,
+                    bytes,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
             } else {
@@ -540,8 +542,8 @@ pub fn encode_into(
                     req.member_offset,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
-                scratch.bytes.extend_from_slice(&address_bytes);
-                scratch.bytes.extend_from_slice(
+                bytes.extend_from_slice(&address_bytes);
+                bytes.extend_from_slice(
                     &crate::encode_x86_64_pointer_memory(
                         physical,
                         req.data_or_addr,
@@ -577,7 +579,7 @@ pub fn encode_into(
                     disp,
                     width,
                     is_load,
-                    &mut scratch.bytes,
+                    bytes,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
             } else {
@@ -591,8 +593,8 @@ pub fn encode_into(
                     req.member_offset,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
-                scratch.bytes.extend_from_slice(&address_bytes);
-                scratch.bytes.extend_from_slice(
+                bytes.extend_from_slice(&address_bytes);
+                bytes.extend_from_slice(
                     &crate::encode_x86_64_pointer_memory(
                         physical,
                         req.data_or_addr,

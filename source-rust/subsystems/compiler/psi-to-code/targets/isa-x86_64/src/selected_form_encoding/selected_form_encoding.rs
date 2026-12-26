@@ -128,11 +128,7 @@ impl ValidatedX86_64SelectedFormEncoding {
 /// zero heap `Vec`s for encoded bytes, operand views, or implicit register sets.
 #[derive(Debug, Clone)]
 pub struct X86_64SelectedFormScratch {
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) register_reads: Vec<RegisterViewId>,
-    pub(crate) register_writes: Vec<RegisterViewId>,
-    pub(crate) writes_rflags: bool,
-    pub(crate) encoded: MachineEncodedEffects,
+    pub(crate) encoding: ValidatedX86_64SelectedFormEncoding,
 }
 
 impl Default for X86_64SelectedFormScratch {
@@ -144,109 +140,118 @@ impl Default for X86_64SelectedFormScratch {
 impl X86_64SelectedFormScratch {
     pub fn new() -> Self {
         Self {
-            bytes: Vec::with_capacity(48),
-            register_reads: Vec::with_capacity(4),
-            register_writes: Vec::with_capacity(4),
-            writes_rflags: false,
-            encoded: MachineEncodedEffects {
-                external_operand_reads: Vec::with_capacity(4),
-                external_operand_writes: Vec::with_capacity(4),
-                implicit_state: selected_instructions::ImplicitMachineState::None,
-                implicit_unit_uses: Vec::with_capacity(4),
-                implicit_unit_defs: Vec::with_capacity(4),
-                implicit_unit_clobbers: Vec::with_capacity(8),
-                memory: MachineEncodedMemoryEffect::NoneV1,
-                stack: MachineEncodedStackEffect::UnchangedV1,
-                trap: MachineEncodedTrapBehavior::NeverV1,
-                control: MachineEncodedControlEffect::FallThroughV1,
+            encoding: ValidatedX86_64SelectedFormEncoding {
+                bytes: Vec::with_capacity(48),
+                footprint: X86_64SelectedFormFootprint {
+                    register_reads: Vec::with_capacity(4),
+                    register_writes: Vec::with_capacity(4),
+                    writes_rflags: false,
+                    encoded: MachineEncodedEffects {
+                        external_operand_reads: Vec::with_capacity(4),
+                        external_operand_writes: Vec::with_capacity(4),
+                        implicit_state: selected_instructions::ImplicitMachineState::None,
+                        implicit_unit_uses: Vec::with_capacity(4),
+                        implicit_unit_defs: Vec::with_capacity(4),
+                        implicit_unit_clobbers: Vec::with_capacity(8),
+                        memory: MachineEncodedMemoryEffect::NoneV1,
+                        stack: MachineEncodedStackEffect::UnchangedV1,
+                        trap: MachineEncodedTrapBehavior::NeverV1,
+                        control: MachineEncodedControlEffect::FallThroughV1,
+                    },
+                },
             },
         }
     }
 
     #[inline]
     pub fn bytes(&self) -> &[u8] {
-        &self.bytes
+        &self.encoding.bytes
     }
 
     #[inline]
     pub fn register_reads(&self) -> &[RegisterViewId] {
-        &self.register_reads
+        &self.encoding.footprint.register_reads
     }
 
     #[inline]
     pub fn register_writes(&self) -> &[RegisterViewId] {
-        &self.register_writes
+        &self.encoding.footprint.register_writes
     }
 
     #[inline]
     pub fn encoded(&self) -> &MachineEncodedEffects {
-        &self.encoded
+        &self.encoding.footprint.encoded
     }
 
     #[inline]
     pub(crate) fn clear_effects(&mut self) {
-        self.register_reads.clear();
-        self.register_writes.clear();
-        self.writes_rflags = false;
-        self.encoded.external_operand_reads.clear();
-        self.encoded.external_operand_writes.clear();
-        self.encoded.implicit_state = selected_instructions::ImplicitMachineState::None;
-        self.encoded.implicit_unit_uses.clear();
-        self.encoded.implicit_unit_defs.clear();
-        self.encoded.implicit_unit_clobbers.clear();
-        self.encoded.memory = MachineEncodedMemoryEffect::NoneV1;
-        self.encoded.stack = MachineEncodedStackEffect::UnchangedV1;
-        self.encoded.trap = MachineEncodedTrapBehavior::NeverV1;
-        self.encoded.control = MachineEncodedControlEffect::FallThroughV1;
+        let footprint = &mut self.encoding.footprint;
+        footprint.register_reads.clear();
+        footprint.register_writes.clear();
+        footprint.writes_rflags = false;
+        footprint.encoded.external_operand_reads.clear();
+        footprint.encoded.external_operand_writes.clear();
+        footprint.encoded.implicit_state = selected_instructions::ImplicitMachineState::None;
+        footprint.encoded.implicit_unit_uses.clear();
+        footprint.encoded.implicit_unit_defs.clear();
+        footprint.encoded.implicit_unit_clobbers.clear();
+        footprint.encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+        footprint.encoded.stack = MachineEncodedStackEffect::UnchangedV1;
+        footprint.encoded.trap = MachineEncodedTrapBehavior::NeverV1;
+        footprint.encoded.control = MachineEncodedControlEffect::FallThroughV1;
+    }
+
+    pub(crate) fn assign_footprint(&mut self, source: X86_64SelectedFormFootprint) {
+        let footprint = &mut self.encoding.footprint;
+        footprint.register_reads.clear();
+        footprint
+            .register_reads
+            .extend_from_slice(&source.register_reads);
+        footprint.register_writes.clear();
+        footprint
+            .register_writes
+            .extend_from_slice(&source.register_writes);
+        footprint.writes_rflags = source.writes_rflags;
+        footprint.encoded.external_operand_reads.clear();
+        footprint
+            .encoded
+            .external_operand_reads
+            .extend_from_slice(&source.encoded.external_operand_reads);
+        footprint.encoded.external_operand_writes.clear();
+        footprint
+            .encoded
+            .external_operand_writes
+            .extend_from_slice(&source.encoded.external_operand_writes);
+        footprint.encoded.implicit_state = source.encoded.implicit_state;
+        footprint.encoded.implicit_unit_uses.clear();
+        footprint
+            .encoded
+            .implicit_unit_uses
+            .extend_from_slice(&source.encoded.implicit_unit_uses);
+        footprint.encoded.implicit_unit_defs.clear();
+        footprint
+            .encoded
+            .implicit_unit_defs
+            .extend_from_slice(&source.encoded.implicit_unit_defs);
+        footprint.encoded.implicit_unit_clobbers.clear();
+        footprint
+            .encoded
+            .implicit_unit_clobbers
+            .extend_from_slice(&source.encoded.implicit_unit_clobbers);
+        footprint.encoded.memory = source.encoded.memory;
+        footprint.encoded.stack = source.encoded.stack;
+        footprint.encoded.trap = source.encoded.trap;
+        footprint.encoded.control = source.encoded.control;
     }
 
     pub(crate) fn assign_from_validated(&mut self, validated: ValidatedX86_64SelectedFormEncoding) {
-        self.bytes.clear();
-        self.bytes.extend_from_slice(&validated.bytes);
-        self.register_reads.clear();
-        self.register_reads
-            .extend_from_slice(&validated.footprint.register_reads);
-        self.register_writes.clear();
-        self.register_writes
-            .extend_from_slice(&validated.footprint.register_writes);
-        self.writes_rflags = validated.footprint.writes_rflags;
-        self.encoded.external_operand_reads.clear();
-        self.encoded
-            .external_operand_reads
-            .extend_from_slice(&validated.footprint.encoded.external_operand_reads);
-        self.encoded.external_operand_writes.clear();
-        self.encoded
-            .external_operand_writes
-            .extend_from_slice(&validated.footprint.encoded.external_operand_writes);
-        self.encoded.implicit_state = validated.footprint.encoded.implicit_state;
-        self.encoded.implicit_unit_uses.clear();
-        self.encoded
-            .implicit_unit_uses
-            .extend_from_slice(&validated.footprint.encoded.implicit_unit_uses);
-        self.encoded.implicit_unit_defs.clear();
-        self.encoded
-            .implicit_unit_defs
-            .extend_from_slice(&validated.footprint.encoded.implicit_unit_defs);
-        self.encoded.implicit_unit_clobbers.clear();
-        self.encoded
-            .implicit_unit_clobbers
-            .extend_from_slice(&validated.footprint.encoded.implicit_unit_clobbers);
-        self.encoded.memory = validated.footprint.encoded.memory;
-        self.encoded.stack = validated.footprint.encoded.stack;
-        self.encoded.trap = validated.footprint.encoded.trap;
-        self.encoded.control = validated.footprint.encoded.control;
+        self.encoding.bytes.clear();
+        self.encoding.bytes.extend_from_slice(&validated.bytes);
+        self.assign_footprint(validated.footprint);
     }
 
     pub(crate) fn clone_validated(&self) -> ValidatedX86_64SelectedFormEncoding {
-        ValidatedX86_64SelectedFormEncoding {
-            bytes: self.bytes.clone(),
-            footprint: X86_64SelectedFormFootprint {
-                register_reads: self.register_reads.clone(),
-                register_writes: self.register_writes.clone(),
-                writes_rflags: self.writes_rflags,
-                encoded: self.encoded.clone(),
-            },
-        }
+        self.encoding.clone()
     }
 }
 
@@ -890,7 +895,7 @@ pub fn encode_x86_64_selected_form_into(
     let regs = request_validation::resolve_scalar_registers(physical, kind, operands)?;
     request_validation::validate_return_home(kind, &regs)?;
     request_validation::validate_alias_partition(kind, alternative, &regs)?;
-    scalar_forms::encode_unchecked_into(kind, alternative, &regs, &mut scratch.bytes)?;
+    scalar_forms::encode_unchecked_into(kind, alternative, &regs, &mut scratch.encoding.bytes)?;
     scalar_forms::fill_footprint(kind, alternative, operands, scratch);
     Ok(())
 }

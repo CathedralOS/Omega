@@ -123,8 +123,8 @@ fn ordinary_request_into(
         return Err(Error::EncodedFormMismatch);
     }
     let narrow_load = matches!(kind, Kind::Load8 { .. } | Kind::Load16 { .. });
-    scratch.bytes.clear();
-    let bytes = &mut scratch.bytes;
+    scratch.encoding.bytes.clear();
+    let bytes = &mut scratch.encoding.bytes;
     // AddressOffset carries a u32 byte offset, but LEA sign-extends disp32.
     // Accumulate full positive steps in the destination, preserving flags
     // and the original register footprint even when base and result alias.
@@ -178,38 +178,39 @@ fn ordinary_request_into(
         ),
     };
     scratch.clear_effects();
-    scratch.register_reads.extend(
+    let footprint = &mut scratch.encoding.footprint;
+    footprint.register_reads.extend(
         reads
             .iter()
             .map(|&operand_index| operands[operand_index as usize]),
     );
-    scratch.register_writes.extend(
+    footprint.register_writes.extend(
         writes
             .iter()
             .map(|&operand_index| operands[operand_index as usize]),
     );
-    scratch
+    footprint
         .encoded
         .external_operand_reads
         .extend_from_slice(reads);
-    scratch
+    footprint
         .encoded
         .external_operand_writes
         .extend_from_slice(writes);
-    scratch
+    footprint
         .encoded
         .implicit_unit_uses
         .extend_from_slice(&constraint.implicit_uses);
-    scratch
+    footprint
         .encoded
         .implicit_unit_defs
         .extend_from_slice(&constraint.implicit_defs);
-    scratch
+    footprint
         .encoded
         .implicit_unit_clobbers
         .extend_from_slice(&constraint.clobbers);
-    scratch.encoded.memory = memory;
-    scratch.encoded.trap = trap;
+    footprint.encoded.memory = memory;
+    footprint.encoded.trap = trap;
     Ok(())
 }
 
