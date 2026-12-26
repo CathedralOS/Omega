@@ -477,20 +477,20 @@ public machine main() -> u64 {
     sum_pair(pair)
 }
 ";
-    // Verify the default OnceLock core snapshot caches and overlays without re-parsing core.
-    let default_overlay = SideTablePipelineRequest::from_cached_bundled_core(&[(
-        "modular_e2e/main.omg",
-        source_text,
-    )])
-    .expect("overlay user source onto default SideTableCoreSnapshot");
-    assert!(default_overlay.resolution.syntax.root_item_count() > 3);
+    // Verify default bundled core loads cleanly alongside user sources.
+    let default_request = SideTablePipelineRequest::from_sources_with_bundled_core(
+        crate::DEFAULT_BUNDLED_CORE_FILES,
+        &[("modular_e2e/main.omg", source_text)],
+    )
+    .expect("parse user source with default bundled core");
+    assert!(default_request.resolution.syntax.root_item_count() > 3);
 
-    // Compile end-to-end from a cached SideTableCoreSnapshot through Stages 02-07 -> PSIMOD\0\0 + PSIALN\0\0.
-    let request = SideTablePipelineRequest::from_cached_bundled_core_files(
+    // Compile end-to-end through Stages 02-07 -> PSIMOD\0\0 + PSIALN\0\0.
+    let request = SideTablePipelineRequest::from_sources_with_bundled_core(
         &[],
         &[("modular_e2e/main.omg", source_text)],
     )
-    .expect("overlay user source onto cached SideTableCoreSnapshot");
+    .expect("parse user source");
 
     let produced = publish_syntax_via_side_tables(request).expect("portable publication");
     let artifact = produced.artifact().expect("portable artifact");
@@ -9817,7 +9817,7 @@ fn declaration_only_product_checks_as_inventory_and_stays_non_executable() {
 }
 
 fn bundled_inline_request(source: &str) -> SideTablePipelineRequest {
-    SideTablePipelineRequest::from_cached_bundled_core_files(&[], &[("main.omg", source)])
+    SideTablePipelineRequest::from_sources_with_bundled_core(&[], &[("main.omg", source)])
         .expect("inline source parses")
 }
 

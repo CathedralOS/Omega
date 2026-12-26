@@ -35,10 +35,6 @@ pub use driver::parse_source_batch::{
     RetainedSourceParse, ScannedUseImport, SourceImport, SourceImportTarget, SourceInput,
     SourceItems, SourceSyntax, scan_use_imports,
 };
-pub use driver::side_table_core_store::{
-    SideTableCoreSnapshot, build_bundled_core_snapshot, bundled_core_snapshot,
-    clear_custom_side_table_core_snapshots, default_bundled_core_snapshot,
-};
 pub use driver::side_table_pipeline::{
     DEFAULT_BUNDLED_CORE_FILES, SideTableCheckedProgram, SideTableLoweredCompilation,
     SideTablePipelineRequest, append_bundled_core_files, check_syntax_via_side_tables,
