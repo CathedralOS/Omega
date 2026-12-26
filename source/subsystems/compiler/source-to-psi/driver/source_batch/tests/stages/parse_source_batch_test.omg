@@ -1,3 +1,5 @@
+use driver/source_batch/multi_file_compile.omg as multi;
+use {omega}/language/core/collections/slice.omg;
 use {syntax_trees_text}/storage/string_pool.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/expressions/values.omg;
@@ -454,6 +456,68 @@ public machine test_packed_grows_past_forty_files_dynamically()
             _ -> {
                 rows[index] = file(index, 0, 16);
                 fill(rows, index + 1)
+            }
+        }
+    }
+}
+
+// Repeated imports share a loaded file but each ordinal needs a binding.
+// The malformed dependency is reached only after all edges have been queued.
+public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 2340];
+    fill_imports(@mutable bytes[..], 180);
+    mutable files: [|multi|::MultiFileEntry; 2] = [
+        |multi|::MultiFileEntry { source_len: bytes.length, .. },
+        |multi|::MultiFileEntry { path_start: 4, path_len: 8, source_len: 4, .. }
+    ];
+    mutable keys: [[u8; 32]; 1];
+    let edges: [|multi|::MultiFileProductEdge; 0] = [];
+    mutable output: [u8; 1];
+    match |multi|::multi_file_compile_workspace_create() {
+        |multi|::MultiFileCompileWorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |multi|::MultiFileCompileWorkspaceCreateOutcome::Ok { workspace as created } -> {
+            mutable workspace: |multi|::MultiFileCompileWorkspace = move created;
+            let large: |multi|::MultiFileCompileResult = |multi|::compile_multi_file(
+                @bytes[..],
+                @files[..],
+                @keys[..],
+                @edges[..],
+                0,
+                @mutable workspace,
+                @mutable output[..]
+            );
+            check(large.status == |multi|::MULTI_FILE_ERR_PARSE && workspace.queue.catalog.length == 2 && workspace.queue.bindings.length == 180);
+            files[0].source_len = 13;
+            let small: |multi|::MultiFileCompileResult = |multi|::compile_multi_file(
+                @bytes[..],
+                @files[..],
+                @keys[..],
+                @edges[..],
+                0,
+                @mutable workspace,
+                @mutable output[..]
+            );
+            check(small.status == |multi|::MULTI_FILE_ERR_PARSE && workspace.queue.catalog.length == 2 && workspace.queue.bindings.length == 1);
+            |multi|::multi_file_compile_workspace_release(move workspace);
+        }
+    };
+
+    machine fill_imports(
+        bytes: @mutable [u8],
+        remaining: u64
+    )
+        crashes? Trap
+        requires remaining <= 180
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                check(|slice|::copy_bytes_range("use leaf.omg;", bytes, 0, (remaining - 1) * 13, 13));
+                fill_imports(bytes, remaining - 1)
             }
         }
     }
