@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::allocation::home_assignment::compute::{
-    PlacementInputs, PlacementScratch, compute_function_with_avoided_views_and_scratch,
+    PlacementInputs, PlacementScratch, place_function,
 };
 use crate::allocation::{FunctionRegisterHomes, RegisterHomeError};
 use crate::register_mask::RegisterMask;
@@ -19,8 +19,7 @@ fn probe_placement(
     Vec<RegisterHomeError>,
 ) {
     let mut pressure = Vec::new();
-    let result =
-        compute_function_with_avoided_views_and_scratch(inputs, Some(&mut pressure), scratch);
+    let result = place_function(inputs, Some(&mut pressure), scratch);
     (result, pressure)
 }
 
@@ -850,11 +849,12 @@ fn recover_over_unsealed(
                             environment,
                             dominance,
                             crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions {
-                                span_policy,
-                                budget,
                                 pressure_block,
-                                excluded_slots: &[],
                                 ranges: function_ranges,
+                                ..crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+                                    span_policy,
+                                    budget,
+                                )
                             },
                         )
                     };

@@ -298,13 +298,29 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
     pub width: SpillWidth,
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct RuntimeSpillOptions<'a> {
     pub(crate) span_policy: RuntimeSpillSpanPolicy,
     pub(crate) budget: optimization_core::OptimizationWorkBudget,
     pub(crate) pressure_block: Option<selected_instructions::SelectedBlockId>,
     pub(crate) excluded_slots: &'a [selected_instructions::LocalStorageSlotId],
     pub(crate) ranges: Option<&'a selected_instructions::FunctionLiveRanges>,
+    pub(crate) slot_scratch: Option<&'a mut slot::BatchSlotReuseScratch>,
+}
+
+impl<'a> RuntimeSpillOptions<'a> {
+    pub(crate) fn new(
+        span_policy: RuntimeSpillSpanPolicy,
+        budget: optimization_core::OptimizationWorkBudget,
+    ) -> Self {
+        Self {
+            span_policy,
+            budget,
+            pressure_block: None,
+            excluded_slots: &[],
+            ranges: None,
+            slot_scratch: None,
+        }
+    }
 }
 
 pub(crate) fn derive_runtime_spill<'env>(
@@ -312,53 +328,8 @@ pub(crate) fn derive_runtime_spill<'env>(
     function_index: usize,
     register: VirtualRegisterId,
     environment: &'env ValidatedTargetRegisterEnvironment,
-    span_policy: RuntimeSpillSpanPolicy,
-    budget: optimization_core::OptimizationWorkBudget,
-    dominance: &BlockDominance,
-) -> Result<RuntimeSpillDerivation<'env>, RuntimeSpillError> {
-    derive_runtime_spill_with_excluded_slots(
-        source,
-        function_index,
-        register,
-        environment,
-        dominance,
-        RuntimeSpillOptions {
-            span_policy,
-            budget,
-            pressure_block: None,
-            excluded_slots: &[],
-            ranges: None,
-        },
-    )
-}
-
-pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
-    source: &impl crate::allocation::ValidatedSelectedAnalysis,
-    function_index: usize,
-    register: VirtualRegisterId,
-    environment: &'env ValidatedTargetRegisterEnvironment,
     dominance: &BlockDominance,
     options: RuntimeSpillOptions<'_>,
-) -> Result<RuntimeSpillDerivation<'env>, RuntimeSpillError> {
-    derive_runtime_spill_with_scratch(
-        source,
-        function_index,
-        register,
-        environment,
-        dominance,
-        options,
-        None,
-    )
-}
-
-pub(crate) fn derive_runtime_spill_with_scratch<'env>(
-    source: &impl crate::allocation::ValidatedSelectedAnalysis,
-    function_index: usize,
-    register: VirtualRegisterId,
-    environment: &'env ValidatedTargetRegisterEnvironment,
-    dominance: &BlockDominance,
-    options: RuntimeSpillOptions<'_>,
-    slot_scratch: Option<&mut slot::BatchSlotReuseScratch>,
 ) -> Result<RuntimeSpillDerivation<'env>, RuntimeSpillError> {
     let RuntimeSpillOptions {
         span_policy,
@@ -366,6 +337,7 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
         excluded_slots,
         pressure_block,
         ranges,
+        slot_scratch,
     } = options;
     let (plan, function) =
         crate::allocation::rewrites::plan_function(source, function_index, environment, || {

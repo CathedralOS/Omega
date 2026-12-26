@@ -1863,7 +1863,7 @@ fn aarch64_entry_copy_chain_keeps_the_argument_view_unless_it_interferes() {
                 definition_site: None,
                 entry_fixed_view: Some(incoming),
             });
-            let result = compute_function_with_avoided_views_and_scratch(
+            let result = place_function(
                 PlacementInputs {
                     function: 0,
                     legality: &legality,
@@ -1905,7 +1905,7 @@ fn placement_scratch_reuse_matches_fresh_across_heterogeneous_functions() {
     let mut scratch = PlacementScratch::default();
     for (index, (legality, ranges)) in cases.iter().enumerate() {
         let fresh = compute_function(index, legality, ranges, None, env.physical(), None);
-        let reused = compute_function_with_avoided_views_and_scratch(
+        let reused = place_function(
             PlacementInputs {
                 function: index,
                 legality,
@@ -2286,7 +2286,7 @@ fn placement_scratch_reuse_benchmark() {
         let mut scratch = PlacementScratch::default();
         for _ in 0..4 {
             for (index, (legality, ranges)) in functions.iter().enumerate() {
-                let homes = compute_function_with_avoided_views_and_scratch(
+                let homes = place_function(
                     PlacementInputs {
                         function: index,
                         legality,

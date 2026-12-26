@@ -12,7 +12,7 @@ use selected_instructions::{
 use super::{
     BlockDominance, RuntimeSpillDerivation, RuntimeSpillError, RuntimeSpillOptions,
     RuntimeSpillReceipt, RuntimeSpillSpanPolicy, SpillWidth, ValidatedRuntimeSpill, admission,
-    derive_runtime_spill_with_excluded_slots,
+    derive_runtime_spill,
 };
 use crate::allocation::ValidatedSelectedAnalysis;
 use crate::allocation::rewrites::settlement_gaps::{push_position, remap};
@@ -78,13 +78,7 @@ pub fn spill_selected_runtime_value_with_crossing_status(
         register,
         environment,
         dominance,
-        RuntimeSpillOptions {
-            span_policy,
-            budget,
-            pressure_block: None,
-            excluded_slots: &[],
-            ranges: None,
-        },
+        RuntimeSpillOptions::new(span_policy, budget),
     )
 }
 
@@ -96,7 +90,7 @@ pub(crate) fn spill_at_pressure(
     dominance: &BlockDominance,
     options: RuntimeSpillOptions<'_>,
 ) -> Result<(ValidatedRuntimeSpill, bool), RuntimeSpillError> {
-    let admitted = derive_runtime_spill_with_excluded_slots(
+    let admitted = derive_runtime_spill(
         source,
         function_index,
         register,

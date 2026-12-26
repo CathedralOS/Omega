@@ -596,7 +596,7 @@ fn recover_single_function_pass(
         let (liveness, materialized, ranges, legality) = unsealed.into_single_function();
         let homes = match home_reuse.take_cached(0) {
             Some(homes) => homes,
-            None => crate::allocation::assignment::home_assignment::compute::compute_function_with_avoided_views_and_scratch(
+            None => crate::allocation::assignment::home_assignment::compute::place_function(
                 crate::allocation::assignment::home_assignment::compute::PlacementInputs {
                     function: 0,
                     legality: &legality,
@@ -1386,11 +1386,12 @@ fn recover_single_function_pass(
                         environment,
                         dominance,
                         crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions {
-                            span_policy,
-                            budget,
                             pressure_block,
-                            excluded_slots: &[],
                             ranges: function_ranges,
+                            ..crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+                                span_policy,
+                                budget,
+                            )
                         },
                     )
                 };
@@ -1508,7 +1509,7 @@ fn recover_single_function_pass(
                                 .map(AsRef::as_ref)
                         });
                     let admitted =
-                        match crate::allocation::rewrites::runtime_spill::derive_runtime_spill_with_scratch(
+                        match crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
                             &selected_for_spill,
                             function,
                             register,
@@ -1520,8 +1521,8 @@ fn recover_single_function_pass(
                                 pressure_block,
                                 excluded_slots: claimed_shared_slots,
                                 ranges: spill_ranges,
+                                slot_scratch: Some(slot_reuse_scratch),
                             },
-                            Some(slot_reuse_scratch),
                         ) {
                             Ok(admitted) => admitted,
                             Err(error) if inadmissible(&error) => continue,
@@ -1582,18 +1583,18 @@ fn recover_single_function_pass(
                                 claimed_shared_slots,
                             )?;
                             let flushed_selected = flushed.selected();
-                            let re_admitted = match crate::allocation::rewrites::runtime_spill::derive_runtime_spill_with_excluded_slots(
+                            let re_admitted = match crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
                                 &flushed_selected,
                                 function,
                                 register,
                                 environment,
                                 dominance,
                                 crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions {
-                                    span_policy,
-                                    budget,
                                     pressure_block,
-                                    excluded_slots: &[],
-                                    ranges: None,
+                                    ..crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+                                        span_policy,
+                                        budget,
+                                    )
                                 },
                             ) {
                                 Ok(admitted) => admitted,
@@ -1746,9 +1747,11 @@ fn recover_single_function_pass(
                         function,
                         register,
                         environment,
-                        span_policy,
-                        budget,
                         step_dom,
+                        crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+                            span_policy,
+                            budget,
+                        ),
                     ) {
                         Ok(admitted) => admitted,
                         Err(error) if inadmissible(&error) => continue,

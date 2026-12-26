@@ -201,7 +201,8 @@ pub(crate) fn compute_function(
     physical: &ValidatedPhysicalRegisterModel,
     pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    super::compute_function_with_avoided_views(
+    let mut scratch = PlacementScratch::default();
+    super::place_function(
         PlacementInputs {
             function,
             legality,
@@ -212,19 +213,11 @@ pub(crate) fn compute_function(
             avoid_views: &[],
         },
         pressure,
+        &mut scratch,
     )
 }
 
-#[cfg_attr(feature = "allocation-research", allow(dead_code))]
-pub(crate) fn compute_function_with_avoided_views(
-    inputs: PlacementInputs<'_>,
-    pressure: Option<&mut Vec<RegisterHomeError>>,
-) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    let mut scratch = PlacementScratch::default();
-    compute_function_with_avoided_views_and_scratch(inputs, pressure, &mut scratch)
-}
-
-pub(crate) fn compute_function_with_avoided_views_and_scratch(
+pub(crate) fn place_function(
     inputs: PlacementInputs<'_>,
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut PlacementScratch,

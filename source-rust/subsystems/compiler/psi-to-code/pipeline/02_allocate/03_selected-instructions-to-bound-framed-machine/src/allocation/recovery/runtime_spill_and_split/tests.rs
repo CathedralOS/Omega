@@ -10668,9 +10668,11 @@ fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors(
             0,
             VirtualRegisterId(0),
             &env,
-            crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
-            budget(),
             &dom,
+            crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+                crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
+                budget(),
+            ),
         )
         .expect("derive spill 0");
         let d1 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
@@ -10678,9 +10680,11 @@ fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors(
             0,
             VirtualRegisterId(1),
             &env,
-            crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
-            budget(),
             &dom,
+            crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+                crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
+                budget(),
+            ),
         )
         .expect("derive spill 1");
         let batched =
@@ -10811,9 +10815,11 @@ fn runtime_spill_single_and_batch_dedup_duplicate_fixed_view_uses_on_same_instru
             0,
             VirtualRegisterId(0),
             &env,
-            crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
-            budget(),
             &dom,
+            crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+                crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
+                budget(),
+            ),
         )
         .expect("derive spill 0");
         let d1 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
@@ -10821,9 +10827,11 @@ fn runtime_spill_single_and_batch_dedup_duplicate_fixed_view_uses_on_same_instru
             0,
             VirtualRegisterId(1),
             &env,
-            crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
-            budget(),
             &dom,
+            crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+                crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
+                budget(),
+            ),
         )
         .expect("derive spill 1");
         let batched =
@@ -10932,9 +10940,11 @@ fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
         0,
         VirtualRegisterId(0),
         &env,
-        crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
-        budget(),
         &dom,
+        crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+            crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
+            budget(),
+        ),
     )
     .expect("derive spill 0");
     let d1 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
@@ -10942,9 +10952,11 @@ fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
         0,
         VirtualRegisterId(1),
         &env,
-        crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
-        budget(),
         &dom,
+        crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+            crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
+            budget(),
+        ),
     )
     .expect("derive spill 1");
     // Force spill 0 to assign its store and reload to the clobbered shared slot.
@@ -11409,9 +11421,11 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
                         0,
                         reg,
                         &env,
-                        RuntimeSpillSpanPolicy::UnitWriteBounded,
-                        budget(),
                         &dom,
+                        crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+                            RuntimeSpillSpanPolicy::UnitWriteBounded,
+                            budget(),
+                        ),
                     )
                     .unwrap(),
                 )
