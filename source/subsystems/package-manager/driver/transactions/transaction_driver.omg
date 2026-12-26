@@ -10,6 +10,8 @@
 // descent with `terminates by`.
 
 use driver/driver.omg as pm_driver;
+use {pm_lockfile_text_and_framing}/acceptance_wire.omg as acceptance;
+use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg as budget;
 use driver/transactions/proposal_recovery.omg as proposal_codec;
 use driver/transactions/publication_lifecycle.omg as pub_lifecycle;
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
@@ -802,12 +804,15 @@ machine build_lock_targets_loop(
                     transition src_len == 0u64 || src_len > pool.length - src_off {
                         true -> false,
                         false -> {
-                            pool_writer.len = src_off + src_len;
-                            let acc_bytes: @[u8] = "acceptance_schema 81\nrows 0\nend_acceptance\n";
-                            let acc_off: u64 = pool_writer.len;
-                            transition |review_render|::writer_push(pool_writer, pool, acc_bytes) != |review_render|::RENDER_OK {
-                                true -> false,
-                                false ->
+                            let acc_off: u64 = src_off + src_len;
+                            let empty: [|acceptance|::CanonicalAcceptanceRow; 0] = [];
+                            let section: |acceptance|::AcceptanceEncodeResult = |acceptance|::encode_acceptance_section(
+                                @empty[..], 0u64, "", pool.length - acc_off, @mutable pool[acc_off..]
+                            );
+                            transition section.status == |budget|::TEXT_OK && section.written <= pool.length - acc_off {
+                                false -> false,
+                                true -> {
+                                    pool_writer.len = acc_off + section.written;
                                     encode_target_tail(
                                         target_ids,
                                         target_cursor,
@@ -815,7 +820,7 @@ machine build_lock_targets_loop(
                                         src_off,
                                         src_len,
                                         acc_off,
-                                        acc_bytes.length,
+                                        section.written,
                                         package_digest,
                                         has_baseline,
                                         baseline_digest,
@@ -824,6 +829,7 @@ machine build_lock_targets_loop(
                                         targets_out,
                                         occs_out
                                     )
+                                }
                             }
                         }
                     }

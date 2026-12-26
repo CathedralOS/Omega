@@ -1204,7 +1204,7 @@ machine project_one_product_occurrence(
     requires occ.package_index < product_present_out.length
     requires state.native_used <= native_out.length
     requires state.product_count < U64_MAX_VALUE {
-    match occ.checked_target_id == target_id && occ.execution_target_id == |lfw|::TARGET_NONE {
+    match occ.checked_target_id == target_id {
         false -> provider_step_err(HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH, 0u64, state),
         true -> {
             let acc_ok: bool8 = occ.acceptance_offset <= lock_text.length && occ.acceptance_length <= lock_text.length - occ.acceptance_offset;
@@ -1229,7 +1229,7 @@ machine project_one_product_occurrence(
                                 @package_digests[occ.package_index],
                                 "product",
                                 |lfw|::target_profile_identity_bytes(occ.checked_target_id),
-                                "none",
+                                |lfw|::execution_profile_bytes(occ.execution_target_id),
                                 comp_budget,
                                 comp_bindings_scratch,
                                 comp_perms_out,
@@ -1263,6 +1263,7 @@ machine project_one_product_occurrence(
 machine project_occurrences_loop(
     lock_text: @[u8],
     target_id: u64,
+    execution_profile: u64,
     occurrences: @[|lfw|::LockOccurrenceWireRecord],
     occ_end: u64,
     header: @|scw|::WireSubjectHeader,
@@ -1296,10 +1297,13 @@ machine project_occurrences_loop(
                 true -> provider_step_err(HOST_LOCK_PROJ_ERR_OCCURRENCE_COVERAGE, 0u64, state),
                 false ->
                     match {
+                        occ.execution_target_id != execution_profile || execution_profile > |lfw|::MAX_TARGET_ID ->
+                            provider_step_err(HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH, 0u64, state),
                         occ.purpose == |lfw|::PURPOSE_BUILD ->
                             project_occurrences_loop(
                                 lock_text,
                                 target_id,
+                                execution_profile,
                                 occurrences,
                                 occ_end,
                                 header,
@@ -1354,6 +1358,7 @@ machine project_occurrences_loop(
                                             project_occurrences_loop(
                                                 lock_text,
                                                 target_id,
+                                                execution_profile,
                                                 occurrences,
                                                 occ_end,
                                                 header,
@@ -1688,6 +1693,7 @@ machine project_after_source_verified(
     let occ_ok: bool8 = target_record.occurrence_offset <= occurrences.length && target_record.occurrence_count <= occurrences.length - target_record.occurrence_offset;
     match {
         !occ_ok -> provider_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING),
+        target_record.occurrence_count == 0u64 || target_record.occurrence_offset >= occurrences.length -> provider_proj_err(HOST_LOCK_PROJ_ERR_MISSING_ROOT_OCCURRENCE, 0u64),
         !valid_root_role -> provider_proj_err(HOST_LOCK_PROJ_ERR_INVALID_ROOT_ROLE, source_header.root.role),
         pkg_count != package_digests.length || pkg_count > packages.length || pkg_count > product_present_out.length ->
             provider_proj_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64),
@@ -1701,9 +1707,12 @@ machine project_after_source_verified(
                 root_bindings: 0u64,
                 native_used: 0u64
             };
+            // Build and product occurrences share one execution profile. The
+            // product's checked target is a separate coordinate for cross builds.
             let step: ProviderStepOutcome = project_occurrences_loop(
                 lock_text,
                 target_record.target_id,
+                occurrences[target_record.occurrence_offset].execution_target_id,
                 occurrences,
                 target_record.occurrence_offset + target_record.occurrence_count,
                 source_header,

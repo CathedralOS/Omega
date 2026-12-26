@@ -1824,8 +1824,8 @@ public machine test_omega_lock_v4_multi_target_same_source_graph_and_catalog_rou
         service_count: 0u64,
         edge_count: 0u64
     };
-    let cat_linux: [|scw|::WireCatalogDependency; 1] = [|scw|::WireCatalogDependency { observer_kind: |scw|::CATALOG_OBSERVER_MEMBER, observer_source: app_src, observer_nav_kind: |scw|::NAV_ROOT, observer_nav_member: empty_span, has_preparation: true, preparation_stage: 1u64, preparation_successor: succ_span, ordinal: 0u64, purpose: |scw|::PURPOSE_BUILD, request: cat_req, service_offset: 0u64, service_count: 2u64, provider_header: prov_hdr_linux, provider_package_offset: 1u64, provider_edge_offset: 0u64 }];
-    let cat_win: [|scw|::WireCatalogDependency; 1] = [|scw|::WireCatalogDependency { observer_kind: |scw|::CATALOG_OBSERVER_MEMBER, observer_source: app_src, observer_nav_kind: |scw|::NAV_ROOT, observer_nav_member: empty_span, has_preparation: true, preparation_stage: 1u64, preparation_successor: succ_span, ordinal: 0u64, purpose: |scw|::PURPOSE_BUILD, request: cat_req, service_offset: 0u64, service_count: 2u64, provider_header: prov_hdr_win, provider_package_offset: 1u64, provider_edge_offset: 0u64 }];
+    let cat_linux: [|scw|::WireCatalogDependency; 1] = [|scw|::WireCatalogDependency { observer_kind: |scw|::CATALOG_OBSERVER_MEMBER, observer_source: app_src, observer_nav_kind: |scw|::NAV_ROOT, observer_nav_member: empty_span, has_preparation: true, preparation_stage: 1u64, preparation_successor: succ_span, ordinal: 0u64, purpose: |scw|::PURPOSE_BUILD, request: cat_req, service_offset: 0u64, deferred_service_count: 0u64, service_count: 2u64, provider_header: prov_hdr_linux, provider_package_offset: 1u64, provider_edge_offset: 0u64 }];
+    let cat_win: [|scw|::WireCatalogDependency; 1] = [|scw|::WireCatalogDependency { observer_kind: |scw|::CATALOG_OBSERVER_MEMBER, observer_source: app_src, observer_nav_kind: |scw|::NAV_ROOT, observer_nav_member: empty_span, has_preparation: true, preparation_stage: 1u64, preparation_successor: succ_span, ordinal: 0u64, purpose: |scw|::PURPOSE_BUILD, request: cat_req, service_offset: 0u64, deferred_service_count: 0u64, service_count: 2u64, provider_header: prov_hdr_win, provider_package_offset: 1u64, provider_edge_offset: 0u64 }];
     let top_hdr_linux: |scw|::WireSubjectHeader = |scw|::WireSubjectHeader {
         target_id: |scw|::TARGET_LINUX_X86_64,
         root: top_root,
@@ -3147,7 +3147,7 @@ machine run_provider_projection_fixture(
             build_count: 0u64
         }
     ];
-    let scw_auth: [|scw|::WireAuthoredUse; 1] = [|scw|::WireAuthoredUse { request: dep_req, service_offset: 0u64, service_count: 0u64 }];
+    let scw_auth: [|scw|::WireAuthoredUse; 1] = [|scw|::WireAuthoredUse { request: dep_req, service_offset: 0u64, deferred_service_count: 0u64, service_count: 0u64 }];
     let scw_svcs: [|scw|::WireSpan; 0] = [];
     let scw_edges: [|scw|::WireEdgeEntry; 1] = [|scw|::WireEdgeEntry { requester: app_src.key, purpose: |scw|::PURPOSE_PRODUCT, ordinal: 0u64, request: dep_req, resolved_alias: dep_span, selected: dep_src }];
     let scw_root: |scw|::WireRootSelection = |scw|::WireRootSelection {
@@ -3322,7 +3322,7 @@ machine run_provider_projection_fixture(
     let build_occ: |lfw|::LockOccurrenceWireRecord = |lfw|::LockOccurrenceWireRecord {
         package_index: 1u64,
         purpose: |lfw|::PURPOSE_BUILD,
-        execution_target_id: |lfw|::TARGET_LINUX_X86_64,
+        execution_target_id: |lfw|::TARGET_NONE,
         checked_target_id: |lfw|::TARGET_LINUX_X86_64,
         acceptance_offset: 0u64,
         acceptance_length: 0u64,
@@ -3726,7 +3726,9 @@ public machine test_derive_package_key_identity_matches_rust_vectors()
 }
 
 machine run_derived_provider_fixture(
-    use_derived_owner: bool8
+    use_derived_owner: bool8,
+    execution: u64,
+    dependency_execution: u64
 ) -> |lf|::HostLockProviderProjectionResult
     crashes? Trap {
     mutable compiler_id: [u8; 32] = zero_value::<[u8; 32]>();
@@ -3890,7 +3892,7 @@ machine run_derived_provider_fixture(
         @app_pkg_id,
         "product",
         "omega.target-profile.v1:linux_x86_64",
-        "none",
+        "omega.target-profile.v1:linux_arm64",
         @root_bindings_in[..],
         1u64,
         @empty_perms[..],
@@ -3907,7 +3909,7 @@ machine run_derived_provider_fixture(
         @dep_pkg_id,
         "product",
         "omega.target-profile.v1:linux_x86_64",
-        "none",
+        "omega.target-profile.v1:linux_arm64",
         @empty_bindings[..],
         0u64,
         @empty_perms[..],
@@ -3955,7 +3957,7 @@ machine run_derived_provider_fixture(
         |lfw|::LockOccurrenceWireRecord {
             package_index: 0u64,
             purpose: |lfw|::PURPOSE_PRODUCT,
-            execution_target_id: |lfw|::TARGET_NONE,
+            execution_target_id: execution,
             checked_target_id: |lfw|::TARGET_LINUX_X86_64,
             acceptance_offset: acc_off,
             acceptance_length: acc_enc.written,
@@ -3965,7 +3967,7 @@ machine run_derived_provider_fixture(
         |lfw|::LockOccurrenceWireRecord {
             package_index: 1u64,
             purpose: |lfw|::PURPOSE_PRODUCT,
-            execution_target_id: |lfw|::TARGET_NONE,
+            execution_target_id: dependency_execution,
             checked_target_id: |lfw|::TARGET_LINUX_X86_64,
             acceptance_offset: acc_off,
             acceptance_length: acc_enc.written,
@@ -4059,10 +4061,15 @@ machine run_derived_provider_fixture(
 public machine test_project_host_target_providers_derived_end_to_end()
     satisfies LockfilePrimitivesTests::run
     crashes? Trap {
-    let ok_res: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(true);
+    let ok_res: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(true, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_LINUX_ARM64);
     require_true(ok_res.status == |lf|::HOST_LOCK_PROJ_OK);
     require_true(ok_res.product_occurrence_count == 2u64 && ok_res.root_binding_count == 1u64 && ok_res.decision_count == 1u64);
 
-    let foreign_res: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(false);
+    let mixed: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(true, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_NONE);
+    require_true(mixed.status == |lf|::HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH);
+    let stale: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(true, |lfw|::TARGET_LINUX_X86_64, |lfw|::TARGET_LINUX_X86_64);
+    require_true(stale.status == |lf|::HOST_LOCK_PROJ_ERR_CHILD_COMPILATION);
+
+    let foreign_res: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(false, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_LINUX_ARM64);
     require_true(foreign_res.status == |lf|::HOST_LOCK_PROJ_ERR_FOREIGN_GRANT_PACKAGE);
 }

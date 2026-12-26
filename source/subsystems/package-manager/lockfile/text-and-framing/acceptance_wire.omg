@@ -1,7 +1,7 @@
 // Canonical byte-exact encoder and streaming recovery parser for lockfile
 // `acceptance` sections.
 // Mirrors `source-rust/subsystems/package-manager/lockfile/text/acceptance.rs`:
-//   - Gates on exact `acceptance_schema 81` (`PACKAGE_POLICY_ROW_VERSION`).
+//   - Gates on exact `acceptance_schema 82` (`PACKAGE_POLICY_ROW_VERSION`).
 //   - Encodes and recovers the 9 active canonical `PackagePolicyRowKind`s in
 //     strict `(kind, key[0..32])` lexicographic order, rejecting retired
 //     contracts such as `assumed_binding_contract`.

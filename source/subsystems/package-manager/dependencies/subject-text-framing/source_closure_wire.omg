@@ -7,7 +7,7 @@
 //     4 root request kinds, 6 source lineages (with `scp` empty-port and u16
 //     port checks), 4 immutable resolutions (with lineage/resolution parity),
 //     package navigations, product/build authored dependency scopes with
-//     strictly ordered `max-reach` service ceilings, resolved edges, and
+//     separately ordered admitted and deferred `max-reach` services, resolved edges, and
 //     `catalog-dependencies 0` + `end`.
 //   - `recover_and_verify_source_closure_v8` parses the record into caller
 //     arenas and immediately re-emits in verifying mode to prove byte-for-byte
@@ -166,7 +166,9 @@ public data WireDepRequest [copy] {
 public data WireAuthoredUse [copy] {
     request: WireDepRequest;
     service_offset: u64;
+    // The deferred suffix contains paths awaiting resolution, never admitted identities.
     service_count: u64;
+    deferred_service_count: u64;
 }
 
 public data WirePackageEntry [copy] {
@@ -212,7 +214,9 @@ public data WireCatalogDependency [copy] {
     purpose: u64;
     request: WireDepRequest;
     service_offset: u64;
+    // The deferred suffix contains paths awaiting resolution, never admitted identities.
     service_count: u64;
+    deferred_service_count: u64;
     provider_header: WireSubjectHeader;
     provider_package_offset: u64;
     provider_edge_offset: u64;
@@ -362,11 +366,6 @@ data AuthoredScopeRead [copy] {
 data PackagesLoopRead [copy] {
     cursor: ReadCursor;
     authored_used: u64;
-    service_used: u64;
-}
-
-data ServiceLoopRead [copy] {
-    cursor: ReadCursor;
     service_used: u64;
 }
 
@@ -1078,7 +1077,8 @@ machine write_services_loop(
     services: @[WireSpan],
     base_offset: u64,
     rel_index: u64,
-    service_count: u64
+    service_count: u64,
+    admitted_count: u64
 ) -> WriteState
     requires base_offset <= services.length
     requires service_count <= services.length - base_offset
@@ -1088,8 +1088,12 @@ machine write_services_loop(
         false -> st,
         true -> {
             let index: u64 = base_offset + rel_index;
-            let next_st: WriteState = writer_row1_span(st, output, expected, "service", pool, services[index]);
-            write_services_loop(next_st, output, expected, pool, services, base_offset, rel_index + 1u64, service_count)
+            let kind: @[u8] = match rel_index < admitted_count {
+                true -> "service",
+                false -> "deferred-service"
+            };
+            let next_st: WriteState = writer_row1_span(st, output, expected, kind, pool, services[index]);
+            write_services_loop(next_st, output, expected, pool, services, base_offset, rel_index + 1u64, service_count, admitted_count)
         }
     }
 }
@@ -1117,10 +1121,10 @@ machine write_authored_scope_loop(
             let s2: WriteState = writer_number_row(s1, output, expected, "max-reach", item.service_count);
             let srv_off: u64 = item.service_offset;
             let srv_cnt: u64 = item.service_count;
-            transition srv_off <= services.length && srv_cnt <= services.length - srv_off {
+            transition item.deferred_service_count <= srv_cnt && srv_off <= services.length && srv_cnt <= services.length - srv_off {
                 false -> write_fail(s2, SCW_ERR_INVALID_FRAMING),
                 true -> {
-                    let s3: WriteState = write_services_loop(s2, output, expected, pool, services, srv_off, 0u64, srv_cnt);
+                    let s3: WriteState = write_services_loop(s2, output, expected, pool, services, srv_off, 0u64, srv_cnt, srv_cnt - item.deferred_service_count);
                     write_authored_scope_loop(s3, output, expected, pool, authored, services, base_offset, rel_index + 1u64, scope_count)
                 }
             }
@@ -1344,10 +1348,10 @@ machine write_catalog_dependencies_loop(
             let s7: WriteState = writer_number_row(s6, output, expected, "max-reach", dep.service_count);
             let srv_off: u64 = dep.service_offset;
             let srv_cnt: u64 = dep.service_count;
-            transition srv_off <= services.length && srv_cnt <= services.length - srv_off {
+            transition dep.deferred_service_count <= srv_cnt && srv_off <= services.length && srv_cnt <= services.length - srv_off {
                 false -> write_fail(s7, SCW_ERR_INVALID_FRAMING),
                 true -> {
-                    let s8: WriteState = write_services_loop(s7, output, expected, pool, services, srv_off, 0u64, srv_cnt);
+                    let s8: WriteState = write_services_loop(s7, output, expected, pool, services, srv_off, 0u64, srv_cnt, srv_cnt - dep.deferred_service_count);
                     let s9: WriteState = write_subject_no_catalog_v8(
                         s8,
                         output,
@@ -3374,150 +3378,6 @@ machine read_root_request_and_selected(
     }
 }
 
-data SingleServiceRead [copy] {
-    cursor: ReadCursor;
-    raw_start: u64;
-    raw_end: u64;
-}
-
-machine read_single_service(
-    text: @[u8],
-    current: ReadCursor,
-    rel_index: u64,
-    service_used: u64,
-    prev_raw_start: u64,
-    prev_raw_end: u64,
-    limits: WireLimits,
-    pool_out: @mutable [u8],
-    services_out: @mutable [WireSpan]
-) -> SingleServiceRead
-    requires current.pos <= text.length
-    requires current.pool_used <= pool_out.length
-    requires service_used < services_out.length
-    requires prev_raw_start <= prev_raw_end
-    requires prev_raw_end <= text.length
-    ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-    ensures result.raw_start <= result.raw_end
-    ensures result.raw_end <= text.length {
-    let sh: AtomRead = expect_atom_sep(text, current.pos, "service", SEP_NEWLINE);
-    transition sh.status != SCW_OK {
-        true -> SingleServiceRead {
-                cursor: cursor_err(current, sh.status),
-                raw_start: 0u64,
-                raw_end: 0u64
-            },
-        false -> {
-            let qs: QuotedRead = read_quoted_into_pool_sep(
-                text,
-                sh.next_pos,
-                limits.maximum_identity_bytes,
-                pool_out,
-                current.pool_used,
-                current.dry_run,
-                SEP_SPACE
-            );
-            transition qs.status != SCW_OK {
-                true -> SingleServiceRead {
-                        cursor: cursor_err(current, qs.status),
-                        raw_start: 0u64,
-                        raw_end: 0u64
-                    },
-                false -> {
-                    let order_ok: bool8 = qs.span.length > 0u64 && match rel_index == 0u64 {
-                        true -> true,
-                        false -> quoted_bytes_strictly_lt_loop(text, prev_raw_start, prev_raw_end, qs.raw_start, qs.raw_end)
-                    };
-                    transition !order_ok {
-                        true -> SingleServiceRead {
-                                cursor: cursor_err(current, SCW_ERR_SERVICE_ORDER),
-                                raw_start: 0u64,
-                                raw_end: 0u64
-                            },
-                        false -> {
-                            match current.dry_run {
-                                true -> {},
-                                false -> {
-                                    services_out[service_used] = qs.span;
-                                }
-                            };
-                            SingleServiceRead {
-                                cursor: cursor_step(current, qs.next_pos, qs.pool_used, sh.canonical && qs.canonical),
-                                raw_start: qs.raw_start,
-                                raw_end: qs.raw_end
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine read_services_loop(
-    text: @[u8],
-    current: ReadCursor,
-    rel_index: u64,
-    service_count: u64,
-    service_used: u64,
-    prev_raw_start: u64,
-    prev_raw_end: u64,
-    limits: WireLimits,
-    pool_out: @mutable [u8],
-    services_out: @mutable [WireSpan]
-) -> ServiceLoopRead
-    requires current.pos <= text.length
-    requires current.pool_used <= pool_out.length
-    requires rel_index <= service_count
-    requires service_used <= services_out.length
-    requires prev_raw_start <= prev_raw_end
-    requires prev_raw_end <= text.length
-    ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-    ensures result.service_used <= services_out.length
-    terminates by service_count - rel_index {
-    transition rel_index < service_count {
-        false -> ServiceLoopRead { cursor: current, service_used: service_used },
-        true -> {
-            transition service_used < services_out.length {
-                false -> ServiceLoopRead {
-                        cursor: cursor_err(current, SCW_ERR_COUNT_LIMIT),
-                        service_used: service_used
-                    },
-                true -> {
-                    let step: SingleServiceRead = read_single_service(
-                        text,
-                        current,
-                        rel_index,
-                        service_used,
-                        prev_raw_start,
-                        prev_raw_end,
-                        limits,
-                        pool_out,
-                        services_out
-                    );
-                    transition step.cursor.status != SCW_OK {
-                        true -> ServiceLoopRead { cursor: step.cursor, service_used: service_used },
-                        false ->
-                            read_services_loop(
-                                text,
-                                step.cursor,
-                                rel_index + 1u64,
-                                service_count,
-                                service_used + 1u64,
-                                step.raw_start,
-                                step.raw_end,
-                                limits,
-                                pool_out,
-                                services_out
-                            )
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine read_authored_items_loop(
     text: @[u8],
     current: ReadCursor,
@@ -3581,6 +3441,7 @@ machine read_authored_items_loop(
                                             authored_out[authored_used] = WireAuthoredUse {
                                                 request: dr.request,
                                                 service_offset: service_used,
+                                                deferred_service_count: svc.deferred_service_count,
                                                 service_count: svc.service_count
                                             };
                                         }
@@ -4855,7 +4716,93 @@ machine catalog_loop_err(
 data MaxReachServicesRead [copy] {
     cursor: ReadCursor;
     service_count: u64;
+    deferred_service_count: u64;
     service_used: u64;
+}
+
+machine services_error(
+    current: ReadCursor,
+    status: u64,
+    used: u64
+) -> MaxReachServicesRead
+    ensures result.cursor.pos == current.pos
+    ensures result.cursor.pool_used == current.pool_used
+    ensures result.service_used == used {
+    MaxReachServicesRead {
+        cursor: cursor_err(current, status),
+        service_count: 0u64,
+        deferred_service_count: 0u64,
+        service_used: used
+    }
+}
+
+// Admitted identities precede deferred paths. The first path starts its own
+// strict ordering, even when the preceding identity has the same spelling.
+machine read_services_loop(
+    text: @[u8],
+    current: ReadCursor,
+    index: u64,
+    count: u64,
+    used: u64,
+    deferred: u64,
+    previous_start: u64,
+    previous_end: u64,
+    limits: WireLimits,
+    pool: @mutable [u8],
+    services: @mutable [WireSpan]
+) -> MaxReachServicesRead
+    requires current.pos <= text.length
+    requires current.pool_used <= pool.length
+    requires index <= count
+    requires deferred <= index
+    requires used <= services.length
+    requires previous_start <= previous_end && previous_end <= text.length
+    ensures result.cursor.pos <= text.length
+    ensures result.cursor.pool_used <= pool.length
+    ensures result.service_used <= services.length
+    terminates by count - index {
+    transition {
+        index == count -> MaxReachServicesRead {
+            cursor: current,
+            service_count: count,
+            deferred_service_count: deferred,
+            service_used: used
+        },
+        used >= services.length -> services_error(current, SCW_ERR_COUNT_LIMIT, used),
+        _ -> {
+            let atom: AtomRead = read_atom_sep(text, current.pos, SEP_NEWLINE);
+            let label: @[u8] = slice_span(text, atom.start, atom.length);
+            let pending: bool8 = bytes_equal(label, "deferred-service");
+            transition {
+                atom.status != SCW_OK -> services_error(current, atom.status, used),
+                !pending && (deferred != 0u64 || !bytes_equal(label, "service")) -> services_error(current, SCW_ERR_INVALID_FRAMING, used),
+                _ -> {
+                    let value: QuotedRead = read_quoted_into_pool_sep(
+                        text, atom.next_pos, limits.maximum_identity_bytes, pool, current.pool_used, current.dry_run, SEP_SPACE
+                    );
+                    let first: bool8 = index == 0u64 || (pending && deferred == 0u64);
+                    transition {
+                        value.status != SCW_OK -> services_error(current, value.status, used),
+                        value.span.length == 0u64 || (!first && !quoted_bytes_strictly_lt_loop(
+                            text, previous_start, previous_end, value.raw_start, value.raw_end
+                        )) -> services_error(current, SCW_ERR_SERVICE_ORDER, used),
+                        _ -> {
+                            match current.dry_run {
+                                true -> {},
+                                false -> { services[used] = value.span; }
+                            };
+                            let next: ReadCursor = cursor_step(current, value.next_pos, value.pool_used, atom.canonical && value.canonical);
+                            let next_deferred: u64 = match pending { true -> deferred + 1u64, false -> deferred };
+                            read_services_loop(
+                                text, next, index + 1u64, count, used + 1u64, next_deferred,
+                                value.raw_start, value.raw_end, limits, pool, services
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine read_max_reach_services(
@@ -4874,45 +4821,15 @@ machine read_max_reach_services(
     ensures result.service_used <= services_out.length {
     let mr: AtomRead = expect_atom_sep(text, current.pos, "max-reach", SEP_NEWLINE);
     transition mr.status != SCW_OK {
-        true -> MaxReachServicesRead {
-                cursor: cursor_err(current, mr.status),
-                service_count: 0u64,
-                service_used: service_used
-            },
+        true -> services_error(current, mr.status, service_used),
         false -> {
             let sc: U64Read = read_count_sep(text, mr.next_pos, limits.maximum_record_bytes, SEP_SPACE);
             transition sc.status != SCW_OK {
-                true -> MaxReachServicesRead {
-                        cursor: cursor_err(current, sc.status),
-                        service_count: 0u64,
-                        service_used: service_used
-                    },
-                false -> {
-                    let sloop: ServiceLoopRead = read_services_loop(
-                        text,
-                        cursor_step(current, sc.next_pos, current.pool_used, mr.canonical && sc.canonical),
-                        0u64,
-                        sc.value,
-                        service_used,
-                        0u64,
-                        0u64,
-                        limits,
-                        pool_out,
-                        services_out
-                    );
-                    transition sloop.cursor.status != SCW_OK {
-                        true -> MaxReachServicesRead {
-                                cursor: sloop.cursor,
-                                service_count: 0u64,
-                                service_used: service_used
-                            },
-                        false -> MaxReachServicesRead {
-                                cursor: sloop.cursor,
-                                service_count: sc.value,
-                                service_used: sloop.service_used
-                            }
-                    }
-                }
+                true -> services_error(current, sc.status, service_used),
+                false -> read_services_loop(
+                    text, cursor_step(current, sc.next_pos, current.pool_used, mr.canonical && sc.canonical),
+                    0u64, sc.value, service_used, 0u64, 0u64, 0u64, limits, pool_out, services_out
+                )
             }
         }
     }
@@ -4924,6 +4841,7 @@ data CatalogDepSpecRead [copy] {
     purpose: u64;
     request: WireDepRequest;
     service_count: u64;
+    deferred_service_count: u64;
     service_used: u64;
 }
 
@@ -4941,6 +4859,7 @@ machine catalog_dep_spec_err(
         purpose: 0u64,
         request: zero_value::<WireDepRequest>(),
         service_count: 0u64,
+        deferred_service_count: 0u64,
         service_used: service_used
     }
 }
@@ -4989,6 +4908,7 @@ machine read_catalog_dep_spec(
                                                 ordinal: ord.value,
                                                 purpose: pr.purpose,
                                                 request: dr.request,
+                                                deferred_service_count: svc.deferred_service_count,
                                                 service_count: svc.service_count,
                                                 service_used: svc.service_used
                                             }
@@ -5118,6 +5038,7 @@ machine write_catalog_dependency_if_emit(
                 purpose: spec.purpose,
                 request: spec.request,
                 service_offset: service_used,
+                deferred_service_count: spec.deferred_service_count,
                 service_count: spec.service_count,
                 provider_header: provider_header,
                 provider_package_offset: pkg_used,
