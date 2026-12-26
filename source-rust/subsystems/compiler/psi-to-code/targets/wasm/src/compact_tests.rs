@@ -1,13 +1,14 @@
 // Unit tests verifying `peephole::compact_body` and `DenseSwitch` code-size reductions while preserving traps and Wasm validation.
 
 use super::cfg::*;
+use super::codec::ValType;
 use super::codec::{
     BlockType, DefinedFunction, FuncType,
     Instruction::{self, *},
     ValType::I32,
     WasmModule,
 };
-use super::peephole::compact_body;
+use super::peephole::{compact_body, optimize_function_locals};
 use super::validate::{ValidationContract, validate_wasm_binary};
 
 fn encoded_size(body: &[Instruction], locals: usize) -> usize {
@@ -209,4 +210,40 @@ fn dense_switch_lands_on_edge_copies_before_branching() {
         3
     );
     assert!(encoded_size(&dense, 2) < encoded_size(&switch([12, 0, 1], true), 2));
+}
+
+#[test]
+fn optimize_function_locals_propagates_constants_folds_casts_and_compacts_locals() {
+    use Instruction::*;
+    let mut locals = vec![ValType::I64, ValType::I32, ValType::I32];
+    // param 0: i32; local 1: i64 const 16; local 2: dead intermediate; local 3: live accumulator
+    let mut body = vec![
+        I64Const(16),
+        LocalSet(1),
+        LocalGet(0),
+        LocalGet(1),
+        I32WrapI64,
+        I32Shl,
+        LocalSet(2),
+        LocalGet(2),
+        I32Const(320),
+        I32LtS,
+        I32Eqz,
+        LocalSet(3),
+        LocalGet(3),
+        Return,
+    ];
+    optimize_function_locals(&mut body, 1, &mut locals);
+    assert_eq!(
+        body,
+        vec![
+            LocalGet(0),
+            I32Const(16),
+            I32Shl,
+            I32Const(320),
+            I32GeS,
+            Return,
+        ]
+    );
+    assert!(locals.is_empty());
 }

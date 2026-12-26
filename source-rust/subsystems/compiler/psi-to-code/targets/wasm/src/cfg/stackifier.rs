@@ -324,10 +324,19 @@ pub fn structure_cfg<Op: Clone>(
                 let k_pos = rpo_pos_by_idx[succ_idx] as usize;
                 if k_pos > u_pos {
                     // Needs a block closing right before k_pos (`[open ..= k_pos - 1]`).
-                    // Check if strictly immediate unobstructed unconditional fallthrough:
-                    let is_direct_goto_fallthrough =
-                        matches!(u_blk.terminator, CfgTerminator::Goto(_)) && k_pos == u_pos + 1;
-                    if !is_direct_goto_fallthrough {
+                    // Immediate fallthrough on `Goto`, or on one arm of a non-degenerate
+                    // `Branch`, needs no enclosing `ForwardBlock`.
+                    let is_direct_fallthrough = k_pos == u_pos + 1
+                        && match &u_blk.terminator {
+                            CfgTerminator::Goto(_) => true,
+                            CfgTerminator::Branch {
+                                then_edge,
+                                else_edge,
+                                ..
+                            } => then_edge.target != else_edge.target,
+                            CfgTerminator::Switch { .. } | CfgTerminator::Terminal(_) => false,
+                        };
+                    if !is_direct_fallthrough {
                         let current = fwd_open[k_pos];
                         fwd_open[k_pos] = if current == NO_INDEX {
                             u_pos_u32
@@ -508,7 +517,15 @@ pub fn structure_cfg<Op: Clone>(
                 assert_ne!(lbl, NO_INDEX, "backedge target has loop label");
                 (destination, source, Some(CfgLabelId(lbl as usize)))
             } else if target_pos == order_position + 1
-                && matches!(blk.terminator, CfgTerminator::Goto(_))
+                && match &blk.terminator {
+                    CfgTerminator::Goto(_) => true,
+                    CfgTerminator::Branch {
+                        then_edge,
+                        else_edge,
+                        ..
+                    } => then_edge.target != else_edge.target,
+                    CfgTerminator::Switch { .. } | CfgTerminator::Terminal(_) => false,
+                }
             {
                 // Immediate fallthrough -> just copy params, no `br` needed!
                 (destination, source, None)
@@ -550,10 +567,10 @@ pub fn structure_cfg<Op: Clone>(
                     cond_ops,
                     then_dst: tdst,
                     then_src: tsrc,
-                    then_target: tlbl.expect("branch edge always has label"),
+                    then_target: tlbl.unwrap_or(CfgLabelId(usize::MAX)),
                     else_dst: edst,
                     else_src: esrc,
-                    else_target: elbl.expect("branch edge always has label"),
+                    else_target: elbl.unwrap_or(CfgLabelId(usize::MAX)),
                 });
             }
             CfgTerminator::Switch {
@@ -1442,25 +1459,68 @@ fn emit_node<Op>(
             else_src,
             else_target,
         } => {
+            let then_dst_slice = then_dst.slice(&cfg.dst_locals);
+            let then_src_slice = then_src.slice(&cfg.src_locals);
+            let else_dst_slice = else_dst.slice(&cfg.dst_locals);
+            let else_src_slice = else_src.slice(&cfg.src_locals);
+            let then_has_copies = then_dst_slice
+                .iter()
+                .zip(then_src_slice)
+                .any(|(&(destination, _), &source)| destination != source);
+            let else_has_copies = else_dst_slice
+                .iter()
+                .zip(else_src_slice)
+                .any(|(&(destination, _), &source)| destination != source);
+            let then_falls_through = then_target.0 == usize::MAX;
+            let else_falls_through = else_target.0 == usize::MAX;
+
             emit_ops(cond_ops.slice(&cfg.ops), out);
-            out.push(Instruction::If(BlockType::Empty));
-            // Push a dummy label so `br_depth` accounts for the enclosing `if` frame's +1 depth.
-            label_stack.push(CfgLabelId(usize::MAX - 1));
-            emit_parallel_edge_copies(
-                then_dst.slice(&cfg.dst_locals),
-                then_src.slice(&cfg.src_locals),
-                out,
-            );
-            out.push(Instruction::Br(br_depth(label_stack, then_target)));
-            out.push(Instruction::Else);
-            emit_parallel_edge_copies(
-                else_dst.slice(&cfg.dst_locals),
-                else_src.slice(&cfg.src_locals),
-                out,
-            );
-            out.push(Instruction::Br(br_depth(label_stack, else_target)));
-            label_stack.pop();
-            out.push(Instruction::End);
+            if then_falls_through {
+                out.push(Instruction::I32Eqz);
+                if !else_has_copies {
+                    out.push(Instruction::BrIf(br_depth(label_stack, else_target)));
+                } else {
+                    out.push(Instruction::If(BlockType::Empty));
+                    label_stack.push(CfgLabelId(usize::MAX - 1));
+                    emit_parallel_edge_copies(else_dst_slice, else_src_slice, out);
+                    out.push(Instruction::Br(br_depth(label_stack, else_target)));
+                    label_stack.pop();
+                    out.push(Instruction::End);
+                }
+                emit_parallel_edge_copies(then_dst_slice, then_src_slice, out);
+            } else if else_falls_through {
+                if !then_has_copies {
+                    out.push(Instruction::BrIf(br_depth(label_stack, then_target)));
+                } else {
+                    out.push(Instruction::If(BlockType::Empty));
+                    label_stack.push(CfgLabelId(usize::MAX - 1));
+                    emit_parallel_edge_copies(then_dst_slice, then_src_slice, out);
+                    out.push(Instruction::Br(br_depth(label_stack, then_target)));
+                    label_stack.pop();
+                    out.push(Instruction::End);
+                }
+                emit_parallel_edge_copies(else_dst_slice, else_src_slice, out);
+            } else if !then_has_copies {
+                out.push(Instruction::BrIf(br_depth(label_stack, then_target)));
+                emit_parallel_edge_copies(else_dst_slice, else_src_slice, out);
+                out.push(Instruction::Br(br_depth(label_stack, else_target)));
+            } else if !else_has_copies {
+                out.push(Instruction::I32Eqz);
+                out.push(Instruction::BrIf(br_depth(label_stack, else_target)));
+                emit_parallel_edge_copies(then_dst_slice, then_src_slice, out);
+                out.push(Instruction::Br(br_depth(label_stack, then_target)));
+            } else {
+                out.push(Instruction::If(BlockType::Empty));
+                // Push a dummy label so `br_depth` accounts for the enclosing `if` frame's +1 depth.
+                label_stack.push(CfgLabelId(usize::MAX - 1));
+                emit_parallel_edge_copies(then_dst_slice, then_src_slice, out);
+                out.push(Instruction::Br(br_depth(label_stack, then_target)));
+                out.push(Instruction::Else);
+                emit_parallel_edge_copies(else_dst_slice, else_src_slice, out);
+                out.push(Instruction::Br(br_depth(label_stack, else_target)));
+                label_stack.pop();
+                out.push(Instruction::End);
+            }
         }
         StructuredNode::SwitchTable {
             scrutinee_ops,
@@ -2001,6 +2061,12 @@ mod tests {
                 .iter()
                 .any(|instruction| matches!(instruction, Instruction::BrTable { .. })),
             "reducible nested sibling loops should not fall back to br_table dispatch"
+        );
+        assert!(
+            emitted
+                .iter()
+                .any(|instruction| matches!(instruction, Instruction::BrIf(_))),
+            "copy-free conditional branches should emit br_if"
         );
     }
 }

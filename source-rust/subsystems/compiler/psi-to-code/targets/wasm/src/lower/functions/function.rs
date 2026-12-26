@@ -415,6 +415,25 @@ impl<'a> FnLowerCtx<'a> {
         }
     }
 
+    pub(in crate::wasm::lower) fn push_value_as_addr_unchecked(
+        &mut self,
+        vid: ValueId,
+        out: &mut Vec<Instruction>,
+    ) {
+        let vt = self.value_val_type(vid, self.addr_ty);
+        let loc = self.get_value_local(vid, vt);
+        out.push(Instruction::LocalGet(loc));
+        match (vt, self.is_memory64) {
+            (ValType::I64, false) => {
+                out.push(Instruction::I32WrapI64);
+            }
+            (ValType::I32, true) => {
+                out.push(Instruction::I64ExtendI32U);
+            }
+            _ => {}
+        }
+    }
+
     pub(in crate::wasm::lower) fn push_value_as_addr(
         &mut self,
         vid: ValueId,
@@ -673,12 +692,7 @@ impl<'a> FnLowerCtx<'a> {
                         } else {
                             offset_acc += inline_data_offset;
                         }
-                        if offset_acc > 0 {
-                            emit_addr_const(offset_acc, self.is_memory64, out);
-                            emit_addr_add(self.is_memory64, out);
-                            offset_acc = 0;
-                        }
-                        self.push_value_as_addr(*index, out);
+                        self.push_value_as_addr_unchecked(*index, out);
                         crate::wasm::lower::ops::emit_stride_mul(stride, self.is_memory64, out);
                         emit_addr_add(self.is_memory64, out);
                         cur_ty = elem_ty;
@@ -1040,6 +1054,13 @@ pub(in crate::wasm::lower) fn lower_single_function(
         .get(&func.entry)
         .copied()
         .unwrap_or(CfgBlockId(0));
+    let first_ssa_local = param_count + 7;
+    alias_single_predecessor_block_params(
+        &mut cfg_blocks,
+        entry_cfg_id,
+        param_count,
+        first_ssa_local,
+    );
 
     let structured = structure_cfg(&cfg_blocks, entry_cfg_id, &mut |vt| {
         let loc = ctx.param_count + ctx.extra_locals.len() as u32;
@@ -1105,12 +1126,39 @@ pub(in crate::wasm::lower) fn lower_single_function(
     ))
 }
 
+pub(in crate::wasm::lower) fn try_direct_borrowed_pass_through(
+    target_borrowed_places: &[PlaceId],
+    bindings: &[abstract_operations::AbstractStructuralBinding],
+    ctx: &FnLowerCtx<'_>,
+) -> Option<Vec<u32>> {
+    if bindings.len() != target_borrowed_places.len() {
+        return None;
+    }
+    let mut result = Vec::with_capacity(target_borrowed_places.len());
+    for target_place in target_borrowed_places {
+        let binding = bindings
+            .iter()
+            .find(|candidate| candidate.parameter == *target_place)?;
+        if !binding.argument.path.is_empty() {
+            return None;
+        }
+        let ptr_local = *ctx.place_ptr_locals.get(&binding.argument.place)?;
+        result.push(ptr_local);
+    }
+    Some(result)
+}
+
 pub(in crate::wasm::lower) fn copy_structural_bindings(
     target_borrowed_places: &[PlaceId],
     bindings: &[abstract_operations::AbstractStructuralBinding],
     ctx: &mut FnLowerCtx<'_>,
     out: &mut Vec<Instruction>,
 ) -> Vec<u32> {
+    if let Some(direct_locals) =
+        try_direct_borrowed_pass_through(target_borrowed_places, bindings, ctx)
+    {
+        return direct_locals;
+    }
     let mut bound_ptrs: FlatIdMap<PlaceId, u32> = FlatIdMap::new();
     for sb in bindings {
         if target_borrowed_places.contains(&sb.parameter) {
@@ -1284,6 +1332,19 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
                     .collect();
                 let target_id = block_idx_map[&succ.target];
                 let target_borrowed = block_borrowed_places.for_cfg_block(target_id);
+                if succ.cleanup_actions.is_empty()
+                    && let Some(direct_ptrs) = try_direct_borrowed_pass_through(
+                        target_borrowed,
+                        &succ.structural_bindings,
+                        ctx,
+                    )
+                {
+                    locs.extend(direct_ptrs);
+                    return CfgEdge {
+                        target: target_id,
+                        arg_locals: locs,
+                    };
+                }
                 if succ.structural_bindings.is_empty()
                     && succ.cleanup_actions.is_empty()
                     && target_borrowed.is_empty()
@@ -1648,6 +1709,218 @@ fn emit_coro_mark_returned(ctrl_ptr_local: u32, out: &mut Vec<Instruction>) {
         offset: STATE_TAG_OFFSET,
     }));
     out.push(Instruction::I32Const(OUTCOME_RETURNED));
+}
+
+/// Aliases parameters of reachable non-entry blocks that have a single incoming
+/// CFG edge to their unique incoming argument locals (excluding scratch temps).
+/// Because single-predecessor blocks are strictly dominated by their predecessor,
+/// forwarding these SSA/pointer locals eliminates redundant loop-entry and
+/// loop-invariant backedge copies.
+fn alias_single_predecessor_block_params(
+    cfg_blocks: &mut [CfgBlock<Instruction>],
+    entry_id: CfgBlockId,
+    param_count: u32,
+    first_ssa_local: u32,
+) {
+    let block_count = cfg_blocks.len();
+    if block_count < 2 {
+        return;
+    }
+    let by_id: FlatIdMap<CfgBlockId, usize> = cfg_blocks
+        .iter()
+        .enumerate()
+        .map(|(index, block)| (block.id, index))
+        .collect();
+    let Some(&entry_index) = by_id.get(&entry_id) else {
+        return;
+    };
+
+    let mut reachable = vec![false; block_count];
+    reachable[entry_index] = true;
+    let mut worklist = vec![entry_index];
+    while let Some(block_index) = worklist.pop() {
+        let mut visit = |edge: &CfgEdge| {
+            if let Some(&target_index) = by_id.get(&edge.target)
+                && !reachable[target_index]
+            {
+                reachable[target_index] = true;
+                worklist.push(target_index);
+            }
+        };
+        match &cfg_blocks[block_index].terminator {
+            CfgTerminator::Goto(edge) => visit(edge),
+            CfgTerminator::Branch {
+                then_edge,
+                else_edge,
+                ..
+            } => {
+                visit(then_edge);
+                visit(else_edge);
+            }
+            CfgTerminator::Switch {
+                cases,
+                default_edge,
+                ..
+            } => {
+                for (_, edge) in cases {
+                    visit(edge);
+                }
+                visit(default_edge);
+            }
+            CfgTerminator::Terminal(_) => {}
+        }
+    }
+
+    // Record incoming edge counts and the unique incoming `(source_block_index, edge_slot)`
+    // for every reachable non-entry block.
+    let mut incoming_count = vec![0u32; block_count];
+    let mut single_args: Vec<Option<Vec<u32>>> = vec![None; block_count];
+    for (block_index, block) in cfg_blocks.iter().enumerate() {
+        if !reachable[block_index] {
+            continue;
+        }
+        let mut record_edge = |edge: &CfgEdge| {
+            if let Some(&target_index) = by_id.get(&edge.target) {
+                incoming_count[target_index] = incoming_count[target_index].saturating_add(1);
+                if incoming_count[target_index] == 1 {
+                    single_args[target_index] = Some(edge.arg_locals.clone());
+                } else {
+                    single_args[target_index] = None;
+                }
+            }
+        };
+        match &block.terminator {
+            CfgTerminator::Goto(edge) => record_edge(edge),
+            CfgTerminator::Branch {
+                then_edge,
+                else_edge,
+                ..
+            } => {
+                record_edge(then_edge);
+                record_edge(else_edge);
+            }
+            CfgTerminator::Switch {
+                cases,
+                default_edge,
+                ..
+            } => {
+                for (_, edge) in cases {
+                    record_edge(edge);
+                }
+                record_edge(default_edge);
+            }
+            CfgTerminator::Terminal(_) => {}
+        }
+    }
+
+    // Track locals directly written by instructions inside block bodies so we
+    // never alias a block parameter whose local is mutated imperatively.
+    let mut written_in_body: FlatIdMap<u32, bool> = FlatIdMap::new();
+    let mut scan_ops = |ops: &[Instruction]| {
+        for instruction in ops {
+            if let Instruction::LocalSet(local) | Instruction::LocalTee(local) = *instruction {
+                written_in_body.insert(local, true);
+            }
+        }
+    };
+    for block in cfg_blocks.iter() {
+        scan_ops(&block.ops);
+        match &block.terminator {
+            CfgTerminator::Branch { cond_ops, .. } => scan_ops(cond_ops),
+            CfgTerminator::Switch { scrutinee_ops, .. } => scan_ops(scrutinee_ops),
+            CfgTerminator::Terminal(ops) => scan_ops(ops),
+            CfgTerminator::Goto(_) => {}
+        }
+    }
+
+    let mut raw_alias: FlatIdMap<u32, u32> = FlatIdMap::new();
+    let mut alias_count = 0usize;
+    for (block_index, block) in cfg_blocks.iter().enumerate() {
+        if block_index == entry_index || !reachable[block_index] || incoming_count[block_index] != 1
+        {
+            continue;
+        }
+        let Some(ref args) = single_args[block_index] else {
+            continue;
+        };
+        if args.len() != block.param_locals.len() {
+            continue;
+        }
+        for (&(param_local, _), &arg_local) in block.param_locals.iter().zip(args.iter()) {
+            let arg_is_scratch = arg_local >= param_count && arg_local < first_ssa_local;
+            if arg_is_scratch || arg_local == param_local {
+                continue;
+            }
+            if written_in_body.get(&param_local).copied().unwrap_or(false) {
+                continue;
+            }
+            raw_alias.insert(param_local, arg_local);
+            alias_count += 1;
+        }
+    }
+
+    if alias_count == 0 {
+        return;
+    }
+
+    let max_chain = alias_count;
+    let resolve = |local: u32| -> u32 {
+        let mut current = local;
+        for _ in 0..max_chain {
+            match raw_alias.get(&current).copied() {
+                Some(next) if next != current && next != local => current = next,
+                _ => break,
+            }
+        }
+        current
+    };
+
+    let rewrite_ops = |ops: &mut [Instruction]| {
+        for instruction in ops {
+            if let Instruction::LocalGet(local)
+            | Instruction::LocalSet(local)
+            | Instruction::LocalTee(local) = instruction
+            {
+                *local = resolve(*local);
+            }
+        }
+    };
+    let rewrite_edge = |edge: &mut CfgEdge| {
+        for local in &mut edge.arg_locals {
+            *local = resolve(*local);
+        }
+    };
+
+    for block in cfg_blocks.iter_mut() {
+        for (param_local, _) in &mut block.param_locals {
+            *param_local = resolve(*param_local);
+        }
+        rewrite_ops(&mut block.ops);
+        match &mut block.terminator {
+            CfgTerminator::Goto(edge) => rewrite_edge(edge),
+            CfgTerminator::Branch {
+                cond_ops,
+                then_edge,
+                else_edge,
+            } => {
+                rewrite_ops(cond_ops);
+                rewrite_edge(then_edge);
+                rewrite_edge(else_edge);
+            }
+            CfgTerminator::Switch {
+                scrutinee_ops,
+                cases,
+                default_edge,
+            } => {
+                rewrite_ops(scrutinee_ops);
+                for (_, edge) in cases {
+                    rewrite_edge(edge);
+                }
+                rewrite_edge(default_edge);
+            }
+            CfgTerminator::Terminal(ops) => rewrite_ops(ops),
+        }
+    }
 }
 
 #[cfg(test)]
