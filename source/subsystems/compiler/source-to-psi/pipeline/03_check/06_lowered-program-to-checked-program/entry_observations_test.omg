@@ -1,3 +1,4 @@
+use engine/dominance.omg;
 use fixture_types.omg;
 use bounds/field_bounds.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
@@ -256,20 +257,11 @@ public machine test_branch_lower_bound_preserves_unchanged_parameter_upper_bound
     program.param_field_bound_count = 1;
     mutable workspace: |check_workspace|::MachineCheckWorkspace = s06_test_make_workspace();
     |check_workspace|::set_val_origin_local(@mutable workspace, (3) as u64, parameter);
-    let doms_t1: @mutable [|check_workspace|::Dominators] = |check_workspace|::dominators_mut_slice(@mutable workspace);
-    match 1u64 < doms_t1.length {
-        true -> {
-            doms_t1[1].positive.limit = 1;
-        },
-        false -> {}
-    };
-    let doms_t2: @mutable [|check_workspace|::Dominators] = |check_workspace|::dominators_mut_slice(@mutable workspace);
-    match 1u64 < doms_t2.length {
-        true -> {
-            doms_t2[1].positive.words[0] = 1;
-        },
-        false -> {}
-    };
+    let selected_words: [u64; 1] = [1u64];
+    let positive: |branch_bounds|::BlockSet = |branch_bounds|::BlockSet { words: @selected_words[..], limit: 1u64 };
+    let empty_words: [u64; 0] = [];
+    let empty: |branch_bounds|::BlockSet = |branch_bounds|::BlockSet { words: @empty_words[..], limit: 0u64 };
+    expect(|dominance|::publish(@mutable workspace.dominators, 1u64, empty, positive, empty, 0u32, false));
     mutable mut_br_4: |branch_bounds|::Branch = |check_workspace|::branches_at(@workspace, (0) as u64);
     mut_br_4.op = |ir|::OP_GE;
     |check_workspace|::set_branches(@mutable workspace, (0) as u64, mut_br_4);

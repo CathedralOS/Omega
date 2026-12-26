@@ -22,11 +22,11 @@ machine call_param_field_bound_extra(
     arg_val: u32,
     bound: |lpir|::ParameterFieldBound
 ) -> bool8 {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
     let block: u64 = match caller_machine_idx > 0u32 && ((caller_machine_idx as u64) - 1u64) < program.machines.length && block_idx > 0u32 {
         true -> ((block_idx as u64) - 1u64) -| (|lpir|::machines_at(program, (caller_machine_idx as u64) - 1u64).block_start as u64),
         false -> workspace.dominators.length
     };
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let req_min: i128 = match bound.lower {
         false -> 0i128,
         true ->
@@ -93,13 +93,13 @@ machine call_param_field_bound_extra(
                 facts,
                 workspace,
                 verdict,
-                @s06_doms[block].positive,
+                @incoming_dominators.positive,
                 true,
                 root_loc,
                 bound,
                 req_min,
                 req_max
-            ) || pfb_branch_holds(program, facts, workspace, verdict, @s06_doms[block].negative, false, root_loc, bound, req_min, req_max));
+            ) || pfb_branch_holds(program, facts, workspace, verdict, @incoming_dominators.negative, false, root_loc, bound, req_min, req_max));
             let prev_call_ok: bool8 = !init_ok && !br_ok && root_loc != 0u32 && block_idx > 0u32 && pfb_prev_call_ensures_holds(
                 program,
                 block_idx,
@@ -1762,8 +1762,8 @@ machine cp_indexed_branch_pfb_holds(
     arg_value: u32,
     bound: |lpir|::ParameterFieldBound
 ) -> bool8 {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
     let block: u64 = (block_idx as u64) -| 1u64;
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     transition !bound.has_index || bound.index_param != 0u32 || bound.is_length || bound.depth > 1u64 || block_idx == 0u32 || block >= workspace.dominators.length {
         true -> false,
         false -> {
@@ -1775,13 +1775,13 @@ machine cp_indexed_branch_pfb_holds(
                 facts,
                 workspace,
                 verdict,
-                @s06_doms[block].positive,
+                @incoming_dominators.positive,
                 true,
                 arg_base,
                 arg_loc,
                 bound,
                 0u64,
-                s06_doms[block].positive.limit,
+                incoming_dominators.positive.limit,
                 b0
             );
             let b2: |cp_shared|::CpInterval = scan_idx_br(
@@ -1789,13 +1789,13 @@ machine cp_indexed_branch_pfb_holds(
                 facts,
                 workspace,
                 verdict,
-                @s06_doms[block].negative,
+                @incoming_dominators.negative,
                 false,
                 arg_base,
                 arg_loc,
                 bound,
                 0u64,
-                s06_doms[block].negative.limit,
+                incoming_dominators.negative.limit,
                 b1
             );
             let ep: i128 = bound.endpoint as i128;

@@ -38,6 +38,22 @@ unchecked predecessor has no usable range. [Projection checks](proofs/bounds/str
 follow each required range once and require the observed field to survive
 every incoming path. Only earlier completed joins may supply evidence.
 
+[Dominance](engine/dominance.omg) stores the three bitsets for each
+completed block as ranges in one growable word buffer. The ranges cover
+dominating blocks and the positive and negative branch outcomes that
+reach the block. The checker borrows the active row from traversal scratch
+while checking instructions. This leaves the workspace available for
+loan and value updates. An intersection clears retired words before a
+later branch can extend the set. The effect walk queues each earlier
+join at most once and checks the order of every edge, even on revisits.
+
+For a branch on a nested Boolean block parameter, the checker follows
+the incoming jumps and discards only values that contradict the branch.
+Each definition has a traversal frame. A completed frame may supply its
+leaves again, while a cycle or an incomplete predecessor prevents
+narrowing. Immutable locals take the union over every surviving leaf.
+The traversal uses one row per machine block and reuses the allocation.
+
 [Loan checks](borrows/borrow_checks.omg) track references derived from both
 temporaries and immutable local bindings. Large blocks use a dynamic buffer
 sized to the instruction range. An escaping reference, an unknown use or

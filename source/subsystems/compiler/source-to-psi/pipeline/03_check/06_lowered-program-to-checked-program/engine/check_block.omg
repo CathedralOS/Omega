@@ -85,12 +85,12 @@ machine check_block(
     return_type: u32,
     local_start: u32,
     local_count: u32,
+    current: |check_workspace|::Dominators,
     states: @mutable |check_workspace|::LocalStateTable,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires block_slot < 4294967294u64 && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
-    let s06_dom_block_local_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let block_id: u32 = (block_slot + 1u64) as u32;
     let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block_slot);
     let ibase: u64 = block.inst_start as u64;
@@ -101,7 +101,22 @@ machine check_block(
     match ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase {
         true -> {
             |cverdict|::expose_value_count(verdict, ibase + icount);
-            loop_insts(program, facts, machine_idx, block_id, block_local_slot, ibase, 0u64, icount, local_start, local_count, states, workspace, verdict);
+            loop_insts(
+                program,
+                facts,
+                machine_idx,
+                block_id,
+                block_local_slot,
+                ibase,
+                0u64,
+                icount,
+                local_start,
+                local_count,
+                @current,
+                states,
+                workspace,
+                verdict
+            );
         },
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_id, 0u32, 0u32)
     };
@@ -122,7 +137,7 @@ machine check_block(
                         && routes.abort.unconditional);
                     match {
                         !workspace.normal_path -> {},
-                        covered || |crash_conditions|::covers_site(program, facts, machine_idx, block.term_val_a, |check_workspace|::branches_slice(workspace), @s06_dom_block_local_slot.positive, program.crash_route_count) ->
+                        covered || |crash_conditions|::covers_site(program, facts, machine_idx, block.term_val_a, |check_workspace|::branches_slice(workspace), @current.positive, program.crash_route_count) ->
                             |check_workspace|::record_discharged_obligation(verdict),
                         _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_idx, block_id, 0, block.term_val_a)
                     };
@@ -317,6 +332,7 @@ machine check_block(
         icount: u64,
         local_start: u32,
         local_count: u32,
+        current: @|check_workspace|::Dominators,
         states: @mutable |check_workspace|::LocalStateTable,
         workspace: @mutable |check_workspace|::MachineCheckWorkspace,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
@@ -344,6 +360,7 @@ machine check_block(
                             ibase + offset,
                             local_start,
                             local_count,
+                            current,
                             states,
                             workspace,
                             verdict
@@ -362,6 +379,7 @@ machine check_block(
                     icount,
                     local_start,
                     local_count,
+                    current,
                     states,
                     workspace,
                     verdict

@@ -1,3 +1,4 @@
+use engine/dominance.omg;
 use fixture_types.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use proofs/bounds/structural/projection_bounds.omg as projections;
@@ -3185,19 +3186,40 @@ public machine test_comparison_outcomes_in_distinct_block_words()
     mutable branches: [|bounds|::Branch; 129];
     branches[0] = |bounds|::Branch { left: value, right: zero, op: |lpir|::OP_EQ, .. };
     branches[128] = branches[0];
-    let empty: |bounds|::BlockSet = |bounds|::BlockSet { .. };
-    let negative: |bounds|::BlockSet = |bounds|::include(empty, 128);
+    let no_bits: [u64; 0] = [];
+    let empty: |bounds|::BlockSet = |bounds|::BlockSet { words: @no_bits[..], limit: 0u64 };
+    let third_word: [u64; 3] = [0u64, 0u64, 1u64];
+    let negative: |bounds|::BlockSet = |bounds|::BlockSet { words: @third_word[..], limit: 129u64 };
     let nonzero: |bounds|::Order = |bounds|::relative(@branches[..], @empty, @negative, value, zero);
     require_ok(!nonzero.equal && nonzero.less && nonzero.greater);
-    let positive: |bounds|::BlockSet = |bounds|::include(empty, 0);
-    let neither: |bounds|::BlockSet = |bounds|::intersect(negative, positive);
-    mutable merged: |bounds|::BlockSet = |bounds|::include(negative, 0);
-    |bounds|::intersect_in_place(@mutable merged, @positive);
-    require_ok(|bounds|::has_block(@merged, 0) && !|bounds|::has_block(@merged, 128));
-    |bounds|::include_in_place(@mutable merged, 190);
-    require_ok(|bounds|::has_block(@merged, 190) && !|bounds|::has_block(@merged, 128));
-    let equal: |bounds|::Order = |bounds|::relative(@branches[..], @positive, @neither, value, zero);
-    require_ok(equal.equal && !equal.less && !equal.greater);
+    let first_edge: [u64; 1] = [1u64];
+    let positive: |bounds|::BlockSet = |bounds|::BlockSet { words: @first_edge[..], limit: 1u64 };
+    match |dominance|::scratch_create() {
+        |dominance|::ScratchOutcome::Failed -> {
+            crash Trap;
+        },
+        |dominance|::ScratchOutcome::Ok { scratch as created } -> {
+            mutable scratch: |dominance|::Scratch = move created;
+            require_ok(|dominance|::scratch_prepare(@mutable scratch, 191u64));
+            |bounds|::copy_block_set_into(@mutable scratch.negative, @negative);
+            |bounds|::intersect_in_place(@mutable scratch.negative, @positive);
+            require_ok(only_equal(@branches[..], @positive, @scratch.negative, value, zero));
+            require_ok(!|dominance|::failed(@scratch));
+            |dominance|::scratch_release(move scratch);
+        }
+    };
+
+    machine only_equal(
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        intersection: @|bounds|::WorkingSet,
+        value: |bounds|::Operand,
+        zero: |bounds|::Operand
+    ) -> bool8 {
+        let neither: |bounds|::BlockSet = |bounds|::view(intersection);
+        let equal: |bounds|::Order = |bounds|::relative(branches, positive, @neither, value, zero);
+        equal.equal && !equal.less && !equal.greater && !|bounds|::has_block(@neither, 128u64)
+    }
 }
 
 public machine test_affine_local_binding_consumes_one_live_resident()
@@ -3447,8 +3469,10 @@ public machine test_payload_evidence_requires_the_selected_edge_and_subject()
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     mutable branches: [|bounds|::Branch; 2];
     branches[0] = |bounds|::read(@program, @program.types, @verdict, |lpir|::blocks_at(@program, 0), 0);
-    let empty: |bounds|::BlockSet = |bounds|::BlockSet { .. };
-    let positive: |bounds|::BlockSet = |bounds|::include(empty, 0);
+    let no_bits: [u64; 0] = [];
+    let empty: |bounds|::BlockSet = |bounds|::BlockSet { words: @no_bits[..], limit: 0u64 };
+    let first_edge: [u64; 1] = [1u64];
+    let positive: |bounds|::BlockSet = |bounds|::BlockSet { words: @first_edge[..], limit: 1u64 };
     mutable read: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_FIELD_READ, arg_a: subject, imm_u64: 52, .. };
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @positive, @empty, read, false) == 52);
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @empty, @empty, read, false) == 0);
@@ -3489,7 +3513,8 @@ public machine test_payload_evidence_requires_the_selected_edge_and_subject()
     _ = |lpir|::set_cases_at(@mutable program, 2, |lpir|::SourceCase { symbol: 54,.. });
     program.case_count = 3;
     read.imm_u64 = 54;
-    let both: |bounds|::BlockSet = |bounds|::include(positive, 1);
+    let two_edges: [u64; 1] = [3u64];
+    let both: |bounds|::BlockSet = |bounds|::BlockSet { words: @two_edges[..], limit: 2u64 };
     branches[1] = branches[0];
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @empty, @both, read, false) == 0);
     branches[1].variant = 53;
@@ -3540,8 +3565,10 @@ public machine test_projected_payload_requires_the_tested_value_and_a_stable_roo
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     mutable branches: [|bounds|::Branch; 1];
     branches[0] = |bounds|::read(@program, @program.types, @verdict, |lpir|::blocks_at(@program, 0), 0);
-    let empty: |bounds|::BlockSet = |bounds|::BlockSet { .. };
-    let positive: |bounds|::BlockSet = |bounds|::include(empty, 0);
+    let no_bits: [u64; 0] = [];
+    let empty: |bounds|::BlockSet = |bounds|::BlockSet { words: @no_bits[..], limit: 0u64 };
+    let first_edge: [u64; 1] = [1u64];
+    let positive: |bounds|::BlockSet = |bounds|::BlockSet { words: @first_edge[..], limit: 1u64 };
     mutable read: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_FIELD_READ, arg_a: subject, imm_u64: 52, .. };
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @positive, @empty, read, false) == 52);
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @empty, @positive, read, false) == 0);

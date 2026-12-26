@@ -1,3 +1,4 @@
+use engine/dominance.omg;
 use fixture_types.omg;
 use dataflow/fact_dag.omg as dag;
 use invocations/call_progress.omg as progress;
@@ -26,6 +27,70 @@ machine s06_test_make_program(
             crash Trap;
         },
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
+    }
+}
+
+public machine test_high_block_definition_must_reach_both_predecessors()
+    satisfies ProgramCapacityTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(@mutable program);
+    let flag: u32 = |ir|::append_local(@mutable program, 10u32, |types|::TYPE_BOOL, true, false);
+    let entry: u32 = |ir|::append_block(@mutable program);
+    let condition: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, |types|::TYPE_BOOL, flag, 0u32, 0u64);
+    let split: u32 = extend_path(@mutable program, entry, 4096u64);
+    let common_value: u32 = |ir|::append_inst(@mutable program, split, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 11u64);
+    let left: u32 = |ir|::append_block(@mutable program);
+    let left_value: u32 = |ir|::append_inst(@mutable program, left, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 12u64);
+    let right: u32 = |ir|::append_block(@mutable program);
+    let join: u32 = |ir|::append_block(@mutable program);
+    |ir|::set_block_terminator(@mutable program, split, |ir|::TERM_BRANCH, condition, 0u32, left, right);
+    |ir|::set_block_terminator(@mutable program, left, |ir|::TERM_JUMP, 0u32, 0u32, join, 0u32);
+    |ir|::set_block_terminator(@mutable program, right, |ir|::TERM_JUMP, 0u32, 0u32, join, 0u32);
+    |ir|::set_block_terminator(@mutable program, join, |ir|::TERM_RETURN, common_value, 0u32, 0u32, 0u32);
+    let count: u32 = program.block_count;
+    check(split == 4097u32 && count == 4100u32);
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        0,
+        |ir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            param_count: 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: entry,
+            block_count: count,
+            ..
+        }
+    );
+    program.machine_count = 1u32;
+    mutable facts: |verdict|::CheckedProgramVerdict = s06_test_make_verdict();
+    |checker|::check_lowered_program(@program, @mutable facts);
+    check(|checker|::is_admitted(@facts) && facts.checked_block_count == count);
+    |ir|::set_block_terminator(@mutable program, join, |ir|::TERM_RETURN, left_value, 0u32, 0u32, 0u32);
+    |checker|::check_lowered_program(@program, @mutable facts);
+    check(!|checker|::is_admitted(@facts) && facts.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |verdict|::verdict_release(move facts);
+    |ir|::lowered_program_release(move program);
+
+    machine extend_path(
+        program: @mutable |ir|::LoweredProgram,
+        previous: u32,
+        remaining: u64
+    ) -> u32
+        reaches |vm|::OsPageMemory
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> previous,
+            false -> {
+                let next: u32 = |ir|::append_block(program);
+                |ir|::set_block_terminator(program, previous, |ir|::TERM_JUMP, 0u32, 0u32, next, 0u32);
+                extend_path(program, next, remaining - 1u64)
+            }
+        }
     }
 }
 
@@ -253,8 +318,10 @@ public machine test_compound_guard_establishes_each_projection_edge()
         }
     };
     let guard: [|bounds|::Branch; 1] = [|bounds|::Branch { op: root.op, left_value: root.arg_a, right_value: root.arg_b,.. }];
-    let empty: |bounds|::BlockSet = |bounds|::BlockSet { .. };
-    let selected: |bounds|::BlockSet = |bounds|::include(empty, 0u64);
+    let no_bits: [u64; 0] = [];
+    let empty: |bounds|::BlockSet = |bounds|::BlockSet { words: @no_bits[..], limit: 0u64 };
+    let first_edge: [u64; 1] = [1u64];
+    let selected: |bounds|::BlockSet = |bounds|::BlockSet { words: @first_edge[..], limit: 1u64 };
     mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
     check(|workspace|::workspace_prepare_machine(@mutable scratch, 1u64, program.inst_count as u64, program.local_count as u64));
     check(|projection_order|::at_most(@program, @scratch.history, low, chain.high, false, @guard[..], @selected, @empty));
@@ -286,16 +353,16 @@ public machine test_wide_join_checks_every_predecessor_and_rejects_back_edges()
     check(|projections|::unchanged(@program, @scratch.history, marker, 0, 1, 1, 100));
     |workspace|::set_pred_sources(@mutable scratch, 65, 65);
     |workspace|::set_pred_sources(@mutable scratch, 66, 0);
-    |workspace|::set_dominators(@mutable scratch, 65, |workspace|::Dominators { effect: marker,.. });
+    |workspace|::set_dominator_effect(@mutable scratch, 65, marker);
     |workspace|::set_block_checked(@mutable scratch, 65, true);
     let outer: u32 = |projections|::join(marker, 0, 67);
-    |workspace|::set_dominators(@mutable scratch, 66, |workspace|::Dominators { effect: outer,.. });
+    |workspace|::set_dominator_effect(@mutable scratch, 66, outer);
     |ssa|::record_block_join_history(66, 67, @mutable scratch);
     check(|projections|::unchanged(@program, @scratch.history, outer, 0, 1, 1, 100));
-    |workspace|::set_dominators(@mutable scratch, 64, |workspace|::Dominators { effect: overwritten,.. });
+    |workspace|::set_dominator_effect(@mutable scratch, 64, overwritten);
     |ssa|::record_block_join_history(65, 66, @mutable scratch);
     check(!|projections|::unchanged(@program, @scratch.history, outer, 0, 1, 1, 100));
-    |workspace|::set_dominators(@mutable scratch, 64, |workspace|::Dominators { effect: outer,.. });
+    |workspace|::set_dominator_effect(@mutable scratch, 64, outer);
     |ssa|::record_block_join_history(65, 66, @mutable scratch);
     check(!|projections|::unchanged(@program, @scratch.history, outer, 0, 1, 1, 100));
     |workspace|::set_block_checked(@mutable scratch, 64, false);
@@ -312,14 +379,14 @@ public machine test_wide_join_checks_every_predecessor_and_rejects_back_edges()
         requires slot <= 65u64
         terminates by 65u64 - slot {
         transition slot == 65u64 {
-            true -> |workspace|::set_dominators(scratch, slot, |workspace|::Dominators { effect: |projections|::join(0, preserved, 66),.. }),
+            true -> |workspace|::set_dominator_effect(scratch, slot, |projections|::join(0, preserved, 66)),
             false -> {
                 let effect: u32 = match slot == 0 {
                     true -> 0,
                     false -> preserved
                 };
                 |workspace|::set_pred_sources(scratch, slot, slot);
-                |workspace|::set_dominators(scratch, slot, |workspace|::Dominators { effect: effect,.. });
+                |workspace|::set_dominator_effect(scratch, slot, effect);
                 |workspace|::set_block_checked(scratch, slot, true);
                 seed_predecessors(scratch, slot + 1u64, preserved)
             }
@@ -537,4 +604,72 @@ public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
     check(|ir|::args_at(program, |ir|::MAX_LOWERED_ARGS) == 2);
     |verdict|::verdict_release(move facts);
     |ir|::lowered_program_release(move program);
+}
+
+public machine test_growing_dominance_uses_only_common_incoming_edges()
+    satisfies ProgramCapacityTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    match |dominance|::scratch_create() {
+        |dominance|::ScratchOutcome::Failed -> {
+            crash Trap;
+        },
+        |dominance|::ScratchOutcome::Ok { scratch as created } -> {
+            mutable scratch: |dominance|::Scratch = move created;
+            check(|dominance|::scratch_prepare(@mutable scratch, 8194u64));
+            |bounds|::include_in_place(@mutable scratch.blocks, 1u64);
+            |bounds|::include_in_place(@mutable scratch.blocks, 4096u64);
+            |bounds|::include_in_place(@mutable scratch.blocks, 8192u64);
+            |bounds|::include_in_place(@mutable scratch.positive, 1u64);
+            let positive: |bounds|::BlockSet = |bounds|::view(@scratch.positive);
+            |bounds|::intersect_in_place(@mutable scratch.blocks, @positive);
+            check(|bounds|::has_working_block(@scratch.blocks, 1u64));
+            check(!|bounds|::has_working_block(@scratch.blocks, 4096u64));
+            |bounds|::include_in_place(@mutable scratch.blocks, 8193u64);
+            check(!|bounds|::has_working_block(@scratch.blocks, 4096u64) && !|bounds|::has_working_block(@scratch.blocks, 8192u64));
+            check(|bounds|::has_working_block(@scratch.blocks, 8193u64));
+            check(!|dominance|::failed(@scratch));
+            match |dominance|::create() {
+                |dominance|::CreateOutcome::Failed -> {
+                    |dominance|::scratch_release(move scratch);
+                    crash Trap;
+                },
+                |dominance|::CreateOutcome::Ok { table as issued } -> {
+                    mutable table: |dominance|::Table = move issued;
+                    check(|dominance|::prepare(@mutable table, 8194u64));
+                    check(|dominance|::publish(
+                        @mutable table,
+                        8193u64,
+                        |bounds|::view(@scratch.blocks),
+                        |bounds|::view(@scratch.positive),
+                        |bounds|::view(@scratch.negative),
+                        29u32,
+                        false
+                    ));
+                    check(verify_published(@table));
+                    check(|dominance|::prepare(@mutable table, 2u64));
+                    check(table.words.length == 0u64 && table.length == 2u64 && |dominance|::row_at(@table, 1u64).effect == 0u32);
+                    check(!|dominance|::publish(
+                        @mutable table,
+                        1u64,
+                        |bounds|::view(@scratch.blocks),
+                        |bounds|::view(@scratch.positive),
+                        |bounds|::view(@scratch.negative),
+                        29u32,
+                        false
+                    ));
+                    |dominance|::release(move table);
+                    |dominance|::scratch_release(move scratch);
+                }
+            };
+        }
+    };
+
+    machine verify_published(
+        table: @|dominance|::Table
+    ) -> bool8 {
+        let row: |dominance|::Row = |dominance|::row_at(table, 8193u64);
+        let blocks: |bounds|::BlockSet = |dominance|::view(table, row.blocks);
+        row.effect == 29u32 && |bounds|::has_block(@blocks, 8193u64) && !|bounds|::has_block(@blocks, 4096u64)
+    }
 }

@@ -594,6 +594,18 @@ machine effect_preserves_field(
 // Follow effects until the requested observation or another join. A join
 // may only refer to completed, earlier joins. This makes revisiting a shared
 // predecessor safe without treating a back edge as evidence of preservation.
+// A slot is queued once. Its queue position and its visit mark have
+// independent dense indices, both bounded by the active block count.
+data JoinVisit [copy] {
+    queued: bool8;
+    slot: u64;
+}
+
+data JoinQueue {
+    case Failed;
+    case Ready(count: u64);
+}
+
 machine follow_effects(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -603,48 +615,36 @@ machine follow_effects(
     local: u32,
     field: u64,
     before: u64,
-    required: @mutable |bounds|::BlockSet,
+    queue: @mutable [JoinVisit],
+    count: u64,
     remaining: u64
-) -> bool8
+) -> JoinQueue
     terminates by remaining {
     let id: u64 = effect as u64;
     transition {
-        effect == prior -> true,
-        remaining == 0u64 || id == 0u64 -> false,
+        effect == prior -> JoinQueue::Ready { count: count },
+        remaining == 0u64 || id == 0u64 -> JoinQueue::Failed,
         id > |ir|::MAX_LOWERED_INSTS -> {
             let slot: u64 = id - |ir|::MAX_LOWERED_INSTS - 1u64;
             let range: JoinRange = history_join(history, slot);
-            transition slot < |bounds|::MAX_BLOCK_SET_SLOTS && range.order > 0u64 && range.order < before {
-                false -> false,
-                true -> {
-                    |bounds|::include_in_place(required, slot);
-                    true
+            transition {
+                slot >= queue.length || range.order == 0u64 || range.order >= before -> JoinQueue::Failed,
+                queue[slot].queued -> JoinQueue::Ready { count: count },
+                count >= queue.length -> JoinQueue::Failed,
+                _ -> {
+                    queue[slot].queued = true;
+                    queue[count].slot = slot;
+                    JoinQueue::Ready { count: count + 1u64 }
                 }
             }
         },
-        id <= history.inst_base || id - 1u64 - history.inst_base >= history.inst_count || id > program.insts.length || id > program.inst_count as u64 -> false,
-        !effect_preserves_field(program, facts, |ir|::insts_at(program, id - 1u64), local, field) -> false,
-        _ -> follow_effects(program, facts, history, previous_at(history, id), prior, local, field, before, required, remaining - 1u64)
+        id <= history.inst_base || id - 1u64 - history.inst_base >= history.inst_count || id > program.insts.length || id > program.inst_count as u64 ->
+            JoinQueue::Failed,
+        !effect_preserves_field(program, facts, |ir|::insts_at(program, id - 1u64), local, field) -> JoinQueue::Failed,
+        _ -> follow_effects(program, facts, history, previous_at(history, id), prior, local, field, before, queue, count, remaining - 1u64)
     }
 }
 
-machine next_required_join(
-    required: @|bounds|::BlockSet,
-    checked: @|bounds|::BlockSet,
-    slot: u64,
-    limit: u64
-) -> u64
-    requires slot <= limit
-    terminates by limit - slot {
-    transition {
-        slot == limit -> limit,
-        |bounds|::has_block(required, slot) && !|bounds|::has_block(checked, slot) -> slot,
-        _ -> next_required_join(required, checked, slot + 1u64, limit)
-    }
-}
-
-// Visit a join at most once. The two sets use the same block domain as
-// dominance. No predecessor is dropped when a join is wider than a word.
 machine unchanged_across_joins(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -654,21 +654,22 @@ machine unchanged_across_joins(
     local: u32,
     field: u64,
     remaining: u64
-) -> bool8 {
-    mutable required: |bounds|::BlockSet = |bounds|::BlockSet { .. };
-    mutable checked: |bounds|::BlockSet = |bounds|::BlockSet { .. };
-    follow_effects(program, facts, history, effect, prior, local, field, history.block_count +| 1u64, @mutable required, remaining) && walk(
-        program,
-        facts,
-        history,
-        prior,
-        local,
-        field,
-        @mutable required,
-        @mutable checked,
-        remaining,
-        history.block_count
-    )
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<JoinVisit>(history.block_count) {
+        |dyn|::CreateOutcome::Failed -> false,
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            mutable visits: |dyn|::DynamicBuffer<JoinVisit> = move buffer;
+            let queue: @mutable [JoinVisit] = |dyn|::as_mut_slice::<JoinVisit>(@mutable visits);
+            let initial: JoinQueue = follow_effects(program, facts, history, effect, prior, local, field, history.block_count +| 1u64, queue, 0u64, remaining);
+            let unchanged: bool8 = match initial {
+                JoinQueue::Failed -> false,
+                JoinQueue::Ready { count } -> walk(program, facts, history, prior, local, field, queue, 0u64, count, remaining)
+            };
+            |dyn|::release::<JoinVisit>(move visits);
+            unchanged
+        }
+    }
 
     machine walk(
         program: @|ir|::LoweredProgram,
@@ -677,26 +678,24 @@ machine unchanged_across_joins(
         prior: u32,
         local: u32,
         field: u64,
-        required: @mutable |bounds|::BlockSet,
-        checked: @mutable |bounds|::BlockSet,
-        remaining: u64,
-        joins_left: u64
+        queue: @mutable [JoinVisit],
+        cursor: u64,
+        count: u64,
+        remaining: u64
     ) -> bool8
-        terminates by joins_left {
-        let limit: u64 = required.limit;
-        let slot: u64 = next_required_join(required, checked, 0u64, limit);
+        requires cursor <= queue.length
+        terminates by queue.length - cursor {
         transition {
-            slot == limit -> true,
-            joins_left == 0u64 || slot >= |bounds|::MAX_BLOCK_SET_SLOTS -> false,
+            cursor == count -> true,
+            cursor >= queue.length || cursor > count || count > queue.length -> false,
             _ -> {
-                let range: JoinRange = history_join(history, slot);
+                let range: JoinRange = history_join(history, queue[cursor].slot);
                 transition range.order == 0u64 || range.begin >= range.end || range.end - range.begin < 2u64 || range.end > history.join_preds.length {
                     true -> false,
                     false -> {
-                        |bounds|::include_in_place(checked, slot);
-                        transition all_edges(program, facts, history, prior, local, field, required, range.begin, range.end, range.order, remaining) {
-                            false -> false,
-                            true -> walk(program, facts, history, prior, local, field, required, checked, remaining, joins_left - 1u64)
+                        transition all_edges(program, facts, history, prior, local, field, queue, count, range.begin, range.end, range.order, remaining) {
+                            JoinQueue::Failed -> false,
+                            JoinQueue::Ready { count as next } -> walk(program, facts, history, prior, local, field, queue, cursor + 1u64, next, remaining)
                         }
                     }
                 }
@@ -711,20 +710,26 @@ machine unchanged_across_joins(
         prior: u32,
         local: u32,
         field: u64,
-        required: @mutable |bounds|::BlockSet,
+        queue: @mutable [JoinVisit],
+        count: u64,
         edge: u64,
         end: u64,
         order: u64,
         remaining: u64
-    ) -> bool8
+    ) -> JoinQueue
         requires edge <= end
         terminates by end - edge {
         let effects: @[u32] = |dyn|::as_slice::<u32>(@history.join_preds);
         transition {
-            edge == end -> true,
-            edge >= effects.length -> false,
-            !follow_effects(program, facts, history, effects[edge], prior, local, field, order, required, remaining) -> false,
-            _ -> all_edges(program, facts, history, prior, local, field, required, edge + 1u64, end, order, remaining)
+            edge == end -> JoinQueue::Ready { count: count },
+            edge >= effects.length -> JoinQueue::Failed,
+            _ -> {
+                transition follow_effects(program, facts, history, effects[edge], prior, local, field, order, queue, count, remaining) {
+                    JoinQueue::Failed -> JoinQueue::Failed,
+                    JoinQueue::Ready { count as next } ->
+                        all_edges(program, facts, history, prior, local, field, queue, next, edge + 1u64, end, order, remaining)
+                }
+            }
         }
     }
 }

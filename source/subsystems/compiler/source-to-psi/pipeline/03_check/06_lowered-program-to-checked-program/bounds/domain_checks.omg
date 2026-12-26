@@ -857,15 +857,15 @@ machine refine_cast_operand_interval(
     transition !seed.known || block_local_slot >= workspace.dominators.length {
         true -> seed,
         false -> {
-            let doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+            let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
             let b0: |cverdict|::Interval = refine_cast_input_with_branches(
                 program,
                 facts,
                 @workspace.history,
                 verdict,
                 |check_workspace|::branches_slice(workspace),
-                @doms[block_local_slot].positive,
-                @doms[block_local_slot].negative,
+                @incoming_dominators.positive,
+                @incoming_dominators.negative,
                 src_local,
                 source,
                 0u64,
@@ -881,8 +881,8 @@ machine refine_cast_operand_interval(
                         @workspace.history,
                         verdict,
                         |check_workspace|::branches_slice(workspace),
-                        @doms[block_local_slot].positive,
-                        @doms[block_local_slot].negative,
+                        @incoming_dominators.positive,
+                        @incoming_dominators.negative,
                         src_local,
                         peeled_source,
                         0u64,
@@ -1475,15 +1475,15 @@ machine seed_u128_cast_interval(
         op_seed.known -> op_seed,
         block_local_slot >= workspace.dominators.length -> |cverdict|::Interval { .. },
         _ -> {
-            let doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+            let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
             scan_u128_upper_branches(
                 program,
                 facts,
                 workspace,
                 verdict,
                 |check_workspace|::branches_slice(workspace),
-                @doms[block_local_slot].positive,
-                @doms[block_local_slot].negative,
+                @incoming_dominators.positive,
+                @incoming_dominators.negative,
                 src_local,
                 source,
                 peeled_source,

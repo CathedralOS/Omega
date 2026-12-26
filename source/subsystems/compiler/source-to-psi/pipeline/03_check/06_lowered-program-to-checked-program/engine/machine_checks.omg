@@ -1,3 +1,4 @@
+use engine/dominance.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use invocations/call_progress.omg;
 use borrows/waiting_guarantees.omg;
@@ -285,7 +286,25 @@ machine check_machines_with_prior(
                 false -> {
                     |crash_contracts|::collect_contracts(program, workspace, 0, machine_count, verdict);
                     check_requirement_ceilings(program, facts, workspace, 0u64, machine_count, verdict);
-                    loop_machines_with_prior(program, facts, 0u64, machine_count, has_mask, prior_reused_mask, states, workspace, verdict);
+                    match |dominance|::scratch_create() {
+                        |dominance|::ScratchOutcome::Failed -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+                        |dominance|::ScratchOutcome::Ok { scratch as created } -> {
+                            mutable scratch: |dominance|::Scratch = move created;
+                            loop_machines_with_prior(
+                                program,
+                                facts,
+                                0u64,
+                                machine_count,
+                                has_mask,
+                                prior_reused_mask,
+                                states,
+                                workspace,
+                                @mutable scratch,
+                                verdict
+                            );
+                            |dominance|::scratch_release(move scratch);
+                        }
+                    };
                     let needed: bool8 = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, facts, 0, machine_count, waits, false);
                     |call_progress|::check(@mutable workspace.calls, program, facts, machine_count, needed, verdict);
                     match needed && |cverdict|::is_ok(verdict) {
@@ -377,6 +396,7 @@ machine loop_machines_with_prior(
     prior_reused_mask: @[u8],
     states: @mutable |check_workspace|::LocalStateTable,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    dominance_scratch: @mutable |dominance|::Scratch,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |vm|::OsPageMemory
@@ -397,7 +417,7 @@ machine loop_machines_with_prior(
                         false -> {}
                     };
                     verdict.checked_machine_count = verdict.checked_machine_count +| 1u32;
-                    loop_machines_with_prior(program, facts, slot + 1u64, limit, has_mask, prior_reused_mask, states, workspace, verdict)
+                    loop_machines_with_prior(program, facts, slot + 1u64, limit, has_mask, prior_reused_mask, states, workspace, dominance_scratch, verdict)
                 },
                 false -> {
                     let machine_id: u32 = (slot + 1u64) as u32;
@@ -450,7 +470,7 @@ machine loop_machines_with_prior(
                                     };
                                     let ws_m_ok: bool8 = |check_workspace|::workspace_prepare_machine(workspace, block_count, inst_span_len, local_count);
                                     let st_m_ok: bool8 = |check_workspace|::local_state_table_prepare(states, local_count);
-                                    let span_ok: bool8 = span.valid && ws_m_ok && st_m_ok;
+                                    let span_ok: bool8 = span.valid && ws_m_ok && st_m_ok && |dominance|::scratch_prepare(dominance_scratch, block_count);
                                     let inst_base: u64 = match span.has_insts {
                                         true -> span.start,
                                         false -> 0u64
@@ -543,6 +563,7 @@ machine loop_machines_with_prior(
                                                                 lowered_machine.local_count,
                                                                 states,
                                                                 workspace,
+                                                                dominance_scratch,
                                                                 verdict
                                                             ),
                                                         _ ->
@@ -587,7 +608,7 @@ machine loop_machines_with_prior(
                         },
                         false -> {}
                     };
-                    loop_machines_with_prior(program, facts, slot + 1u64, limit, has_mask, prior_reused_mask, states, workspace, verdict)
+                    loop_machines_with_prior(program, facts, slot + 1u64, limit, has_mask, prior_reused_mask, states, workspace, dominance_scratch, verdict)
                 }
             }
         },
@@ -645,8 +666,10 @@ machine loop_rpo_blocks(
     local_count: u32,
     states: @mutable |check_workspace|::LocalStateTable,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    dominance_scratch: @mutable |dominance|::Scratch,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
+    reaches |vm|::OsPageMemory
     requires order_index <= ordered_len && ordered_len <= block_count && block_count <= |check_workspace|::MAX_MACHINE_BLOCKS
     requires block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start
     requires entry_local_slot < block_count
@@ -684,9 +707,10 @@ machine loop_rpo_blocks(
                         entry in |local_states|::BlockEntry::Unreached -> {},
                         entry in |local_states|::BlockEntry::Capacity || row_base > workspace.exit_slots || (local_count as u64) > workspace.exit_slots - row_base ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, 0u32, 0u32, 0u32),
+                        !|ssa|::compute_block_dominators_into(program, verdict, block_start, block_local_slot, entry_local_slot, block_count, dominance_scratch, workspace) ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, 0u32, 0u32, 0u32),
                         _ -> {
                             workspace.normal_path = block_local_slot == entry_local_slot || |check_workspace|::normal_entry_at(workspace, block_local_slot);
-                            |ssa|::compute_block_dominators_into(program, verdict, block_start, block_local_slot, entry_local_slot, block_count, workspace);
                             |ssa|::narrow_correlated_locals(
                                 program,
                                 facts,
@@ -696,9 +720,14 @@ machine loop_rpo_blocks(
                                 local_count as u64,
                                 block_local_slot,
                                 entry_local_slot,
+                                dominance_scratch,
                                 workspace,
                                 states
                             );
+                            match |dominance|::failed(dominance_scratch) {
+                                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, 0u32, 0u32, 0u32),
+                                false -> {}
+                            };
                             match block_local_slot != entry_local_slot {
                                 true -> {
                                     |local_states|::tighten_immutable_param_comparisons(program, facts, machine_idx, states);
@@ -717,6 +746,7 @@ machine loop_rpo_blocks(
                                 return_type,
                                 local_start,
                                 local_count,
+                                |check_workspace|::current_dominators(dominance_scratch),
                                 states,
                                 workspace,
                                 verdict
@@ -730,13 +760,7 @@ machine loop_rpo_blocks(
                                         |branch_bounds|::read(program, facts, verdict, block, block_start)
                                     );
                                     let latest_effect: u32 = workspace.history.latest;
-                                    let doms_mut: @mutable [|check_workspace|::Dominators] = |check_workspace|::dominators_mut_slice(workspace);
-                                    match block_local_slot < doms_mut.length {
-                                        true -> {
-                                            doms_mut[block_local_slot].effect = latest_effect;
-                                        },
-                                        false -> {}
-                                    };
+                                    |check_workspace|::set_dominator_effect(workspace, block_local_slot, latest_effect);
                                     forward = forwards_locals(workspace, block, block_start, entry_local_slot, block_local_slot, order_index + 1, ordered_len);
                                     match forward || |local_states|::snapshot_block_exit_states(
                                             local_start as u64,
@@ -774,6 +798,7 @@ machine loop_rpo_blocks(
                 local_count,
                 states,
                 workspace,
+                dominance_scratch,
                 verdict
             )
         },

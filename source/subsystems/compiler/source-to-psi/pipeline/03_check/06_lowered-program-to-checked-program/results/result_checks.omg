@@ -4805,6 +4805,16 @@ machine proves_ensures_guards(
 
 // Discharge field postconditions at every normal return. Indexed paths
 // retain their existing equality and constant-bound interpretation.
+// The root and its pending phi inputs belong to this machine. Count the
+// active value span and both successor edges per block, independently of
+// the representable program-wide block ID range.
+machine pending_result_slots(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    owner: |lpir|::LoweredMachine
+) -> u64 {
+    1u64 +| workspace.inst_count +| ((owner.block_count as u64) *| 2u64)
+}
+
 data GuardWork [copy] {
     id: u32;
     block_idx: u32;
@@ -5766,12 +5776,8 @@ machine proves_ensures_field_bounds(
                         visit_guarded(program, facts, owner, owner_row, bound, workspace, verdict, @mutable pending[..], 1u64, 4u64)
                     },
                     false -> {
-                        let edge_hint: u64 = (owner_row.block_count as u64) *| 2u64;
-                        let cap: u64 = match edge_hint > |check_workspace|::MAX_MACHINE_EDGES {
-                            true -> edge_hint,
-                            false -> |check_workspace|::MAX_MACHINE_EDGES
-                        };
-                        transition |dyn|::allocate_zeroed::<GuardWork>(cap) {
+                        let pending_slots: u64 = pending_result_slots(workspace, owner_row);
+                        transition |dyn|::allocate_zeroed::<GuardWork>(pending_slots) {
                             |dyn|::CreateOutcome::Failed -> false,
                             |dyn|::CreateOutcome::Ok { buffer } -> {
                                 mutable pending_buf: |dyn|::DynamicBuffer<GuardWork> = move buffer;
@@ -5780,7 +5786,18 @@ machine proves_ensures_field_bounds(
                                     false -> false,
                                     true -> {
                                         slice[0] = root_work;
-                                        visit_guarded(program, facts, owner, owner_row, bound, workspace, verdict, slice, 1u64, cap)
+                                        visit_guarded(
+                                            program,
+                                            facts,
+                                            owner,
+                                            owner_row,
+                                            bound,
+                                            workspace,
+                                            verdict,
+                                            slice,
+                                            1u64,
+                                            pending_slots *| (owner_row.block_count as u64)
+                                        )
                                     }
                                 };
                                 |dyn|::release::<GuardWork>(move pending_buf);
@@ -7554,12 +7571,8 @@ machine proves_all_result_excluded_variants(
                 visit_excluded(program, owner_row, excluded_variant, workspace, @mutable pending[..], 1u64, 4u64)
             },
             false -> {
-                let edge_hint: u64 = (owner_row.block_count as u64) *| 2u64;
-                let cap: u64 = match edge_hint > |check_workspace|::MAX_MACHINE_EDGES {
-                    true -> edge_hint,
-                    false -> |check_workspace|::MAX_MACHINE_EDGES
-                };
-                transition |dyn|::allocate_zeroed::<u32>(cap) {
+                let pending_slots: u64 = pending_result_slots(workspace, owner_row);
+                transition |dyn|::allocate_zeroed::<u32>(pending_slots) {
                     |dyn|::CreateOutcome::Failed -> false,
                     |dyn|::CreateOutcome::Ok { buffer } -> {
                         mutable pending_buf: |dyn|::DynamicBuffer<u32> = move buffer;
@@ -7568,7 +7581,7 @@ machine proves_all_result_excluded_variants(
                             false -> false,
                             true -> {
                                 slice[0] = value_id;
-                                visit_excluded(program, owner_row, excluded_variant, workspace, slice, 1u64, cap)
+                                visit_excluded(program, owner_row, excluded_variant, workspace, slice, 1u64, pending_slots *| (owner_row.block_count as u64))
                             }
                         };
                         |dyn|::release::<u32>(move pending_buf);
@@ -7705,12 +7718,8 @@ machine proves_all_result_case_disjunctions(
                 visit_disj(program, owner_row, disj, workspace, @mutable pending[..], 1u64, 4u64)
             },
             false -> {
-                let edge_hint: u64 = (owner_row.block_count as u64) *| 2u64;
-                let cap: u64 = match edge_hint > |check_workspace|::MAX_MACHINE_EDGES {
-                    true -> edge_hint,
-                    false -> |check_workspace|::MAX_MACHINE_EDGES
-                };
-                transition |dyn|::allocate_zeroed::<u32>(cap) {
+                let pending_slots: u64 = pending_result_slots(workspace, owner_row);
+                transition |dyn|::allocate_zeroed::<u32>(pending_slots) {
                     |dyn|::CreateOutcome::Failed -> false,
                     |dyn|::CreateOutcome::Ok { buffer } -> {
                         mutable pending_buf: |dyn|::DynamicBuffer<u32> = move buffer;
@@ -7719,7 +7728,7 @@ machine proves_all_result_case_disjunctions(
                             false -> false,
                             true -> {
                                 slice[0] = value_id;
-                                visit_disj(program, owner_row, disj, workspace, slice, 1u64, cap)
+                                visit_disj(program, owner_row, disj, workspace, slice, 1u64, pending_slots *| (owner_row.block_count as u64))
                             }
                         };
                         |dyn|::release::<u32>(move pending_buf);
@@ -7862,12 +7871,8 @@ machine proves_variant_guarded(
                     visit_variant_guarded(program, facts, owner, owner_row, bound, workspace, verdict, @mutable pending[..], 1u64, 4u64)
                 },
                 false -> {
-                    let edge_hint: u64 = (owner_row.block_count as u64) *| 2u64;
-                    let cap: u64 = match edge_hint > |check_workspace|::MAX_MACHINE_EDGES {
-                        true -> edge_hint,
-                        false -> |check_workspace|::MAX_MACHINE_EDGES
-                    };
-                    transition |dyn|::allocate_zeroed::<VariantGuardWork>(cap) {
+                    let pending_slots: u64 = pending_result_slots(workspace, owner_row);
+                    transition |dyn|::allocate_zeroed::<VariantGuardWork>(pending_slots) {
                         |dyn|::CreateOutcome::Failed -> false,
                         |dyn|::CreateOutcome::Ok { buffer } -> {
                             mutable pending_buf: |dyn|::DynamicBuffer<VariantGuardWork> = move buffer;
@@ -7876,7 +7881,18 @@ machine proves_variant_guarded(
                                 false -> false,
                                 true -> {
                                     slice[0] = root_work;
-                                    visit_variant_guarded(program, facts, owner, owner_row, bound, workspace, verdict, slice, 1u64, cap)
+                                    visit_variant_guarded(
+                                        program,
+                                        facts,
+                                        owner,
+                                        owner_row,
+                                        bound,
+                                        workspace,
+                                        verdict,
+                                        slice,
+                                        1u64,
+                                        pending_slots *| (owner_row.block_count as u64)
+                                    )
                                 }
                             };
                             |dyn|::release::<VariantGuardWork>(move pending_buf);

@@ -740,7 +740,8 @@ machine projected_field(
     carrier: u32
 ) -> bool8 {
     let branches: [|branch_bounds|::Branch; 0] = [];
-    let empty: |branch_bounds|::BlockSet = |branch_bounds|::BlockSet { .. };
+    let no_bits: [u64; 0] = [];
+    let empty: |branch_bounds|::BlockSet = |branch_bounds|::BlockSet { words: @no_bits[..], limit: 0u64 };
     |record_limits|::valid_field(program, facts, progress.rank_upper_local, progress.rank_upper_path, carrier) && (progress.bounded_distance || |record_limits|::bounded_cursor(
         program,
         owner,

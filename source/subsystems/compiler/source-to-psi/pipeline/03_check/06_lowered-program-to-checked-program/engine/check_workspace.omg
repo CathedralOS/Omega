@@ -1,3 +1,4 @@
+use engine/dominance.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use invocations/call_progress.omg;
 use engine/deadlock_graph.omg;
@@ -14,9 +15,9 @@ use {stage06_proof_search}/fact_tables.omg as s6_search;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-// Per-machine CFG limit; decoupled from the program-wide block pool so
-// `MachineCheckWorkspace` stays compact when scaling `MAX_LOWERED_BLOCKS`.
-const MAX_MACHINE_BLOCKS: u64 = 4096u64;
+// Identifier bound from the input representation. Storage is sized by the
+// current machine and the words actually published by each block.
+const MAX_MACHINE_BLOCKS: u64 = |lpir|::MAX_LOWERED_BLOCKS;
 
 const OFFSET_COUNT: u64 = MAX_MACHINE_BLOCKS + 1u64;
 const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
@@ -233,7 +234,7 @@ public data MachineCheckWorkspace [linear] {
     component_buf: |dyn|::DynamicBuffer<u64>;
     pending: |dyn|::DynamicBuffer<u64>;
     out_cyclic: |dyn|::DynamicBuffer<u8>;
-    dominators: |dyn|::DynamicBuffer<Dominators>;
+    dominators: |dominance|::Table;
     block_checked: |dyn|::DynamicBuffer<bool8>;
     normal_entry: |dyn|::DynamicBuffer<bool8>;
     normal_exit: |dyn|::DynamicBuffer<bool8>;
@@ -486,7 +487,7 @@ data WsBundleB [linear] {
     component_buf: |dyn|::DynamicBuffer<u64>;
     pending: |dyn|::DynamicBuffer<u64>;
     out_cyclic: |dyn|::DynamicBuffer<u8>;
-    dominators: |dyn|::DynamicBuffer<Dominators>;
+    dominators: |dominance|::Table;
     block_checked: |dyn|::DynamicBuffer<bool8>;
 }
 data WsBundleBCreate {
@@ -502,12 +503,12 @@ machine WsBundleB_create_s4(
     component_buf: |dyn|::DynamicBuffer<u64>,
     pending: |dyn|::DynamicBuffer<u64>,
     out_cyclic: |dyn|::DynamicBuffer<u8>,
-    dominators: |dyn|::DynamicBuffer<Dominators>
+    dominators: |dominance|::Table
 ) -> WsBundleBCreate
     reaches |vm|::OsPageMemory {
     transition |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<Dominators>(move dominators);
+            |dominance|::release(move dominators);
             |dyn|::release::<u8>(move out_cyclic);
             |dyn|::release::<u64>(move pending);
             |dyn|::release::<u64>(move component_buf);
@@ -554,8 +555,8 @@ machine WsBundleB_create_s3(
             WsBundleBCreate::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as out_cyclic } ->
-            match |dyn|::allocate::<Dominators>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
+            match |dominance|::create() {
+                |dominance|::CreateOutcome::Failed -> {
                     |dyn|::release::<u8>(move out_cyclic);
                     |dyn|::release::<u64>(move pending);
                     |dyn|::release::<u64>(move component_buf);
@@ -565,7 +566,7 @@ machine WsBundleB_create_s3(
                     |dyn|::release::<u8>(move visited);
                     WsBundleBCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as dominators } ->
+                |dominance|::CreateOutcome::Ok { table as dominators } ->
                     WsBundleB_create_s4(
                         move visited,
                         move dfs_stack,
@@ -667,7 +668,7 @@ machine WsBundleB_release(
         block_checked
     } = move part;
     |dyn|::release::<bool8>(move block_checked);
-    |dyn|::release::<Dominators>(move dominators);
+    |dominance|::release(move dominators);
     |dyn|::release::<u8>(move out_cyclic);
     |dyn|::release::<u64>(move pending);
     |dyn|::release::<u64>(move component_buf);
@@ -2158,45 +2159,48 @@ public machine set_out_cyclic(
     }
 }
 
-public machine dominators_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[Dominators]
-    reaches none
-    ensures result.length == workspace.dominators.length {
-    |dyn|::as_slice::<Dominators>(@workspace.dominators)
-}
-
-public machine dominators_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [Dominators]
-    reaches none
-    ensures result.length == workspace.dominators.length {
-    |dyn|::as_mut_slice::<Dominators>(@mutable workspace.dominators)
-}
-
-public machine dominators_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> Dominators {
-    let s: @[Dominators] = |dyn|::as_slice::<Dominators>(@workspace.dominators);
-    match slot < s.length {
-        true -> s[slot],
-        false -> Dominators { .. }
+// Block checking mutates loans and values in the workspace. Borrow the
+// just-published row from traversal scratch for the duration of that block.
+public machine current_dominators<'store>(
+    scratch: @'store |dominance|::Scratch
+) -> Dominators<'store> {
+    Dominators {
+        blocks: |branch_bounds|::view(@scratch.blocks),
+        positive: |branch_bounds|::view(@scratch.positive),
+        negative: |branch_bounds|::view(@scratch.negative),
+        effect: scratch.effect,
+        correlated: scratch.correlated
     }
 }
 
-public machine set_dominators(
+public machine dominators_at<'store>(
+    workspace: @'store MachineCheckWorkspace,
+    slot: u64
+) -> Dominators<'store> {
+    let row: |dominance|::Row = |dominance|::row_at(@workspace.dominators, slot);
+    Dominators {
+        blocks: |dominance|::view(@workspace.dominators, row.blocks),
+        positive: |dominance|::view(@workspace.dominators, row.positive),
+        negative: |dominance|::view(@workspace.dominators, row.negative),
+        effect: row.effect,
+        correlated: row.correlated
+    }
+}
+
+public machine set_dominator_effect(
     workspace: @mutable MachineCheckWorkspace,
     slot: u64,
-    value: Dominators
+    effect: u32
 ) {
-    let s: @mutable [Dominators] = |dyn|::as_mut_slice::<Dominators>(@mutable workspace.dominators);
-    match slot < s.length {
+    let rows: @mutable [|dominance|::Row] = |dyn|::as_mut_slice::<|dominance|::Row>(@mutable workspace.dominators.rows);
+    match slot < rows.length {
         true -> {
-            s[slot] = value;
+            rows[slot].effect = effect;
         },
-        false -> {}
-    }
+        false -> {
+            workspace.proof_storage_failed = true;
+        }
+    };
 }
 
 public machine block_checked_slice(
@@ -3828,7 +3832,7 @@ public machine workspace_release(
     |dyn|::release::<bool8>(move normal_exit);
     |dyn|::release::<bool8>(move normal_entry);
     |dyn|::release::<bool8>(move block_checked);
-    |dyn|::release::<Dominators>(move dominators);
+    |dominance|::release(move dominators);
     |dyn|::release::<u8>(move out_cyclic);
     |dyn|::release::<u64>(move pending);
     |dyn|::release::<u64>(move component_buf);
@@ -3902,7 +3906,7 @@ public machine workspace_prepare_machine(
     let ok_14: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.component_buf, block_count);
     let ok_15: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.pending, block_count);
     let ok_16: bool8 = |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable workspace.out_cyclic, block_count);
-    let ok_17: bool8 = |dyn|::ensure_len_zeroed_in_place::<Dominators>(@mutable workspace.dominators, block_count);
+    let ok_17: bool8 = |dominance|::prepare(@mutable workspace.dominators, block_count);
     let ok_18: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.block_checked, block_count);
     let ok_19: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.normal_entry, block_count);
     let ok_20: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.normal_exit, block_count);
@@ -4070,7 +4074,6 @@ machine reset_machine_workspace(
         terminates by limit - block_index {
         transition block_index < limit {
             true -> {
-                clear_dominator_slot(workspace, block_index);
                 set_block_checked(workspace, block_index, false);
                 set_normal_entry(workspace, block_index, false);
                 set_normal_exit(workspace, block_index, false);
@@ -4126,52 +4129,10 @@ machine reset_machine_workspace(
 // A block bit records SSA dominance. An edge bit records which outcome
 // of that block's comparison every incoming path has taken.
 
-machine clear_dominator_slot(
-    workspace: @mutable MachineCheckWorkspace,
-    block_index: u64
-) {
-    let doms: @mutable [Dominators] = |dyn|::as_mut_slice::<Dominators>(@mutable workspace.dominators);
-    match block_index < doms.length {
-        true -> {
-            doms[block_index] = Dominators { .. };
-        },
-        false -> {}
-    }
-}
-
-machine clear_block_set(
-    set: @mutable |branch_bounds|::BlockSet
-) {
-    let old_limit: u64 = set.limit;
-    let clamped: u64 = match old_limit <= MAX_MACHINE_BLOCKS {
-        true -> old_limit,
-        false -> MAX_MACHINE_BLOCKS
-    };
-    let word_count: u64 = (clamped + 63u64) >> 6u64;
-    clear_words(@mutable set.words[..], 0u64, word_count);
-    set.limit = 0u64;
-
-    machine clear_words(
-        words: @mutable [u64],
-        index: u64,
-        limit: u64
-    )
-        requires index <= limit && limit <= words.length
-        terminates by limit - index {
-        transition index < limit {
-            true -> {
-                words[index] = 0u64;
-                clear_words(words, index + 1u64, limit)
-            },
-            false -> {}
-        }
-    }
-}
-
-public data Dominators [copy] {
-    blocks: |branch_bounds|::BlockSet;
-    positive: |branch_bounds|::BlockSet;
-    negative: |branch_bounds|::BlockSet;
+public data Dominators<'store> [copy] {
+    blocks: |branch_bounds|::BlockSet<'store>;
+    positive: |branch_bounds|::BlockSet<'store>;
+    negative: |branch_bounds|::BlockSet<'store>;
     effect: u32;
     correlated: bool8;
 }
@@ -5007,46 +4968,28 @@ public machine effective_proof_index_expansion_terms(
     }
 }
 
-public machine dominator_positive_at(
-    workspace: @MachineCheckWorkspace,
+public machine dominator_positive_at<'store>(
+    workspace: @'store MachineCheckWorkspace,
     slot: u64
-) -> |branch_bounds|::BlockSet {
-    let doms: @[Dominators] = |dyn|::as_slice::<Dominators>(@workspace.dominators);
-    match slot < doms.length {
-        true -> {
-            let d: Dominators = doms[slot];
-            d.positive
-        },
-        false -> |branch_bounds|::BlockSet { .. }
-    }
+) -> |branch_bounds|::BlockSet<'store> {
+    let row: |dominance|::Row = |dominance|::row_at(@workspace.dominators, slot);
+    |dominance|::view(@workspace.dominators, row.positive)
 }
 
-public machine dominator_negative_at(
-    workspace: @MachineCheckWorkspace,
+public machine dominator_negative_at<'store>(
+    workspace: @'store MachineCheckWorkspace,
     slot: u64
-) -> |branch_bounds|::BlockSet {
-    let doms: @[Dominators] = |dyn|::as_slice::<Dominators>(@workspace.dominators);
-    match slot < doms.length {
-        true -> {
-            let d: Dominators = doms[slot];
-            d.negative
-        },
-        false -> |branch_bounds|::BlockSet { .. }
-    }
+) -> |branch_bounds|::BlockSet<'store> {
+    let row: |dominance|::Row = |dominance|::row_at(@workspace.dominators, slot);
+    |dominance|::view(@workspace.dominators, row.negative)
 }
 
-public machine dominator_blocks_at(
-    workspace: @MachineCheckWorkspace,
+public machine dominator_blocks_at<'store>(
+    workspace: @'store MachineCheckWorkspace,
     slot: u64
-) -> |branch_bounds|::BlockSet {
-    let doms: @[Dominators] = |dyn|::as_slice::<Dominators>(@workspace.dominators);
-    match slot < doms.length {
-        true -> {
-            let d: Dominators = doms[slot];
-            d.blocks
-        },
-        false -> |branch_bounds|::BlockSet { .. }
-    }
+) -> |branch_bounds|::BlockSet<'store> {
+    let row: |dominance|::Row = |dominance|::row_at(@workspace.dominators, slot);
+    |dominance|::view(@workspace.dominators, row.blocks)
 }
 
 public machine dominator_positive_has(
