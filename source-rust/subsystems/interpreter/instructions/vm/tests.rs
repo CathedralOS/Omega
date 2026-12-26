@@ -1061,6 +1061,15 @@ fn fast_record_paths_enforce_write_only_read_and_linear_store_custody() {
 
 #[test]
 fn fast_scalar_record_lifecycle_and_structural_call_match_semantics() {
+    run_record_store(terminal_psi::StructuralStoreDisposition::ReplaceDiscardable);
+}
+
+#[test]
+fn vacant_affine_local_takes_the_source_rows_and_keeps_its_frontier() {
+    run_record_store(terminal_psi::StructuralStoreDisposition::Vacant);
+}
+
+fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
     let mut module = (**empty_program().catalogs).clone();
     let record_type_id = StructuralTypeId::new(1).unwrap();
     let left_identity = terminal_psi::TerminalIdentityIndex(1);
@@ -1344,7 +1353,7 @@ fn fast_scalar_record_lifecycle_and_structural_call_match_semantics() {
                     OperationId::new(6).unwrap(),
                     OperationResult::Unit,
                     OperationKind::StoreStructuralField {
-                        disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
+                        disposition,
                         destination: p_local,
                         path: Vec::new(),
                         field: None,
@@ -1459,13 +1468,86 @@ fn fast_scalar_record_lifecycle_and_structural_call_match_semantics() {
             ..
         }
     ));
-    assert!(matches!(
-        main_ops[5],
-        CompiledOp::FastStoreScalarRecord {
-            source_is_affine: true,
-            ..
+    if disposition == terminal_psi::StructuralStoreDisposition::Vacant {
+        assert!(matches!(
+            main_ops[5],
+            CompiledOp::FastMovePlainValue {
+                target: PlainMoveTarget::VacantLocal(place), ..
+            } if place == p_local
+        ));
+        // Exercise compiled dispatch directly: resume alone could pass by
+        // taking the generic store on every iteration.
+        let mut probe = TerminalExecution::start_with_program(
+            Arc::clone(&program),
+            &[],
+            Default::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        for op in &main_ops[..5] {
+            assert!(matches!(
+                probe
+                    .try_execute_compiled_op(op, &main_compiled.pools, &program)
+                    .unwrap(),
+                Some(OperationFlow::Advance)
+            ));
         }
-    ));
+        probe.settle_storage_transfers();
+        let initial = probe.structural_values.get(&p_init).unwrap().clone();
+        let local = probe
+            .structural_values
+            .get(&p_local)
+            .unwrap()
+            .opaque_identity;
+        let alias = PlaceId::new(100).unwrap();
+        probe
+            .structural_values
+            .insert(alias, initial.clone())
+            .unwrap();
+        assert!(
+            probe
+                .try_execute_compiled_op(&main_ops[5], &main_compiled.pools, &program)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            probe
+                .structural_values
+                .get(&p_local)
+                .unwrap()
+                .opaque_identity,
+            local
+        );
+        probe.structural_values.remove(&alias);
+        assert!(matches!(
+            probe
+                .try_execute_compiled_op(&main_ops[5], &main_compiled.pools, &program)
+                .unwrap(),
+            Some(OperationFlow::Advance)
+        ));
+        assert!(!probe.structural_values.contains_key(&p_init));
+        assert_eq!(
+            probe
+                .structural_values
+                .get(&p_local)
+                .unwrap()
+                .opaque_identity,
+            initial.opaque_identity
+        );
+        let frontier = probe.live_affine_frontier.as_slice();
+        assert_eq!(frontier.len(), 1);
+        assert_eq!(frontier[0].place, p_local);
+        assert!(frontier[0].path.is_empty());
+    } else {
+        assert!(matches!(
+            main_ops[5],
+            CompiledOp::FastStoreScalarRecord {
+                source_is_affine: true,
+                ..
+            }
+        ));
+    }
     assert!(matches!(
         main_ops[6],
         CompiledOp::FastBorrowedCall {

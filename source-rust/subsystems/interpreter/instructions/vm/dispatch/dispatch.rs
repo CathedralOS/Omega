@@ -588,9 +588,9 @@ impl TerminalExecution<'_> {
             ),
             CompiledOp::FastMovePlainValue {
                 source,
-                result_place,
+                target,
                 structural_type,
-            } => self.exec_fast_move_plain_value(source, result_place, structural_type),
+            } => self.exec_fast_move_plain_value(source, *target, structural_type),
             CompiledOp::FastCopyPlainInline {
                 source,
                 expected_source_type,

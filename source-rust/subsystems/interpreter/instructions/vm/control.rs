@@ -341,7 +341,21 @@ fn operation(
         }
         F::FastMovePlainValue {
             source,
-            result_place,
+            target: PlainMoveTarget::VacantLocal(place),
+            structural_type,
+        } => {
+            matches!(&op.kind, K::StoreStructuralField {
+                disposition: terminal_psi::StructuralStoreDisposition::Vacant,
+                destination, path, field: None, value, ..
+            } if destination == place && path.is_empty() && value.place == *source
+                && value.path.is_empty() && value.access == StructuralAccess::Owned)
+                && matches!(op.result, OperationResult::Unit)
+                && machine.structural_place_type(*source) == Some(*structural_type)
+                && machine.structural_place_type(*place) == Some(*structural_type)
+        }
+        F::FastMovePlainValue {
+            source,
+            target: PlainMoveTarget::Result(result_place),
             structural_type,
         } => {
             matches!(
