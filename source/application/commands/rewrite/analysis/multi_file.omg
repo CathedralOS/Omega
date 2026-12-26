@@ -83,21 +83,18 @@ machine advance_snapshot_cursor(
     }
 }
 
-machine count_same_source_findings(
+machine advance_same_source_findings(
     findings: @[RewriteFindingRow],
     index: u64,
     target_source_id: u64
 ) -> u64
     requires index <= findings.length
-    ensures result <= findings.length - index
+    ensures result >= index && result <= findings.length
     terminates by findings.length - index {
-    match index == findings.length {
-        true -> 0u64,
-        false ->
-            match findings[index].source_id == target_source_id {
-                false -> 0u64,
-                true -> 1u64 + count_same_source_findings(findings, index + 1u64, target_source_id)
-            }
+    transition {
+        index == findings.length -> index,
+        findings[index].source_id != target_source_id -> index,
+        _ -> advance_same_source_findings(findings, index + 1u64, target_source_id)
     }
 }
 
@@ -124,17 +121,18 @@ machine group_loop(
                     match group_count < out_groups.length {
                         false -> GroupOutcome { status: GROUP_ERR_CAPACITY, group_count: 0u64 },
                         true -> {
-                            let run_len: u64 = count_same_source_findings(findings, finding_cursor, source_id);
-                            match run_len == 0u64 {
+                            let next_cursor: u64 = advance_same_source_findings(findings, finding_cursor, source_id);
+                            match next_cursor <= finding_cursor {
                                 true -> GroupOutcome { status: GROUP_ERR_MISSING_SNAPSHOT, group_count: 0u64 },
                                 false -> {
+                                    let run_len: u64 = next_cursor - finding_cursor;
                                     out_groups[group_count] = RewriteFileGroup {
                                         source_id: source_id,
                                         snapshot_index: snapshots[matched_pos].snapshot_index,
                                         finding_start: finding_cursor,
                                         finding_count: run_len
                                     };
-                                    group_loop(snapshots, findings, out_groups, matched_pos + 1u64, finding_cursor + run_len, group_count + 1u64)
+                                    group_loop(snapshots, findings, out_groups, matched_pos + 1u64, next_cursor, group_count + 1u64)
                                 }
                             }
                         }
