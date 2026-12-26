@@ -7,19 +7,50 @@ use super::super::{
 };
 use super::{P0, P1, P2, P3, P4, P5};
 
+#[derive(Clone, Copy)]
+pub(super) struct PackedWidenSpec {
+    pub(super) src_bytes: u8,
+    pub(super) dst_bytes: u8,
+    pub(super) count: usize,
+    pub(super) src_offset_bytes: u64,
+    pub(super) signed: bool,
+    pub(super) zero_pad_lanes: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PackedNarrowSpec {
+    pub(super) src_bytes: u8,
+    pub(super) dst_bytes: u8,
+    pub(super) count: usize,
+    pub(super) min_val: u64,
+    pub(super) max_val: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PackedPairNarrowSpec {
+    pub(super) src_bytes: u8,
+    pub(super) dst_bytes: u8,
+    pub(super) half_count: usize,
+    pub(super) min_val: u64,
+    pub(super) max_val: u64,
+    pub(super) lanes_128: usize,
+}
+
 impl Selector<'_> {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_packed_widen(
         &mut self,
         result_place: PlaceId,
         source: &StructuralArgument,
-        src_bytes: u8,
-        dst_bytes: u8,
-        count: usize,
-        src_offset_bytes: u64,
-        signed: bool,
-        zero_pad_lanes: usize,
+        spec: PackedWidenSpec,
     ) -> Result<(), String> {
+        let PackedWidenSpec {
+            src_bytes,
+            dst_bytes,
+            count,
+            src_offset_bytes,
+            signed,
+            zero_pad_lanes,
+        } = spec;
         self.resolve_packed_argument(source)?;
         self.code.push(Instruction::Mov(P1, SCRATCH));
         if src_offset_bytes > 0 {
@@ -74,17 +105,19 @@ impl Selector<'_> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_packed_narrow_saturating(
         &mut self,
         result_place: PlaceId,
         source: &StructuralArgument,
-        src_bytes: u8,
-        dst_bytes: u8,
-        count: usize,
-        min_val: u64,
-        max_val: u64,
+        spec: PackedNarrowSpec,
     ) -> Result<(), String> {
+        let PackedNarrowSpec {
+            src_bytes,
+            dst_bytes,
+            count,
+            min_val,
+            max_val,
+        } = spec;
         self.resolve_packed_argument(source)?;
         self.code.push(Instruction::Mov(P1, SCRATCH));
         self.local_address(result_place)?;
@@ -340,19 +373,21 @@ impl Selector<'_> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_packed_pair_narrow_saturating(
         &mut self,
         result_place: PlaceId,
         left: &StructuralArgument,
         right: &StructuralArgument,
-        src_bytes: u8,
-        dst_bytes: u8,
-        half_count: usize,
-        min_val: u64,
-        max_val: u64,
-        lanes_128: usize,
+        spec: PackedPairNarrowSpec,
     ) -> Result<(), String> {
+        let PackedPairNarrowSpec {
+            src_bytes,
+            dst_bytes,
+            half_count,
+            min_val,
+            max_val,
+            lanes_128,
+        } = spec;
         let src_half_bytes = (half_count * usize::from(src_bytes)) as u64;
         let dst_half_bytes = (half_count * usize::from(dst_bytes)) as u64;
         self.resolve_packed_argument(left)?;

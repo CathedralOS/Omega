@@ -256,44 +256,134 @@ impl Selector<'_> {
                 false,
                 PackedLaneReduceOp::Max,
             ),
-            UnaryOp::WidenU8x8ToI16x8 => {
-                self.emit_packed_widen(result_place, source, 1, 2, 8, 0, false, 0)
-            }
-            UnaryOp::WidenU8x4ToI16x8 => {
-                self.emit_packed_widen(result_place, source, 1, 2, 4, 0, false, 4)
-            }
-            UnaryOp::LoadI16x4ZeroExtend => {
-                self.emit_packed_widen(result_place, source, 2, 2, 4, 0, false, 4)
-            }
-            UnaryOp::WidenI16x4ToI32x4 | UnaryOp::WidenLowI16x8ToI32x4 => {
-                self.emit_packed_widen(result_place, source, 2, 4, 4, 0, true, 0)
-            }
-            UnaryOp::WidenHighI16x8ToI32x4 => {
-                self.emit_packed_widen(result_place, source, 2, 4, 4, 8, true, 0)
-            }
-            UnaryOp::WidenU8x16ToI16x16 => {
-                self.emit_packed_widen(result_place, source, 1, 2, 16, 0, false, 0)
-            }
-            UnaryOp::WidenI16x8ToI32x8 => {
-                self.emit_packed_widen(result_place, source, 2, 4, 8, 0, true, 0)
-            }
-            UnaryOp::WidenU8x8ToI32x8 => {
-                self.emit_packed_widen(result_place, source, 1, 4, 8, 0, false, 0)
-            }
-            UnaryOp::NarrowI16x8ToU8x8Saturating => {
-                self.emit_packed_narrow_saturating(result_place, source, 2, 1, 8, 0, 255)
-            }
-            UnaryOp::NarrowI16x8ToU8x4Saturating => {
-                self.emit_packed_narrow_saturating(result_place, source, 2, 1, 4, 0, 255)
-            }
+            UnaryOp::WidenU8x8ToI16x8 => self.emit_packed_widen(
+                result_place,
+                source,
+                super::shuffles_and_widen::PackedWidenSpec {
+                    src_bytes: 1,
+                    dst_bytes: 2,
+                    count: 8,
+                    src_offset_bytes: 0,
+                    signed: false,
+                    zero_pad_lanes: 0,
+                },
+            ),
+            UnaryOp::WidenU8x4ToI16x8 => self.emit_packed_widen(
+                result_place,
+                source,
+                super::shuffles_and_widen::PackedWidenSpec {
+                    src_bytes: 1,
+                    dst_bytes: 2,
+                    count: 4,
+                    src_offset_bytes: 0,
+                    signed: false,
+                    zero_pad_lanes: 4,
+                },
+            ),
+            UnaryOp::LoadI16x4ZeroExtend => self.emit_packed_widen(
+                result_place,
+                source,
+                super::shuffles_and_widen::PackedWidenSpec {
+                    src_bytes: 2,
+                    dst_bytes: 2,
+                    count: 4,
+                    src_offset_bytes: 0,
+                    signed: false,
+                    zero_pad_lanes: 4,
+                },
+            ),
+            UnaryOp::WidenI16x4ToI32x4 | UnaryOp::WidenLowI16x8ToI32x4 => self.emit_packed_widen(
+                result_place,
+                source,
+                super::shuffles_and_widen::PackedWidenSpec {
+                    src_bytes: 2,
+                    dst_bytes: 4,
+                    count: 4,
+                    src_offset_bytes: 0,
+                    signed: true,
+                    zero_pad_lanes: 0,
+                },
+            ),
+            UnaryOp::WidenHighI16x8ToI32x4 => self.emit_packed_widen(
+                result_place,
+                source,
+                super::shuffles_and_widen::PackedWidenSpec {
+                    src_bytes: 2,
+                    dst_bytes: 4,
+                    count: 4,
+                    src_offset_bytes: 8,
+                    signed: true,
+                    zero_pad_lanes: 0,
+                },
+            ),
+            UnaryOp::WidenU8x16ToI16x16 => self.emit_packed_widen(
+                result_place,
+                source,
+                super::shuffles_and_widen::PackedWidenSpec {
+                    src_bytes: 1,
+                    dst_bytes: 2,
+                    count: 16,
+                    src_offset_bytes: 0,
+                    signed: false,
+                    zero_pad_lanes: 0,
+                },
+            ),
+            UnaryOp::WidenI16x8ToI32x8 => self.emit_packed_widen(
+                result_place,
+                source,
+                super::shuffles_and_widen::PackedWidenSpec {
+                    src_bytes: 2,
+                    dst_bytes: 4,
+                    count: 8,
+                    src_offset_bytes: 0,
+                    signed: true,
+                    zero_pad_lanes: 0,
+                },
+            ),
+            UnaryOp::WidenU8x8ToI32x8 => self.emit_packed_widen(
+                result_place,
+                source,
+                super::shuffles_and_widen::PackedWidenSpec {
+                    src_bytes: 1,
+                    dst_bytes: 4,
+                    count: 8,
+                    src_offset_bytes: 0,
+                    signed: false,
+                    zero_pad_lanes: 0,
+                },
+            ),
+            UnaryOp::NarrowI16x8ToU8x8Saturating => self.emit_packed_narrow_saturating(
+                result_place,
+                source,
+                super::shuffles_and_widen::PackedNarrowSpec {
+                    src_bytes: 2,
+                    dst_bytes: 1,
+                    count: 8,
+                    min_val: 0,
+                    max_val: 255,
+                },
+            ),
+            UnaryOp::NarrowI16x8ToU8x4Saturating => self.emit_packed_narrow_saturating(
+                result_place,
+                source,
+                super::shuffles_and_widen::PackedNarrowSpec {
+                    src_bytes: 2,
+                    dst_bytes: 1,
+                    count: 4,
+                    min_val: 0,
+                    max_val: 255,
+                },
+            ),
             UnaryOp::NarrowI32x4ToI16x4Saturating => self.emit_packed_narrow_saturating(
                 result_place,
                 source,
-                4,
-                2,
-                4,
-                i64::from(i16::MIN) as u64,
-                i16::MAX as u64,
+                super::shuffles_and_widen::PackedNarrowSpec {
+                    src_bytes: 4,
+                    dst_bytes: 2,
+                    count: 4,
+                    min_val: i64::from(i16::MIN) as u64,
+                    max_val: i16::MAX as u64,
+                },
             ),
             UnaryOp::ShiftLeftBytesU8x16 { count } => {
                 self.emit_packed_shift_bytes_u8x16(result_place, source, count, false)

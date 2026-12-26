@@ -145,17 +145,16 @@ impl Selector<'_> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_packed_lane_binary(
         &mut self,
         result_place: PlaceId,
-        left: &StructuralArgument,
-        right: &StructuralArgument,
+        operands: (&StructuralArgument, &StructuralArgument),
         lane_bytes: u8,
         lane_count: usize,
         signed: bool,
         op: PackedLaneBinOp,
     ) -> Result<(), String> {
+        let (left, right) = operands;
         self.resolve_packed_argument(left)?;
         self.code.push(Instruction::Mov(P1, SCRATCH));
         self.resolve_packed_argument(right)?;
