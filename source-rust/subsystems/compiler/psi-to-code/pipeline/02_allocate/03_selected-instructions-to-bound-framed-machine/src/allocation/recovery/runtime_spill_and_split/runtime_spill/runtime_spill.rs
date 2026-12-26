@@ -44,7 +44,9 @@ pub(crate) use derivation::{
     RuntimeSpillDerivation, RuntimeSpillOptions, derive_runtime_spill,
     is_foreign_call_return_transport,
 };
-pub(crate) use dominance::{BlockDominance, require_defined_uses, require_dominated_uses};
+pub(crate) use dominance::{
+    BlockDominance, DefinedUseSet, require_defined_uses, require_dominated_uses,
+};
 #[cfg(test)]
 pub use rewrite::spill_selected_runtime_value;
 pub use rewrite::spill_selected_runtime_value_with_crossing_status;

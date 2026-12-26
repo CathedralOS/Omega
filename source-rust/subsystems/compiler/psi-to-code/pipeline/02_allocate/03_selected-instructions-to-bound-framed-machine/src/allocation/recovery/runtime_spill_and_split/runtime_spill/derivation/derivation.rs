@@ -417,11 +417,13 @@ pub(crate) fn derive_runtime_spill<'env>(
             dominance,
             function_index,
             function,
-            &scanned.definitions,
-            &scanned.use_blocks,
-            &scanned.use_positions,
-            &scanned.retained_uses,
-            &scanned.structural_uses,
+            super::DefinedUseSet {
+                definitions: &scanned.definitions,
+                use_blocks: &scanned.use_blocks,
+                use_positions: &scanned.use_positions,
+                retained_uses: &scanned.retained_uses,
+                structural_uses: &scanned.structural_uses,
+            },
         )?;
     }
     let first_instruction =
@@ -432,7 +434,7 @@ pub(crate) fn derive_runtime_spill<'env>(
     if let Some(reuse) = slot_scratch.as_deref_mut() {
         reuse.prepare_snapshot_tables(function_arc.as_ref());
     }
-    let spans = reload_spans::plan_reload_spans_with_snapshot(
+    let spans = reload_spans::plan_reload_spans(
         function,
         environment,
         span_policy,

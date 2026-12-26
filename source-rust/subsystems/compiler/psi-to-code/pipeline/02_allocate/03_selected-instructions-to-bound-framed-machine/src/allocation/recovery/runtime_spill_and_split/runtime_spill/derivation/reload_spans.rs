@@ -126,27 +126,7 @@ impl ReloadSpanSnapshot {
     }
 }
 
-#[cfg(test)]
 pub(super) fn plan_reload_spans(
-    function: &SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    span_policy: RuntimeSpillSpanPolicy,
-    constraints: &SpillAccessConstraints<'_>,
-    scanned: &VictimUses<'_>,
-    ranges: Option<&FunctionLiveRanges>,
-) -> ReloadSpanPlan {
-    plan_reload_spans_with_snapshot(
-        function,
-        environment,
-        span_policy,
-        constraints,
-        scanned,
-        ranges,
-        None,
-    )
-}
-
-pub(super) fn plan_reload_spans_with_snapshot(
     function: &SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     span_policy: RuntimeSpillSpanPolicy,
@@ -444,10 +424,12 @@ pub(super) fn plan_reload_spans_with_snapshot(
             ranges,
             scanned,
             &shared_reload,
-            allocatable_non_reserved_views,
-            class_units_mask,
-            &class_units_high,
-            class_units_fit_mask,
+            ClassUnitPressure {
+                allocatable_non_reserved_views,
+                mask: class_units_mask,
+                high: &class_units_high,
+                fits_mask: class_units_fit_mask,
+            },
         )
     } else {
         SparseBlockLists::empty()
@@ -511,6 +493,13 @@ pub(super) fn plan_reload_spans_with_snapshot(
     }
 }
 
+struct ClassUnitPressure<'a> {
+    allocatable_non_reserved_views: usize,
+    mask: RegisterMask,
+    high: &'a [RegisterUnitId],
+    fits_mask: bool,
+}
+
 /// Close shared reload spans across intra-block peak-pressure windows where
 /// keeping a cached reload register live would crowd out other live values in
 /// `victim.class` (or any aliasing register class).
@@ -519,18 +508,20 @@ pub(super) fn plan_reload_spans_with_snapshot(
 /// two-address copies and fixed constraints; when no register is free across a
 /// gap, closing the span splits the victim's reload into separate short bursts
 /// rather than forcing whole-function `PerUse` fallback.
-#[allow(clippy::too_many_arguments)]
 fn compute_pressure_span_closes(
     function: &SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     ranges: &FunctionLiveRanges,
     scanned: &VictimUses<'_>,
     shared_reload: &[bool],
-    allocatable_non_reserved_views: usize,
-    class_units_mask: RegisterMask,
-    class_units_high: &[RegisterUnitId],
-    class_units_fit_mask: bool,
+    class_units: ClassUnitPressure<'_>,
 ) -> SparseBlockLists<usize> {
+    let ClassUnitPressure {
+        allocatable_non_reserved_views,
+        mask: class_units_mask,
+        high: class_units_high,
+        fits_mask: class_units_fit_mask,
+    } = class_units;
     let block_count = function.blocks.len();
     if block_count == 0 || ranges.block_domains.len() != block_count {
         return SparseBlockLists::empty();
@@ -913,6 +904,7 @@ mod cursor_tests {
             &constraints,
             &scanned,
             None,
+            None,
         );
         assert!(!plan_all_pinned.shared_reload[0]);
 
@@ -927,6 +919,7 @@ mod cursor_tests {
             RuntimeSpillSpanPolicy::UnitWriteCrossing,
             &constraints,
             &scanned,
+            None,
             None,
         );
         assert!(plan_one_free.shared_reload[0]);
@@ -1347,6 +1340,7 @@ mod pressure_span_tests {
                 &constraints,
                 &scanned,
                 None,
+                None,
             );
             assert!(plan_without_pressure.shared_reload[1]);
             assert!(plan_without_pressure.span_closes.block_slice(1).is_empty());
@@ -1360,6 +1354,7 @@ mod pressure_span_tests {
                 &constraints,
                 &scanned,
                 Some(&ranges.plan().functions[0]),
+                None,
             );
             assert!(plan_with_pressure.shared_reload[1]);
             let closes = plan_with_pressure.span_closes.block_slice(1);
@@ -1605,6 +1600,7 @@ mod pressure_span_tests {
             &constraints,
             &scanned,
             Some(&ranges.plan().functions[0]),
+            None,
         );
         let closes = plan.span_closes.block_slice(0);
         // Every gap inside the saturated burst must be closed (fail closed).
@@ -1756,6 +1752,7 @@ mod pressure_span_tests {
             &constraints,
             &scanned,
             Some(&ranges.plan().functions[0]),
+            None,
         );
         assert!(plan.shared_reload[0]);
         assert_eq!(plan.span_closes.block_slice(0), &[2]);

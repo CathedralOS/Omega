@@ -256,6 +256,15 @@ pub(crate) fn require_dominated_uses(
     Ok(())
 }
 
+/// Borrowed definitions and use sites checked by [`require_defined_uses`].
+pub(crate) struct DefinedUseSet<'a> {
+    pub(crate) definitions: &'a [super::StorageDefinition],
+    pub(crate) use_blocks: &'a [usize],
+    pub(crate) use_positions: &'a [super::slot::BlockUsePositions],
+    pub(crate) retained_uses: &'a [(selected_instructions::SelectedInstructionId, u16)],
+    pub(crate) structural_uses: &'a [super::StructuralArgumentUse],
+}
+
 /// Refuse a multi-definition runtime spill unless every path from the function
 /// entry to any reachable use passes through at least one storage definition
 /// before that use executes.
@@ -266,17 +275,19 @@ pub(crate) fn require_dominated_uses(
 /// loop body) can legitimately use the value in the origin block before the
 /// origin instruction executes, or in sibling blocks dominated by another
 /// definition rather than the origin block.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn require_defined_uses(
     dominance: &BlockDominance,
     function_index: usize,
     function: &SelectedFunction,
-    definitions: &[super::StorageDefinition],
-    use_blocks: &[usize],
-    use_positions: &[super::slot::BlockUsePositions],
-    retained_uses: &[(selected_instructions::SelectedInstructionId, u16)],
-    structural_uses: &[super::StructuralArgumentUse],
+    uses: DefinedUseSet<'_>,
 ) -> Result<(), RuntimeSpillError> {
+    let DefinedUseSet {
+        definitions,
+        use_blocks,
+        use_positions,
+        retained_uses,
+        structural_uses,
+    } = uses;
     if dominance.function != function_index || dominance.enter.len() != function.blocks.len() {
         return Err(RuntimeSpillError::SourceMismatch);
     }

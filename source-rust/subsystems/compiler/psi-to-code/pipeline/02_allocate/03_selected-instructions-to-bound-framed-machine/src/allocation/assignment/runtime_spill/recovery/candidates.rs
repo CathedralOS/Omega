@@ -488,12 +488,18 @@ pub(crate) fn compute_loop_depths_into(
         let (pred_offsets, pred_targets) =
             build_pred_csr(block_count, &scratch.succ_offsets, &scratch.succ_targets);
         let dominance = crate::allocation::BlockDominance::of_function(0, body).ok();
+        let succ = CsrGraph {
+            offsets: &scratch.succ_offsets,
+            targets: &scratch.succ_targets,
+        };
+        let pred = CsrGraph {
+            offsets: &pred_offsets,
+            targets: &pred_targets,
+        };
         let mut depths_by_pos = natural_and_scc_loop_depths_csr(
             block_count,
-            &scratch.succ_offsets,
-            &scratch.succ_targets,
-            &pred_offsets,
-            &pred_targets,
+            succ,
+            pred,
             dominance.as_ref(),
             &scratch.tarjan_nodes,
             &scratch.cyclic_nodes,
@@ -600,22 +606,27 @@ pub(crate) fn compute_loop_topology(
 
         // Tarjan SCC first: if no cyclic SCC exists, skip predecessor CSR,
         // dominance, latch CSR, and cold-call discounting completely.
-        let (component, cyclic_nodes) =
-            find_cyclic_sccs_csr(block_count, &succ_offsets, &succ_targets);
+        let succ = CsrGraph {
+            offsets: &succ_offsets,
+            targets: &succ_targets,
+        };
+        let (component, cyclic_nodes) = find_cyclic_sccs_csr(block_count, succ);
         if cyclic_nodes.is_empty() {
             return LoopTopology::default();
         }
 
         let (pred_offsets, pred_targets) =
             build_pred_csr(block_count, &succ_offsets, &succ_targets);
+        let pred = CsrGraph {
+            offsets: &pred_offsets,
+            targets: &pred_targets,
+        };
         let dominance = crate::allocation::BlockDominance::of_function(0, body).ok();
         let mut exits = Vec::new();
         let mut depths_by_pos = natural_and_scc_loop_depths_csr(
             block_count,
-            &succ_offsets,
-            &succ_targets,
-            &pred_offsets,
-            &pred_targets,
+            succ,
+            pred,
             dominance.as_ref(),
             &component,
             &cyclic_nodes,
@@ -801,11 +812,20 @@ fn build_pred_csr(
     (pred_offsets, pred_targets)
 }
 
+#[derive(Clone, Copy)]
+struct CsrGraph<'a> {
+    offsets: &'a [usize],
+    targets: &'a [usize],
+}
+
 fn find_cyclic_sccs_csr_into(block_count: usize, scratch: &mut LoopTopologyScratch) {
+    let succ = CsrGraph {
+        offsets: &scratch.succ_offsets,
+        targets: &scratch.succ_targets,
+    };
     find_cyclic_sccs_csr_parts(
         block_count,
-        &scratch.succ_offsets,
-        &scratch.succ_targets,
+        succ,
         &mut scratch.tarjan_nodes,
         &mut scratch.tarjan_stack,
         &mut scratch.call_stack,
@@ -814,17 +834,17 @@ fn find_cyclic_sccs_csr_into(block_count: usize, scratch: &mut LoopTopologyScrat
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn find_cyclic_sccs_csr_parts(
     block_count: usize,
-    succ_offsets: &[usize],
-    succ_targets: &[usize],
+    succ: CsrGraph<'_>,
     tarjan_nodes: &mut Vec<TarjanNode>,
     tarjan_stack: &mut Vec<usize>,
     call_stack: &mut Vec<(usize, usize)>,
     scc_scratch: &mut Vec<usize>,
     cyclic_nodes: &mut Vec<usize>,
 ) {
+    let succ_offsets = succ.offsets;
+    let succ_targets = succ.targets;
     tarjan_nodes.clear();
     tarjan_nodes.resize(block_count, TarjanNode::UNVISITED);
     tarjan_stack.clear();
@@ -889,11 +909,7 @@ fn find_cyclic_sccs_csr_parts(
     }
 }
 
-fn find_cyclic_sccs_csr(
-    block_count: usize,
-    succ_offsets: &[usize],
-    succ_targets: &[usize],
-) -> (Vec<TarjanNode>, Vec<usize>) {
+fn find_cyclic_sccs_csr(block_count: usize, succ: CsrGraph<'_>) -> (Vec<TarjanNode>, Vec<usize>) {
     let mut tarjan_nodes = Vec::with_capacity(block_count);
     let mut tarjan_stack = Vec::with_capacity(block_count);
     let mut call_stack = Vec::new();
@@ -901,8 +917,7 @@ fn find_cyclic_sccs_csr(
     let mut cyclic_nodes = Vec::new();
     find_cyclic_sccs_csr_parts(
         block_count,
-        succ_offsets,
-        succ_targets,
+        succ,
         &mut tarjan_nodes,
         &mut tarjan_stack,
         &mut call_stack,
@@ -912,18 +927,19 @@ fn find_cyclic_sccs_csr(
     (tarjan_nodes, cyclic_nodes)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn natural_and_scc_loop_depths_csr(
     block_count: usize,
-    succ_offsets: &[usize],
-    succ_targets: &[usize],
-    pred_offsets: &[usize],
-    pred_targets: &[usize],
+    succ: CsrGraph<'_>,
+    pred: CsrGraph<'_>,
     dominance: Option<&crate::allocation::BlockDominance>,
     tarjan_nodes: &[TarjanNode],
     cyclic_nodes: &[usize],
     mut record_exit: impl FnMut(usize, usize),
 ) -> Vec<u32> {
+    let succ_offsets = succ.offsets;
+    let succ_targets = succ.targets;
+    let pred_offsets = pred.offsets;
+    let pred_targets = pred.targets;
     let mut depths = vec![0u32; block_count];
     if cyclic_nodes.is_empty() {
         return depths;
@@ -1041,14 +1057,19 @@ pub(super) fn natural_and_scc_loop_depths(
         pred_targets.extend_from_slice(sources);
     }
     pred_offsets.push(pred_targets.len());
-    let (tarjan_nodes, cyclic_nodes) =
-        find_cyclic_sccs_csr(block_count, &succ_offsets, &succ_targets);
+    let succ = CsrGraph {
+        offsets: &succ_offsets,
+        targets: &succ_targets,
+    };
+    let pred = CsrGraph {
+        offsets: &pred_offsets,
+        targets: &pred_targets,
+    };
+    let (tarjan_nodes, cyclic_nodes) = find_cyclic_sccs_csr(block_count, succ);
     natural_and_scc_loop_depths_csr(
         block_count,
-        &succ_offsets,
-        &succ_targets,
-        &pred_offsets,
-        &pred_targets,
+        succ,
+        pred,
         dominance,
         &tarjan_nodes,
         &cyclic_nodes,
