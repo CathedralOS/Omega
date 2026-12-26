@@ -1974,28 +1974,6 @@ machine rsidecolgroup8_create(
     }
 }
 
-machine rsidecolgroup8_release(
-    group: RsideColGroup8
-)
-    reaches |vm|::OsPageMemory {
-    let {
-        alias_targets,
-        layout_types,
-        callable_alias,
-        type_parameters,
-        data_lifetime_count,
-        stored_view_owner,
-        multiplicity
-    } = move group;
-    |dyn|::release::<u8>(move multiplicity);
-    |dyn|::release::<u32>(move stored_view_owner);
-    |dyn|::release::<u32>(move data_lifetime_count);
-    |dyn|::release::<|rel|::PageHandleSpan>(move type_parameters);
-    |dyn|::release::<bool8>(move callable_alias);
-    |dyn|::release::<u8>(move layout_types);
-    |dyn|::release::<AliasTarget>(move alias_targets);
-}
-
 // --- DynamicBuffer slice accessors for ResolvedSyntaxSideTable ---
 public machine static_syms_slice(
     resolved: @ResolvedSyntaxSideTable
@@ -5516,22 +5494,6 @@ machine rsidecolhalfb_create(
             }
         }
     }
-}
-
-machine rsidecolhalfb_release(
-    half: RsideColHalfB
-)
-    reaches |vm|::OsPageMemory {
-    let {
-        rsidecolgroup5,
-        rsidecolgroup6,
-        rsidecolgroup7,
-        rsidecolgroup8
-    } = move half;
-    rsidecolgroup8_release(move rsidecolgroup8);
-    rsidecolgroup7_release(move rsidecolgroup7);
-    rsidecolgroup6_release(move rsidecolgroup6);
-    rsidecolgroup5_release(move rsidecolgroup5);
 }
 
 machine create_base_groups(

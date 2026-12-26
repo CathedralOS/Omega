@@ -596,26 +596,6 @@ machine spec_args_create(
     }
 }
 
-machine spec_args_release(
-    group: SpecArgsGroup
-)
-    reaches |vm|::OsPageMemory {
-    let {
-        type_args,
-        structured_types,
-        has_const_value,
-        const_values,
-        mono_buckets,
-        app_buckets
-    } = move group;
-    |dyn|::release::<u32>(move app_buckets);
-    |dyn|::release::<u32>(move mono_buckets);
-    |dyn|::release::<u64>(move const_values);
-    |dyn|::release::<bool8>(move has_const_value);
-    |dyn|::release::<u32>(move structured_types);
-    |dyn|::release::<u32>(move type_args);
-}
-
 data SpecTableOutcome {
     case Ok(specs: SpecializationTable);
     case Failed;

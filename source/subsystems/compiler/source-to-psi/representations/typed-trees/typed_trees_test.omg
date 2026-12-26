@@ -89,25 +89,18 @@ public machine test_package_projections_tail_fast_path_and_conflicts(
 
     // Lookup finds each row at its sorted position.
     let proj_slice: @[|po|::OpenedPackageField] = @bufs.proj_rows[..];
-    match final_proj_len <= proj_slice.length {
-        true -> {
-            let f1: |po|::ProjectionLookup = |po|::find_package_projection_slice(proj_slice, final_proj_len, row_1.expression);
-            let f2: |po|::ProjectionLookup = |po|::find_package_projection_slice(proj_slice, final_proj_len, row_2.expression);
-            let f3: |po|::ProjectionLookup = |po|::find_package_projection_slice(proj_slice, final_proj_len, row_3.expression);
-            let missing: |po|::ProjectionLookup = |po|::find_package_projection_slice(
-                proj_slice,
-                final_proj_len,
-                |po|::HandleKey { arena_index: 4u32, generation: 1u32 }
-            );
-            require_true(f1.found && f1.position == 0u64);
-            require_true(f2.found && f2.position == 1u64);
-            require_true(f3.found && f3.position == 2u64);
-            require_true(!missing.found && missing.position == 2u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let f1: |po|::ProjectionLookup = |po|::find_package_projection_slice(proj_slice, final_proj_len, row_1.expression);
+    let f2: |po|::ProjectionLookup = |po|::find_package_projection_slice(proj_slice, final_proj_len, row_2.expression);
+    let f3: |po|::ProjectionLookup = |po|::find_package_projection_slice(proj_slice, final_proj_len, row_3.expression);
+    let missing: |po|::ProjectionLookup = |po|::find_package_projection_slice(
+        proj_slice,
+        final_proj_len,
+        |po|::HandleKey { arena_index: 4u32, generation: 1u32 }
+    );
+    require_true(f1.found && f1.position == 0u64);
+    require_true(f2.found && f2.position == 1u64);
+    require_true(f3.found && f3.position == 2u64);
+    require_true(!missing.found && missing.position == 2u64);
 }
 
 public machine test_symbol_rebinding_and_selection_exclusions(

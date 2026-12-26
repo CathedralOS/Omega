@@ -205,10 +205,7 @@ public machine test_project_pool_sliding_window_and_retain_declarations(
     // Copy a span from active window into persistent metadata; copying an already-meta span is a no-op.
     let win2_start: u64 = win2.span.start;
     require_true(win2_start <= 512u64);
-    let bar_offset: u64 = match win2_start <= 512u64 {
-        true -> win2_start + 15u64,
-        _ -> 0u64
-    };
+    let bar_offset: u64 = win2_start + 15u64;
     let copied_meta: |pool|::PoolSpanResult = |pool|::pool_copy_span_to_meta(
         @mutable state,
         @mutable bufs.backing[..],
