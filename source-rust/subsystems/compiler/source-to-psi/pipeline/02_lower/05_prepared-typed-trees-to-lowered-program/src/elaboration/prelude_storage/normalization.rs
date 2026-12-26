@@ -197,7 +197,7 @@ pub(super) fn normalize_structural_type(
         | StructuralTypeShape::TypeParameter => {}
     }
     NormalizedStructuralType {
-        declaration: cloned,
+        item: cloned,
         identity_texts,
     }
 }
@@ -223,7 +223,7 @@ impl NormalizedStructuralType {
             shape: s_shape,
             scalar_restriction: s_sr,
             requires: s_req,
-        } = &self.declaration;
+        } = &self.item;
         let StructuralTypeDeclaration {
             declaration_identity: l_di,
             quotient_carrier: l_qc,
@@ -474,7 +474,7 @@ pub(super) fn normalize_domain(
         }
     }
     NormalizedStructuralDomain {
-        declaration: cloned,
+        item: cloned,
         identity_texts,
     }
 }
@@ -516,7 +516,7 @@ pub(super) fn normalize_boundary(
         );
     }
     Some(NormalizedBoundaryMachine {
-        declaration: cloned,
+        item: cloned,
         identity_texts,
     })
 }
@@ -560,7 +560,7 @@ impl NormalizedBoundaryMachine {
             owning_service: s_os,
             published_service_ceiling: s_psc,
             published_synchronous_entries: s_pse,
-        } = &self.declaration;
+        } = &self.item;
         let BoundaryMachineDeclaration {
             id: l_id,
             declaration: l_decl,
