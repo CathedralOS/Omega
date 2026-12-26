@@ -253,8 +253,8 @@ public machine capture(
     requester: Requester,
     root: @[u8],
     base_dir: @[u8],
-    scopes: @|scope|::Stack,
-    scope_buffers: @|scope|::Buffers,
+    scopes: @mutable |scope|::Stack,
+    scope_buffers: @mutable |scope|::Buffers,
     product: @mutable [u8],
     profile: u8,
     expected: @[u8],
@@ -353,14 +353,15 @@ public machine capture(
     };
     let selected: Result = match acquired {
         Result::Path { .. } ->
-            check_capture(host_deps, cursor, acquired, scopes, scope_buffers, inputs, |hosted_pages|::slice_bytes(@slabs.product_pool), product),
+            check_capture(host_deps, inventory, cursor, acquired, scopes, scope_buffers, inputs, |hosted_pages|::slice_bytes(@slabs.product_pool), product),
         // Collect and verify the current bundle on every edge. Nested registrations
         // share a target and empty Build inputs. Their service ceilings stay on the
         // issuing edge. Top-level slots still need fresh successor evidence.
         Result::Bundled { .. } -> {
-            match scopes.depth == 0 {
-                true -> acquired,
-                false -> {
+            match {
+                slot >= host_deps.length -> Result::InvalidRequest,
+                scopes.depth == 0 || !|checked|::empty_backing(@host_deps[slot], inventory.arguments.cursor.count, inventory.arguments.cursor.used) -> acquired,
+                _ -> {
                     let sources_view: @[|bundled|::Source] = |db|::as_slice::<|bundled|::Source>(@library_buffers.batch_sources);
                     match sources_view.length == 0 {
                         true -> Result::InvalidRequest,
@@ -426,19 +427,21 @@ public machine package_identity(
     }
 }
 
-// The installed request decoder rejects nonempty program, network and
-// filesystem backing. Do not share declarations with additional service
-// ceilings or successor inputs. The invocation fixes target and inventory.
+// The traversal fixes target, lineage and Product purpose. The issuer
+// retains each edge's ceiling. Only completed packages can be remembered,
+// so reservations for a possible successor never enter this Build's inputs.
 machine check_capture(
     host_deps: @[|requests|::Dependency],
+    inventory: @|capture_inputs|::Inventory,
     cursor: @mutable Cursor,
     acquired: Result,
-    scopes: @|scope|::Stack,
-    scope_buffers: @|scope|::Buffers,
+    scopes: @mutable |scope|::Stack,
+    scope_buffers: @mutable |scope|::Buffers,
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
     product: @mutable [u8]
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
     let start: u64 = directory_start(cursor);
     let end: u64 = cursor.member_end;
     let slot: u64 = cursor.slot;
@@ -446,18 +449,27 @@ machine check_capture(
     transition {
         slot >= host_deps.length || start >= end || end > cursor.path.length || used > inputs_pool.length -> Result::InvalidRequest,
         |scope|::contains (scopes, scope_buffers, @cursor.path[start..end]) -> Result::Cycle,
-        host_deps[slot].service_count != 0 || host_deps[slot].deferred_count != 0 || inputs.successors.reservations.requests.local_count != 0 -> acquired,
-        _ -> {
-            let key: |checked|::Key = |checked|::identify(
-                @cursor.path[start..end],
-                @inputs_pool[..used],
-                inputs.source_length,
-                @inputs.captured.files[..],
-                @inputs.captured.executable[..],
-                inputs.requests.local_count
-            );
-            check_declaration(cursor, acquired, scopes, scope_buffers, product, key)
-        }
+        _ ->
+            match |checked|::select_path(
+                    @mutable scopes.completed,
+                    @mutable scope_buffers.completed,
+                    @host_deps[slot],
+                    inventory.arguments.cursor.count,
+                    inventory.arguments.cursor.used,
+                    @cursor.path[start..end],
+                    @inputs_pool[..used],
+                    inputs.source_length,
+                    @inputs.captured.files[..],
+                    @inputs.captured.executable[..],
+                    inputs.requests.local_count,
+                    @mutable cursor.key,
+                    product
+                ) {
+                |checked|::Lookup::Missing -> acquired,
+                |checked|::Lookup::Found { result } -> Result::Reused { result: result },
+                |checked|::Lookup::Changed -> Result::Changed,
+                |checked|::Lookup::Invalid -> Result::InvalidRequest
+            }
     }
 }
 
