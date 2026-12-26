@@ -7,7 +7,7 @@ here describe what each stage receives or produces.
 | --- | --- |
 | Admission | [Bound program](target-bound-program) |
 | Selection | [Abstract operations](abstract-operations), [target operations](target-operations) and [selected instructions](selected-instructions/selected_instruction_program.omg) |
-| Rewriting | [Analyses](selected-instructions/analyses) and [optimization records](optimization-records) |
+| Rewriting | [Analyses](selected-instructions/analyses) |
 | Allocation | [Post-allocation machine](post-allocation-machine) and [bound frames](bound-framed-machine) |
 | Emission | [Machine code](machine-code/README.md), [object plans](object-file/object_plan.omg) and [published objects](object-file/published) |
 

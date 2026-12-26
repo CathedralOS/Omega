@@ -82,12 +82,6 @@ machine wasm_path(
     "psi-to-code/targets/wasm"
 }
 
-machine pure_call_path(
-) -> @[u8]
-    reaches none {
-    "source-to-psi/compile_time_invocations/calls/execution"
-}
-
 machine admit_native_path(
 ) -> @[u8]
     reaches none {
@@ -935,23 +929,11 @@ machine permits_compiler_pair_part_two(
         "canonical_native_pipeline.omg",
         "psiart_to_canonical_native.omg"
     )) || (|byte_buffers|::slice_equal(consumer, native_path()) && |byte_buffers|::slice_equal(input, "psi/artifact/wire/codecs/machines/block_wire")
-        && fixture_one(file, has_imported, imported, "block_wire.omg")) || (|byte_buffers|::slice_equal(consumer, pure_call_path()) && ((|byte_buffers|::slice_equal(
+        && fixture_one(file, has_imported, imported, "block_wire.omg")) || (|byte_buffers|::slice_equal(consumer, admit_native_path()) && |byte_buffers|::slice_equal(
         input,
-        "build/model"
-    ) && (reads_two(has_imported, imported, "contracts.omg", "accounting/accounting.omg") || reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/execution_test.omg",
-        "accounting/work.omg"
-    ))) || (|byte_buffers|::slice_equal(input, "build/build-time") && reads_one(has_imported, imported, "receipts.omg")))) || (|byte_buffers|::slice_equal(
-        consumer,
-        admit_native_path()
-    ) && |byte_buffers|::slice_equal(input, hosted_abi_path()) && reads_one(has_imported, imported, "hosted_imports.omg")) || (|byte_buffers|::slice_equal(
-        consumer,
-        "psi-to-code/representations/machine-forms"
-    ) && |byte_buffers|::slice_equal(input, hosted_abi_path()) && reads_from(owner, file, has_imported, imported, "/entry.omg", "hosted_imports.omg"))
+        hosted_abi_path()
+    ) && reads_one(has_imported, imported, "hosted_imports.omg")) || (|byte_buffers|::slice_equal(consumer, "psi-to-code/representations/machine-forms")
+        && |byte_buffers|::slice_equal(input, hosted_abi_path()) && reads_from(owner, file, has_imported, imported, "/entry.omg", "hosted_imports.omg"))
         || (|byte_buffers|::slice_equal(consumer, emit_native_path()) && |byte_buffers|::slice_equal(input, hosted_abi_path()) && fixture_one(
         file,
         has_imported,
