@@ -63,7 +63,7 @@ pub fn plan_native_body(
 // indicates a broken retention contract across stages 04-07.
 struct PhysicalPlanningOriginals {
     target_operations: RetainedTargetOperations,
-    selection: Box<selected_rewrites::RetainedSelection>,
+    selection: std::sync::Arc<selected_rewrites::RetainedSelection>,
     allocation: allocation::RetainedAllocation,
     machine: allocation::RetainedPostAllocationMachine,
 }
@@ -458,7 +458,7 @@ pub(crate) fn encode_physical_body(
 
 pub(crate) struct BodyObject {
     pub projection: native_artifact::FragmentObjectProjection,
-    pub originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
+    pub originals: Option<std::sync::Arc<published_object_verification::RetainedPhysicalInputs>>,
 }
 
 pub(crate) fn publish_encoded_body(
@@ -524,7 +524,7 @@ pub(crate) fn publish_encoded_body(
         total.fetch_add(occupied_bytes, std::sync::atomic::Ordering::Relaxed);
     }
     let retained = match (originals, baseline_for_audit) {
-        (Some((earlier, encoding)), Some(baseline_layout)) => Some(Box::new(
+        (Some((earlier, encoding)), Some(baseline_layout)) => Some(std::sync::Arc::new(
             published_object_verification::RetainedPhysicalInputs {
                 target_operations: earlier.target_operations,
                 selection: earlier.selection,

@@ -122,7 +122,8 @@ impl BoundPrivateBody {
 
 pub(super) struct PrivateBodyObject {
     pub object: PrivateFunctionObject,
-    pub stage_originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
+    pub stage_originals:
+        Option<std::sync::Arc<published_object_verification::RetainedPhysicalInputs>>,
 }
 
 impl EncodedPrivateBody {

@@ -53,7 +53,7 @@ fn hash_ordinal(value: u64) -> u64 {
 struct DenseOrdinalSet {
     inline_words: [u64; 4], // Bitset covering ordinals 0..256 without heap allocation.
     overflow_entries: Vec<u64>, // Ordinals >= 256 in insertion order.
-    overflow_slots: Option<Box<[u32]>>, // Open-addressed index into `overflow_entries`; allocated once length exceeds `ORDINAL_OVERFLOW_INLINE_LIMIT`, using `ORDINAL_EMPTY_SLOT` as empty sentinel.
+    overflow_slots: Option<std::sync::Arc<[u32]>>, // Open-addressed index into `overflow_entries`; allocated once length exceeds `ORDINAL_OVERFLOW_INLINE_LIMIT`, using `ORDINAL_EMPTY_SLOT` as empty sentinel.
 }
 
 impl DenseOrdinalSet {
@@ -114,7 +114,7 @@ impl DenseOrdinalSet {
         let slot_count = (self.overflow_entries.len() * 2)
             .next_power_of_two()
             .max(32);
-        let mut slots = vec![ORDINAL_EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![ORDINAL_EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, &entry_value) in self.overflow_entries.iter().enumerate() {
             let compact_index =
@@ -126,14 +126,18 @@ impl DenseOrdinalSet {
             }
             slots[slot_position] = compact_index;
         }
-        self.overflow_slots = Some(slots);
+        self.overflow_slots = Some(std::sync::Arc::from(slots));
     }
 
     fn place_overflow_slot(&mut self, entry_index: usize) {
         let value_hash = hash_ordinal(self.overflow_entries[entry_index]);
         let compact_index = u32::try_from(entry_index).expect("ordinal overflow count fits in u32");
         debug_assert_ne!(compact_index, ORDINAL_EMPTY_SLOT);
-        let Some(slots) = self.overflow_slots.as_deref_mut() else {
+        let Some(slots) = self
+            .overflow_slots
+            .as_mut()
+            .and_then(std::sync::Arc::get_mut)
+        else {
             return;
         };
         let slot_mask = slots.len() - 1;

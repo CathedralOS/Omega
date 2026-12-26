@@ -5,7 +5,8 @@ use diagnostics::Diagnostic;
 use provider_admission::realization_error;
 
 pub(super) struct CallableObjectProduct {
-    pub stage_originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>, // Present only when audit input retention was requested.
+    pub stage_originals:
+        Option<std::sync::Arc<published_object_verification::RetainedPhysicalInputs>>, // Present only when audit input retention was requested.
     pub projection: native_artifact::FragmentObjectProjection,
 }
 

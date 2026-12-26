@@ -217,7 +217,7 @@ const SEEN_SLOT_EMPTY: u32 = u32::MAX;
 
 struct SeenBoundaryIds {
     entries: Vec<BoundaryMachineId>, // Distinct boundary IDs in insertion order.
-    slots: Option<Box<[u32]>>, // Open-addressed table promoted once `entries.len() > INLINE_LIMIT`; `SEEN_SLOT_EMPTY` marks vacant slots.
+    slots: Option<std::sync::Arc<[u32]>>, // Open-addressed table promoted once `entries.len() > INLINE_LIMIT`; `SEEN_SLOT_EMPTY` marks vacant slots.
 }
 
 impl SeenBoundaryIds {
@@ -270,7 +270,11 @@ impl SeenBoundaryIds {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = self
+            .slots
+            .as_mut()
+            .and_then(std::sync::Arc::get_mut)
+            .expect("unique promoted slots");
         let mask = slots.len() - 1;
         let mut slot_position = Self::mix(id) & mask;
         loop {
@@ -290,7 +294,7 @@ impl SeenBoundaryIds {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![SEEN_SLOT_EMPTY; capacity].into_boxed_slice();
+        let mut slots = vec![SEEN_SLOT_EMPTY; capacity];
         let mask = capacity - 1;
         for (entry_index, &id) in self.entries.iter().enumerate() {
             let compact = u32::try_from(entry_index).expect("boundary count fits in u32");
@@ -300,7 +304,7 @@ impl SeenBoundaryIds {
             }
             slots[slot_position] = compact;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 
