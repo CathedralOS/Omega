@@ -755,7 +755,7 @@ machine proves_call(
             goal.right = actual(goal.right, table, block_rows, record_rows, rt_rows, rr_rows, caller, block, arguments, span, params, args, prior);
             // A syntactically identical expression can still overflow.
             let arithmetic: bool8 = goal.left in |conditions|::Term::Additive || goal.right in |conditions|::Term::Additive;
-            transition (!arithmetic && |conditions|::proved(@caller.requirements, goal)) || prove_scaled_sum_goal(
+            transition (!arithmetic && |conditions|::proved(@caller.requirements, goal)) || (!|scalar|::is_float(goal.ty) && (prove_scaled_sum_goal(
                     table,
                     block_rows,
                     block_params,
@@ -775,7 +775,7 @@ machine proves_call(
                     caller_params,
                     prior,
                     goal
-                ) {
+                ))) {
                 false -> false,
                 true ->
                     proves_call(
@@ -1198,6 +1198,14 @@ machine proves_call(
                             },
                             |conditions|::Term::Widened { width,.. } -> |conditions|::Term::Widened { id: value, width: width },
                             |conditions|::Term::Remainder { divisor,.. } -> |conditions|::Term::Remainder { id: value, divisor: divisor },
+                            |conditions|::Term::Value { .. } ->
+                                match {
+                                    !|scalar|::is_float(params[index].scalar_type) -> scalar_actual(prior, source, value),
+                                    source >= prior.length -> |conditions|::Term::Value { id: value },
+                                    !|scalar|::same_type(prior[source].result.scalar_type, params[index].scalar_type) -> |conditions|::Term::Invalid,
+                                    prior[source].kind == |structural|::OP_IEEE_FLOAT_CONSTANT -> |conditions|::Term::Constant { bits: prior[source].constant },
+                                    _ -> |conditions|::Term::Value { id: value }
+                                },
                             _ -> scalar_actual(prior, source, value)
                         }
                     }
