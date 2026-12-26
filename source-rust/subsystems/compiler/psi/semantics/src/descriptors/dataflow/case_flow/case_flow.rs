@@ -276,8 +276,8 @@ impl CurrentCases {
 /// Sharing this table avoids rebuilding `block_offsets` or binary-searching
 /// `machine.flow` again when `RankTable` constructs its permutation.
 pub(crate) struct ValidatedGraph {
-    pub(crate) order_rows: Box<[u32]>, // Postorder indices into `machine.flow.as_slice()`; length equals `machine.flow.len()`.
-    pub(crate) block_offsets: Box<[u32]>, // Prefix-sum row ranges per dense `BlockId` (1-based), or empty when block IDs are too sparse.
+    pub(crate) order_rows: std::sync::Arc<[u32]>, // Postorder indices into `machine.flow.as_slice()`; length equals `machine.flow.len()`.
+    pub(crate) block_offsets: std::sync::Arc<[u32]>, // Prefix-sum row ranges per dense `BlockId` (1-based), or empty when block IDs are too sparse.
 }
 
 impl ValidatedGraph {
@@ -293,15 +293,17 @@ impl ValidatedGraph {
     }
 }
 
-pub(crate) fn build_block_offsets(rows: &[(DescriptorPosition, DescriptorFlowStep)]) -> Box<[u32]> {
+pub(crate) fn build_block_offsets(
+    rows: &[(DescriptorPosition, DescriptorFlowStep)],
+) -> std::sync::Arc<[u32]> {
     let Some(&((last_block, _), _)) = rows.last() else {
-        return Box::new([]);
+        return std::sync::Arc::from([]);
     };
     let Ok(max_slot) = usize::try_from(last_block.get() - 1) else {
-        return Box::new([]);
+        return std::sync::Arc::from([]);
     };
     if max_slot >= rows.len().saturating_mul(4).max(64) || rows.len() > u32::MAX as usize {
-        return Box::new([]);
+        return std::sync::Arc::from([]);
     }
     let mut offsets = vec![0u32; max_slot + 2];
     for &((block, _), _) in rows {
@@ -311,7 +313,7 @@ pub(crate) fn build_block_offsets(rows: &[(DescriptorPosition, DescriptorFlowSte
     for slot in 0..=max_slot {
         offsets[slot + 1] += offsets[slot];
     }
-    offsets.into_boxed_slice()
+    std::sync::Arc::from(offsets)
 }
 
 #[inline]
@@ -413,7 +415,7 @@ pub(crate) fn validate_graph(
         }
     }
     Some(ValidatedGraph {
-        order_rows: order_rows.into_boxed_slice(),
+        order_rows: std::sync::Arc::from(order_rows),
         block_offsets,
     })
 }

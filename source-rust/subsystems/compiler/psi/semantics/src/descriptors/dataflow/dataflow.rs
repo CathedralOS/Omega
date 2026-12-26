@@ -54,8 +54,8 @@ use crate::runtime_structural_path_tip;
 /// A missing value and an unavailable dataflow result have different refusal reasons.
 #[derive(Debug)]
 pub enum DescriptorReadError {
-    Unestablished(Box<str>),
-    Unavailable(Box<str>),
+    Unestablished(std::sync::Arc<str>),
+    Unavailable(std::sync::Arc<str>),
 }
 
 pub use analysis::{
@@ -279,7 +279,7 @@ impl<Source> ActivationBacking<Source> {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OwnerBacking<Source> {
     pub(crate) preparation: semantic_vocabulary::BoundaryMachineId,
-    pub(crate) owner: Box<Source>,
+    pub(crate) owner: std::sync::Arc<Source>,
     /// None selects the retained stack. A path selects an input-backed worker result.
     pub(crate) worker_result: Option<Vec<DescriptorPathSegment>>,
     pub(crate) projection: Projection,
@@ -292,7 +292,7 @@ impl<Source> OwnerBacking<Source> {
     ) -> Option<OwnerBacking<Mapped>> {
         Some(OwnerBacking {
             preparation: self.preparation,
-            owner: Box::new(map(&self.owner)?),
+            owner: std::sync::Arc::new(map(&self.owner)?),
             worker_result: self.worker_result.clone(),
             projection: self.projection.clone(),
         })

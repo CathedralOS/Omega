@@ -78,7 +78,7 @@ fn backing_from_owner(
     DescriptorStoredOrigin::OwnerBacking(dataflow::OwnerBacking {
         preparation,
         worker_result,
-        owner: Box::new(DescriptorStoredOrigin::IncomingSlot {
+        owner: std::sync::Arc::new(DescriptorStoredOrigin::IncomingSlot {
             position: 0,
             path: vec![DescriptorPathSegment::UnknownContents],
         }),

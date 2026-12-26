@@ -185,7 +185,7 @@ fn unique_machine_row<Row>(
 /// per row and keeps duplicates visible for uniqueness checks.
 pub(crate) enum SliceRowsById<'a> {
     Ordered(&'a [DescriptorMachine]),
-    Indexed(Box<[&'a DescriptorMachine]>),
+    Indexed(std::sync::Arc<[&'a DescriptorMachine]>),
 }
 
 impl<'a> SliceRowsById<'a> {
@@ -193,9 +193,9 @@ impl<'a> SliceRowsById<'a> {
         if rows.is_sorted_by_key(|row| row.id) {
             return Self::Ordered(rows);
         }
-        let mut ordered: Box<[_]> = rows.iter().collect();
+        let mut ordered: Vec<_> = rows.iter().collect();
         ordered.sort_unstable_by_key(|row| row.id);
-        Self::Indexed(ordered)
+        Self::Indexed(std::sync::Arc::from(ordered))
     }
 
     fn unique(&self, identity: MachineId) -> Option<&'a DescriptorMachine> {

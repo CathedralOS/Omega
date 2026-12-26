@@ -15,8 +15,8 @@ pub(crate) struct Summary {
 /// backing. Positions stay in inventory order until all returns are checked.
 #[derive(Default)]
 struct UnknownResultSlots {
-    first: u64,             // Inline bitset for result slot positions 0..64.
-    additional: Box<[u64]>, // Overflow words allocated only when a marked slot index is >= 64.
+    first: u64,                        // Inline bitset for result slot positions 0..64.
+    additional: std::sync::Arc<[u64]>, // Overflow words allocated only when a marked slot index is >= 64.
     count: usize, // Exact number of marked bits so `separate` can pre-size its output Vec.
 }
 
@@ -27,9 +27,10 @@ impl UnknownResultSlots {
             &mut self.first
         } else {
             if self.additional.is_empty() {
-                self.additional = vec![0; slot_count.div_ceil(64) - 1].into_boxed_slice();
+                self.additional = std::sync::Arc::from(vec![0u64; slot_count.div_ceil(64) - 1]);
             }
-            &mut self.additional[position / 64 - 1]
+            &mut std::sync::Arc::get_mut(&mut self.additional)
+                .expect("unknown result slots are uniquely owned")[position / 64 - 1]
         };
         let mask = 1u64 << (position % 64);
         if *word & mask == 0 {
@@ -1512,7 +1513,7 @@ const EMPTY_SLOT: u32 = u32::MAX;
 // accumulates more than 16 parameter writes, avoiding O(N^2) scans during exit merges.
 struct WrittenEffectSlots {
     hashes: Vec<u64>, // Cached hash per `written` row so `grow()` rehashes without recomputing step hashes.
-    slots: Box<[u32]>, // Power-of-two table mapping hashed buckets to `written` indices (`EMPTY_SLOT` = vacant; grows at 75% load).
+    slots: std::sync::Arc<[u32]>, // Power-of-two table mapping hashed buckets to `written` indices (`EMPTY_SLOT` = vacant; grows at 75% load).
 }
 
 impl WrittenEffectSlots {
@@ -1534,22 +1535,25 @@ impl WrittenEffectSlots {
     fn from_entries<V>(entries: &[(usize, Vec<DescriptorContentsStep>, V)]) -> Self {
         let capacity = entries.len().saturating_mul(2).max(32).next_power_of_two();
         let mut hashes = Vec::with_capacity(entries.len());
-        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity];
         for (entry_index, (parameter, steps, _)) in entries.iter().enumerate() {
             let hash = hash_written_effect_key(*parameter, steps);
             hashes.push(hash);
             Self::place_slot(&mut slots, hash, entry_index);
         }
-        Self { hashes, slots }
+        Self {
+            hashes,
+            slots: std::sync::Arc::from(slots),
+        }
     }
 
     fn grow(&mut self) {
         let new_capacity = self.slots.len().saturating_mul(2);
-        let mut slots = vec![EMPTY_SLOT; new_capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; new_capacity];
         for (entry_index, &hash) in self.hashes.iter().enumerate() {
             Self::place_slot(&mut slots, hash, entry_index);
         }
-        self.slots = slots;
+        self.slots = std::sync::Arc::from(slots);
     }
 
     fn lookup<V>(
@@ -1582,7 +1586,9 @@ impl WrittenEffectSlots {
         if self.hashes.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
             self.grow();
         } else {
-            Self::place_slot(&mut self.slots, hash, entry_index);
+            let slots = std::sync::Arc::get_mut(&mut self.slots)
+                .expect("written effect slots are uniquely owned");
+            Self::place_slot(slots, hash, entry_index);
         }
     }
 }

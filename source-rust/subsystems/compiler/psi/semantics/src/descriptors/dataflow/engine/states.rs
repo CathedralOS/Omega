@@ -115,7 +115,7 @@ impl RankLink {
 
 pub(crate) struct RankTable<'flow> {
     rows: &'flow [(DescriptorPosition, DescriptorFlowStep)],
-    links: Box<[RankLink]>, // Bijection between `rows` indices and DFS postorder ranks (higher rank = visited earlier in RPO).
+    links: std::sync::Arc<[RankLink]>, // Bijection between `rows` indices and DFS postorder ranks (higher rank = visited earlier in RPO).
     /// Per-block `[start..end)` slice bounds in `rows` when block IDs are dense.
     block_offsets: &'flow [u32],
 }
@@ -128,7 +128,7 @@ impl<'flow> RankTable<'flow> {
         if validated.order_rows.len() != rows.len() {
             return None;
         }
-        let mut links = vec![RankLink::default(); rows.len()].into_boxed_slice();
+        let mut links = vec![RankLink::default(); rows.len()];
         for (rank, &row) in validated.order_rows.iter().enumerate() {
             let row = row as usize;
             let link = links.get_mut(row)?;
@@ -140,7 +140,7 @@ impl<'flow> RankTable<'flow> {
         }
         Some(Self {
             rows,
-            links,
+            links: std::sync::Arc::from(links),
             block_offsets: &validated.block_offsets,
         })
     }
@@ -1561,7 +1561,7 @@ mod rank_tests {
         let rows = [first, second, last].map(|point| (point, DescriptorFlowStep::default()));
         let order = [last, first, second];
         let validated = ValidatedGraph {
-            order_rows: Box::new([2, 0, 1]),
+            order_rows: std::sync::Arc::from([2, 0, 1]),
             block_offsets: build_block_offsets(&rows),
         };
         let ranks = RankTable::from_validated(&rows, &validated).unwrap();
@@ -1586,20 +1586,20 @@ mod rank_tests {
         let missing = (first.0, 1);
         assert_eq!(ranks.get(&missing), None);
         let oob = ValidatedGraph {
-            order_rows: Box::new([2, 0, 9]),
-            block_offsets: Box::new([]),
+            order_rows: std::sync::Arc::from([2, 0, 9]),
+            block_offsets: std::sync::Arc::from([]),
         };
         let dup = ValidatedGraph {
-            order_rows: Box::new([2, 0, 2]),
-            block_offsets: Box::new([]),
+            order_rows: std::sync::Arc::from([2, 0, 2]),
+            block_offsets: std::sync::Arc::from([]),
         };
         let short = ValidatedGraph {
-            order_rows: Box::new([2, 0]),
-            block_offsets: Box::new([]),
+            order_rows: std::sync::Arc::from([2, 0]),
+            block_offsets: std::sync::Arc::from([]),
         };
         let empty = ValidatedGraph {
-            order_rows: Box::new([]),
-            block_offsets: Box::new([]),
+            order_rows: std::sync::Arc::from([]),
+            block_offsets: std::sync::Arc::from([]),
         };
         assert!(RankTable::from_validated(&rows, &oob).is_none());
         assert!(RankTable::from_validated(&rows, &dup).is_none());
@@ -1655,7 +1655,7 @@ fn hash_pruned_edge_key(key: (DescriptorPosition, usize)) -> u64 {
 #[derive(Default)]
 struct PrunedEdgeTable {
     entries: Vec<((DescriptorPosition, usize), State)>, // Insertion-ordered storage; index into this Vec is stored in `slots`.
-    slots: Option<Box<[u32]>>, // Power-of-two linear-probing index into `entries` (`EMPTY_SLOT` = vacant).
+    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two linear-probing index into `entries` (`EMPTY_SLOT` = vacant).
 }
 
 impl PrunedEdgeTable {
@@ -1688,7 +1688,8 @@ impl PrunedEdgeTable {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("pruned edge slots are uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_position = (hash_pruned_edge_key(key) as usize) & mask;
         loop {
@@ -1715,7 +1716,7 @@ impl PrunedEdgeTable {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
             let entry_slot =
@@ -1730,6 +1731,6 @@ impl PrunedEdgeTable {
             }
             slots[slot_position] = entry_slot;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }

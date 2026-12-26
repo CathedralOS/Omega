@@ -4967,7 +4967,7 @@ fn stepping_an_owner_returns_its_original_stack_and_keeps_other_loans_private() 
     let query = |preparation, worker_result| {
         DescriptorStoredOrigin::OwnerBacking(OwnerBacking {
             preparation,
-            owner: Box::new(DescriptorStoredOrigin::IncomingSlot {
+            owner: std::sync::Arc::new(DescriptorStoredOrigin::IncomingSlot {
                 position: 0,
                 path: hidden.path.clone(),
             }),
@@ -5188,7 +5188,7 @@ fn descriptor_backing_storage_resolves_projected_and_external_views_without_reap
     // resolves to the displayed descriptor slot itself.
     let owner_backing: OriginSet = [Origin::OwnerBacking(OwnerBacking {
         preparation: BoundaryMachineId::new(1).unwrap(),
-        owner: Box::new(Origin::Incoming(incoming_view_loc.clone())),
+        owner: std::sync::Arc::new(Origin::Incoming(incoming_view_loc.clone())),
         worker_result: None,
         projection: Projection::new(&[]),
     })]

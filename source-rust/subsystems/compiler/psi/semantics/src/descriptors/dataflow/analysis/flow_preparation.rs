@@ -388,7 +388,9 @@ impl<'a> DescriptorAnalysis<'a> {
                             .map(|debt| debt.origin),
                     );
                 }
-                DescriptorSourceOrigin::OwnerBacking(held) => pending.push(*held.owner),
+                DescriptorSourceOrigin::OwnerBacking(held) => {
+                    pending.push(std::sync::Arc::unwrap_or_clone(held.owner))
+                }
                 DescriptorSourceOrigin::IncomingSlot(_)
                 | DescriptorSourceOrigin::IncomingContents { .. } => {}
                 DescriptorSourceOrigin::Backing(

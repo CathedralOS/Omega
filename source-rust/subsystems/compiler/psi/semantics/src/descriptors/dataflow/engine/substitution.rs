@@ -17,7 +17,7 @@ pub(super) struct CallInputs<'a> {
     pub(super) machine: MachineId,
     arguments: &'a [(ValueId, ScalarTerm)], // Sorted unique formal ValueIds; bit position matches slice index.
     first: BooleanWord, // Inline bitset for the first 64 arguments (zero heap allocation in the common case).
-    additional: Box<[BooleanWord]>, // Overflow bitset words for arguments 64+; empty unless a known Boolean sits at index >= 64.
+    additional: std::sync::Arc<[BooleanWord]>, // Overflow bitset words for arguments 64+; empty unless a known Boolean sits at index >= 64.
     remaining: &'a AtomicUsize, // Shared specialization budget decremented across nested calls to cap exponential blowup.
 }
 
@@ -29,7 +29,7 @@ impl<'a> CallInputs<'a> {
         evaluate: impl Fn(&ScalarTerm) -> Option<bool>,
     ) -> Option<Self> {
         let mut first = BooleanWord::default();
-        let mut additional: Box<[BooleanWord]> = Box::default();
+        let mut additional: Vec<BooleanWord> = Vec::new();
         for (position, (_, actual)) in arguments.iter().enumerate() {
             let Some(value) = evaluate(actual) else {
                 continue;
@@ -39,7 +39,7 @@ impl<'a> CallInputs<'a> {
             } else {
                 if additional.is_empty() {
                     let count = arguments.len().div_ceil(64) - 1;
-                    additional = vec![BooleanWord::default(); count].into_boxed_slice();
+                    additional.resize(count, BooleanWord::default());
                 }
                 &mut additional[position / 64 - 1]
             };
@@ -56,7 +56,7 @@ impl<'a> CallInputs<'a> {
             machine,
             arguments,
             first,
-            additional,
+            additional: std::sync::Arc::from(additional),
             remaining,
         })
     }
@@ -626,7 +626,7 @@ impl<'a> DescriptorDataflow<'a> {
                         Origin::Incoming(_) | Origin::IncomingContents(_, _) => {
                             backing.insert(Origin::OwnerBacking(OwnerBacking {
                                 preparation: query.preparation,
-                                owner: Box::new(owner),
+                                owner: std::sync::Arc::new(owner),
                                 worker_result: query.worker_result.clone(),
                                 projection: query.projection.clone(),
                             }));
