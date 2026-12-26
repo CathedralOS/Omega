@@ -131,7 +131,7 @@ pub(crate) fn try_lower_integer_operation(
                 | operand_value @ KnownInteger::Runtime(_) => {
                     KnownInteger::Runtime(TargetIntegerExpression::BitwiseNot {
                         psi_operation: *psi_operation,
-                        operand: Box::new(operand_value.into_expression(*operand)),
+                        operand: operand_value.into_operand(*operand)?,
                     })
                 }
             };
@@ -165,7 +165,7 @@ pub(crate) fn try_lower_integer_operation(
                     KnownInteger::Runtime(TargetIntegerExpression::BitOp {
                         psi_operation: *psi_operation,
                         operation: *bit_op,
-                        operand: Box::new(operand_value.into_expression(*operand)),
+                        operand: operand_value.into_operand(*operand)?,
                     })
                 }
             };
@@ -200,7 +200,7 @@ pub(crate) fn try_lower_integer_operation(
                     KnownInteger::Runtime(TargetIntegerExpression::IntegerWiden {
                         psi_operation: *psi_operation,
                         source_type: *source_type,
-                        operand: Box::new(operand_value.into_expression(*operand)),
+                        operand: operand_value.into_operand(*operand)?,
                     })
                 }
                 KnownInteger::Immediate(_) | KnownInteger::Runtime(_) => return Err(mismatch()),
@@ -236,7 +236,7 @@ pub(crate) fn try_lower_integer_operation(
                 psi_operation: *psi_operation,
                 obligation: *obligation,
                 source_type: *source_type,
-                operand: Box::new(operand_value.into_expression(*operand)),
+                operand: operand_value.into_operand(*operand)?,
             });
             Some((*psi_operation, *result, *target_type, value))
         }

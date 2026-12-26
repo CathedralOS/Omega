@@ -899,29 +899,6 @@ fn sum(
     home.layout.sum().cloned().ok_or_else(Error::custody)
 }
 
-fn integer_operand(expression: &Integer) -> Result<ValueId, Error> {
-    expression.operand_value().ok_or_else(Error::custody)
-}
-
-fn boolean_operand(expression: &Boolean) -> Result<ValueId, Error> {
-    match expression {
-        Boolean::BlockParameter(parameter) => Ok(parameter.value),
-        Boolean::ScalarHome(home) => Ok(home.source_value),
-        Boolean::Immediate { source_value, .. } | Boolean::Parameter { source_value, .. } => {
-            Ok(*source_value)
-        }
-        Boolean::ElementViewRead { .. }
-        | Boolean::StructuralField { .. }
-        | Boolean::Not { .. }
-        | Boolean::Equal { .. }
-        | Boolean::IntegerEqual { .. }
-        | Boolean::IntegerLessThan { .. }
-        | Boolean::IntegerLessOrEqual { .. }
-        | Boolean::ByteSequencePredicate { .. }
-        | Boolean::ByteSequenceEqual { .. } => Err(Error::custody()),
-    }
-}
-
 fn scalar<'facts>(
     machine: MachineId,
     facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
@@ -954,14 +931,14 @@ fn scalar<'facts>(
             semantic_vocabulary::IntegerValue::Unsigned(u128::from(*value)),
         ),
         Scalar::Boolean(Boolean::Not { operand, .. }) => Kind::BooleanNot {
-            operand: boolean_operand(operand)?,
+            operand: operand.operand_value(),
         },
         Scalar::Boolean(Boolean::Equal { left, right, .. }) => Kind::Compare {
             predicate: legalized_operations::LegalizedScalarComparison::Equal,
             operand_type: semantic_vocabulary::ClosedScalarType::Boolean,
             right_operand_type: semantic_vocabulary::ClosedScalarType::Boolean,
-            left: boolean_operand(left)?,
-            right: boolean_operand(right)?,
+            left: left.operand_value(),
+            right: right.operand_value(),
         },
         Scalar::Boolean(
             Boolean::IntegerEqual {
@@ -1008,8 +985,8 @@ fn scalar<'facts>(
                     .integer(*right_scalar_type)
                     .ok_or_else(Error::custody)?,
             ),
-            left: integer_operand(left)?,
-            right: integer_operand(right)?,
+            left: left.operand_value(),
+            right: right.operand_value(),
         },
         Scalar::Boolean(Boolean::ByteSequencePredicate {
             operand, predicate, ..
@@ -1025,32 +1002,32 @@ fn scalar<'facts>(
         }
         Scalar::Integer { expression, .. } => match expression {
             Integer::BitwiseNot { operand, .. } => Kind::BitwiseNot {
-                operand: integer_operand(operand)?,
+                operand: operand.operand_value(),
             },
             Integer::BitOp {
                 operation, operand, ..
             } => Kind::BitOp {
                 operation: *operation,
-                operand: integer_operand(operand)?,
+                operand: operand.operand_value(),
             },
             Integer::BitwiseAnd { left, right, .. } => Kind::BitwiseAnd {
-                left: integer_operand(left)?,
-                right: integer_operand(right)?,
+                left: left.operand_value(),
+                right: right.operand_value(),
             },
             Integer::BitwiseOr { left, right, .. } => Kind::BitwiseOr {
-                left: integer_operand(left)?,
-                right: integer_operand(right)?,
+                left: left.operand_value(),
+                right: right.operand_value(),
             },
             Integer::BitwiseXor { left, right, .. } => Kind::BitwiseXor {
-                left: integer_operand(left)?,
-                right: integer_operand(right)?,
+                left: left.operand_value(),
+                right: right.operand_value(),
             },
             Integer::IntegerWiden {
                 operand,
                 source_type,
                 ..
             } => Kind::IntegerWiden {
-                operand: integer_operand(operand)?,
+                operand: operand.operand_value(),
                 source_type: types.integer(*source_type).ok_or_else(Error::custody)?,
             },
             Integer::IntegerExactCast {
@@ -1059,7 +1036,7 @@ fn scalar<'facts>(
                 obligation,
                 ..
             } => Kind::IntegerExactCast {
-                operand: integer_operand(operand)?,
+                operand: operand.operand_value(),
                 source_type: types.integer(*source_type).ok_or_else(Error::custody)?,
                 obligation: *obligation,
                 accepted_fact: fact(*obligation)?,
@@ -1074,7 +1051,7 @@ fn scalar<'facts>(
                 use abstract_operations::{
                     IntegerShiftDirection as Direction, IntegerShiftPolicy as Policy,
                 };
-                let (value, count) = (integer_operand(value)?, integer_operand(count)?);
+                let (value, count) = (value.operand_value(), count.operand_value());
                 match (policy, direction) {
                     (Policy::Wrapping, Direction::Left) => Kind::WrappingShiftLeft { value, count },
                     (Policy::Wrapping, Direction::Right) => {
@@ -1105,8 +1082,8 @@ fn scalar<'facts>(
                 operation,
                 scalar_type,
                 *arithmetic,
-                integer_operand(left)?,
-                integer_operand(right)?,
+                left.operand_value(),
+                right.operand_value(),
             )?,
             Integer::Trapping {
                 primitive,
@@ -1132,13 +1109,13 @@ fn scalar<'facts>(
                                 *operand_type,
                             )
                             .ok_or_else(Error::custody)?,
-                        operand: integer_operand(left)?,
+                        operand: left.operand_value(),
                     }
                 } else {
                     Kind::TrappingBinary {
                         form,
-                        left: integer_operand(left)?,
-                        right: integer_operand(right.as_ref().ok_or_else(Error::custody)?)?,
+                        left: left.operand_value(),
+                        right: right.ok_or_else(Error::custody)?.operand_value(),
                     }
                 }
             }

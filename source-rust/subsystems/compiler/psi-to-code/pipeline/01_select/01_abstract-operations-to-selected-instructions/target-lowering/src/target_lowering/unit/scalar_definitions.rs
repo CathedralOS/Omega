@@ -6,8 +6,8 @@ use crate::target_lowering::dense_id_map::{DenseIdMap, ScopedDenseIdMap};
 use abstract_operations::{AbstractOperation, AbstractParameter};
 use semantic_vocabulary::{IntegerType, IntegerValue, MachineId, OperationId, ScalarType, ValueId};
 use target_operations::{
-    ScalarAbiValue, TargetIntegerExpression, TargetScalarExpression, TargetUnitOperation,
-    TargetUnitScalarHomeRequirement, TerminalPsiProvenance,
+    ScalarAbiValue, TargetIntegerExpression, TargetIntegerOperand, TargetScalarExpression,
+    TargetUnitOperation, TargetUnitScalarHomeRequirement, TerminalPsiProvenance,
 };
 
 pub(crate) fn lower_integer_widen(
@@ -60,7 +60,7 @@ pub(crate) fn lower_integer_widen(
             if value != *operand || scalar_type != *source_type {
                 return Err(invalid());
             }
-            TargetIntegerExpression::BlockParameter(target_operations::TargetScalarBlockValue {
+            TargetIntegerOperand::BlockParameter(target_operations::TargetScalarBlockValue {
                 block,
                 value,
                 scalar_type: ScalarType::Integer(scalar_type),
@@ -78,7 +78,7 @@ pub(crate) fn lower_integer_widen(
             {
                 return Err(invalid());
             }
-            TargetIntegerExpression::Parameter {
+            TargetIntegerOperand::Parameter {
                 source_value: *operand,
                 parameter_index,
                 location: super::super::scalar::scalar_parameter_location(
@@ -97,7 +97,7 @@ pub(crate) fn lower_integer_widen(
             if scalar_type != *source_type {
                 return Err(invalid());
             }
-            TargetIntegerExpression::Immediate {
+            TargetIntegerOperand::Immediate {
                 source_value: *operand,
                 value,
             }
@@ -109,7 +109,7 @@ pub(crate) fn lower_integer_widen(
             {
                 return Err(invalid());
             }
-            TargetIntegerExpression::ScalarHome(home)
+            TargetIntegerOperand::ScalarHome(home)
         }
     };
     let result_home = TargetUnitScalarHomeRequirement {
@@ -126,7 +126,7 @@ pub(crate) fn lower_integer_widen(
             expression: TargetIntegerExpression::IntegerWiden {
                 psi_operation: *psi_operation,
                 source_type: *source_type,
-                operand: Box::new(operand_expression),
+                operand: operand_expression,
             },
         },
     });

@@ -265,7 +265,7 @@ pub(crate) fn lower<'a>(
                         psi_operation: *psi_operation,
                         obligation: *obligation,
                         source_type: *source_type,
-                        operand: Box::new(operand_value.into_expression(*operand)),
+                        operand: operand_value.into_operand(*operand)?,
                     },
                 },
             )
@@ -283,7 +283,7 @@ pub(crate) fn lower<'a>(
                 Some(KnownScalar::Integer {
                     scalar_type,
                     value: known,
-                }) if scalar_type == expected => Ok(Box::new(known.into_expression(value))),
+                }) if scalar_type == expected => known.into_operand(value),
                 Some(_) => Err(LoweringError::ValueTypeMismatch(value)),
                 None => Err(LoweringError::UnknownValue(value)),
             };
@@ -418,6 +418,9 @@ pub(crate) fn lower<'a>(
             else {
                 return Err(LoweringError::ValueTypeMismatch(*result));
             };
+            let operand = operand_expression
+                .as_operand()
+                .ok_or(LoweringError::ValueTypeMismatch(*result))?;
             provenance.operations.push(*psi_operation);
             (
                 *psi_operation,
@@ -425,7 +428,7 @@ pub(crate) fn lower<'a>(
                 *result_type,
                 TargetScalarExpression::Boolean(TargetBooleanExpression::Not {
                     psi_operation: *psi_operation,
-                    operand: Box::new(operand_expression),
+                    operand,
                 }),
             )
         }

@@ -429,10 +429,10 @@ fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
                 let parameter = &target.functions[0].graph.parameters[position];
                 let source = StructuralArgument::whole(parameter.place, source.access);
                 let indices = Vec::new();
-                let index = Box::new(TargetIntegerExpression::Immediate {
+                let index = target_operations::TargetIntegerOperand::Immediate {
                     source_value: val(1),
                     value: IntegerValue::Unsigned(literal),
-                });
+                };
                 let source_value = result.value;
                 let psi_operation = op(3);
                 let length = val(2);

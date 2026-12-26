@@ -97,7 +97,7 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
                 source_value: result.value,
                 source: read_source.clone(),
                 indices: Vec::new(),
-                index: Box::new(index),
+                index,
                 length,
                 obligation: bound,
             },
@@ -118,11 +118,11 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
         length: val(2),
         obligation: bound,
     };
-    let read_index = Expression::Immediate {
+    let read_index = target_operations::TargetIntegerOperand::Immediate {
         source_value: val(1),
         value: IntegerValue::Unsigned(1),
     };
-    let retained_read = read_row(read_index.clone(), val(2));
+    let retained_read = read_row(read_index, val(2));
     let retained_write = write_row(TargetUnitScalarArgumentSource::Home(home));
 
     let facts = [op(3), op(4)].map(|operation| {
@@ -268,9 +268,7 @@ fn retained_byte_field_read_preserves_both_bounds_and_audits_the_field() {
 
 #[test]
 fn retained_view_inputs_project_without_bodies_and_keep_independent_custody() {
-    use target_operations::{
-        TargetByteView, TargetElementView, TargetElementViewRegion, TargetIntegerExpression,
-    };
+    use target_operations::{TargetByteView, TargetElementView, TargetElementViewRegion};
     let mut names = TerminalIdentityTableBuilder::default();
     let mut scalar = reference_type(1, names.intern("Word"), ty(1));
     scalar.shape = StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(u64_type()));
@@ -370,21 +368,19 @@ fn retained_view_inputs_project_without_bodies_and_keep_independent_custody() {
         obligation,
         vec![7],
     );
-    let immediate = || {
-        Box::new(TargetIntegerExpression::Immediate {
-            source_value: start,
-            value: IntegerValue::Unsigned(0),
-        })
+    let immediate = || target_operations::TargetIntegerOperand::Immediate {
+        source_value: start,
+        value: IntegerValue::Unsigned(0),
     };
     let home = || {
-        Box::new(TargetIntegerExpression::ScalarHome(
+        target_operations::TargetIntegerOperand::ScalarHome(
             target_operations::TargetUnitScalarHomeRequirement {
                 defining_operation: op(2),
                 source_value: end,
                 scalar_type: ScalarType::Integer(u64_type()),
                 shape: calling_conventions::ValueShape::integer(8, 8),
             },
-        ))
+        )
     };
     for byte in [false, true] {
         let row = if byte {
@@ -409,20 +405,20 @@ fn retained_view_inputs_project_without_bodies_and_keep_independent_custody() {
                     place: result.place,
                     source: source.clone(),
                     indices: Vec::new(),
-                    start: Box::new(TargetIntegerExpression::Parameter {
+                    start: target_operations::TargetIntegerOperand::Parameter {
                         source_value: start,
                         parameter_index: 0,
                         location: target_operations::ScalarParameterLocation::Register(
                             calling_conventions::MachineRegister::X86Rdi,
                         ),
-                    }),
-                    end: Box::new(TargetIntegerExpression::BlockParameter(
+                    },
+                    end: target_operations::TargetIntegerOperand::BlockParameter(
                         target_operations::TargetScalarBlockValue {
                             block: block_id(1),
                             value: end,
                             scalar_type: ScalarType::Integer(u64_type()),
                         },
-                    )),
+                    ),
                     length: ValueId::new(9).unwrap(),
                     obligation,
                 },
@@ -467,26 +463,6 @@ fn retained_view_inputs_project_without_bodies_and_keep_independent_custody() {
                 &row
             )
             .is_err()
-        );
-        let mut unsupported = row;
-        let (TargetUnitOperation::ByteSequenceSubslice {
-            view: TargetByteView::Subslice { start, .. },
-            ..
-        }
-        | TargetUnitOperation::ElementViewSubslice {
-            view: TargetElementView::Subslice { start, .. },
-            ..
-        }) = &mut unsupported
-        else {
-            panic!("subslice");
-        };
-        **start = TargetIntegerExpression::BitwiseNot {
-            psi_operation: op(3),
-            operand: immediate(),
-        };
-        assert!(
-            project(machine(), std::slice::from_ref(&fact), &unsupported).is_err(),
-            "a recipe is not a materialized endpoint"
         );
     }
     let mut bytes = row;
