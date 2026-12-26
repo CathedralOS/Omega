@@ -62,20 +62,13 @@ fn check_padding_use(
     Ok(true)
 }
 
-pub fn validate_frame_root(
-    machine: &std::sync::Arc<PostAllocationMachinePlan>,
-    frame: Option<&TargetFrameLayoutPlan>,
-) -> Result<(), Error> {
-    validate_frame_root_with_demands(machine, frame, None)
-}
-
 /// Validates the frame root against `machine` and `frame`. When `demands` is
 /// supplied by the producer (non-audit builds), reuses its already-computed
 /// `local_overlays` after checking root and roster identity instead of
 /// recomputing CFG local-lifetime liveness a second time. When `demands` is
 /// `None` (audit / independent replay), recomputes overlays from scratch with
 /// one hoisted scratch workspace.
-pub fn validate_frame_root_with_demands(
+pub fn validate_frame_root(
     machine: &std::sync::Arc<PostAllocationMachinePlan>,
     frame: Option<&TargetFrameLayoutPlan>,
     demands: Option<&machine_code::frame_demands::MachineFrameDemands>,
@@ -620,7 +613,7 @@ pub fn resolve(
     } else {
         None
     };
-    resolve_with_geometry(function, geometry, instruction)
+    resolve_with_geometry(function, geometry, instruction, None)
 }
 
 #[inline]
@@ -634,15 +627,7 @@ fn needs_frame_geometry(symbolic: Address) -> bool {
     )
 }
 
-pub fn resolve_with_geometry(
-    function: &PostAllocationMachineFunction,
-    geometry: Option<&FunctionTargetFrameLayout>,
-    instruction: &PostAllocationMachineInstruction,
-) -> Result<Option<ResolvedPhysicalAddress>, Error> {
-    resolve_with_geometry_ordered(function, geometry, instruction, None)
-}
-
-fn resolve_with_geometry_ordered(
+fn resolve_with_geometry(
     function: &PostAllocationMachineFunction,
     geometry: Option<&FunctionTargetFrameLayout>,
     instruction: &PostAllocationMachineInstruction,
@@ -1201,7 +1186,7 @@ fn resolve_and_validate_ordered_fallback(
     let Some(symbolic) = instruction.address() else {
         return Ok(None);
     };
-    let candidate = resolve_with_geometry_ordered(function, geometry, instruction, Some(order))?;
+    let candidate = resolve_with_geometry(function, geometry, instruction, Some(order))?;
     let Some(resolved) = candidate else {
         return Err(Error::ArtifactMismatch);
     };
@@ -2458,13 +2443,13 @@ mod tests {
         frame.register_environment = machine.register_environment;
         frame.physical_register_model = machine.physical_register_model;
 
-        super::validate_frame_root(&machine, Some(&frame)).unwrap();
+        super::validate_frame_root(&machine, Some(&frame), None).unwrap();
 
         // Zero or non-power-of-two ABI stack alignment must be rejected.
         for bad_align in [0_u16, 12] {
             let mut changed = frame.clone();
             changed.functions[0].abi_stack_alignment_bytes = bad_align;
-            assert!(super::validate_frame_root(&machine, Some(&changed)).is_err());
+            assert!(super::validate_frame_root(&machine, Some(&changed), None).is_err());
         }
 
         // SavedLinkRegister overlapping outgoing area, exceeding frame_size_bytes, or zero-sized must be rejected.
@@ -2477,7 +2462,7 @@ mod tests {
                     size_bytes: size,
                 };
             assert!(
-                super::validate_frame_root(&machine, Some(&changed)).is_err(),
+                super::validate_frame_root(&machine, Some(&changed), None).is_err(),
                 "SavedLinkRegister at offset {offset} size {size} must fail"
             );
         }

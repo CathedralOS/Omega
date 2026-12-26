@@ -61,7 +61,7 @@ pub(super) fn validate(
 ) -> Result<(), Error> {
     let machine = &selected.machine;
     let physical = selected.physical();
-    frame_address::validate_frame_root(machine, frame)?;
+    frame_address::validate_frame_root(machine, frame, None)?;
     if artifact.frame.as_deref() != frame {
         return Err(Error::ArtifactMismatch);
     }

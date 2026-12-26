@@ -149,11 +149,7 @@ fn compute(
     let frame = Some(&**shared_frame);
     let machine = &input.machine;
     let physical = input.physical();
-    frame_address::validate_frame_root_with_demands(
-        machine,
-        frame,
-        (!audit).then_some(demands.as_ref()),
-    )?;
+    frame_address::validate_frame_root(machine, frame, (!audit).then_some(demands.as_ref()))?;
     if machine.physical_register_model != physical.identity() {
         return Err(OptimizedSelectedFormEncodingError::PhysicalModelMismatch);
     }
