@@ -1480,6 +1480,7 @@ machine selected_file_count(
                 0,
                 project.build_inputs.retained,
                 |build_sources|::occurrence_slice(@project.build_inputs, @slabs.pages.root.scratch.sources),
+                |build_sources|::occurrence_count(@project.build_inputs, @slabs.pages.root.scratch.sources),
                 @project.bound.planning.validated.entry_contracts
             ),
         slabs.pages in |build|::BatchPages::Build ->
@@ -1488,6 +1489,7 @@ machine selected_file_count(
                 project.build_inputs.prepared.file_count,
                 project.child.query.inputs.retained,
                 |build_sources|::occurrence_slice(@project.child.query.inputs, @slabs.pages.full.query.scratch.sources),
+                |build_sources|::occurrence_count(@project.child.query.inputs, @slabs.pages.full.query.scratch.sources),
                 @project.bound.planning.validated.entry_contracts
             ),
         _ -> 0

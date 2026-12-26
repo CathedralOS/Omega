@@ -114,15 +114,16 @@ public machine count(
     build_files: u64,
     product_files: u64,
     imports: @[|catalog|::Occurrence],
+    count: u64,
     selected: @|contracts|::EntryContractSelection
 ) -> u64
     reaches |vm|::OsPageMemory {
     transition {
         build_files == 0 && !implicit -> 0,
-        product_files == 0 -> 0,
+        product_files == 0 || count > imports.length -> 0,
         _ -> {
-            let needed: u64 = |catalog|::FILE_COUNT +| imports.length +| |catalog|::CATALOG_IMPORT_COUNT;
-            count_dynamic(implicit, build_files, product_files, imports, selected, needed)
+            let needed: u64 = |catalog|::FILE_COUNT +| count +| |catalog|::CATALOG_IMPORT_COUNT;
+            count_dynamic(implicit, build_files, product_files, @imports[..count], selected, needed)
         }
     }
 }

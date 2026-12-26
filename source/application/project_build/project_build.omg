@@ -1798,7 +1798,9 @@ machine report_invalid_batch(
         |build_sources|::BatchCause::Imports -> "invalid import selection",
         |build_sources|::BatchCause::Packages -> "invalid package graph or service selection",
         |build_sources|::BatchCause::PrivateRoots -> "invalid private implementation selection",
-        |build_sources|::BatchCause::Assembly -> "source assembly rejected",
+        |build_sources|::BatchCause::Ownership -> "invalid source identity, owner or span",
+        |build_sources|::BatchCause::Closure -> "invalid installed import closure",
+        |build_sources|::BatchCause::Binding { .. } -> "invalid source import binding",
         |build_sources|::BatchCause::Suffix -> "invalid installed source page",
         |build_sources|::BatchCause::Incomplete -> "inconsistent source counts"
     };
@@ -1810,6 +1812,10 @@ machine report_invalid_batch(
     |err|::ErrorConsole::write(": stage 01 invalid source batch: ");
     |err|::ErrorConsole::write(reason);
     field(" (index=", failure.index);
+    match failure.cause in |build_sources|::BatchCause::Binding {
+        true -> field(", edge=", failure.cause.edge),
+        false -> {}
+    };
     field(", files=", failure.files);
     field(", imports=", failure.imports);
     field(", bytes=", failure.bytes);
@@ -1845,13 +1851,14 @@ machine finish_lower_product_resolution(
     transition resolution {
         |plan_core|::ProductResolution::PageCapacity -> |plan_core|::SourceCheck::PageCapacity,
         |plan_core|::ProductResolution::RetainRefused { source_id, error } -> {
-            report_build_input_error(
+            report_build_input_error_with_path(
                 SourceCommand::Build { verbose: true },
+                logical_path,
                 logical_path,
                 |plan_core|::BuildInputResult::ParseFailed { source_id: source_id, error: error },
                 inputs,
+                |build_sources|::source_files(inputs, @slabs.scratch.sources),
                 |page_slabs|::slice_bytes(@slabs.product_pool),
-                |page_slabs|::slice_bytes(@slabs.successor_pool),
                 ""
             );
             |plan_core|::SourceCheck::InvalidImports
@@ -2432,6 +2439,7 @@ machine report_imported_resolution(
     command: SourceCommand,
     prefix: @[u8],
     inputs: @|build_sources|::Workspace,
+    files: @[|custody|::SourceFile],
     inputs_pool: @[u8],
     workspace: @|frontend|::Stage06Workspace,
     id: u64,
@@ -2441,16 +2449,16 @@ machine report_imported_resolution(
     let used: u64 = inputs.prepared.byte_count;
     let reason: @[u8] = resolve_refusal_label(refusal);
     transition {
-        id == 0 || id >= inputs.prepared.file_count || id >= inputs.files.length || used > inputs_pool.length -> failure(reason),
+        files.length == 0 || id == 0 || id >= inputs.prepared.file_count || id >= files.length || used > inputs_pool.length -> failure(reason),
         _ -> {
-            let file: |custody|::SourceFile = inputs.files[id];
+            let file: |custody|::SourceFile = files[id];
             let name: |custody|::TextSpan = file.path;
             let body: |custody|::TextSpan = file.source;
             transition {
                 file.source_id.index != id || name.len == 0 || name.start > used || name.len > used - name.start -> failure(reason),
                 body.start > used || body.len > used - body.start -> failure(reason),
                 _ -> {
-                    let entry: |custody|::SourceFile = inputs.files[0];
+                    let entry: |custody|::SourceFile = files[0];
                     let local: bool8 = file.origin == |custody|::SOURCE_ORIGIN_USER && file.has_package_identity == entry.has_package_identity
                         && (!file.has_package_identity || |provenance|::package_key_eq(file.package_identity, entry.package_identity));
                     let root: @[u8] = match local {
@@ -2500,7 +2508,16 @@ machine report_standalone_failure(
     transition project.source_check {
         |plan_core|::SourceCheck::PageAllocationFailed { pages } -> report_page_allocation(SourceCommand::Build { verbose: verbose }, path, pages),
         |plan_core|::SourceCheck::ImportedResolution { source_id, refusal } ->
-            report_imported_resolution(SourceCommand::Build { verbose: verbose }, prefix, @project.build_inputs, inputs_pool, workspace, source_id, refusal),
+            report_imported_resolution(
+                SourceCommand::Build { verbose: verbose },
+                prefix,
+                @project.build_inputs,
+                @project.build_inputs.files[..],
+                inputs_pool,
+                workspace,
+                source_id,
+                refusal
+            ),
         |plan_core|::SourceCheck::Reported -> false,
         _ -> report_check_failure(project.source_check, path, "", workspace, reason)
     }
@@ -3454,10 +3471,11 @@ public machine report_build_input_error(
                 @successor_pool[selected.start..selected.start + selected.len],
                 outcome,
                 inputs,
+                @inputs.files[..],
                 inputs_pool,
                 product_text
             ),
-        false -> report_build_input_error_with_path(command, root_path, root_path, outcome, inputs, inputs_pool, product_text)
+        false -> report_build_input_error_with_path(command, root_path, root_path, outcome, inputs, @inputs.files[..], inputs_pool, product_text)
     }
 }
 
@@ -3467,14 +3485,14 @@ machine report_build_input_error_with_path(
     path: @[u8],
     outcome: |plan_core|::BuildInputResult,
     inputs: @|build_sources|::Workspace,
+    files: @[|custody|::SourceFile],
     inputs_pool: @[u8],
     product_text: @[u8]
 )
     reaches |process|::StandardError {
     let location: |plan_core|::BuildLocation = build_location(outcome);
     let installed: bool8 = match location {
-        |plan_core|::BuildLocation::File { source_id,.. } ->
-            source_id < inputs.files.length && |custody|::source_origin_is_toolchain(inputs.files[source_id].origin),
+        |plan_core|::BuildLocation::File { source_id,.. } -> source_id < files.length && |custody|::source_origin_is_toolchain(files[source_id].origin),
         _ -> false
     };
     let reason: @[u8] = build_input_error(outcome, installed);
@@ -3492,12 +3510,12 @@ machine report_build_input_error_with_path(
             transition {
                 source_id == 0 && start <= inputs.source_length && inputs.source_length <= inputs_pool.length ->
                     report_source_error(command, path, @inputs_pool[..inputs.source_length], start, reason),
-                source_id == 0 || source_id >= inputs.files.length -> source_error(command, "", path, "", ": ", reason),
+                source_id == 0 || source_id >= files.length -> source_error(command, "", path, "", ": ", reason),
                 _ -> {
-                    let name_start: u64 = inputs.files[source_id].path.start;
-                    let name_length: u64 = inputs.files[source_id].path.len;
-                    let offset: u64 = inputs.files[source_id].source.start;
-                    let length: u64 = inputs.files[source_id].source.len;
+                    let name_start: u64 = files[source_id].path.start;
+                    let name_length: u64 = files[source_id].path.len;
+                    let offset: u64 = files[source_id].source.start;
+                    let length: u64 = files[source_id].source.len;
                     transition {
                         name_start > inputs_pool.length || name_length == 0 || name_length > inputs_pool.length - name_start || offset > inputs_pool.length || length > inputs_pool.length - offset || start > length ->
                             source_error(command, "", path, "", ": ", reason),
@@ -5811,6 +5829,7 @@ machine check_named_product_pending(
                                 command,
                                 @path[..prefix],
                                 @project.child.inputs,
+                                |build_sources|::source_files(@project.child.inputs, @child_slabs.scratch.sources),
                                 |page_slabs|::slice_bytes(@child_slabs.product_pool),
                                 workspace,
                                 source_id,
@@ -7193,6 +7212,7 @@ machine finish_application<'stage, 'library>(
                                 command,
                                 prefix,
                                 pages,
+                                |build_sources|::source_files(pages, @page_slabs.scratch.sources),
                                 |page_slabs|::slice_bytes(@page_slabs.product_pool),
                                 product_checked,
                                 source_id,
@@ -7570,6 +7590,7 @@ machine prepare_registered_test_product<'library>(
                                         command,
                                         prefix,
                                         pages,
+                                        |build_sources|::source_files(pages, @page_slabs.scratch.sources),
                                         |page_slabs|::slice_bytes(@page_slabs.product_pool),
                                         product_checked,
                                         source_id,
@@ -9059,6 +9080,7 @@ machine check_package_with_dependencies(
                             command,
                             @path[..prefix_len],
                             @project.child.query.inputs,
+                            |build_sources|::source_files(@project.child.query.inputs, @slabs.query.scratch.sources),
                             |page_slabs|::slice_bytes(@slabs.query.product_pool),
                             @slabs.bound_checked,
                             source_id,

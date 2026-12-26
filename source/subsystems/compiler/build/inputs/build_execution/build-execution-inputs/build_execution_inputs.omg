@@ -240,7 +240,9 @@ public machine bei_local_sources_assemble_slices(
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |bei_ps|::PreparedSourcesHeader
 ) -> bool8 {
+    mutable fault: |bei_loc|::AssemblyFault;
     |bei_loc|::assemble_slices(
+        @mutable fault,
         0,
         requests,
         request_edges,
@@ -317,7 +319,9 @@ public machine bei_local_sources_assemble_product_slices(
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |bei_ps|::PreparedSourcesHeader
 ) -> bool8 {
+    mutable fault: |bei_loc|::AssemblyFault;
     |bei_loc|::assemble_product_slices(
+        @mutable fault,
         root,
         packages,
         0,

@@ -469,6 +469,12 @@ machine collect_product<'stage, 'library, 'extras>(
     }
 }
 
+data ProductCapture<'stage, 'library, 'packages, 'graph> [copy] {
+    origin: Origin<'stage, 'library>;
+    supply: Supply<'packages>;
+    graph: |shared|::ImportGraph<'graph>;
+}
+
 machine discover_product<'stage, 'library>(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
@@ -486,21 +492,20 @@ machine discover_product<'stage, 'library>(
     terminates?
     crashes? Trap
     crashes? Abort {
+    let capture: ProductCapture = ProductCapture { origin: origin, supply: supply, graph: graph };
     let private_count: u64 = slabs.scratch.sources.requests.header.local_count;
     transition !|shared|::scan_imports(source, parsed, 0, 1, graph, @mutable slabs.scratch.sources.requests, 0) {
         true -> invalid_entry(workspace, slabs, |shared|::BatchCause::Imports),
-        false -> blocks? discover(prefix, inventory, workspace, slabs, origin, supply, graph, logical_path, private_count, 0)
+        false -> blocks? discover(prefix, inventory, workspace, slabs, @capture, logical_path, private_count, 0)
     }
 }
 
-machine discover<'stage, 'library>(
+machine discover(
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     workspace: @mutable |shared|::Workspace,
     slabs: @mutable |hosted_pages|::PageStorage,
-    origin: Origin<'stage, 'library>,
-    supply: Supply,
-    graph: |shared|::ImportGraph,
+    capture: @ProductCapture,
     logical_path: @[u8],
     private_count: u64,
     cursor: u64
@@ -512,27 +517,53 @@ machine discover<'stage, 'library>(
     crashes? Abort {
     let header: |authored|::EntryImportsHeader = slabs.scratch.sources.requests.header;
     let limit: u64 = header.local_count;
-    let first: u64 = cursor +| 1;
-    let end: u64 = limit +| 1;
     transition {
         cursor > limit -> invalid_entry(workspace, slabs, |shared|::BatchCause::Incomplete),
         cursor == limit ->
             |shared|::finish_product(
-                source_origin(origin),
+                source_origin(capture.origin),
                 logical_path,
                 private_count,
-                graph.packages,
+                capture.graph.packages,
                 workspace,
                 @mutable slabs.additional,
                 @mutable slabs.scratch,
                 @mutable slabs.product_pool
             ),
+        _ -> {
+            let wave: |batch|::BatchResult = blocks? capture_wave(prefix, inventory, workspace, slabs, capture, cursor, limit);
+            transition wave {
+                |batch|::BatchResult::Complete { .. } -> blocks? discover(prefix, inventory, workspace, slabs, capture, logical_path, private_count, limit),
+                |batch|::BatchResult::InvalidSource -> wave,
+                |batch|::BatchResult::Refused { .. } -> wave,
+                |batch|::BatchResult::PageCapacity -> wave
+            }
+        }
+    }
+}
+
+machine capture_wave(
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    capture: @ProductCapture,
+    cursor: u64,
+    limit: u64
+) -> |batch|::BatchResult
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let first: u64 = cursor +| 1;
+    let end: u64 = limit +| 1;
+    transition {
         !|db|::ensure_len_zeroed_in_place::<|custody|::SourceFile>(@mutable slabs.scratch.sources.files, end) || !|db|::ensure_len_zeroed_in_place::<bool8>(@mutable slabs.scratch.sources.executable, limit) ->
             |batch|::BatchResult::PageCapacity,
         _ -> {
             let captured: |batch|::BatchResult = blocks? read_product(
-                origin,
-                supply,
+                capture,
                 inventory,
                 prefix,
                 workspace,
@@ -558,8 +589,8 @@ machine discover<'stage, 'library>(
                     );
                     transition parsed {
                         |batch|::BatchResult::Complete { .. } -> {
-                            let scanned: |batch|::BatchResult = |shared|::scan_product_pages(
-                                graph,
+                            |shared|::scan_product_pages(
+                                capture.graph,
                                 workspace,
                                 @mutable slabs.scratch.sources,
                                 @slabs.additional,
@@ -567,11 +598,7 @@ machine discover<'stage, 'library>(
                                 pool,
                                 first,
                                 end
-                            );
-                            transition scanned in |batch|::BatchResult::Complete {
-                                false -> scanned,
-                                true -> blocks? discover(prefix, inventory, workspace, slabs, origin, supply, graph, logical_path, private_count, limit)
-                            }
+                            )
                         },
                         |batch|::BatchResult::InvalidSource -> parsed,
                         |batch|::BatchResult::Refused { .. } -> parsed,
@@ -583,9 +610,8 @@ machine discover<'stage, 'library>(
     }
 }
 
-machine read_product<'stage, 'library>(
-    origin: Origin<'stage, 'library>,
-    supply: Supply,
+machine read_product(
+    capture: @ProductCapture,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     workspace: @mutable |shared|::Workspace,
@@ -619,11 +645,12 @@ machine read_product<'stage, 'library>(
                     let name: @[u8] = @paths[path.start..path.start + path.len];
                     // The reader writes one record. Its logical slot still identifies
                     // the selected member even when this is a later discovery wave.
-                    let stored: bool8 = match supply {
-                        Supply::Local -> blocks? read_selected_unbound(origin, name, owner, inventory, prefix, pool, @mutable workspace.captured, 0, slot),
+                    let stored: bool8 = match capture.supply {
+                        Supply::Local ->
+                            blocks? read_selected_unbound(capture.origin, name, owner, inventory, prefix, pool, @mutable workspace.captured, 0, slot),
                         Supply::Registered { buffers } ->
                             blocks? read_selected(
-                                origin,
+                                capture.origin,
                                 @workspace.packages,
                                 buffers,
                                 name,
@@ -640,9 +667,9 @@ machine read_product<'stage, 'library>(
                         !stored -> |shared|::batch_failure(workspace, |shared|::BatchCause::Capture, index, path, true, header),
                         _ -> {
                             mutable file: |custody|::SourceFile = workspace.captured.files[0];
-                            match owner == 0 && origin in Origin::Bound {
+                            match owner == 0 && capture.origin in Origin::Bound {
                                 true -> {
-                                    let author: |custody|::SourceFile = |shared|::owner_file(source_origin(origin));
+                                    let author: |custody|::SourceFile = |shared|::owner_file(source_origin(capture.origin));
                                     file.has_package_identity = author.has_package_identity;
                                     file.package_identity = author.package_identity;
                                 },
@@ -651,7 +678,7 @@ machine read_product<'stage, 'library>(
                             file.source_id.index = index;
                             files[index] = file;
                             executable[slot] = workspace.captured.executable[0];
-                            blocks? read_product(origin, supply, inventory, prefix, workspace, pool, requests, files, executable, slot + 1)
+                            blocks? read_product(capture, inventory, prefix, workspace, pool, requests, files, executable, slot + 1)
                         }
                     }
                 }

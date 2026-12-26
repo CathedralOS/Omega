@@ -137,7 +137,9 @@ public machine assemble_package_slices(
     output: @mutable |prelude|::PreparedSourcesHeader
 ) -> bool8 {
     let empty: [|graph|::PackageKeyDigest; 0] = [];
+    mutable fault: AssemblyFault;
     assemble_product_slices(
+        @mutable fault,
         key,
         @empty[..],
         0,
@@ -174,7 +176,25 @@ public machine assemble_package(
 
 // The reader supplies the closed package set independently of captured
 // pages. Resolve every one-based queue owner against that same set.
+public data AssemblyFault [copy] {
+    case Counts;
+    case Package;
+    case Source(index: u64);
+    case Closure;
+    case Installed(slot: u64);
+    case Binding(edge: u64, source: u64);
+}
+
+machine reject(
+    fault: @mutable AssemblyFault,
+    cause: AssemblyFault
+) -> bool8 {
+    $fault = cause;
+    false
+}
+
 public machine assemble_product_slices(
+    fault: @mutable AssemblyFault,
     root: |provenance|::PackageKeyIdentity,
     packages: @[|graph|::PackageKeyDigest],
     private_count: u64,
@@ -198,10 +218,11 @@ public machine assemble_product_slices(
     transition packages.length != 0 && |graph|::binary_search_package(packages, @key) == packages.length {
         true -> {
             clear_header(output);
-            false
+            reject(fault, AssemblyFault::Package)
         },
         false ->
             collect_core(
+                fault,
                 Owner::Package { key: root },
                 packages,
                 private_count,
@@ -277,6 +298,7 @@ machine assemble_product_with_mode(
 }
 
 public machine assemble_slices(
+    fault: @mutable AssemblyFault,
     private_count: u64,
     requests: |authored|::EntryImportsHeader,
     request_edges: @[|authored|::Occurrence],
@@ -296,6 +318,7 @@ public machine assemble_slices(
 ) -> bool8 {
     let empty: [|graph|::PackageKeyDigest; 0] = [];
     collect_core(
+        fault,
         Owner::Standalone,
         @empty[..],
         private_count,
@@ -403,7 +426,9 @@ public machine assemble_member_slices(
                 false -> Owner::Standalone
             };
             let empty: [|graph|::PackageKeyDigest; 0] = [];
+            mutable fault: AssemblyFault;
             collect_core(
+                @mutable fault,
                 owner,
                 @empty[..],
                 0,
@@ -477,6 +502,7 @@ machine assemble_member_with_mode(
 // Append the installed suffix in discovery order so source IDs never
 // replace the entry or a user page, even through aliases and cycles.
 machine collect_core_into(
+    fault: @mutable AssemblyFault,
     owner: Owner,
     packages: @[|graph|::PackageKeyDigest],
     private_count: u64,
@@ -503,6 +529,7 @@ machine collect_core_into(
     max_files: u64,
     max_ordinal: u64
 ) -> bool8 {
+    $fault = AssemblyFault::Counts;
     clear_fields(out_units, out_roots, out_file_count, out_byte_count, out_import_count, preserve_implementations);
     mutable chosen: |authored|::SelectionHeader = |authored|::selection_header_empty();
     mutable pages: InstalledPages;
@@ -512,18 +539,18 @@ machine collect_core_into(
         count == 0 || count > files.length || count > max_files || used > bytes.length -> false,
         private_count > requests.local_count || requests.local_count != count - 1 || requests.local_count > request_local_paths.length || requests.used > request_paths.length ->
             false,
-        !admitted_slices(owner, packages, requests, request_local_paths, request_owners, request_paths, @files[..count], @bytes[..used], 0) -> false,
+        !admitted_slices(fault, owner, packages, requests, request_local_paths, request_owners, request_paths, @files[..count], @bytes[..used], 0) -> false,
         !|authored|::closure_slices(requests, request_edges, request_package_capacity, @mutable chosen, selection_active, selection_edges, expanded, true) ->
-            false,
+            reject(fault, AssemblyFault::Closure),
         chosen.additional > files.length - count || chosen.additional > max_files - count -> false,
         chosen.count > selection_edges.length || chosen.count > imports_out.length -> false,
         _ -> {
             let edges: @[|authored|::Occurrence] = @selection_edges[..chosen.count];
             transition {
-                !append(edges, files, bytes, @mutable pages, 0) -> false,
+                !append(fault, edges, files, bytes, @mutable pages, 0) -> false,
                 // Build-selected declaration pages precede local imports. They
                 // already own slots but have no authored use in the entry.
-                !bind_slices(edges, @mutable imports_out[..chosen.count], requests.local_count, requests.count, requests.entry_length > 0, @pages, max_files, max_ordinal, private_count, 0) ->
+                !bind_slices(fault, edges, @mutable imports_out[..chosen.count], requests.local_count, requests.count, requests.entry_length > 0, @pages, max_files, max_ordinal, private_count, 0) ->
                     false,
                 _ -> {
                     |sources|::set_private_count(out_roots, private_count);
@@ -544,6 +571,7 @@ machine collect_core_into(
 }
 
 machine collect_core(
+    fault: @mutable AssemblyFault,
     owner: Owner,
     packages: @[|graph|::PackageKeyDigest],
     private_count: u64,
@@ -566,6 +594,7 @@ machine collect_core(
     max_ordinal: u64
 ) -> bool8 {
     collect_core_into(
+        fault,
         owner,
         packages,
         private_count,
@@ -612,7 +641,9 @@ machine collect_empty_edges(
     mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
     mutable empty_edges: [|authored|::Occurrence; 0] = [];
     mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
+    mutable fault: AssemblyFault;
     collect_core_into(
+        @mutable fault,
         owner,
         packages,
         private_count,
@@ -656,7 +687,9 @@ machine collect_tiny_edges(
     mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
     mutable tiny_edges: [|authored|::Occurrence; TINY_SELECTION_EDGES];
     mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
+    mutable fault: AssemblyFault;
     let ok_tiny: bool8 = collect_core_into(
+        @mutable fault,
         owner,
         packages,
         private_count,
@@ -704,7 +737,9 @@ machine collect_small_edges(
     mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
     mutable small_edges: [|authored|::Occurrence; SMALL_SELECTION_EDGES];
     mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
+    mutable fault: AssemblyFault;
     let ok_small: bool8 = collect_core_into(
+        @mutable fault,
         owner,
         packages,
         private_count,
@@ -760,7 +795,9 @@ machine collect_large_edges(
             mutable selection_edges: |dynamic_buffer|::DynamicBuffer<|authored|::Occurrence> = move edges_init;
             mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
             mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
+            mutable fault: AssemblyFault;
             let ok: bool8 = collect_core_into(
+                @mutable fault,
                 owner,
                 packages,
                 private_count,
@@ -822,6 +859,7 @@ data InstalledPages {
 }
 
 machine append(
+    fault: @mutable AssemblyFault,
     edges: @[|authored|::Occurrence],
     files: @mutable [|custody|::SourceFile],
     bytes: @mutable [u8],
@@ -834,14 +872,14 @@ machine append(
         true -> true,
         false -> {
             let edge: |authored|::Occurrence = edges[index];
-            let key: u64 = match edge.target {
-                |authored|::Target::Installed { slot } -> slot,
-                _ -> |authored|::FILE_COUNT
-            };
-            transition {
-                key == |authored|::FILE_COUNT -> append(edges, files, bytes, pages, index + 1),
-                !ensure_page(key, files, bytes, pages) -> false,
-                _ -> append(edges, files, bytes, pages, index + 1)
+            transition edge.target {
+                |authored|::Target::Entry -> append(fault, edges, files, bytes, pages, index + 1),
+                |authored|::Target::Local { .. } -> append(fault, edges, files, bytes, pages, index + 1),
+                |authored|::Target::Installed { slot } ->
+                    match ensure_page(slot, files, bytes, pages) {
+                        true -> append(fault, edges, files, bytes, pages, index + 1),
+                        false -> reject(fault, AssemblyFault::Installed { slot: slot })
+                    }
             }
         }
     }
@@ -929,6 +967,7 @@ machine prepare_core_into(
     max_files: u64,
     max_ordinal: u64
 ) -> bool8 {
+    mutable fault: AssemblyFault;
     clear_fields(out_units, out_roots, out_file_count, out_byte_count, out_import_count, false);
     mutable pages: InstalledPages;
     let empty: [|graph|::PackageKeyDigest; 0] = [];
@@ -937,8 +976,8 @@ machine prepare_core_into(
         requests.used > request_paths.length || requests.local_count > request_local_paths.length -> false,
         files.length == 0 || files.length > max_files || requests.local_count != files.length - 1 -> false,
         count > request_edges.length || count > imports_out.length -> false,
-        !admitted_slices(Owner::Standalone, @empty[..], requests, request_local_paths, request_owners, request_paths, files, bytes, 0) -> false,
-        !bind_slices(@request_edges[..count], @mutable imports_out[..count], requests.local_count, count, requests.entry_length > 0, @pages, max_files, max_ordinal, 0, 0) ->
+        !admitted_slices(@mutable fault, Owner::Standalone, @empty[..], requests, request_local_paths, request_owners, request_paths, files, bytes, 0) -> false,
+        !bind_slices(@mutable fault, @request_edges[..count], @mutable imports_out[..count], requests.local_count, count, requests.entry_length > 0, @pages, max_files, max_ordinal, 0, 0) ->
             false,
         _ -> {
             $out_file_count = files.length;
@@ -1029,6 +1068,7 @@ machine owned(
 }
 
 machine admitted_slices(
+    fault: @mutable AssemblyFault,
     owner: Owner,
     packages: @[|graph|::PackageKeyDigest],
     requests: |authored|::EntryImportsHeader,
@@ -1051,20 +1091,23 @@ machine admitted_slices(
             };
             transition {
                 index > request_owners.length || file.source_id.index != index || file.origin != |custody|::SOURCE_ORIGIN_USER || !owned(owner, packages, file, requests.entry_length, slot) ->
-                    false,
-                file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || file.resolution_stratum != |custody|::STRATUM_BASE -> false,
-                file.source.start > bytes.length || file.source.len > bytes.length - file.source.start -> false,
-                file.path.len == 0 || file.path.start > bytes.length || file.path.len > bytes.length - file.path.start -> false,
-                requests.entry_length > requests.used || requests.used > request_paths.length -> false,
+                    reject(fault, AssemblyFault::Source { index: index }),
+                file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || file.resolution_stratum != |custody|::STRATUM_BASE ->
+                    reject(fault, AssemblyFault::Source { index: index }),
+                file.source.start > bytes.length || file.source.len > bytes.length - file.source.start -> reject(fault, AssemblyFault::Source { index: index }),
+                file.path.len == 0 || file.path.start > bytes.length || file.path.len > bytes.length - file.path.start ->
+                    reject(fault, AssemblyFault::Source { index: index }),
+                requests.entry_length > requests.used || requests.used > request_paths.length -> reject(fault, AssemblyFault::Source { index: index }),
                 index == 0 && requests.entry_length > 0 && !|custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: requests.entry_length }, @request_paths[..requests.used]) ->
-                    false,
-                index == 0 -> admitted_slices(owner, packages, requests, request_local_paths, request_owners, request_paths, files, bytes, index + 1),
+                    reject(fault, AssemblyFault::Source { index: index }),
+                index == 0 -> admitted_slices(fault, owner, packages, requests, request_local_paths, request_owners, request_paths, files, bytes, index + 1),
                 // Entry zero already owns this logical name. It cannot
                 // acquire a second declaration scope by importing itself.
-                slot == 0 && |custody|::text_span_eq(file.path, bytes, files[0].path, bytes) -> false,
-                index > request_local_paths.length -> false,
-                !|custody|::text_span_eq(file.path, bytes, request_local_paths[index - 1], @request_paths[..requests.used]) -> false,
-                _ -> admitted_slices(owner, packages, requests, request_local_paths, request_owners, request_paths, files, bytes, index + 1)
+                slot == 0 && |custody|::text_span_eq(file.path, bytes, files[0].path, bytes) -> reject(fault, AssemblyFault::Source { index: index }),
+                index > request_local_paths.length -> reject(fault, AssemblyFault::Source { index: index }),
+                !|custody|::text_span_eq(file.path, bytes, request_local_paths[index - 1], @request_paths[..requests.used]) ->
+                    reject(fault, AssemblyFault::Source { index: index }),
+                _ -> admitted_slices(fault, owner, packages, requests, request_local_paths, request_owners, request_paths, files, bytes, index + 1)
             }
         }
     }
@@ -1073,6 +1116,7 @@ machine admitted_slices(
 // At each occurrence only pages already discovered can name an import.
 // Cycles can revisit an earlier page. A gap cannot introduce a library.
 machine bind_slices(
+    fault: @mutable AssemblyFault,
     edges: @[|authored|::Occurrence],
     rows: @mutable [|sources|::SourceImportBinding],
     total: u64,
@@ -1121,16 +1165,18 @@ machine bind_slices(
                     }
             };
             transition {
-                source >= max_files || target >= max_files || edge.ordinal >= max_ordinal -> false,
-                index > 0 && |sources|::importer(rows[index - 1]) > source -> false,
-                index > 0 && |sources|::importer(rows[index - 1]) == source && |sources|::ordinal(rows[index - 1]) >= edge.ordinal -> false,
+                source >= max_files || target >= max_files || edge.ordinal >= max_ordinal ->
+                    reject(fault, AssemblyFault::Binding { edge: index, source: source }),
+                index > 0 && |sources|::importer(rows[index - 1]) > source -> reject(fault, AssemblyFault::Binding { edge: index, source: source }),
+                index > 0 && |sources|::importer(rows[index - 1]) == source && |sources|::ordinal(rows[index - 1]) >= edge.ordinal ->
+                    reject(fault, AssemblyFault::Binding { edge: index, source: source }),
                 _ -> {
                     rows[index] = |sources|::binding(source, edge.ordinal, target);
                     let next: u64 = match target <= total && target > reached {
                         true -> target,
                         false -> reached
                     };
-                    bind_slices(edges, rows, total, authored_count, has_entry, pages, max_files, max_ordinal, next, index + 1)
+                    bind_slices(fault, edges, rows, total, authored_count, has_entry, pages, max_files, max_ordinal, next, index + 1)
                 }
             }
         }

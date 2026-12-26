@@ -85,7 +85,9 @@ public data BatchCause [copy] {
     case Imports;
     case Packages;
     case PrivateRoots;
-    case Assembly;
+    case Ownership;
+    case Closure;
+    case Binding(edge: u64);
     case Suffix;
     case Incomplete;
 }
@@ -474,13 +476,16 @@ public machine occurrence_slice<'rows>(
         true -> |db|::as_slice::<|authored|::Occurrence>(@rows.requests.edges),
         false -> @workspace.requests.edges[..]
     };
-    let count: u64 = match workspace.hosted_product {
+    edges
+}
+
+public machine occurrence_count(
+    workspace: @Workspace,
+    rows: @|page_slabs|::SourceRows
+) -> u64 {
+    match workspace.hosted_product {
         true -> rows.requests.header.count,
         false -> workspace.requests.count
-    };
-    match count <= edges.length {
-        true -> @edges[..count],
-        false -> @edges[..0]
     }
 }
 
@@ -2424,6 +2429,7 @@ public machine parse_supplied(
     selection: @mutable |sources|::SourceSelection,
     prepared: @mutable |prelude|::PreparedSources
 ) -> |batch|::BatchResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let first: u64 = workspace.prepared.file_count;
     let end: u64 = prepared.file_count;
@@ -2506,6 +2512,7 @@ public machine parse_supplied(
         id: u64,
         end: u64
     ) -> bool8
+        reaches |vm|::OsPageMemory
         requires id <= end
         terminates by end - id {
         let empty: [|graph|::PackageKeyDigest; 0] = [];
@@ -2541,6 +2548,7 @@ public machine finish_product(
 ) -> |batch|::BatchResult
     reaches |vm|::OsPageMemory
     crashes? Trap {
+    mutable fault: |local_sources|::AssemblyFault;
     let header: |authored|::EntryImportsHeader = scratch.sources.requests.header;
     let count: u64 = header.local_count +| 1;
     let edges: u64 = header.count +| |authored|::CATALOG_IMPORT_COUNT;
@@ -2552,8 +2560,8 @@ public machine finish_product(
         private_count >= count -> batch_failure(workspace, BatchCause::PrivateRoots, 0, empty, false, header),
         !reserve_product_suffix(pool, offset, logical_path.length) || !|db|::ensure_len_zeroed_in_place::<|custody|::SourceFile>(@mutable scratch.sources.files, count +| |authored|::FILE_COUNT) || !|db|::ensure_len_zeroed_in_place::<|authored|::Occurrence>(@mutable scratch.sources.edges, edges) || !|db|::ensure_len_zeroed_in_place::<|sources|::SourceImportBinding>(@mutable scratch.sources.imports, edges) || !|sources|::ensure_selection(@mutable scratch.sources.selection, count +| |authored|::FILE_COUNT, 0) ->
             |batch|::BatchResult::PageCapacity,
-        !assemble_product(owner_file(origin), logical_path, private_count, packages, workspace, @mutable scratch.sources, |db|::as_mut_slice::<u8>(pool), count, offset) ->
-            batch_failure(workspace, BatchCause::Assembly, 0, empty, false, header),
+        !assemble_product(@mutable fault, owner_file(origin), logical_path, private_count, packages, workspace, @mutable scratch.sources, |db|::as_mut_slice::<u8>(pool), count, offset) ->
+            assembly_failure(workspace, fault, header, |db|::as_slice::<|custody|::SourceFile>(@scratch.sources.files)),
         _ -> {
             let parsed: |batch|::BatchResult = parse_range(
                 workspace,
@@ -2583,7 +2591,36 @@ public machine finish_product(
     }
 }
 
+machine assembly_failure(
+    workspace: @mutable Workspace,
+    fault: |local_sources|::AssemblyFault,
+    header: |authored|::EntryImportsHeader,
+    files: @[|custody|::SourceFile]
+) -> |batch|::BatchResult {
+    let empty: |custody|::TextSpan = |custody|::TextSpan { .. };
+    transition fault {
+        |local_sources|::AssemblyFault::Counts -> batch_failure(workspace, BatchCause::Incomplete, 0, empty, false, header),
+        |local_sources|::AssemblyFault::Package -> batch_failure(workspace, BatchCause::Packages, 0, empty, false, header),
+        |local_sources|::AssemblyFault::Source { index } -> batch_failure(workspace, BatchCause::Ownership, index, source_path(files, index), false, header),
+        |local_sources|::AssemblyFault::Closure -> batch_failure(workspace, BatchCause::Closure, 0, empty, false, header),
+        |local_sources|::AssemblyFault::Installed { slot } -> batch_failure(workspace, BatchCause::Suffix, slot, empty, false, header),
+        |local_sources|::AssemblyFault::Binding { edge, source } ->
+            batch_failure(workspace, BatchCause::Binding { edge: edge }, source, source_path(files, source), false, header)
+    }
+
+    machine source_path(
+        rows: @[|custody|::SourceFile],
+        index: u64
+    ) -> |custody|::TextSpan {
+        match index < rows.length {
+            true -> rows[index].path,
+            false -> |custody|::TextSpan { .. }
+        }
+    }
+}
+
 machine assemble_product(
+    fault: @mutable |local_sources|::AssemblyFault,
     author: |custody|::SourceFile,
     logical_path: @[u8],
     private_count: u64,
@@ -2619,6 +2656,7 @@ machine assemble_product(
             let ok: bool8 = match author.has_package_identity {
                 true ->
                     |local_sources|::assemble_product_slices(
+                        fault,
                         author.package_identity,
                         packages,
                         private_count,
@@ -2640,6 +2678,7 @@ machine assemble_product(
                     ),
                 false ->
                     |local_sources|::assemble_slices(
+                        fault,
                         private_count,
                         requests.header,
                         |db|::as_slice::<|authored|::Occurrence>(@requests.edges),
@@ -2686,7 +2725,8 @@ public machine parse_range(
     crashes? Trap {
     let files: @[|custody|::SourceFile] = source_files(workspace, @scratch.sources);
     transition {
-        first == 0 || first > end || end > files.length || used > product_pool.length -> |batch|::BatchResult::InvalidSource,
+        first == 0 || first > end || end > files.length || used > product_pool.length ->
+            batch_failure(workspace, BatchCause::Incomplete, first, |custody|::TextSpan { .. }, false, scratch.sources.requests.header),
         first == end -> |batch|::BatchResult::Complete { count: 0 },
         _ -> {
             mutable invalid: u64 = first;
