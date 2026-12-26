@@ -280,37 +280,69 @@ public machine record_graph_write(
 }
 
 // Mirrors `Graph::narrow` with explicit recursion budget.
-public machine record_graph_narrow(
+machine record_graph_narrow_step(
     ops: @[RecordOp],
     op_len: u64,
-    id: u64,
-    budget: u8
+    stack_id: @mutable [u64],
+    stack_budget: @mutable [u8],
+    sp: u64,
+    cur_id: u64,
+    cur_budget: u8,
+    remaining: u64
 ) -> bool8
-    terminates by budget {
-    transition budget == 0u8 || op_len > ops.length {
+    requires stack_id.length == 32u64 && stack_budget.length == 32u64 && sp <= 32u64
+    terminates by remaining {
+    transition remaining == 0u64 || cur_budget == 0u8 || op_len > ops.length {
         true -> false,
         false -> {
-            let def: RecordDefLookup = record_graph_def(ops, op_len, id);
+            let def: RecordDefLookup = record_graph_def(ops, op_len, cur_id);
             transition !def.found {
                 true -> false,
                 false -> {
-                    let rem_budget: u8 = budget - 1u8;
+                    let rem_budget: u8 = cur_budget - 1u8;
                     let word: u32 = def.word;
                     let imms: u32 = (word >> 10u32) & 63u32;
                     let immr: u32 = (word >> 16u32) & 63u32;
                     let is_low_ubfx: bool8 = !def.has_second && (word & 0xffc0_0000u32) == 0xd340_0000u32 && imms < 32u32 && immr <= imms;
                     transition {
-                        is_low_ubfx -> true,
-                        word == 0xd360_fc00u32 && !def.has_second -> true,
-                        word == 0xca40_8000u32 && def.has_second -> record_graph_narrow(ops, op_len, def.first_operand, rem_budget),
-                        (word == 0xca00_0000u32 || word == 0xaa00_0000u32) && def.has_second ->
-                            record_graph_narrow(ops, op_len, def.first_operand, rem_budget) && record_graph_narrow(ops, op_len, def.second_operand, rem_budget),
+                        is_low_ubfx || (word == 0xd360_fc00u32 && !def.has_second) -> {
+                            transition sp == 0u64 {
+                                true -> true,
+                                false -> {
+                                    let top: u64 = sp - 1u64;
+                                    record_graph_narrow_step(ops, op_len, stack_id, stack_budget, top, stack_id[top], stack_budget[top], remaining - 1u64)
+                                }
+                            }
+                        },
+                        word == 0xca40_8000u32 && def.has_second ->
+                            record_graph_narrow_step(ops, op_len, stack_id, stack_budget, sp, def.first_operand, rem_budget, remaining - 1u64),
+                        (word == 0xca00_0000u32 || word == 0xaa00_0000u32) && def.has_second -> {
+                            transition sp < 32u64 {
+                                false -> false,
+                                true -> {
+                                    stack_id[sp] = def.second_operand;
+                                    stack_budget[sp] = rem_budget;
+                                    record_graph_narrow_step(ops, op_len, stack_id, stack_budget, sp + 1u64, def.first_operand, rem_budget, remaining - 1u64)
+                                }
+                            }
+                        },
                         _ -> false
                     }
                 }
             }
         }
     }
+}
+
+public machine record_graph_narrow(
+    ops: @[RecordOp],
+    op_len: u64,
+    id: u64,
+    budget: u8
+) -> bool8 {
+    mutable stack_id: [u64; 32];
+    mutable stack_budget: [u8; 32];
+    record_graph_narrow_step(ops, op_len, @mutable stack_id[..], @mutable stack_budget[..], 0u64, id, budget, 65536u64)
 }
 
 // Mirrors `Graph::read32`.

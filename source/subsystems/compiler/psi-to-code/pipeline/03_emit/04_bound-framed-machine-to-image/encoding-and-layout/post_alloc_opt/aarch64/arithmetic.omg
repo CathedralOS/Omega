@@ -728,7 +728,7 @@ public machine fold_zero_stores_with_liveness(
                     _ -> word
                 };
                 ws[cursor] = next_w;
-                rewrite_range(ws, reg, cursor + 1u64, limit);
+                rewrite_range(ws, reg, cursor + 1u64, limit)
             }
         }
     }
@@ -1072,7 +1072,7 @@ public machine fold_add_memory_offsets_with_liveness(
                     },
                     false -> {}
                 };
-                apply_run(ws, positions, rewritten, count, slot + 1u64);
+                apply_run(ws, positions, rewritten, count, slot + 1u64)
             }
         }
     }
@@ -1279,7 +1279,7 @@ public machine fold_address_anchors_with_liveness(
             true -> {},
             false -> {
                 arr[index] = AnchorSlot { present: false, root_reg: 0u32, offset: 0i64 };
-                clear_anchors(arr, index + 1u64);
+                clear_anchors(arr, index + 1u64)
             }
         }
     }
@@ -1301,7 +1301,7 @@ public machine fold_address_anchors_with_liveness(
                     },
                     false -> {}
                 };
-                invalidate_anchor(arr, reg, index + 1u64);
+                invalidate_anchor(arr, reg, index + 1u64)
             }
         }
     }
@@ -1320,7 +1320,7 @@ public machine fold_address_anchors_with_liveness(
                     true -> invalidate_anchor(arr, bit, 0u64),
                     false -> {}
                 };
-                invalidate_mask(arr, writes, bit + 1u32);
+                invalidate_mask(arr, writes, bit + 1u32)
             }
         }
     }
@@ -1698,7 +1698,7 @@ public machine fold_q_copy_loads(
             true -> {},
             false -> {
                 loads[idx].present = false;
-                clear_loads(loads, idx + 1u64);
+                clear_loads(loads, idx + 1u64)
             }
         }
     }
@@ -1713,7 +1713,7 @@ public machine fold_q_copy_loads(
             true -> {},
             false -> {
                 copies[idx].present = false;
-                clear_copies(copies, idx + 1u64);
+                clear_copies(copies, idx + 1u64)
             }
         }
     }
@@ -1728,7 +1728,7 @@ public machine fold_q_copy_loads(
             true -> {},
             false -> {
                 stores[idx].present = false;
-                clear_stores(stores, idx + 1u64);
+                clear_stores(stores, idx + 1u64)
             }
         }
     }
@@ -1880,7 +1880,7 @@ public machine fold_q_copy_loads(
                         };
                     }
                 };
-                invalidate_loads(loads, dec, q_store_non_esc_sp, idx + 1u64);
+                invalidate_loads(loads, dec, q_store_non_esc_sp, idx + 1u64)
             }
         }
     }
@@ -1915,7 +1915,7 @@ public machine fold_q_copy_loads(
                         };
                     }
                 };
-                invalidate_copies(copies, dec, single_store_non_esc_sp, idx + 1u64);
+                invalidate_copies(copies, dec, single_store_non_esc_sp, idx + 1u64)
             }
         }
     }
@@ -1944,7 +1944,7 @@ public machine fold_q_copy_loads(
                         };
                     }
                 };
-                invalidate_stores(stores, dec, idx + 1u64);
+                invalidate_stores(stores, dec, idx + 1u64)
             }
         }
     }

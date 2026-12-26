@@ -2142,7 +2142,7 @@ public machine refine_caller_legality_spans(
                                 }
                             },
                             true -> {
-                                let wrote: u64 = emit_filtered(views, blocked_arr[sp.site_idx], sp.is_write, dst, cursor, 0u64);
+                                let wrote: u64 = emit_filtered(views, blocked_arr[sp.site_idx], sp.is_write, dst, cursor, 0u64, 0u64);
                                 transition wrote == 18446744073709551615u64 || wrote > dst.length - cursor {
                                     true -> bad,
                                     false -> {
@@ -2182,7 +2182,7 @@ public machine refine_caller_legality_spans(
         transition scan < end_idx && dst_pos < dst.length {
             true -> {
                 dst[dst_pos] = src[scan];
-                copy_orig(src, scan + 1u64, end_idx, dst, dst_pos + 1u64);
+                copy_orig(src, scan + 1u64, end_idx, dst, dst_pos + 1u64)
             },
             false -> {}
         }
@@ -2194,27 +2194,24 @@ public machine refine_caller_legality_spans(
         is_write: bool8,
         dst: @mutable [u16],
         base: u64,
-        v_idx: u64
+        v_idx: u64,
+        written: u64
     ) -> u64
-        requires base <= dst.length && v_idx <= views.length
+        requires base <= dst.length && v_idx <= views.length && written <= base
         terminates by views.length - v_idx {
         transition v_idx < views.length {
-            false -> 0u64,
+            false -> written,
             true -> {
                 let vw: ViewUnitDesc = views[v_idx];
                 let ok: bool8 = unit_mask_disjoint(vw.read_units, blocked) && (!is_write || unit_mask_disjoint(vw.write_units, blocked));
                 match ok {
-                    false -> emit_filtered(views, blocked, is_write, dst, base, v_idx + 1u64),
+                    false -> emit_filtered(views, blocked, is_write, dst, base, v_idx + 1u64, written),
                     true -> {
                         transition base < dst.length {
                             false -> 18446744073709551615u64,
                             true -> {
                                 dst[base] = vw.view_id;
-                                let rest: u64 = emit_filtered(views, blocked, is_write, dst, base + 1u64, v_idx + 1u64);
-                                match rest == 18446744073709551615u64 {
-                                    true -> 18446744073709551615u64,
-                                    false -> rest + 1u64
-                                }
+                                emit_filtered(views, blocked, is_write, dst, base + 1u64, v_idx + 1u64, written + 1u64)
                             }
                         }
                     }

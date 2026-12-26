@@ -307,7 +307,7 @@ public machine compute_borrow_block_liveness(
                 t_arr[index] = 0u32;
                 seed_one(blks[index], index, ws, p_end, pin_mask, u_arr, d_arr, t_arr);
                 e_arr[index] = u_arr[index];
-                seed_blocks(blks, ws, p_end, pin_mask, u_arr, d_arr, t_arr, e_arr, index + 1u64);
+                seed_blocks(blks, ws, p_end, pin_mask, u_arr, d_arr, t_arr, e_arr, index + 1u64)
             }
         }
     }
@@ -494,7 +494,7 @@ public machine coalesce_borrow_block_copies(
                 transition (word & 0xffe0_ffe0u32) == BORROW_MOV_OPCODE && dst_reg != 31u32 && src_reg != 31u32 {
                     true -> {
                         propagate_one(buf, index + 1u64, len, dst_reg, src_reg);
-                        propagate_all(buf, index + 1u64, len);
+                        propagate_all(buf, index + 1u64, len)
                     },
                     false -> propagate_all(buf, index + 1u64, len)
                 }
@@ -520,12 +520,12 @@ public machine coalesce_borrow_block_copies(
                 transition dst_reg != 31u32 && (live & dst_bit) == 0u32 {
                     true -> {
                         keep[index] = false;
-                        prune_dead(buf, index, live, keep);
+                        prune_dead(buf, index, live, keep)
                     },
                     false -> {
                         keep[index] = true;
                         let next_live: u32 = (live & (dst_bit ^ 0xffff_ffffu32)) | borrow_word_reads(word);
-                        prune_dead(buf, index, next_live, keep);
+                        prune_dead(buf, index, next_live, keep)
                     }
                 }
             }

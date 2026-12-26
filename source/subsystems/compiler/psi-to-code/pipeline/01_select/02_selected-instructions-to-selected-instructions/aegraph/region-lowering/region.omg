@@ -86,7 +86,7 @@ public machine region_peak_live_regs(
             false -> {
                 rem[idx] = 0u32;
                 live_flags[idx] = false;
-                clear_scratch(cap, rem, live_flags, idx + 1u64);
+                clear_scratch(cap, rem, live_flags, idx + 1u64)
             }
         }
     }
@@ -138,7 +138,7 @@ public machine region_peak_live_regs(
                     },
                     false -> {}
                 };
-                count_region_uses(rows, defined, cap, rem, idx + 1u64);
+                count_region_uses(rows, defined, cap, rem, idx + 1u64)
             }
         }
     }
@@ -161,7 +161,7 @@ public machine region_peak_live_regs(
                     },
                     false -> {}
                 };
-                count_live_outs(outs, cap, rem, idx + 1u64);
+                count_live_outs(outs, cap, rem, idx + 1u64)
             }
         }
     }
@@ -278,7 +278,7 @@ public machine schedule_peak_live_regs(
                 computed[idx] = false;
                 rem[idx] = 0u32;
                 live_flags[idx] = false;
-                clear_class_arrays(cap, computed, rem, live_flags, idx + 1u64);
+                clear_class_arrays(cap, computed, rem, live_flags, idx + 1u64)
             }
         }
     }
@@ -302,7 +302,7 @@ public machine schedule_peak_live_regs(
                     },
                     false -> {}
                 };
-                mark_computed(sched, cap, computed, idx + 1u64);
+                mark_computed(sched, cap, computed, idx + 1u64)
             }
         }
     }
@@ -356,7 +356,7 @@ public machine schedule_peak_live_regs(
                     },
                     false -> {}
                 };
-                count_schedule_uses(sched, cap, computed, rem, idx + 1u64);
+                count_schedule_uses(sched, cap, computed, rem, idx + 1u64)
             }
         }
     }
@@ -374,7 +374,7 @@ public machine schedule_peak_live_regs(
             true -> {},
             false -> {
                 bump_child_use(root_ids[idx], cap, computed, rem);
-                count_root_uses(root_ids, cap, computed, rem, idx + 1u64);
+                count_root_uses(root_ids, cap, computed, rem, idx + 1u64)
             }
         }
     }

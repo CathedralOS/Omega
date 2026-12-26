@@ -2169,7 +2169,7 @@ public machine promote_loop_invariant_reloads_with_escape(
         transition index < len {
             true -> {
                 rewrites[index] = HoistRewriteOut { kind: HOIST_REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
-                clear_rewrites(rewrites, len, index + 1u64);
+                clear_rewrites(rewrites, len, index + 1u64)
             },
             false -> {}
         }
@@ -2611,7 +2611,7 @@ public machine promote_loop_invariant_reloads_with_escape(
             false -> {},
             true -> {
                 shift_slot(keys, counts, index, keys[index], counts[index]);
-                sort_slots_desc(keys, counts, len, index + 1u64);
+                sort_slots_desc(keys, counts, len, index + 1u64)
             }
         }
     }
@@ -2629,7 +2629,7 @@ public machine promote_loop_invariant_reloads_with_escape(
             true -> {
                 keys[pos] = keys[pos - 1u64];
                 counts[pos] = counts[pos - 1u64];
-                shift_slot(keys, counts, pos - 1u64, item_k, item_c);
+                shift_slot(keys, counts, pos - 1u64, item_k, item_c)
             },
             false -> {
                 keys[pos] = item_k;
@@ -2712,7 +2712,7 @@ public machine promote_loop_invariant_reloads_with_escape(
                     },
                     false -> {}
                 };
-                mark_rewrites_for_members(blks, mem, row_list, hoists, hcount, rewrites, m_idx + 1u64);
+                mark_rewrites_for_members(blks, mem, row_list, hoists, hcount, rewrites, m_idx + 1u64)
             }
         }
     }
@@ -2758,7 +2758,7 @@ public machine promote_loop_invariant_reloads_with_escape(
                         }
                     }
                 };
-                mark_block_rewrites(row_list, hoists, hcount, rewrites, scan + 1u64, end_idx);
+                mark_block_rewrites(row_list, hoists, hcount, rewrites, scan + 1u64, end_idx)
             }
         }
     }

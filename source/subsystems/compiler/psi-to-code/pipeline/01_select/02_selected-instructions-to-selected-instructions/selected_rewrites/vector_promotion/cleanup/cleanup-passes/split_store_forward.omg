@@ -253,7 +253,7 @@ public machine ssf_invalidate_range(
                     },
                     false -> {}
                 };
-                inv32(items, slot, off, len, idx + 1u64);
+                inv32(items, slot, off, len, idx + 1u64)
             }
         }
     }
@@ -276,7 +276,7 @@ public machine ssf_invalidate_range(
                     },
                     false -> {}
                 };
-                inv64(items, slot, off, len, idx + 1u64);
+                inv64(items, slot, off, len, idx + 1u64)
             }
         }
     }
@@ -306,7 +306,7 @@ public machine ssf_invalidate_vreg(
                     },
                     false -> {}
                 };
-                inv32(items, target, idx + 1u64);
+                inv32(items, target, idx + 1u64)
             }
         }
     }
@@ -327,7 +327,7 @@ public machine ssf_invalidate_vreg(
                     },
                     false -> {}
                 };
-                inv64(items, target, idx + 1u64);
+                inv64(items, target, idx + 1u64)
             }
         }
     }

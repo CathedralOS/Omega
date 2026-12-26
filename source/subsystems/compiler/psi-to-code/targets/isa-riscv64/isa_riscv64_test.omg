@@ -1875,7 +1875,7 @@ machine fill_nop_words(
         true -> {},
         false -> {
             words[cursor] = 0x0000_0013u32;
-            fill_nop_words(words, cursor + 1u64);
+            fill_nop_words(words, cursor + 1u64)
         }
     }
 }

@@ -983,7 +983,7 @@ machine rv_clear_expanded(
         true -> {},
         false -> {
             expanded[cursor] = false;
-            rv_clear_expanded(expanded, limit, cursor + 1u64);
+            rv_clear_expanded(expanded, limit, cursor + 1u64)
         }
     }
 }
