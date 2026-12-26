@@ -521,7 +521,8 @@ public machine test_projected_record_array_and_record_array_element_stores()
     |fixtures|::require_true(cursor_position.offset == fixed_rec_wire.length && operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE
         && operation.left == 1 && operation.right == 19 && operation.constant == 3);
 
-    // Negative twin: domain-constrained record must reject projected store without restoration proof.
+    // Static-path projected stores on domain-constrained records decode here; restoration
+    // proofs are enforced by `record_obligations::retain` + `join_stores` (#28601).
     locals.slots[0].requirements = |inputs|::RequirementSpan { start: 1, end: 5 };
     operation = |body|::ScalarOperation {
         kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
@@ -529,7 +530,7 @@ public machine test_projected_record_array_and_record_array_element_stores()
         ..
     };
     cursor_position.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(
+    |fixtures|::require_true(|body|::read_scalar_projection(
         @fixed_rec_wire[..],
         @mutable cursor_position,
         @mutable operation,
@@ -539,7 +540,6 @@ public machine test_projected_record_array_and_record_array_element_stores()
         @mutable rt_pool,
         @mutable rt_pool_rows[..]
     ));
-    locals.slots[0].requirements = |inputs|::RequirementSpan { .. };
 
     // Runtime-index store to embedded record array: place=1, path_len=2, SEG_FIELD(1, id=20), SEG_RUNTIME_INDEX(6, val=11, ob=13), stored=23.
     // Wire sizes: place(8) + len(4) + [tag(1)+field_u32(4)] + [tag(1)+val_u64(8)+ob_u64(8)] + stored_id(8) = 42 bytes.
@@ -552,6 +552,25 @@ public machine test_projected_record_array_and_record_array_element_stores()
     dyn_rec_wire[18] = 11;
     dyn_rec_wire[26] = 13;
     dyn_rec_wire[34] = 23;
+
+    // Negative twin: domain-constrained record must still reject runtime-index projected store.
+    operation = |body|::ScalarOperation {
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @dyn_rec_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
+    locals.slots[0].requirements = |inputs|::RequirementSpan { .. };
 
     // Negative twin: shared record parameter must reject runtime-index embedded array store.
     locals.writable_parameters = |sets|::PlaceSet { .. };
