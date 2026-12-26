@@ -101,6 +101,15 @@ machine admitted_operation(
 ) -> bool8 {
     transition {
         site.error != |codec|::CODEC_OK || site.crossing -> false,
+        // EstablishNativeCodeLayout names a retained machine. It does not
+        // call it. Check the operand before reporting a missing layout.
+        site.tag == 122u8 -> {
+            mutable payload: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
+            let id: |wire|::ReadU64Result = |wire|::read_id(@mutable payload, semantic);
+            site.place != 0 && site.structural_type != 0 && site.scalar.identity == 0 && site.qualification_start == 0 && site.claims.count == 0
+                && (site.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || site.multiplicity == |tags|::MULTIPLICITY_AFFINE) && id.status == |codec|::CODEC_OK
+                && payload.offset == site.payload_end && |st|::find_machine_index(machines, id.value).found
+        },
         site.tag == 139u8 -> |dispatch|::supported_result(@site) && |dispatch|::scalar_payload(semantic, site.payload_start, site.payload_end),
         direct_operation(site.tag) -> {
             mutable call: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
@@ -108,6 +117,67 @@ machine admitted_operation(
             callee.status == |codec|::CODEC_OK && call.offset <= site.payload_end && |st|::find_machine_index(machines, callee.value).found
         },
         _ -> local_operation(site.tag)
+    }
+}
+
+// A layout pairs the entry address with a shared view of regions. Each
+// region pairs a base address with a u64 length. Validate both records
+// before distinguishing missing native metadata from a malformed result.
+machine code_layout_result(
+    semantic: @[u8],
+    types: @[|structural|::StructuralRow],
+    result_type: u64
+) -> bool8 {
+    mutable regions: |sfield|::FieldDeclaration;
+    transition address_pair(semantic, types, result_type, @mutable regions) {
+        false -> false,
+        true ->
+            match regions.field_type {
+                |sfield|::FieldType::Structural { type_id } -> {
+                    let pos: u64 = |structural|::structural_type_position(types, type_id);
+                    mutable length: |sfield|::FieldDeclaration;
+                    transition {
+                        pos >= types.length -> false,
+                        types[pos].header.shape.shape_tag != |stype|::TAG_ELEMENT_VIEW || types[pos].target_access != |tags|::ACCESS_SHARED_BORROW -> false,
+                        !address_pair(semantic, types, types[pos].target_type, @mutable length) -> false,
+                        _ ->
+                            match length.field_type {
+                                |sfield|::FieldType::Scalar { value } ->
+                                    value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64,
+                                _ -> false
+                            }
+                    }
+                },
+                _ -> false
+            }
+    }
+
+    machine address_pair(
+        bytes: @[u8],
+        rows: @[|structural|::StructuralRow],
+        id: u64,
+        second: @mutable |sfield|::FieldDeclaration
+    ) -> bool8 {
+        let index: u64 = |structural|::structural_type_position(rows, id);
+        transition {
+            index >= rows.length -> false,
+            _ -> {
+                let row: |structural|::StructuralRow = rows[index];
+                let start: u64 = |structural|::record_fields_start(bytes, row);
+                mutable first: |sfield|::FieldDeclaration;
+                transition {
+                    start == 0 || row.field_count != 2 || row.payload_end > bytes.length -> false,
+                    |sfield|::decode_field(@bytes[..row.payload_end], start, @mutable first) != |sfield|::OK -> false,
+                    |sfield|::decode_field(@bytes[..row.payload_end], first.end, second) != |sfield|::OK -> false,
+                    first.header.relevance != |sfield|::TAG_RELEVANCE_RELEVANT || second.header.relevance != |sfield|::TAG_RELEVANCE_RELEVANT -> false,
+                    _ ->
+                        match first.field_type {
+                            |sfield|::FieldType::Scalar { value } -> value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_ADDRESS,
+                            _ -> false
+                        }
+                }
+            }
+        }
     }
 }
 
