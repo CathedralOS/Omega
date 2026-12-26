@@ -359,7 +359,8 @@ pub(super) fn publish_layouts_and_theorems(
         }
         *layouts = ordered;
     }
-    for &(record, _) in &context.finite_contracts {
+    for group in context.finite_contracts.chunk_by(|a, b| a.0 == b.0) {
+        let record = group[0].0;
         let declarations = &mut elaboration.module.types.structural_types;
         let missing = || {
             refuse(

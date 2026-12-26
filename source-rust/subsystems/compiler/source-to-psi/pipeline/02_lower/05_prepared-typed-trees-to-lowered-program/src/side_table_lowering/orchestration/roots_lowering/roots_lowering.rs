@@ -870,15 +870,16 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
     )?;
 
     elaboration.names = names;
-    for (machine_id, calls) in &context.clause_calls {
-        if let Some(machine) = elaboration.module.machine(*machine_id) {
+    for group in context.clause_calls.chunk_by(|a, b| a.0 == b.0) {
+        let machine_id = group[0].0;
+        if let Some(machine) = elaboration.module.machine(machine_id) {
             elaboration.clause_applications.push(
                 terminal_check_tables::program::ClauseApplications {
-                    diagnostic: *machine_id,
+                    diagnostic: machine_id,
                     inputs: machine.parameters.clone(),
                     places: machine.structural_parameters.clone(),
                     result: machine.result.clone(),
-                    calls: calls.clone(),
+                    calls: group.iter().map(|(_, call)| call.clone()).collect(),
                 },
             );
         }

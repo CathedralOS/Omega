@@ -709,6 +709,7 @@ pub(super) fn publish(
     }
     let mut identities = std::mem::take(&mut module.identities).into_builder();
     for (boundary_id, arguments) in &context.activation_applications {
+        let arguments = arguments.as_slice();
         let boundary = module
             .boundary_machine(*boundary_id)
             .ok_or("missing activation boundary")?
@@ -731,7 +732,7 @@ pub(super) fn publish(
             | ActivationOperation::StepFixedProgress
             | ActivationOperation::StepSplit
             | ActivationOperation::StepSplitProgress => {
-                let (name, plan) = match (operation, arguments.as_slice()) {
+                let (name, plan) = match (operation, arguments) {
                     (ActivationOperation::Prepare, [_, _, _, storage_argument]) => (
                         "prepare",
                         storage(context, *storage_argument)
@@ -987,7 +988,7 @@ pub(super) fn publish(
                 )?;
             }
             ActivationOperation::Resume => {
-                let [_, _, _, worker_arg, storage_arg] = arguments.as_slice() else {
+                let [_, _, _, worker_arg, storage_arg] = arguments else {
                     return Err("resume expects five type arguments");
                 };
                 let plan =
@@ -1204,7 +1205,7 @@ pub(super) fn publish(
                     reply_arg,
                     worker_arg,
                     storage_arg,
-                ] = arguments.as_slice()
+                ] = arguments
                 else {
                     return Err("open_lease expects seven type arguments");
                 };
@@ -1369,9 +1370,7 @@ pub(super) fn publish(
                     worker_arg,
                     storage_arg,
                 ) = if is_mutable {
-                    let [_, _, payload_arg, reply_arg, worker_arg, storage_arg] =
-                        arguments.as_slice()
-                    else {
+                    let [_, _, payload_arg, reply_arg, worker_arg, storage_arg] = arguments else {
                         return Err("lease_get_mutable expects six type arguments");
                     };
                     (
@@ -1392,7 +1391,7 @@ pub(super) fn publish(
                         reply_arg,
                         worker_arg,
                         storage_arg,
-                    ] = arguments.as_slice()
+                    ] = arguments
                     else {
                         return Err("lease_get expects seven type arguments");
                     };
@@ -1513,7 +1512,7 @@ pub(super) fn publish(
                     reply_arg,
                     worker_arg,
                     storage_arg,
-                ] = arguments.as_slice()
+                ] = arguments
                 else {
                     return Err("resume_lease expects seven type arguments");
                 };

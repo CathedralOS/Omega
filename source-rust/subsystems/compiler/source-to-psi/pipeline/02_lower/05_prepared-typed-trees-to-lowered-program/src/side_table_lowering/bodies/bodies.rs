@@ -611,10 +611,13 @@ pub(super) fn lower_machine_bodies_with_tail(
         let prev_arg_refs =
             std::mem::replace(&mut context.active_spec_type_arg_refs, plan_arg_refs);
         let prev_witnesses_len = context.active_some_witnesses.len();
-        if let Some((owner, witnesses)) = context.template_witness_params.get(witness_slot)
-            && *owner == plan.machine_id
+        while let Some(&(owner, param_index, record_id)) =
+            context.template_witness_params.get(witness_slot)
         {
-            context.active_some_witnesses.extend_from_slice(witnesses);
+            if owner != plan.machine_id {
+                break;
+            }
+            context.active_some_witnesses.push((param_index, record_id));
             witness_slot += 1;
         }
         let calls_before = collected_calls.len();

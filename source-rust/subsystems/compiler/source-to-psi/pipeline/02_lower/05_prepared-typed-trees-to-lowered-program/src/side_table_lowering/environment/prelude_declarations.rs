@@ -81,9 +81,7 @@ pub struct BuildPreludeDeclarations {
     pub(super) prefix_root_nested_in_conformance: Vec<ItemHandle>,
     pub(super) default_nested_in_conformance: Vec<ItemHandle>,
     pub(super) atomic_records: Vec<(u32, std::sync::Arc<str>, AtomicCellType)>,
-    pub(super) builtin_atomic_generic_symbols: Vec<u32>,
-    pub(super) builtin_unsigned_width_symbols: Vec<u32>,
-    pub(super) builtin_signed_width_symbols: Vec<u32>,
+    pub(super) builtin_generic_symbols: Vec<(u32, super::context::BuiltinGenericSymbolKind)>,
     pub(super) indexed_records: Vec<FamilyRecord>,
     pub(super) indexed_names: Vec<std::sync::Arc<str>>,
     pub(super) skipped_data_symbols: Vec<u32>,
@@ -181,7 +179,8 @@ pub(super) struct SideTableInternSnapshot {
         language_core::build_operations::BuildOperation,
         semantic_vocabulary::BoundaryMachineId,
     )>,
-    pub(super) boundary_requires: Vec<Option<(Vec<std::sync::Arc<str>>, Vec<crate::ClauseText>)>>,
+    pub(super) boundary_requires_ranges: FlatFnvMap<u64, (u32, u32)>,
+    pub(super) boundary_requires: Vec<super::context::BoundaryRequireItem>,
     pub(super) boundary_display_names:
         Vec<(semantic_vocabulary::BoundaryMachineId, std::sync::Arc<str>)>,
     pub(super) lowered_requirements: Vec<super::LoweredRequirement>,
@@ -229,7 +228,7 @@ pub(super) struct TailBindingSnapshot {
         [crate::body::ValueType; 2],
     )>,
     pub(super) erased_private_machines: Vec<u32>,
-    pub(super) contract_texts: Vec<Option<(Vec<crate::ClauseText>, Vec<crate::ClauseText>)>>,
+    pub(super) contract_texts: Vec<(MachineId, bool, crate::ClauseText)>,
 }
 
 #[derive(PartialEq, Eq, Clone)]
@@ -629,9 +628,7 @@ impl BuildPreludeDeclarations {
             .collect();
         let callable_signature_bindings = context.export_callable_signature_bindings();
         let member_parameters = context.member_parameters.to_vec();
-        let builtin_atomic_generic_symbols = context.export_builtin_atomic_generic_symbols();
-        let builtin_unsigned_width_symbols = context.export_builtin_unsigned_width_symbols();
-        let builtin_signed_width_symbols = context.export_builtin_signed_width_symbols();
+        let builtin_generic_symbols = context.export_builtin_generic_symbols();
         let indexed_records = context.indexed.records.clone();
         let indexed_names = context.indexed.names.clone();
         let prefix_math_def_count = resolved.mathematical_definitions.len();
@@ -672,9 +669,7 @@ impl BuildPreludeDeclarations {
             prefix_root_nested_in_conformance,
             default_nested_in_conformance,
             atomic_records,
-            builtin_atomic_generic_symbols,
-            builtin_unsigned_width_symbols,
-            builtin_signed_width_symbols,
+            builtin_generic_symbols,
             indexed_records,
             indexed_names,
             skipped_data_symbols,
@@ -923,14 +918,8 @@ pub(super) fn preregister_appended_builtin_atomics(
     for (symbol_id, name, cell) in &snapshot.atomic_records {
         context.register_preindexed_builtin_atomic_record(*symbol_id, name.as_ref(), *cell);
     }
-    for &symbol_id in &snapshot.builtin_atomic_generic_symbols {
-        context.register_builtin_atomic_generic_symbol(symbol_id);
-    }
-    for &symbol_id in &snapshot.builtin_unsigned_width_symbols {
-        context.register_builtin_unsigned_width_symbol(symbol_id);
-    }
-    for &symbol_id in &snapshot.builtin_signed_width_symbols {
-        context.register_builtin_signed_width_symbol(symbol_id);
+    for &(symbol_id, kind) in &snapshot.builtin_generic_symbols {
+        context.register_builtin_generic_symbol(symbol_id, kind);
     }
     let dense = &context.dense_index.type_references;
     for index in snapshot.prefix_type_ref_count()..dense.len() {

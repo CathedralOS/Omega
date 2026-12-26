@@ -227,6 +227,7 @@ fn trait_issuer_candidates_preserve_specializations_and_missing_declarations() {
             source,
             state_index,
             synthetic_spec: None,
+            next_slot_for_source: None,
         });
     }
     assert_eq!(context.trait_issuer_plans, [1, 3, 4]);
