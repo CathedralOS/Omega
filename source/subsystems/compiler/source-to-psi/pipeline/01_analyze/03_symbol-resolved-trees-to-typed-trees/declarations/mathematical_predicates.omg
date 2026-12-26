@@ -1094,8 +1094,7 @@ public machine check_identity_term(
                     |dyn|::CreateOutcome::Ok { buffer as raw } -> {
                         mutable work_buf: |dyn|::DynamicBuffer<ValueWorkItem> = move raw;
                         let slice: @mutable [ValueWorkItem] = |dyn|::as_mut_slice::<ValueWorkItem>(@mutable work_buf);
-                        slice[0] = ValueWorkItem { handle: expr_handle, expected: expected };
-                        let ok: bool8 = check_value_work(source, tables, resolved, owner, typed, slice, 1u64, need +| need);
+                        let ok: bool8 = check_value_work_seeded(source, tables, resolved, owner, typed, slice, expr_handle, expected, need +| need);
                         |dyn|::release::<ValueWorkItem>(move work_buf);
                         match ok {
                             true -> expected,
@@ -1104,6 +1103,22 @@ public machine check_identity_term(
                     }
                 }
         }
+    }
+
+    machine check_value_work_seeded(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        typed: @mutable |side|::TypedSyntaxSideTable,
+        work: @mutable [ValueWorkItem],
+        expr_handle: |rel|::PageHandle,
+        expected: u32,
+        fuel: u64
+    ) -> bool8
+        requires work.length > 0 && work.length < 4294967295 {
+        work[0] = ValueWorkItem { handle: expr_handle, expected: expected };
+        check_value_work(source, tables, resolved, owner, typed, work, 1u64, fuel)
     }
 
     machine step_value_name(
