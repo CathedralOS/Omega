@@ -341,7 +341,16 @@ fn adapt_catalog_cohort<'function, 'boundary>(
         return Some((machines, flags, track_native_address_effects));
     }
     let type_index = StructuralTypeIndex::new(types);
-    let callable_bearing = minimal_for_callable_free.then(|| compute_callable_bearing_types(types));
+    let callable_bearing_storage =
+        minimal_for_callable_free.then(|| compute_callable_bearing_types(types));
+    let callable_bearing =
+        callable_bearing_storage
+            .as_ref()
+            .map(|(dense, sorted_slots, marked)| CallableBearingTypes {
+                dense: *dense,
+                sorted_slots,
+                marked,
+            });
     for index in pending_indices {
         let function = functions[index];
         if let Some(callable_bearing) = &callable_bearing
@@ -406,13 +415,13 @@ pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'bound
     Some((machines, minimal_flags))
 }
 
-struct CallableBearingTypes {
+struct CallableBearingTypes<'a> {
     dense: bool,
-    sorted_slots: Vec<(StructuralTypeId, usize)>,
-    marked: Vec<bool>,
+    sorted_slots: &'a [(StructuralTypeId, usize)],
+    marked: &'a [bool],
 }
 
-impl CallableBearingTypes {
+impl CallableBearingTypes<'_> {
     fn slot_of(&self, id: StructuralTypeId) -> Option<usize> {
         if self.dense {
             let slot_index = (id.get() as usize).checked_sub(1)?;
@@ -432,7 +441,7 @@ impl CallableBearingTypes {
 
 fn field_type_is_callable_bearing(
     field_type: &terminal_psi::StructuralFieldType,
-    callable_bearing: &CallableBearingTypes,
+    callable_bearing: &CallableBearingTypes<'_>,
 ) -> bool {
     use semantic_vocabulary::ScalarType;
     use terminal_psi::StructuralFieldType;
@@ -456,7 +465,9 @@ fn field_type_is_callable_bearing(
     }
 }
 
-fn compute_callable_bearing_types(types: &[StructuralTypeDeclaration]) -> CallableBearingTypes {
+fn compute_callable_bearing_types(
+    types: &[StructuralTypeDeclaration],
+) -> (bool, Vec<(StructuralTypeId, usize)>, Vec<bool>) {
     let dense = types
         .iter()
         .enumerate()
@@ -472,18 +483,19 @@ fn compute_callable_bearing_types(types: &[StructuralTypeDeclaration]) -> Callab
         entries.sort_unstable_by_key(|&(id, _)| id);
         entries
     };
-    let mut result = CallableBearingTypes {
-        dense,
-        sorted_slots,
-        marked: vec![false; types.len()],
-    };
+    let mut marked = vec![false; types.len()];
     let mut changed = true;
     while changed {
         changed = false;
         for (slot, decl) in types.iter().enumerate() {
-            if result.marked[slot] {
+            if marked[slot] {
                 continue;
             }
+            let view = CallableBearingTypes {
+                dense,
+                sorted_slots: &sorted_slots,
+                marked: &marked,
+            };
             let bearing = match &decl.shape {
                 StructuralTypeShape::Opaque
                 | StructuralTypeShape::BorrowingOpaque { .. }
@@ -492,42 +504,42 @@ fn compute_callable_bearing_types(types: &[StructuralTypeDeclaration]) -> Callab
                     matches!(scalar, semantic_vocabulary::ScalarType::Callable(_))
                 }
                 StructuralTypeShape::ByteSequence(_) | StructuralTypeShape::AtomicCell(_) => false,
-                StructuralTypeShape::Reference { referent, .. } => result.contains(*referent),
+                StructuralTypeShape::Reference { referent, .. } => view.contains(*referent),
                 StructuralTypeShape::ElementView { element, .. }
-                | StructuralTypeShape::FixedArray { element, .. } => result.contains(*element),
+                | StructuralTypeShape::FixedArray { element, .. } => view.contains(*element),
                 StructuralTypeShape::Record { fields, .. } => fields
                     .iter()
-                    .any(|field| field_type_is_callable_bearing(&field.field_type, &result)),
+                    .any(|field| field_type_is_callable_bearing(&field.field_type, &view)),
                 StructuralTypeShape::Sum { cases } => cases.iter().any(|case| {
                     case.fields
                         .iter()
-                        .any(|field| field_type_is_callable_bearing(&field.field_type, &result))
+                        .any(|field| field_type_is_callable_bearing(&field.field_type, &view))
                 }),
                 StructuralTypeShape::Mixed { fields, cases }
                 | StructuralTypeShape::TargetSum { fields, cases, .. } => {
                     fields
                         .iter()
-                        .any(|field| field_type_is_callable_bearing(&field.field_type, &result))
+                        .any(|field| field_type_is_callable_bearing(&field.field_type, &view))
                         || cases.iter().any(|case| {
                             case.fields.iter().any(|field| {
-                                field_type_is_callable_bearing(&field.field_type, &result)
+                                field_type_is_callable_bearing(&field.field_type, &view)
                             })
                         })
                 }
             };
             if bearing {
-                result.marked[slot] = true;
+                marked[slot] = true;
                 changed = true;
             }
         }
     }
-    result
+    (dense, sorted_slots, marked)
 }
 
 fn is_callable_free_function(
     function: &PsiOptimizationFunction,
     _types: &[StructuralTypeDeclaration],
-    callable_bearing: &CallableBearingTypes,
+    callable_bearing: &CallableBearingTypes<'_>,
 ) -> bool {
     use semantic_vocabulary::ScalarType;
     if function
@@ -980,7 +992,7 @@ struct UnitFlowAdapter<'a, F, P> {
     sorted_functions: &'a [(MachineId, usize)], // Empty when `functions` is already strictly sorted by `MachineId`.
     function: &'a PsiOptimizationFunction,
     blocks_strictly_sorted: bool,
-    sorted_blocks: Vec<(BlockId, usize)>,
+    sorted_blocks: &'a [(BlockId, usize)],
     operation_projection: &'a F, // Projects each `OptimizationNode` to the `AbstractOperation` view being analyzed.
     slot_kind: kernel::DescriptorSlotKind,
     preserves_boundary: &'a P, // Caller hook for boundary calls known to preserve descriptor storage.
@@ -1039,7 +1051,7 @@ impl<'a, F, P> UnitFlowAdapter<'a, F, P> {
         find_unique_sorted(
             &self.function.blocks,
             self.blocks_strictly_sorted,
-            &self.sorted_blocks,
+            self.sorted_blocks,
             block_id,
             block_id.get(),
             |block| block.id,
@@ -1285,7 +1297,7 @@ fn adapt<'a>(
         sorted_functions,
         function,
         blocks_strictly_sorted,
-        sorted_blocks,
+        sorted_blocks: &sorted_blocks,
         operation_projection,
         slot_kind,
         preserves_boundary,
