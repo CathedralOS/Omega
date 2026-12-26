@@ -4,7 +4,7 @@ use super::*;
 
 impl NormalizedPreludeModuleEnv {
     pub(super) fn capture(module: &TerminalModule) -> Self {
-        let referenced_services: Vec<NormalizedService> = module
+        let referenced_services: Arc<[NormalizedService]> = module
             .interfaces
             .services
             .iter()
@@ -29,7 +29,7 @@ impl NormalizedPreludeModuleEnv {
         }
         let scalar_qualifications = NormalizedScalarQualifications {
             item: scalar_qual_catalog,
-            identity_texts: domain_identity_texts,
+            identity_texts: domain_identity_texts.into(),
         };
         let mut scalars = module.scalars.clone();
         if scalars.scalar_applications.is_empty()
@@ -96,7 +96,7 @@ impl NormalizedPreludeModuleEnv {
             .domains
             .iter()
             .zip(&sq_live.domains)
-            .zip(&self.scalar_qualifications.identity_texts)
+            .zip(self.scalar_qualifications.identity_texts.iter())
         {
             if stored_domain.id != live_domain.id
                 || stored_domain.semantic_domain != live_domain.semantic_domain
@@ -291,7 +291,7 @@ impl MachineTablesSnapshot {
     /// Captures `tables` directly after verifying its `crash_summaries` keys
     /// belong exclusively to `sub_machine_ids`.
     pub(super) fn capture(tables: &MachineTables, sub_machine_ids: &[MachineId]) -> Option<Self> {
-        let crash_summary_ids: Vec<MachineId> = sub_machine_ids
+        let crash_summary_ids: Arc<[MachineId]> = sub_machine_ids
             .iter()
             .copied()
             .filter(|&sub_id| tables.crash_summaries.get(sub_id).is_some())

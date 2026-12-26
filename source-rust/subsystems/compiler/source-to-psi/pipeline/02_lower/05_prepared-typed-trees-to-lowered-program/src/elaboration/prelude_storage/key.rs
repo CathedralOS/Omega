@@ -187,18 +187,19 @@ impl FinishedPreludeKey {
         let module = &elaboration.module;
         let machine_tables = MachineTablesSnapshot::capture(tables, sub_machine_ids)?;
         let machine_sources = MachineSourcesSnapshot::capture(sources);
-        let nominal_calls: Vec<NormalizedNominalCall> = elaboration
+        let nominal_calls: Arc<[NormalizedNominalCall]> = elaboration
             .nominal_calls
             .iter()
             .filter(|call| sub_machine_ids.binary_search(&call.caller).is_ok())
             .map(|call| NormalizedNominalCall::capture(&module.identities, call))
             .collect();
-        let data_type_requires_origins: Vec<(StructuralTypeId, Vec<Option<usize>>)> = elaboration
-            .data_type_requires_origins
-            .iter()
-            .filter(|(ty, _)| referenced_type_ids.binary_search(ty).is_ok())
-            .cloned()
-            .collect();
+        let data_type_requires_origins: Arc<[(StructuralTypeId, Arc<[Option<usize>]>)]> =
+            elaboration
+                .data_type_requires_origins
+                .iter()
+                .filter(|(ty, _)| referenced_type_ids.binary_search(ty).is_ok())
+                .map(|(ty, origins)| (*ty, Arc::from(origins.as_slice())))
+                .collect();
 
         let mut referenced_boundaries = Vec::with_capacity(referenced_boundary_ids.len());
         for &boundary_id in referenced_boundary_ids {
@@ -212,7 +213,7 @@ impl FinishedPreludeKey {
             referenced_types.push(normalize_structural_type(&module.identities, declaration));
         }
 
-        let referenced_referents: Vec<NormalizedReferent> = module
+        let referenced_referents: Arc<[NormalizedReferent]> = module
             .types
             .structural_referents
             .iter()
@@ -229,7 +230,7 @@ impl FinishedPreludeKey {
             })
             .collect();
 
-        let referenced_domains: Vec<NormalizedStructuralDomain> = module
+        let referenced_domains: Arc<[NormalizedStructuralDomain]> = module
             .types
             .structural_domains
             .iter()
@@ -237,7 +238,7 @@ impl FinishedPreludeKey {
             .map(|domain| normalize_domain(&module.identities, domain))
             .collect();
 
-        let referenced_opaque_representations: Vec<NormalizedOpaqueRepresentation> = module
+        let referenced_opaque_representations: Arc<[NormalizedOpaqueRepresentation]> = module
             .types
             .opaque_representations
             .iter()
@@ -266,12 +267,12 @@ impl FinishedPreludeKey {
             })
             .collect();
 
-        let sub_machines: Vec<TerminalMachine> = sub_slots
+        let sub_machines: Arc<[TerminalMachine]> = sub_slots
             .iter()
             .map(|&sub_slot| module.machines[sub_slot].clone())
             .collect();
 
-        let machine_envelopes: Vec<Option<terminal_psi::TerminalMachineEnvelope>> = sub_slots
+        let machine_envelopes: Arc<[Option<terminal_psi::TerminalMachineEnvelope>]> = sub_slots
             .iter()
             .map(|&sub_slot| {
                 module
@@ -283,7 +284,7 @@ impl FinishedPreludeKey {
                     .flatten()
             })
             .collect();
-        let boundary_envelopes: Vec<Option<terminal_psi::TerminalBoundaryEnvelope>> =
+        let boundary_envelopes: Arc<[Option<terminal_psi::TerminalBoundaryEnvelope>]> =
             referenced_boundary_ids
                 .iter()
                 .map(|&boundary_id| {
@@ -300,7 +301,7 @@ impl FinishedPreludeKey {
                         })
                 })
                 .collect();
-        let structural_qualification_changes: Vec<terminal_psi::StructuralQualificationChange> =
+        let structural_qualification_changes: Arc<[terminal_psi::StructuralQualificationChange]> =
             module
                 .types
                 .structural_qualification_changes
@@ -316,10 +317,10 @@ impl FinishedPreludeKey {
             sub_machines,
             machine_envelopes,
             boundary_envelopes,
-            referenced_types,
+            referenced_types: referenced_types.into(),
             referenced_referents,
             referenced_domains,
-            referenced_boundaries,
+            referenced_boundaries: referenced_boundaries.into(),
             referenced_opaque_representations,
             structural_qualification_changes,
             machine_tables,
@@ -350,7 +351,7 @@ impl FinishedPreludeKey {
             .nominal_calls
             .iter()
             .filter(|call| sub_machine_ids.binary_search(&call.caller).is_ok());
-        for stored in &self.nominal_calls {
+        for stored in self.nominal_calls.iter() {
             let Some(live) = nominal_iter.next() else {
                 return false;
             };
@@ -365,8 +366,11 @@ impl FinishedPreludeKey {
             .data_type_requires_origins
             .iter()
             .filter(|(ty, _)| referenced_type_ids.binary_search(ty).is_ok());
-        for stored in &self.data_type_requires_origins {
-            if origin_iter.next() != Some(stored) {
+        for (stored_ty, stored_origins) in self.data_type_requires_origins.iter() {
+            let Some((live_ty, live_origins)) = origin_iter.next() else {
+                return false;
+            };
+            if stored_ty != live_ty || stored_origins.as_ref() != live_origins.as_slice() {
                 return false;
             }
         }
@@ -485,7 +489,7 @@ impl FinishedPreludeKey {
             .structural_referents
             .iter()
             .filter(|referent| referenced_type_ids.binary_search(&referent.id).is_ok());
-        for stored in &self.referenced_referents {
+        for stored in self.referenced_referents.iter() {
             let Some(live) = referent_iter.next() else {
                 return false;
             };
@@ -507,7 +511,7 @@ impl FinishedPreludeKey {
             .structural_domains
             .iter()
             .filter(|domain| referenced_type_ids.binary_search(&domain.carrier).is_ok());
-        for stored in &self.referenced_domains {
+        for stored in self.referenced_domains.iter() {
             let Some(live) = domain_iter.next() else {
                 return false;
             };
@@ -532,7 +536,7 @@ impl FinishedPreludeKey {
                         .binary_search(&representation.carrier)
                         .is_ok()
             });
-        for stored in &self.referenced_opaque_representations {
+        for stored in self.referenced_opaque_representations.iter() {
             let Some(live) = opaque_iter.next() else {
                 return false;
             };

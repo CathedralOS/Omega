@@ -164,13 +164,13 @@ impl FinishedPreludeStorageLedger {
         >,
         services: &[ServiceDeclaration],
         pre_identities: &TerminalIdentityTable,
-    ) -> Option<(Vec<Arc<str>>, Vec<BoundaryMachineDeclaration>)> {
+    ) -> Option<(Arc<[Arc<str>]>, Arc<[BoundaryMachineDeclaration]>)> {
         let guard = self.published_boundaries.read().ok()?;
         let row_count = rows.len();
         for stored in guard.iter() {
             if stored.sources.len() != row_count
-                || stored.structural_types != structural_types
-                || stored.services != services
+                || stored.structural_types.as_ref() != structural_types
+                || stored.services.as_ref() != services
                 || !domain_sources_eq(&stored.domain_sources, domain_sources)
                 || !stored
                     .sources
@@ -194,7 +194,10 @@ impl FinishedPreludeStorageLedger {
             {
                 continue;
             }
-            return Some((stored.added_identities.clone(), stored.declarations.clone()));
+            return Some((
+                Arc::clone(&stored.added_identities),
+                Arc::clone(&stored.declarations),
+            ));
         }
         None
     }
@@ -219,22 +222,24 @@ impl FinishedPreludeStorageLedger {
         if guard.len() >= MAX_ENTRIES_PER_BUCKET {
             return;
         }
-        let sources: Vec<crate::declare::boundaries::BoundarySource> =
+        let sources: Arc<[crate::declare::boundaries::BoundarySource]> =
             rows.iter().map(|(_, row)| row.clone()).collect();
-        let domain_sources_vec: Vec<terminal_check_tables::program::DomainSource> =
+        let domain_sources_slice: Arc<[terminal_check_tables::program::DomainSource]> =
             domain_sources.iter().map(|(_, row)| row.clone()).collect();
         if guard.iter().any(|stored| {
             stored.pre_identities == pre_identities
                 && stored.sources == sources
-                && stored.structural_types == structural_types
-                && stored.services == services
-                && stored.domain_sources.len() == domain_sources_vec.len()
-                && stored.domain_sources.iter().zip(&domain_sources_vec).all(
-                    |(stored_source, live_source)| {
+                && stored.structural_types.as_ref() == structural_types
+                && stored.services.as_ref() == services
+                && stored.domain_sources.len() == domain_sources_slice.len()
+                && stored
+                    .domain_sources
+                    .iter()
+                    .zip(domain_sources_slice.iter())
+                    .all(|(stored_source, live_source)| {
                         stored_source.application == live_source.application
                             && stored_source.label == live_source.label
-                    },
-                )
+                    })
         }) {
             return;
         }
@@ -247,13 +252,13 @@ impl FinishedPreludeStorageLedger {
         }
         guard.push(StoredPublishedBoundaries {
             sources,
-            structural_types: structural_types.to_vec(),
-            domain_sources: domain_sources_vec,
-            services: services.to_vec(),
+            structural_types: Arc::from(structural_types),
+            domain_sources: domain_sources_slice,
+            services: Arc::from(services),
             pre_identities_len,
             pre_identities,
-            added_identities,
-            declarations: declarations.to_vec(),
+            added_identities: added_identities.into(),
+            declarations: Arc::from(declarations),
         });
     }
 
@@ -268,14 +273,14 @@ impl FinishedPreludeStorageLedger {
 
 #[derive(Debug)]
 struct StoredPublishedBoundaries {
-    sources: Vec<crate::declare::boundaries::BoundarySource>,
-    structural_types: Vec<StructuralTypeDeclaration>,
-    domain_sources: Vec<terminal_check_tables::program::DomainSource>,
-    services: Vec<ServiceDeclaration>,
+    sources: Arc<[crate::declare::boundaries::BoundarySource]>,
+    structural_types: Arc<[StructuralTypeDeclaration]>,
+    domain_sources: Arc<[terminal_check_tables::program::DomainSource]>,
+    services: Arc<[ServiceDeclaration]>,
     pre_identities_len: u32,
     pre_identities: TerminalIdentityTable,
-    added_identities: Vec<Arc<str>>,
-    declarations: Vec<BoundaryMachineDeclaration>,
+    added_identities: Arc<[Arc<str>]>,
+    declarations: Arc<[BoundaryMachineDeclaration]>,
 }
 
 /// Checks whether a live `TerminalIdentityTable` has the exact same length as a
@@ -375,8 +380,8 @@ pub(crate) struct FrozenTailElaboration {
     pub(crate) first_machine_id: MachineId,
     pub(crate) last_machine_id: MachineId,
     pub(crate) pre_identities: TerminalIdentityTable,
-    pub(crate) added_identities: Vec<Arc<str>>,
-    pub(crate) entries: Vec<FinishedPreludeEntry>,
+    pub(crate) added_identities: Arc<[Arc<str>]>,
+    pub(crate) entries: Arc<[FinishedPreludeEntry]>,
 }
 
 impl FrozenTailElaboration {
@@ -397,7 +402,7 @@ impl FrozenTailElaboration {
         ) {
             return false;
         }
-        for entry in &self.entries {
+        for entry in self.entries.iter() {
             if let Some(decl) = &entry.machine.declaration
                 && (!check_prefix_id(
                     decl.machine.identity(),
@@ -434,7 +439,7 @@ pub(crate) struct FinishedPreludeEntry {
     pub(crate) machine: TerminalMachine,
     pub(crate) tables: MachineTables,
     pub(crate) sources: MachineSources,
-    pub(crate) data_requires_origins: Vec<(MachineId, OperationId, u32, u32)>,
+    pub(crate) data_requires_origins: Arc<[(MachineId, OperationId, u32, u32)]>,
     pub(crate) semantics: Option<terminal_semantics::BorrowedStorageMachineSemantics>,
 }
 
@@ -468,7 +473,7 @@ use normalization::{
 struct NormalizedPreludeModuleEnv {
     vocabulary_marker: terminal_psi::VocabularyMarker,
     root_service_reach: terminal_psi::TerminalRootServiceReach,
-    referenced_services: Vec<NormalizedService>,
+    referenced_services: Arc<[NormalizedService]>,
     scalar_qualifications: NormalizedScalarQualifications,
     scalars: terminal_psi::ScalarDeclarations,
     access: terminal_psi::AccessDeclarations,
@@ -481,19 +486,19 @@ struct FinishedPreludeKey {
     fingerprint: u64,
     machine_id: MachineId,
     module_env: Arc<NormalizedPreludeModuleEnv>,
-    sub_machines: Vec<TerminalMachine>,
-    machine_envelopes: Vec<Option<terminal_psi::TerminalMachineEnvelope>>,
-    boundary_envelopes: Vec<Option<terminal_psi::TerminalBoundaryEnvelope>>,
-    referenced_types: Vec<NormalizedStructuralType>,
-    referenced_referents: Vec<NormalizedReferent>,
-    referenced_domains: Vec<NormalizedStructuralDomain>,
-    referenced_boundaries: Vec<NormalizedBoundaryMachine>,
-    referenced_opaque_representations: Vec<NormalizedOpaqueRepresentation>,
-    structural_qualification_changes: Vec<terminal_psi::StructuralQualificationChange>,
+    sub_machines: Arc<[TerminalMachine]>,
+    machine_envelopes: Arc<[Option<terminal_psi::TerminalMachineEnvelope>]>,
+    boundary_envelopes: Arc<[Option<terminal_psi::TerminalBoundaryEnvelope>]>,
+    referenced_types: Arc<[NormalizedStructuralType]>,
+    referenced_referents: Arc<[NormalizedReferent]>,
+    referenced_domains: Arc<[NormalizedStructuralDomain]>,
+    referenced_boundaries: Arc<[NormalizedBoundaryMachine]>,
+    referenced_opaque_representations: Arc<[NormalizedOpaqueRepresentation]>,
+    structural_qualification_changes: Arc<[terminal_psi::StructuralQualificationChange]>,
     machine_tables: MachineTablesSnapshot,
     machine_sources: MachineSourcesSnapshot,
-    nominal_calls: Vec<NormalizedNominalCall>,
-    data_type_requires_origins: Vec<(StructuralTypeId, Vec<Option<usize>>)>,
+    nominal_calls: Arc<[NormalizedNominalCall]>,
+    data_type_requires_origins: Arc<[(StructuralTypeId, Arc<[Option<usize>]>)]>,
 }
 
 /// Exhaustive structural snapshot of `MachineSources` for one machine.
@@ -513,14 +518,14 @@ struct NormalizedNominalCall {
     declaration_text: Option<std::sync::Arc<str>>,
     actual_application_text: Option<std::sync::Arc<str>>,
     expected_application_text: Option<std::sync::Arc<str>>,
-    const_arguments: Vec<(u32, semantic_vocabulary::ScalarTerm)>,
+    const_arguments: Arc<[(u32, semantic_vocabulary::ScalarTerm)]>,
     same_family_transport: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct WithIdentityTexts<T> {
     item: T,
-    identity_texts: Vec<Option<std::sync::Arc<str>>>,
+    identity_texts: Arc<[Option<std::sync::Arc<str>>]>,
 }
 
 type NormalizedStructuralType = WithIdentityTexts<StructuralTypeDeclaration>;
@@ -550,7 +555,7 @@ struct NormalizedOpaqueRepresentation {
 #[derive(Debug)]
 struct MachineTablesSnapshot {
     tables: MachineTables,
-    crash_summary_ids: Vec<MachineId>,
+    crash_summary_ids: Arc<[MachineId]>,
 }
 
 #[cfg(test)]
