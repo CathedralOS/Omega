@@ -3,31 +3,35 @@
 // Structural calls, opened packages and contract widening need more facts.
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use instructions/values.omg as vals;
 use memory/storage.omg as st;
 
-// The wire decoder has consumed every field. After the scalar IDs only
-// the six empty lists for erased terms, proofs, structural arguments,
-// transfers, obligations and crash routes may remain.
+// Receipt checks the obligation count against the callable contract. Those
+// proof IDs have no runtime operands. Keep the scalar-only execution limits
+// on erased arguments, structural arguments, claim transfers and crash routes.
 machine scalar_payload(
     bytes: @[u8],
     start: u64,
     end: u64
 ) -> bool8 {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
-    let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-    let contract: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-    let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
-    let size: u64 = (count.value as u64) *| 8;
     transition {
-        value.status != |codec|::CODEC_OK || contract.status != |codec|::CODEC_OK || count.status != |codec|::CODEC_OK -> false,
-        end > bytes.length || reader.offset > end || size > end -| reader.offset -> false,
+        start > end || end > bytes.length -> false,
         _ -> {
-            reader.offset = reader.offset +| size;
-            empty_lists(@mutable reader, bytes, end, 6)
+            let payload: @[u8] = @bytes[..end];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+            let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, payload);
+            let contract: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, payload);
+            value.status == |codec|::CODEC_OK && contract.status == |codec|::CODEC_OK && |body|::skip_counted_ids(@mutable reader, payload) == |codec|::CODEC_OK
+                && empty_lists(@mutable reader, payload, end, 4) && |body|::skip_counted_ids(@mutable reader, payload) == |codec|::CODEC_OK && empty_lists(
+                @mutable reader,
+                payload,
+                end,
+                1
+            ) && reader.offset == end
         }
     }
 
@@ -39,7 +43,7 @@ machine scalar_payload(
     ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
-            true -> reader.offset == end,
+            true -> reader.offset <= end,
             false -> {
                 let count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
                 transition {
