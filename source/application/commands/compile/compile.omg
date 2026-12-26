@@ -1,3 +1,4 @@
+use project_build/inputs/build_sources.omg;
 use parsed_file.omg as parsed;
 use commands/compile/profiles.omg;
 use {compiler_facade_installed_entry}/selected_sources.omg;
@@ -1469,19 +1470,29 @@ machine report_names(
 // A free main is itself the Product. A named Build has a separate
 // capture for its selected child, with its own local file identities.
 machine selected_file_count(
-    project: @mutable |build|::Project
+    project: @mutable |build|::Project,
+    slabs: @|build|::BatchStorage
 ) -> u64 {
-    transition project.roots.free_build_machine_count == 0 {
-        true ->
-            |selected_sources|::count(true, 0, project.build_inputs.retained, @project.build_inputs.requests, @project.bound.planning.validated.entry_contracts),
-        false ->
+    transition {
+        project.roots.free_build_machine_count == 0 && slabs.pages in |build|::BatchPages::Standalone ->
+            |selected_sources|::count(
+                true,
+                0,
+                project.build_inputs.retained,
+                |build_sources|::occurrence_slice(@project.build_inputs, @slabs.pages.root.scratch.sources),
+                |build_sources|::occurrence_count(@project.build_inputs, @slabs.pages.root.scratch.sources),
+                @project.bound.planning.validated.entry_contracts
+            ),
+        slabs.pages in |build|::BatchPages::Build ->
             |selected_sources|::count(
                 false,
                 project.build_inputs.prepared.file_count,
                 project.child.query.inputs.retained,
-                @project.child.query.inputs.requests,
+                |build_sources|::occurrence_slice(@project.child.query.inputs, @slabs.pages.full.query.scratch.sources),
+                |build_sources|::occurrence_count(@project.child.query.inputs, @slabs.pages.full.query.scratch.sources),
                 @project.bound.planning.validated.entry_contracts
-            )
+            ),
+        _ -> 0
     }
 }
 
@@ -1623,7 +1634,7 @@ machine plan_targets(
             let target_ok: bool8 = ok;
             match target_ok && !request.input.saved && request.mode in |compile|::ProjectBuildModeKind::Check {
                 true -> {
-                    let selected: u64 = selected_file_count(project);
+                    let selected: u64 = selected_file_count(project, slabs);
                     match selected > 0 {
                         true -> {
                             rows[index].destination = |output|::Destination::Check { selected_files: selected };

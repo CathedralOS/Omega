@@ -1,3 +1,8 @@
+use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
+use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
+use {build_inputs}/dependency_graph.omg as graph;
+use {symbol_table}/source_selection.omg as selection;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
 use project_build/inputs/slab_views.omg as slabs;
 use {system}/virtual_memory/pages.omg;
@@ -27,6 +32,221 @@ machine check(
             crash Trap;
         }
     }
+}
+
+public trait SourceBatchTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_hosted_source_batch_growth_and_refusals()
+    satisfies SourceBatchTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    discovery_parses_large_batches_and_reports_the_bad_page();
+    tight_product_pool_grows_for_installed_imports();
+    import_and_selection_buffers_cross_inline_limits();
+}
+
+machine discovery_parses_large_batches_and_reports_the_bad_page()
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let owned: |slabs|::Scratch = match |slabs|::create_scratch() {
+        |slabs|::ScratchOutcome::Failed -> {
+            crash Trap;
+        },
+        |slabs|::ScratchOutcome::Ok { scratch } -> move scratch
+    };
+    mutable scratch: |slabs|::Scratch = move owned;
+    transition |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> {
+            |slabs|::release_scratch(move scratch);
+            crash Trap;
+        },
+        |packed|::BlockCreateOutcome::Ok { block } -> {
+            mutable additional: |packed|::Block = move block;
+            mutable workspace: |sources|::Workspace;
+            workspace.hosted_product = true;
+            workspace.captured.product = true;
+            let text: @[u8] = "machine helper() {}";
+            let empty: [|graph|::PackageKeyDigest; 0] = [];
+            let edges: [|graph|::PackageDependencyEdge; 0] = [];
+            let graph: |sources|::ImportGraph = |sources|::ImportGraph {
+                scope: |authored|::Scope::Standalone,
+                packages: @empty[..],
+                edges: @edges[..],
+                aliases: ""
+            };
+            let end: u64 = 2102;
+            scratch.sources.requests.header.local_count = end - 1;
+            workspace.captured.used = text.length;
+            check(|db|::ensure_len_zeroed_in_place::<|custody|::SourceFile>(@mutable scratch.sources.files, end));
+            fill(|db|::as_mut_slice::<|custody|::SourceFile>(@mutable scratch.sources.files), text.length, 0);
+            let first: |batch|::BatchResult = |sources|::parse_range(@mutable workspace, @mutable additional, @mutable scratch, text, 1, 1869, text.length);
+            check(first in |batch|::BatchResult::Complete && first.count == 1868);
+            let second: |batch|::BatchResult = |sources|::parse_range(@mutable workspace, @mutable additional, @mutable scratch, text, 1869, end, text.length);
+            check(second in |batch|::BatchResult::Complete && second.count == 233);
+            check(|sources|::scan_product_pages(graph, @mutable workspace, @mutable scratch.sources, @additional, @mutable scratch.parsed, text, 1, end) in |batch|::BatchResult::Complete);
+            check(|packed|::length(|packed|::view(@additional)) == 2101);
+            |packed|::block_clear(@mutable additional);
+            let result: |batch|::BatchResult = |batch|::parse_range(
+                |db|::as_slice::<|custody|::SourceFile>(@scratch.sources.files),
+                text,
+                1,
+                @mutable additional
+            );
+            check(result in |batch|::BatchResult::Complete && result.count == 2101);
+            let files: @mutable [|custody|::SourceFile] = |db|::as_mut_slice::<|custody|::SourceFile>(@mutable scratch.sources.files);
+            match files.length >= end {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    files[2101].source.len = 18446744073709551615u64;
+                }
+            };
+            check(|sources|::parse_range(@mutable workspace, @mutable additional, @mutable scratch, text, 2101, end, text.length) in |batch|::BatchResult::InvalidSource);
+            check(workspace.failure.cause in |sources|::BatchCause::Page && workspace.failure.index == 2101 && workspace.failure.files == end
+                && workspace.failure.path.len == 7 && workspace.prepared.file_count == 0);
+            |packed|::block_release(move additional);
+            |slabs|::release_scratch(move scratch);
+        }
+    }
+
+    machine fill(
+        files: @mutable [|custody|::SourceFile],
+        width: u64,
+        index: u64
+    )
+        requires index <= files.length
+        terminates by files.length - index {
+        transition index < files.length {
+            true -> {
+                files[index].source_id.index = index;
+                files[index].source.len = width;
+                files[index].path.len = 7;
+                fill(files, width, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine tight_product_pool_grows_for_installed_imports()
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let source: @[u8] = "use {omega}/language/core/types/drop.omg as first;";
+    let path: @[u8] = "main.omg";
+    let owned: |slabs|::Scratch = match |slabs|::create_scratch() {
+        |slabs|::ScratchOutcome::Failed -> {
+            crash Trap;
+        },
+        |slabs|::ScratchOutcome::Ok { scratch } -> move scratch
+    };
+    mutable scratch: |slabs|::Scratch = move owned;
+    let allocated: |packed|::Block = match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> {
+            |slabs|::release_scratch(move scratch);
+            crash Trap;
+        },
+        |packed|::BlockCreateOutcome::Ok { block } -> move block
+    };
+    mutable additional: |packed|::Block = move allocated;
+    transition |db|::allocate_zeroed::<u8>(source.length +| path.length) {
+        |db|::CreateOutcome::Failed -> {
+            |packed|::block_release(move additional);
+            |slabs|::release_scratch(move scratch);
+            crash Trap;
+        },
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable pool: |db|::DynamicBuffer<u8> = move buffer;
+            mutable workspace: |sources|::Workspace;
+            let empty: [|graph|::PackageKeyDigest; 0] = [];
+            let edges: [|graph|::PackageDependencyEdge; 0] = [];
+            let graph: |sources|::ImportGraph = |sources|::ImportGraph {
+                scope: |authored|::Scope::Standalone,
+                packages: @empty[..],
+                edges: @edges[..],
+                aliases: ""
+            };
+            check(|sources|::start_product(path, source, @mutable workspace, @mutable scratch.sources, |db|::as_mut_slice::<u8>(@mutable pool)));
+            check(|syntax|::parse_scalar_text(source, @mutable scratch.parsed) in |syntax|::ParseResult::Complete);
+            check(|sources|::scan_imports(source, @scratch.parsed, 0, 1, graph, @mutable scratch.sources.requests, 0));
+            check(pool.length == workspace.captured.used +| path.length && scratch.sources.requests.header.count == 1);
+            let result: |batch|::BatchResult = |sources|::finish_product(
+                |sources|::Origin::Product,
+                path,
+                0,
+                @empty[..],
+                @mutable workspace,
+                @mutable additional,
+                @mutable scratch,
+                @mutable pool
+            );
+            check(result in |batch|::BatchResult::Complete && workspace.prepared.file_count > 1 && workspace.prepared.import_count > 0);
+            check(workspace.prepared.byte_count > source.length +| path.length && workspace.prepared.byte_count <= pool.length);
+            let files: @[|custody|::SourceFile] = |db|::as_slice::<|custody|::SourceFile>(@scratch.sources.files);
+            check(files.length > 1 && files[0].path.start == source.length && files[1].path.start == source.length +| path.length);
+            check(!|sources|::reserve_product_suffix(@mutable pool, 1, 18446744073709551615u64));
+            // Only the entry spelling changes. A different path must not
+            // inherit either the original import closure or its success.
+            let refused: |batch|::BatchResult = |sources|::finish_product(
+                |sources|::Origin::Product,
+                "else.omg",
+                0,
+                @empty[..],
+                @mutable workspace,
+                @mutable additional,
+                @mutable scratch,
+                @mutable pool
+            );
+            check(refused in |batch|::BatchResult::InvalidSource && workspace.prepared.file_count == 0);
+            check(workspace.failure.cause in |sources|::BatchCause::Ownership && workspace.failure.index == 0 && workspace.failure.files == 1
+                && workspace.failure.imports == 1);
+            |db|::release::<u8>(move pool);
+            |packed|::block_release(move additional);
+            |slabs|::release_scratch(move scratch);
+        }
+    }
+}
+
+machine import_and_selection_buffers_cross_inline_limits()
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |slabs|::allocate_source_rows() {
+        |slabs|::SourceRowsAllocation::Failed -> {
+            crash Trap;
+        },
+        |slabs|::SourceRowsAllocation::Ready { storage } -> {
+            mutable rows: |slabs|::SourceRows = move storage;
+            grow_import_and_selection_rows(@mutable rows);
+            |slabs|::release_source_rows(move rows);
+        }
+    }
+}
+
+machine grow_import_and_selection_rows(
+    rows: @mutable |slabs|::SourceRows
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable entries: [|custody|::SourceFile; 2];
+    entries[1].path = |custody|::TextSpan { start: 0, len: 9 };
+    check(|sources|::reserve_entries(@entries[..], "first.omg", 0, rows, 0));
+    rows.requests.header.count = 16384;
+    rows.requests.header.local_count = 4096;
+    rows.requests.header.package_count = 2048;
+    rows.requests.header.used = 524288;
+    check(|authored|::reserve_request(@mutable rows.requests, 10, true));
+    check(rows.requests.edges.length > 16384 && rows.requests.local_paths.length > 4096 && rows.requests.owners.length > 4096 && rows.requests.packages.length > 2048
+        && rows.requests.paths.length > 524288);
+    let paths: @[u8] = |db|::as_slice::<u8>(@rows.requests.paths);
+    check(paths.length > 0 && paths[0] == 102u8);
+    check(|selection|::ensure_selection(@mutable rows.selection, 4097, 4097));
+    check(rows.selection.implementations.length > 4096 && rows.selection.namespaces.length > 4096 && rows.selection.flags.length > 4096);
+    let roots: |selection|::RootView = |selection|::selected_roots(@rows.selection, |selection|::DeferredBodies::Imported, 0, 1);
+    check(roots.private_count == 1 && roots.implementations.length > 4096 && roots.implementations[0] && !roots.implementations[4096]);
 }
 
 public machine test_hosted_build_and_product_keep_distinct_import_policies()

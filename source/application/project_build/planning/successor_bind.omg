@@ -117,6 +117,7 @@ machine project_in(
     generations: @mutable [u32],
     deferred: @mutable [bool8]
 ) -> |pages|::Result
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let length: u64 = inputs.prepared.byte_count;
     let files: u64 = inputs.prepared.file_count;
@@ -276,6 +277,7 @@ machine project_small(
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @mutable [u8]
 ) -> |pages|::Result
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable roots: [|custody|::TextSpan; PROJECT_ROOTS_SMALL];
     mutable generations: [u32; PROJECT_FILES_SMALL];
@@ -311,6 +313,7 @@ machine project_medium(
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @mutable [u8]
 ) -> |pages|::Result
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable roots: [|custody|::TextSpan; PROJECT_ROOTS_MEDIUM];
     mutable generations: [u32; PROJECT_FILES_MEDIUM];

@@ -122,7 +122,7 @@ machine append(
     };
     transition {
         base > work.names.length || start > work.segments.length || count > work.rows.length -> false,
-        path.length > |custody|::MAX_BYTES_LEN || path.length > 18446744073709551615u64 - base || count == 18446744073709551615u64 -> false,
+        path.length > 18446744073709551615u64 - base || count == 18446744073709551615u64 -> false,
         !|db|::ensure_len_zeroed_in_place::<u8>(@mutable work.names, base + path.length) -> false,
         !|db|::ensure_len_zeroed_in_place::<|sp|::ConsumedSourceUnitRow>(@mutable work.rows, count + 1u64) -> false,
         _ -> {
@@ -731,7 +731,6 @@ public machine begin(
         !|provenance|::package_key_is_valid(work.owner) -> Start::Invalid,
         evidence in |entered|::Evidence::Refused || files.length == 0 -> Start::Invalid,
         files.length < |prelude|::LOCAL_BASE -> Start::Pending,
-        files.length > |sources|::SRC_MAX_FILES -> Start::Invalid,
         selection.kind != |sources|::SEL_ALL && (selection.kind != |sources|::SEL_EXPLICIT || selection.flag_len != files.length) -> Start::Invalid,
         !|sources|::source_selection_includes(selection, 0u32) || units.count != |prelude|::PRELUDE_UNIT_COUNT || !|prelude|::prelude_selected(units, selection) ->
             Start::Invalid,
@@ -793,7 +792,15 @@ machine build_pages(
         |db|::CreateOutcome::Ok { buffer } -> {
             mutable index: |db|::DynamicBuffer<PathSlot> = move buffer;
             let slots: @mutable [PathSlot] = |db|::as_mut_slice::<PathSlot>(@mutable index);
-            let valid: bool8 = slots.length > 0 && build_suffix(files, pool, selection, work, slots, |prelude|::LOCAL_BASE, |prelude|::PRELUDE_UNIT_COUNT);
+            let valid: bool8 = slots.length > 0 && |prelude|::LOCAL_BASE <= files.length && build_suffix(
+                files,
+                pool,
+                selection,
+                work,
+                slots,
+                |prelude|::LOCAL_BASE,
+                |prelude|::PRELUDE_UNIT_COUNT
+            );
             |db|::release::<PathSlot>(move index);
             valid
         }
@@ -811,7 +818,7 @@ public machine absorb(
     work.active = false;
     let maximum: u64 = work.count +| product.length;
     transition {
-        !active || product.length == 0 || product.length > |sources|::SRC_MAX_FILES -> false,
+        !active || product.length == 0 -> false,
         work.count > work.rows.length || work.used > work.names.length || work.length > work.segments.length -> false,
         _ ->
             match |db|::allocate_zeroed::<PathSlot>(maximum +| maximum) {
@@ -928,11 +935,11 @@ machine build_suffix(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires slots.length > 0
-    requires index <= |sources|::SRC_MAX_FILES
-    terminates by |sources|::SRC_MAX_FILES - index {
+    requires index <= files.length
+    terminates by files.length - index {
     transition {
         index == files.length -> true,
-        index >= files.length || index >= |sources|::SRC_MAX_FILES || !|sources|::source_selection_includes(selection, index as u32) -> false,
+        index > 4294967295u64 || !|sources|::source_selection_includes(selection, index as u32) -> false,
         files[index].origin == |custody|::SOURCE_ORIGIN_USER -> {
             let owner: |provenance|::PackageKeyIdentity = work.owner;
             transition {

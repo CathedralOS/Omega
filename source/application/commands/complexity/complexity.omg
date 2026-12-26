@@ -756,7 +756,7 @@ machine check_product_and_analyze_with_slabs(
                 true -> {
                     match blocks? |source_owner|::direct(
                             executable,
-                            @ws.build_inputs,
+                            |build_sources|::product_view(@ws.build_inputs, @owned_pages.scratch.sources),
                             |page_slabs|::slice_bytes(@owned_pages.product_pool),
                             @mutable ws.children,
                             @mutable ws.owner,

@@ -1,3 +1,4 @@
+use {source_admission}/custody.omg;
 use project_build/inputs/hosted_sources.omg;
 // Hosted console adapter for `omega source analyze` (both `<root.omg>` and `--artifact <file>`).
 // Mirrors `source-rust/application/src/commands/analyze/analyze.rs`:
@@ -6476,13 +6477,14 @@ data SourceAnalyzeWorkspace {
 // prefix. The surrounding workspace can also hold an earlier Build.
 machine product_lines(
     pages: @|build_sources|::Workspace,
+    files: @[|custody|::SourceFile],
     pages_pool: @[u8]
 ) -> |source_lines|::Count {
     let count: u64 = pages.prepared.file_count;
     let used: u64 = pages.prepared.byte_count;
     transition {
-        count == 0 || count > pages.files.length || used > pages_pool.length -> |source_lines|::Count { .. },
-        _ -> |source_lines|::product(@pages.files[..count], @pages_pool[..used])
+        count == 0 || count > files.length || used > pages_pool.length -> |source_lines|::Count { .. },
+        _ -> |source_lines|::product(@files[..count], @pages_pool[..used])
     }
 }
 
@@ -6491,6 +6493,7 @@ machine publish_and_analyze_checked(
     workspace: @|frontend|::Stage06Workspace,
     publication_request: |publication_api|::InspectionRequest,
     pages: @|build_sources|::Workspace,
+    files: @[|custody|::SourceFile],
     pages_pool: @[u8],
     req: |args|::AnalyzeRequest,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -6532,7 +6535,7 @@ machine publish_and_analyze_checked(
             1i32
         },
         true -> {
-            let count: |source_lines|::Count = product_lines(pages, pages_pool);
+            let count: |source_lines|::Count = product_lines(pages, files, pages_pool);
             blocks? inspect_and_analyze(
                 trace,
                 req,
@@ -6630,7 +6633,7 @@ machine compile_and_analyze_source(
                                 true -> {
                                     match blocks? |source_owner|::direct(
                                             executable,
-                                            @ws.build_inputs,
+                                            |build_sources|::product_view(@ws.build_inputs, @owned_pages.scratch.sources),
                                             |page_slabs|::slice_bytes(@owned_pages.product_pool),
                                             @mutable ws.children,
                                             @mutable ws.owner,
@@ -6643,6 +6646,7 @@ machine compile_and_analyze_source(
                                                 frontend_workspace,
                                                 |publication_api|::InspectionRequest { target: target_profile, package_key: key },
                                                 @ws.build_inputs,
+                                                |build_sources|::source_files(@ws.build_inputs, @owned_pages.scratch.sources),
                                                 |page_slabs|::slice_bytes(@owned_pages.product_pool),
                                                 req,
                                                 @mutable ws.publication_workspace,
@@ -6812,6 +6816,7 @@ machine analyze_build_with_library_bytes(
                         @slabs.bound_checked,
                         |publication_api|::bound_request(@slabs.bound_checked, target_profile),
                         @ws.child.query.inputs,
+                        |build_sources|::source_files(@ws.child.query.inputs, @slabs.query.scratch.sources),
                         |page_slabs|::slice_bytes(@slabs.query.product_pool),
                         req,
                         @mutable ws.publication_workspace,
