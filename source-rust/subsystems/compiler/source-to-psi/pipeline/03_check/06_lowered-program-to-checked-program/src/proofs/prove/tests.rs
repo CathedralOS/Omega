@@ -5696,6 +5696,53 @@ fn guided_boolean_choice_with_ruled_out_branch_literal_finds_open_model() {
 }
 
 #[test]
+fn matching_literal_definitions_close_a_later_arm_without_recursive_search() {
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let mut operation = |index| {
+        let id = values.push(ValueRow {
+            scalar_type,
+            origin: ValueOrigin::Operation(OperationId::new(index).unwrap()),
+            rigid: None,
+        });
+        ScalarTerm::value(id, scalar_type)
+    };
+    let left = operation(1);
+    let right = operation(2);
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let literal = |number| ScalarTerm::integer(integer, IntegerValue::Unsigned(number)).unwrap();
+    let goal = Proposition::Disjunction(vec![
+        Proposition::Equal(left.clone(), literal(9)),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(left.clone(), right.clone()),
+            Proposition::Equal(left.clone(), left.clone()),
+        ]),
+    ]);
+    let premises = |number| {
+        [
+            Proposition::Equal(left.clone(), literal(0)),
+            Proposition::Equal(right.clone(), literal(number)),
+        ]
+    };
+    let matching = premises(0);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &matching, &[], &values, &mut activity);
+    prover.speculative_step_limit = Some(1);
+    let proof = prover.prove(&goal).unwrap();
+    proof_admission::accept_proof_evidence(&context, &goal, &matching, &[], &proof).unwrap();
+
+    // A distinct definition must still fail with the full search budget.
+    let different = premises(1);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &different, &[], &values, &mut activity);
+    assert!(prover.prove(&goal).is_err());
+    assert!(!prover.steps_exhausted());
+}
+
+#[test]
 fn fast_transport_exact_preserves_kernel_soundness_on_disjunctions_with_dead_arms() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(integer);
