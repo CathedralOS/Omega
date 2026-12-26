@@ -529,7 +529,7 @@ machine obs_copy_bytes(
     }
 }
 
-machine obs_append_slice(
+public machine obs_append_slice(
     output: @mutable [u8],
     position: u64,
     source: @[u8]
@@ -595,18 +595,18 @@ machine obs_append_u64_decimal(
     }
 }
 
-machine obs_append_byte_or_eof(
+machine obs_append_opt_byte_or_end(
     output: @mutable [u8],
     position: u64,
-    bytes: @[u8],
-    offset: u64
+    present: bool8,
+    byte_value: u8,
+    end_label: @[u8]
 ) -> ObsFormatResult
     requires position <= output.length
     ensures result.len <= output.length {
-    match offset < bytes.length {
-        false -> obs_append_slice(output, position, "end of file"),
+    match present {
+        false -> obs_append_slice(output, position, end_label),
         true -> {
-            let byte_value: u8 = bytes[offset];
             mutable formatted: [u8; 4] = "0x00";
             formatted[2u64] = obs_lower_hex_digit((byte_value >> 4u8) & 15u8);
             formatted[3u64] = obs_lower_hex_digit(byte_value & 15u8);
@@ -615,7 +615,22 @@ machine obs_append_byte_or_eof(
     }
 }
 
-machine obs_append_then(
+public machine obs_append_byte_or_end(
+    output: @mutable [u8],
+    position: u64,
+    bytes: @[u8],
+    offset: u64,
+    end_label: @[u8]
+) -> ObsFormatResult
+    requires position <= output.length
+    ensures result.len <= output.length {
+    match offset < bytes.length {
+        false -> obs_append_opt_byte_or_end(output, position, false, 0u8, end_label),
+        true -> obs_append_opt_byte_or_end(output, position, true, bytes[offset], end_label)
+    }
+}
+
+public machine obs_append_then(
     output: @mutable [u8],
     prev: ObsFormatResult,
     source: @[u8]
@@ -628,7 +643,7 @@ machine obs_append_then(
     }
 }
 
-machine obs_append_u64_then(
+public machine obs_append_u64_then(
     output: @mutable [u8],
     prev: ObsFormatResult,
     value: u64
@@ -651,7 +666,50 @@ machine obs_append_byte_or_eof_then(
     ensures result.len <= output.length {
     match prev.status == OBS_FMT_OK {
         false -> prev,
-        true -> obs_append_byte_or_eof(output, prev.len, bytes, offset)
+        true -> obs_append_byte_or_end(output, prev.len, bytes, offset, "end of file")
+    }
+}
+
+machine obs_append_opt_byte_or_end_then(
+    output: @mutable [u8],
+    prev: ObsFormatResult,
+    present: bool8,
+    byte_value: u8,
+    end_label: @[u8]
+) -> ObsFormatResult
+    requires prev.len <= output.length
+    ensures result.len <= output.length {
+    match prev.status == OBS_FMT_OK {
+        false -> prev,
+        true -> obs_append_opt_byte_or_end(output, prev.len, present, byte_value, end_label)
+    }
+}
+
+// Mirrors `result.rs:27-53` for one registered-test stdout/stderr byte mismatch
+// after the caller has captured the differing offset and optional byte pair.
+public machine format_stream_byte_mismatch(
+    output: @mutable [u8],
+    start: u64,
+    stream_name: @[u8],
+    offset: u64,
+    has_expected: bool8,
+    expected_byte: u8,
+    has_observed: bool8,
+    observed_byte: u8
+) -> ObsFormatResult
+    requires start <= output.length
+    ensures result.len <= output.length {
+    match stream_name.length == 0u64 {
+        true -> obs_fmt_fail(OBS_FMT_ERR_INVALID_KIND),
+        false -> {
+            let s1: ObsFormatResult = obs_append_slice(output, start, stream_name);
+            let s2: ObsFormatResult = obs_append_then(output, s1, " byte ");
+            let s3: ObsFormatResult = obs_append_u64_then(output, s2, offset);
+            let s4: ObsFormatResult = obs_append_then(output, s3, ": expected ");
+            let s5: ObsFormatResult = obs_append_opt_byte_or_end_then(output, s4, has_expected, expected_byte, "end of stream");
+            let s6: ObsFormatResult = obs_append_then(output, s5, ", observed ");
+            obs_append_opt_byte_or_end_then(output, s6, has_observed, observed_byte, "end of stream")
+        }
     }
 }
 

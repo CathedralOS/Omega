@@ -333,3 +333,67 @@ public machine assess_registered_test(
             }
     }
 }
+
+// Mirrors `result.rs:154-215` for all Psi vs. native comparison verdicts.
+public machine format_compare_observations_message(
+    output: @mutable [u8],
+    start: u64,
+    comparison: CompareObservationsResult,
+    file_name: @[u8],
+    psi_file_kind: u8,
+    psi_file_bytes: @[u8],
+    native_file_kind: u8,
+    native_file_bytes: @[u8]
+) -> |fo|::ObsFormatResult
+    requires start <= output.length
+    ensures result.len <= output.length {
+    match {
+        comparison.verdict == OBS_CMP_AGREES -> |fo|::ObsFormatResult { status: |fo|::OBS_FMT_OK, len: start },
+        comparison.verdict == OBS_CMP_TERMINATION_DIFFERS -> |fo|::obs_append_slice(output, start, "native/Psi comparison differs in termination"),
+        comparison.verdict == OBS_CMP_STDOUT_DIFFERS -> {
+            let prefix: |fo|::ObsFormatResult = |fo|::obs_append_slice(output, start, "native/Psi comparison differs at stdout byte ");
+            |fo|::obs_append_u64_then(output, prefix, comparison.diff_offset)
+        },
+        comparison.verdict == OBS_CMP_STDERR_DIFFERS -> {
+            let prefix: |fo|::ObsFormatResult = |fo|::obs_append_slice(output, start, "native/Psi comparison differs at stderr byte ");
+            |fo|::obs_append_u64_then(output, prefix, comparison.diff_offset)
+        },
+        comparison.verdict == OBS_CMP_FILE_NAMES_DIFFER ->
+            |fo|::obs_append_slice(output, start, "native/Psi comparison unavailable because the observed file names differ"),
+        comparison.verdict == OBS_CMP_FILE_PRESENCE_DIFFERS ->
+            |fo|::format_file_comparison_message(
+                output,
+                start,
+                file_name,
+                psi_file_kind,
+                psi_file_bytes,
+                native_file_kind,
+                native_file_bytes,
+                |fo|::CompareFilesResult {
+                    verdict: |fo|::CMP_PRESENCE_DIFF,
+                    entry_index: comparison.entry_index,
+                    diff_offset: comparison.diff_offset
+                }
+            ),
+        comparison.verdict == OBS_CMP_FILE_BYTES_DIFFER ->
+            |fo|::format_file_comparison_message(
+                output,
+                start,
+                file_name,
+                psi_file_kind,
+                psi_file_bytes,
+                native_file_kind,
+                native_file_bytes,
+                |fo|::CompareFilesResult {
+                    verdict: |fo|::CMP_BYTE_DIFF,
+                    entry_index: comparison.entry_index,
+                    diff_offset: comparison.diff_offset
+                }
+            ),
+        comparison.verdict == OBS_CMP_TERMINATION_UNVERIFIED ->
+            |fo|::obs_append_slice(output, start, "native/Psi comparison unavailable because the host cannot distinguish the exact termination"),
+        comparison.verdict == OBS_CMP_MISSING_OBSERVATION ->
+            |fo|::obs_append_slice(output, start, "native/Psi comparison unavailable because both observations are required"),
+        _ -> |fo|::ObsFormatResult { status: |fo|::OBS_FMT_ERR_INVALID_KIND, len: 0u64 }
+    }
+}
