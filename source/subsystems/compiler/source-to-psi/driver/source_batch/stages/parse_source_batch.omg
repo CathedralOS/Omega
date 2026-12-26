@@ -25,7 +25,7 @@ public machine parse_selected(
 ) -> BatchResult
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    let explicit: bool8 = selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len == files.length && files.length <= |sources|::SRC_MAX_FILES;
+    let explicit: bool8 = selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len == files.length && files.length <= selection.flags.length;
     transition {
         !explicit && selection.kind != |sources|::SEL_ALL -> BatchResult::InvalidSource,
         first_page == 0u32 -> BatchResult::PageCapacity,
@@ -43,7 +43,18 @@ public machine parse_selected(
                         },
                         |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
                             mutable parse_scratch: |syntax|::ParseScratch = move created;
-                            let result: BatchResult = scan(files, bytes, selection, first_page, pages, @mutable scratch, @mutable parse_scratch, 0, 0, BatchResult::Complete { count: 0 });
+                            let result: BatchResult = scan(
+                                files,
+                                bytes,
+                                selection,
+                                first_page,
+                                pages,
+                                @mutable scratch,
+                                @mutable parse_scratch,
+                                0,
+                                0,
+                                BatchResult::Complete { count: 0 }
+                            );
                             |parser|::parse_scratch_release(move parse_scratch);
                             |syntax|::parsed_text_release(move scratch);
                             result
@@ -73,7 +84,8 @@ public machine parse_selected(
         transition {
             index == files.length -> prior,
             index > 4294967295u64 || files[index].source_id.index != index -> BatchResult::InvalidSource,
-            !|sources|::source_selection_includes(selection, index as u32) -> scan(files, bytes, selection, first, pages, scratch, parse_scratch, index + 1, used, prior),
+            !|sources|::source_selection_includes(selection, index as u32) ->
+                scan(files, bytes, selection, first, pages, scratch, parse_scratch, index + 1, used, prior),
             used >= |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
             _ -> {
                 let file: |custody|::SourceFile = files[index];

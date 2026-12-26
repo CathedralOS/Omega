@@ -122,7 +122,7 @@ machine append(
     };
     transition {
         base > work.names.length || start > work.segments.length || count > work.rows.length -> false,
-        path.length > |custody|::MAX_BYTES_LEN || path.length > 18446744073709551615u64 - base || count == 18446744073709551615u64 -> false,
+        path.length > 18446744073709551615u64 - base || count == 18446744073709551615u64 -> false,
         !|db|::ensure_len_zeroed_in_place::<u8>(@mutable work.names, base + path.length) -> false,
         !|db|::ensure_len_zeroed_in_place::<|sp|::ConsumedSourceUnitRow>(@mutable work.rows, count + 1u64) -> false,
         _ -> {

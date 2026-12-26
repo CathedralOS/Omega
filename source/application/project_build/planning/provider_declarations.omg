@@ -29,7 +29,7 @@ public machine collect_missing_root_providers(
     planning: @|local|::Planning,
     policy_names: @|retained_inputs|::CompanionNames,
     policy_bufs: @|providers|::ExecutedBuffers,
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     extras: @mutable |sources|::ExtraMembers
@@ -46,7 +46,7 @@ public machine collect_missing_root_providers(
         count == 0 -> true,
         count > policy_rows.length || length == 0 || length > build_pool.length || import_count > roots.imports.length || used > roots.members.length -> false,
         build.files[0].source.start != 0 || build.files[0].source.len != length -> false,
-        pages.packages.count > pkg_slice.length -> false,
+        pages.workspace.packages.count > pkg_slice.length -> false,
         _ ->
             collect_missing_rows(
                 @build_pool[..length],
@@ -72,7 +72,7 @@ public machine collect_missing_root_providers(
         policy: @|providers|::Targeted,
         policy_names: @|retained_inputs|::CompanionNames,
         policy_rows: @[|providers|::Selection],
-        pages: @|sources|::Workspace,
+        pages: |sources|::ProductView,
         packages_bufs: @|packages|::ClosureBuffers,
         pages_pool: @[u8],
         extras: @mutable |sources|::ExtraMembers,
@@ -196,7 +196,7 @@ public machine collect_missing_root_providers(
 }
 
 machine enqueue_missing_operand(
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     selected_header: |authored|::EntryImportsHeader,
     selected_edges: @[|authored|::Occurrence],
@@ -214,7 +214,7 @@ machine enqueue_missing_operand(
                     let pending: |authored|::PendingPackage = selected_packages[0];
                     let root: |custody|::TextSpan = pending.root;
                     let path: |custody|::TextSpan = pending.path;
-                    let closure: @|packages|::Closure = @pages.packages;
+                    let closure: @|packages|::Closure = @pages.workspace.packages;
                     let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
                     let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(packages_bufs);
                     let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
@@ -280,7 +280,7 @@ public machine request_root_providers(
     planning: @|local|::Planning,
     policy_names: @|retained_inputs|::CompanionNames,
     policy_bufs: @|providers|::ExecutedBuffers,
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     page_additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -323,7 +323,7 @@ public machine request_root_providers(
         policy: @|providers|::Targeted,
         policy_names: @|retained_inputs|::CompanionNames,
         policy_rows: @[|providers|::Selection],
-        pages: @|sources|::Workspace,
+        pages: |sources|::ProductView,
         packages_bufs: @|packages|::ClosureBuffers,
         pages_pool: @[u8],
         additional_bindings: @[|resolution|::ResolvedPage],
@@ -417,7 +417,7 @@ public machine bind(
     planning: @|local|::Planning,
     policy_names: @|retained_inputs|::CompanionNames,
     policy_bufs: @|providers|::ExecutedBuffers,
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -431,9 +431,9 @@ public machine bind(
     let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
     transition {
         count == 0 -> true,
-        pages.retained == 0 || !|declarations|::owns_entry(@planning.validated, @build.files[0], @pages.files[0]) -> false,
+        pages.workspace.retained == 0 || !|declarations|::owns_entry(@planning.validated, @build.files[0], @pages.files[0]) -> false,
         !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> false,
-        pages.entry_binding.headers_only || pages.entry_binding.module_scope != |symbols|::ROOT_SYMBOL || resolved.active_module != |symbols|::ROOT_SYMBOL ->
+        pages.workspace.entry_binding.headers_only || pages.workspace.entry_binding.module_scope != |symbols|::ROOT_SYMBOL || resolved.active_module != |symbols|::ROOT_SYMBOL ->
             false,
         program.boundary_provider_selection_count != 0 || count > policy_rows.length || policy.requests.owner.invocation == 0 -> false,
         _ ->
@@ -482,7 +482,7 @@ machine collect(
     policy: @|providers|::Targeted,
     policy_names: @|retained_inputs|::CompanionNames,
     policy_rows: @[|providers|::Selection],
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -557,7 +557,7 @@ machine lookup(
     policy: @|providers|::Targeted,
     policy_names: @|retained_inputs|::CompanionNames,
     row: |providers|::Selection,
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     page_additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -574,7 +574,7 @@ machine lookup_in_bindings(
     policy: @|providers|::Targeted,
     policy_names: @|retained_inputs|::CompanionNames,
     row: |providers|::Selection,
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     additional_bindings: @[|resolution|::ResolvedPage],
@@ -660,14 +660,14 @@ data OperandSymbol [copy] {
 }
 
 machine total_pages(
-    pages: @|sources|::Workspace
+    pages: |sources|::ProductView
 ) -> u64 {
-    let prepared: u64 = pages.prepared.file_count;
-    match prepared > pages.retained && prepared <= pages.files.length {
+    let prepared: u64 = pages.workspace.prepared.file_count;
+    match prepared > pages.workspace.retained && prepared <= pages.files.length {
         true -> prepared,
         false ->
-            match pages.retained <= pages.files.length {
-                true -> pages.retained,
+            match pages.workspace.retained <= pages.files.length {
+                true -> pages.workspace.retained,
                 false -> pages.files.length
             }
     }
@@ -680,7 +680,7 @@ machine resolve_operand(
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperand,
     names: @|retained_inputs|::CompanionNames,
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     limit: u64,
@@ -698,7 +698,7 @@ machine resolve_operand_mode(
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperand,
     names: @|retained_inputs|::CompanionNames,
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     limit: u64,
@@ -760,7 +760,7 @@ machine resolve_operand_mode(
                                 true -> none,
                                 false -> {
                                     let symbol: u32 = match page_index == 0 {
-                                        true -> lookup_in_page(member, resolved, page_index, @pages.entry_binding, kind, allow_headers_only),
+                                        true -> lookup_in_page(member, resolved, page_index, @pages.workspace.entry_binding, kind, allow_headers_only),
                                         false -> lookup_in_page(member, resolved, page_index, @additional_bindings[page_index - 1], kind, allow_headers_only)
                                     };
                                     OperandSymbol { page: page_index, symbol: symbol }
@@ -775,7 +775,7 @@ machine resolve_operand_mode(
 }
 
 machine find_operand_page(
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     limit: u64,
@@ -793,7 +793,7 @@ machine find_operand_page(
                     let pending: |authored|::PendingPackage = selected_packages[0];
                     let root: |custody|::TextSpan = pending.root;
                     let path: |custody|::TextSpan = pending.path;
-                    let closure: @|packages|::Closure = @pages.packages;
+                    let closure: @|packages|::Closure = @pages.workspace.packages;
                     let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(packages_bufs);
                     let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
                     let root_end: u64 = root.start +| root.len;
@@ -837,7 +837,7 @@ machine find_operand_page(
 }
 
 machine find_unique_page(
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     pages_pool: @[u8],
     limit: u64,
     package_key: |provenance|::PackageKeyIdentity,

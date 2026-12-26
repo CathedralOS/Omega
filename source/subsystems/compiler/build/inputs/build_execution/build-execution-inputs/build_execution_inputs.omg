@@ -241,6 +241,7 @@ public machine bei_local_sources_assemble_slices(
     output: @mutable |bei_ps|::PreparedSourcesHeader
 ) -> bool8 {
     |bei_loc|::assemble_slices(
+        0,
         requests,
         request_edges,
         request_local_paths,
@@ -319,6 +320,7 @@ public machine bei_local_sources_assemble_product_slices(
     |bei_loc|::assemble_product_slices(
         root,
         packages,
+        0,
         requests,
         request_edges,
         request_local_paths,

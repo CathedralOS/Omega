@@ -205,22 +205,23 @@ machine begin(
 }
 
 machine add_members(
-    inputs: @|sources|::Workspace,
+    inputs: |sources|::ProductView,
     selection: @mutable |selected|::Selection,
     bytes: @[u8],
+    count: u64,
     index: u64,
     entry_mode: bool8
 ) -> bool8
-    requires index <= inputs.retained
-    terminates by inputs.retained - index {
+    requires index <= count
+    terminates by count - index {
     transition {
-        index == inputs.retained -> true,
-        index >= inputs.files.length || index > inputs.captured.executable.length -> false,
+        index == count -> true,
+        index >= inputs.files.length || index > inputs.executable.length -> false,
         _ -> {
             let file: |custody|::SourceFile = inputs.files[index];
             let mode: bool8 = match index == 0 {
                 true -> entry_mode,
-                false -> inputs.captured.executable[index - 1]
+                false -> inputs.executable[index - 1]
             };
             let entry: |tree|::TreeEntryRef = |tree|::TreeEntryRef {
                 path_start: file.path.start,
@@ -233,7 +234,7 @@ machine add_members(
             transition {
                 file.origin != |custody|::SOURCE_ORIGIN_USER || file.has_package_identity || file.source_id.index != index -> false,
                 !|selected|::retain_file(bytes, entry, selection) -> false,
-                _ -> add_members(inputs, selection, bytes, index + 1, entry_mode)
+                _ -> add_members(inputs, selection, bytes, count, index + 1, entry_mode)
             }
         }
     }
@@ -272,7 +273,7 @@ machine seal(
 
 public machine direct(
     executable: bool8,
-    inputs: @|sources|::Workspace,
+    inputs: |sources|::ProductView,
     inputs_pool: @[u8],
     library: @mutable |bundled|::Workspace,
     workspace: @mutable Workspace,
@@ -281,8 +282,8 @@ public machine direct(
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
-    let used: u64 = inputs.prepared.byte_count;
-    let captured: Capture = match used > inputs_pool.length || inputs.retained == 0 || inputs.retained > inputs.prepared.file_count {
+    let used: u64 = inputs.workspace.prepared.byte_count;
+    let captured: Capture = match used > inputs_pool.length || inputs.workspace.retained == 0 || inputs.workspace.retained > inputs.workspace.prepared.file_count {
         true -> Capture::Refused,
         false -> blocks? direct_with_library_bytes(executable, inputs, inputs_pool, library, workspace, used)
     };
@@ -295,7 +296,7 @@ public machine direct(
 
 machine direct_with_library_bytes(
     executable: bool8,
-    inputs: @|sources|::Workspace,
+    inputs: |sources|::ProductView,
     inputs_pool: @[u8],
     library: @mutable |bundled|::Workspace,
     workspace: @mutable Workspace,
@@ -317,7 +318,7 @@ machine direct_with_library_bytes(
 
 machine direct_with_slice(
     executable: bool8,
-    inputs: @|sources|::Workspace,
+    inputs: |sources|::ProductView,
     inputs_pool: @[u8],
     library: @mutable |bundled|::Workspace,
     library_bytes: @mutable |db|::DynamicBuffer<u8>,
@@ -335,7 +336,7 @@ machine direct_with_slice(
 
 machine direct_with_revisions(
     executable: bool8,
-    inputs: @|sources|::Workspace,
+    inputs: |sources|::ProductView,
     inputs_pool: @[u8],
     library: @mutable |bundled|::Workspace,
     library_bytes: @mutable |db|::DynamicBuffer<u8>,
@@ -357,7 +358,7 @@ machine direct_with_revisions(
                     let captured: Capture = match {
                         !blocks? begin(library, @mutable library_buffers, library_bytes, workspace, @mutable revision_rows[..], @mutable revision_count) ->
                             Capture::Refused,
-                        !add_members(inputs, @mutable workspace.snapshot, @inputs_pool[..used], 0, executable) -> Capture::Refused,
+                        !add_members(inputs, @mutable workspace.snapshot, @inputs_pool[..used], inputs.workspace.retained, 0, executable) -> Capture::Refused,
                         _ -> seal(@inputs_pool[..used], workspace, @revision_rows[..], revision_count)
                     };
                     |bundled|::release_workspace_buffers(move library_buffers);

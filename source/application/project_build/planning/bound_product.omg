@@ -403,7 +403,7 @@ machine binding_pages(
                 imports,
                 roots,
                 primary,
-                pages,
+                |build|::product_view(pages, @scratch.sources),
                 additional,
                 @additional_bindings[..],
                 parameters,
@@ -419,7 +419,7 @@ machine binding_pages_loop(
     imports: @|authored|::EntryImports,
     roots: @|parser|::ParsedRootItems,
     primary: u64,
-    pages: @|build|::Workspace,
+    pages: |build|::ProductView,
     additional: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
     parameters: @mutable [|product|::Parameters],
@@ -443,7 +443,7 @@ machine binding_pages_loop(
             };
             transition {
                 ordinal >= roots.import_count || ordinal >= roots.imports.length || slot >= imports.local_count -> false,
-                page >= pages.retained || page >= pages.files.length || page > additional_bindings.length || page > |packed|::length(|packed|::view(additional)) || page >= parameters.length ->
+                page >= pages.workspace.retained || page >= pages.files.length || page > additional_bindings.length || page > |packed|::length(|packed|::view(additional)) || page >= parameters.length ->
                     false,
                 pages.files[page].source_id.index != page -> false,
                 _ -> {

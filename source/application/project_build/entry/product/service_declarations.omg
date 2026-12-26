@@ -1,3 +1,5 @@
+use {source_admission}/custody.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 // A Build service operand chooses a file using the issuer's imports.
 // The Product reads that file in its own package scope. Only its checked
 // boundary trait can become a permission on the dependency edge.
@@ -132,10 +134,43 @@ public machine reserve(
     let count: u64 = closure.ceilings.count;
     let services_len: u64 = |ceilings|::services_slice(@closure_bufs.ceilings).length;
     let names_len: u64 = |ceilings|::names_slice(@closure_bufs.ceilings).length;
-    |packages|::readable(closure, @($closure_bufs)) && count <= services_len && closure.ceilings.used <= names_len && select(
+    mutable header: |authored|::EntryImportsHeader = |authored|::imports_to_header(files);
+    let ok: bool8 = |packages|::readable(closure, @($closure_bufs)) && count <= services_len && closure.ceilings.used <= names_len && select(
         closure,
         closure_bufs,
-        files,
+        @mutable header,
+        @mutable files.paths[..],
+        @mutable files.local_paths[..],
+        @mutable files.owners[..],
+        count,
+        0
+    );
+    |authored|::write_header_to_imports(files, header);
+    ok
+}
+
+public machine reserve_dynamic(
+    closure: @mutable |packages|::Closure,
+    closure_bufs: @mutable |packages|::ClosureBuffers,
+    files: @mutable |authored|::DynamicEntryImports
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let count: u64 = closure.ceilings.count;
+    let services_len: u64 = |ceilings|::services_slice(@closure_bufs.ceilings).length;
+    let names_len: u64 = |ceilings|::names_slice(@closure_bufs.ceilings).length;
+    let limit: u64 = files.header.local_count +| count;
+    let width: u64 = files.header.used +| closure.ceilings.used +| count *| 4;
+    |db|::ensure_len_zeroed_in_place::<u8>(@mutable files.paths, width) && |db|::ensure_len_zeroed_in_place::<|custody|::TextSpan>(
+        @mutable files.local_paths,
+        limit
+    ) && |db|::ensure_len_zeroed_in_place::<u64>(@mutable files.owners, limit) && |packages|::readable(closure, @($closure_bufs)) && count <= services_len
+        && closure.ceilings.used <= names_len && select(
+        closure,
+        closure_bufs,
+        @mutable files.header,
+        |db|::as_mut_slice::<u8>(@mutable files.paths),
+        |db|::as_mut_slice::<|custody|::TextSpan>(@mutable files.local_paths),
+        |db|::as_mut_slice::<u64>(@mutable files.owners),
         count,
         0
     )
@@ -144,7 +179,10 @@ public machine reserve(
 machine select(
     closure: @mutable |packages|::Closure,
     closure_bufs: @mutable |packages|::ClosureBuffers,
-    files: @mutable |authored|::EntryImports,
+    header: @mutable |authored|::EntryImportsHeader,
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64],
     count: u64,
     index: u64
 ) -> bool8
@@ -157,30 +195,30 @@ machine select(
         _ -> {
             let service_row: |ceilings|::Service = services_view[index];
             match service_row.identity {
-                |ceilings|::Identity::Reflected -> select(closure, closure_bufs, files, count, index + 1),
+                |ceilings|::Identity::Reflected -> select(closure, closure_bufs, header, paths, local_paths, owners, count, index + 1),
                 |ceilings|::Identity::Imported { root, stem, member } -> {
-                    let slot: u64 = reserve_file(closure, @($closure_bufs), service_row.alias_offset, root, stem, files);
+                    let slot: u64 = reserve_file(closure, @($closure_bufs), service_row.alias_offset, root, stem, header, paths, local_paths, owners);
                     let services_mut: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_bufs.ceilings);
-                    transition slot >= files.local_count || slot >= files.local_paths.length || index >= services_mut.length {
+                    transition slot >= header.local_count || slot >= local_paths.length || index >= services_mut.length {
                         true -> false,
                         false -> {
                             services_mut[index].imported_root = root;
                             services_mut[index].imported_stem = stem;
                             services_mut[index].identity = |ceilings|::Identity::Selected { page: slot + 1, member: member };
-                            select(closure, closure_bufs, files, count, index + 1)
+                            select(closure, closure_bufs, header, paths, local_paths, owners, count, index + 1)
                         }
                     }
                 },
                 |ceilings|::Identity::Selected { member,.. } -> {
                     let root: |views|::FieldSpan = service_row.imported_root;
                     let stem: |views|::FieldSpan = service_row.imported_stem;
-                    let slot: u64 = reserve_file(closure, @($closure_bufs), service_row.alias_offset, root, stem, files);
+                    let slot: u64 = reserve_file(closure, @($closure_bufs), service_row.alias_offset, root, stem, header, paths, local_paths, owners);
                     let services_mut: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_bufs.ceilings);
-                    transition slot >= files.local_count || slot >= files.local_paths.length || index >= services_mut.length {
+                    transition slot >= header.local_count || slot >= local_paths.length || index >= services_mut.length {
                         true -> false,
                         false -> {
                             services_mut[index].identity = |ceilings|::Identity::Selected { page: slot + 1, member: member };
-                            select(closure, closure_bufs, files, count, index + 1)
+                            select(closure, closure_bufs, header, paths, local_paths, owners, count, index + 1)
                         }
                     }
                 },
@@ -198,7 +236,10 @@ machine reserve_file(
     offset: u64,
     root: |views|::FieldSpan,
     stem: |views|::FieldSpan,
-    files: @mutable |authored|::EntryImports
+    header: @mutable |authored|::EntryImportsHeader,
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64]
 ) -> u64 {
     let end: u64 = root.offset +| root.length;
     let limit: u64 = stem.offset +| stem.length;
@@ -228,7 +269,7 @@ machine reserve_file(
                     };
                     transition owner <= packages.length {
                         false -> |authored|::INVALID_SLOT,
-                        true -> |authored|::enqueue_member(@text[stem.offset..limit], owner, files)
+                        true -> |authored|::enqueue_member_slices(@text[stem.offset..limit], owner, header, paths, local_paths, owners)
                     }
                 }
             }

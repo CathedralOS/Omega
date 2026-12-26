@@ -140,6 +140,7 @@ public machine assemble_package_slices(
     assemble_product_slices(
         key,
         @empty[..],
+        0,
         requests,
         request_edges,
         request_local_paths,
@@ -176,6 +177,7 @@ public machine assemble_package(
 public machine assemble_product_slices(
     root: |provenance|::PackageKeyIdentity,
     packages: @[|graph|::PackageKeyDigest],
+    private_count: u64,
     requests: |authored|::EntryImportsHeader,
     request_edges: @[|authored|::Occurrence],
     request_local_paths: @[|custody|::TextSpan],
@@ -202,7 +204,7 @@ public machine assemble_product_slices(
             collect_core(
                 Owner::Package { key: root },
                 packages,
-                0,
+                private_count,
                 requests,
                 request_edges,
                 request_local_paths,
@@ -275,6 +277,7 @@ machine assemble_product_with_mode(
 }
 
 public machine assemble_slices(
+    private_count: u64,
     requests: |authored|::EntryImportsHeader,
     request_edges: @[|authored|::Occurrence],
     request_local_paths: @[|custody|::TextSpan],
@@ -295,7 +298,7 @@ public machine assemble_slices(
     collect_core(
         Owner::Standalone,
         @empty[..],
-        0,
+        private_count,
         requests,
         request_edges,
         request_local_paths,
@@ -585,7 +588,7 @@ machine collect_core(
         @mutable output.file_count,
         @mutable output.byte_count,
         @mutable output.import_count,
-        false,
+        true,
         max_files,
         max_ordinal
     )

@@ -1783,6 +1783,53 @@ machine lower_product<'stage, 'library, 'children, 'build>(
     }
 }
 
+machine report_invalid_batch(
+    logical_path: @[u8],
+    pool: @[u8],
+    failure: |build_sources|::BatchFailure
+)
+    reaches |process|::StandardError {
+    let span: |custody|::TextSpan = failure.path;
+    let reason: @[u8] = match failure.cause {
+        |build_sources|::BatchCause::Entry -> "invalid Product entry",
+        |build_sources|::BatchCause::Path -> "invalid source path span",
+        |build_sources|::BatchCause::Capture -> "cannot capture requested source",
+        |build_sources|::BatchCause::Page -> "invalid source page or span",
+        |build_sources|::BatchCause::Imports -> "invalid import selection",
+        |build_sources|::BatchCause::Packages -> "invalid package graph or service selection",
+        |build_sources|::BatchCause::PrivateRoots -> "invalid private implementation selection",
+        |build_sources|::BatchCause::Assembly -> "source assembly rejected",
+        |build_sources|::BatchCause::Suffix -> "invalid installed source page",
+        |build_sources|::BatchCause::Incomplete -> "inconsistent source counts"
+    };
+    |err|::ErrorConsole::write("error: ");
+    match span.len > 0 && span.start <= pool.length && span.len <= pool.length - span.start {
+        true -> |err|::ErrorConsole::write(@pool[span.start..span.start + span.len]),
+        false -> |err|::ErrorConsole::write(logical_path)
+    };
+    |err|::ErrorConsole::write(": stage 01 invalid source batch: ");
+    |err|::ErrorConsole::write(reason);
+    field(" (index=", failure.index);
+    field(", files=", failure.files);
+    field(", imports=", failure.imports);
+    field(", bytes=", failure.bytes);
+    |err|::ErrorConsole::write_line(")");
+
+    machine field(
+        label: @[u8],
+        value: u64
+    )
+        reaches |process|::StandardError {
+        mutable number: [u8; 20];
+        let digits: u64 = |src|::append_u64_decimal(@mutable number[..], 0, value);
+        |err|::ErrorConsole::write(label);
+        match digits > 0 && digits <= number.length {
+            true -> |err|::ErrorConsole::write(@number[..digits]),
+            false -> |err|::ErrorConsole::write("?")
+        };
+    }
+}
+
 machine finish_lower_product_resolution(
     resolution: |plan_core|::ProductResolution,
     source: @[u8],
@@ -1809,8 +1856,11 @@ machine finish_lower_product_resolution(
             );
             |plan_core|::SourceCheck::InvalidImports
         },
-        |plan_core|::ProductResolution::RetainInvalid -> {
-            source_error(SourceCommand::Build { verbose: true }, "", logical_path, "", ": ", "stage 01 invalid source batch");
+        |plan_core|::ProductResolution::RetainInvalid { failure } -> {
+            match failure.requested_path {
+                true -> report_invalid_batch(logical_path, |db|::as_slice::<u8>(@slabs.scratch.sources.requests.paths), failure),
+                false -> report_invalid_batch(logical_path, |page_slabs|::slice_bytes(@slabs.product_pool), failure)
+            };
             |plan_core|::SourceCheck::InvalidImports
         },
         |plan_core|::ProductResolution::MissingProviders -> {
@@ -2177,17 +2227,17 @@ machine warn_pages(
     slabs: @mutable |page_slabs|::PageStorage,
     index: u64
 )
-    requires index <= inputs.files.length
     reaches |process|::StandardError + |vm|::OsPageMemory {
-    transition index > 0 && index < inputs.retained && index < inputs.prepared.file_count && index < inputs.files.length {
+    let view: |build_sources|::ProductView = |build_sources|::product_view(inputs, @slabs.scratch.sources);
+    transition index > 0 && index < inputs.retained && index < inputs.prepared.file_count && index < view.files.length {
         false -> {},
-        true -> warn_pages_loop(@mutable slabs.scratch.parsed, inputs, |page_slabs|::slice_bytes(@slabs.product_pool), |packed|::view(@slabs.additional), index)
+        true -> warn_pages_loop(@mutable slabs.scratch.parsed, view, |page_slabs|::slice_bytes(@slabs.product_pool), |packed|::view(@slabs.additional), index)
     }
 }
 
 machine warn_pages_loop<'a>(
     restored: @mutable |syntax|::ParsedText,
-    inputs: @|build_sources|::Workspace,
+    inputs: |build_sources|::ProductView,
     inputs_pool: @[u8],
     additional: |packed|::View<'a>,
     index: u64
@@ -2195,7 +2245,7 @@ machine warn_pages_loop<'a>(
     requires index <= inputs.files.length
     reaches |process|::StandardError + |vm|::OsPageMemory
     terminates by inputs.files.length - index {
-    transition index > 0 && index < inputs.retained && index < inputs.prepared.file_count && index < inputs.files.length && |packed|::read(
+    transition index > 0 && index < inputs.workspace.retained && index < inputs.workspace.prepared.file_count && index < inputs.files.length && |packed|::read(
             additional,
             index - 1,
             restored
@@ -6861,7 +6911,7 @@ machine check_bound_member_in_scratch(
                         inputs_pool,
                         roots,
                         retained_children,
-                        pages,
+                        |build_sources|::product_view(pages, @page_slabs.scratch.sources),
                         packages_bufs,
                         |page_slabs|::slice_resolved(@page_slabs.additional_bindings),
                         |page_slabs|::slice_bytes(@page_slabs.product_pool),

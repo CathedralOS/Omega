@@ -2958,7 +2958,9 @@ machine resolve_exact(
         // 67 bytes, plus the root namespace or the embedded "omega" name.
         let size: u64 = file.path.len;
         transition {
-            size > |custody|::MAX_BYTES_LEN || file.path.start > bytes.length || size > bytes.length - file.path.start || file.package_root.len > |custody|::MAX_BYTES_LEN || file.package_root.start > bytes.length || file.package_root.len > bytes.length - file.package_root.start ->
+            file.path.start > bytes.length || size > bytes.length - file.path.start || file.package_root.start > bytes.length || file.package_root.len > bytes.length - file.package_root.start ->
+                ModuleResult::InvalidPage { index: index },
+            !local && !file.has_package_identity && (file.package_root.len > 18446744073709551543u64 || size >(18446744073709551543u64 - file.package_root.len) / 9) ->
                 ModuleResult::InvalidPage { index: index },
             _ -> {
                 let width: u64 = match !local && !file.has_package_identity {
@@ -3110,10 +3112,8 @@ machine resolve_exact(
         let failed: |custody|::DigestResult = |custody|::DigestResult { status: |custody|::CUSTODY_ERR_INVALID_SPAN, .. };
         transition {
             !|custody|::source_origin_is_toolchain(file.origin) -> |custody|::DigestResult { status: |custody|::CUSTODY_ERR_NOT_TOOLCHAIN, .. },
-            file.path.start > |custody|::MAX_BYTES_LEN || file.path.len > |custody|::MAX_BYTES_LEN || file.path.len == 0 -> failed,
-            file.path.start + file.path.len > bytes.length -> failed,
-            file.source.start > |custody|::MAX_BYTES_LEN || file.source.len > |custody|::MAX_BYTES_LEN -> failed,
-            file.source.start + file.source.len > bytes.length -> failed,
+            file.path.len == 0 || file.path.start > bytes.length || file.path.len > bytes.length - file.path.start -> failed,
+            file.source.start > bytes.length || file.source.len > bytes.length - file.source.start -> failed,
             _ -> {
                 let rel: @[u8] = @bytes[file.path.start..file.path.start + file.path.len];
                 let comps: |custody|::ComponentListResult = |custody|::canonical_path_components(rel, 0u64, starts, lengths);

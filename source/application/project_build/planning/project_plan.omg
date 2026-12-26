@@ -130,7 +130,7 @@ public machine finished(
 // and other resolution failures retain their Stage 02 diagnostics.
 public data ProductResolution [copy] {
     case PageCapacity;
-    case RetainInvalid;
+    case RetainInvalid(failure: |build_sources|::BatchFailure);
     case RetainRefused(source_id: u64, error: |syntax|::ParseResult);
     case MissingProviders;
     case Resolved(resolved: |resolver|::ModuleResult);
@@ -182,7 +182,7 @@ public machine resolve_retained_product(
                 planning,
                 policy_names,
                 policy_bufs,
-                inputs,
+                |build_sources|::product_view(inputs, @scratch.sources),
                 packages_bufs,
                 @product_pool[..],
                 extras
@@ -192,7 +192,7 @@ public machine resolve_retained_product(
                     previous,
                     collected,
                     retained_children,
-                    inputs,
+                    |build_sources|::product_view(inputs, @scratch.sources),
                     packages_bufs,
                     |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
                     product_pool,
@@ -208,7 +208,7 @@ public machine resolve_retained_product(
                             planning,
                             policy_names,
                             policy_bufs,
-                            inputs,
+                            |build_sources|::product_view(inputs, @scratch.sources),
                             packages_bufs,
                             |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
                             product_pool,
@@ -219,7 +219,14 @@ public machine resolve_retained_product(
                     }
             }
         },
-        _ -> capture_failure(captured)
+        |batch|::BatchResult::InvalidSource -> ProductPass::Finished {
+                result: ProductResolution::RetainInvalid { failure: inputs.failure }
+            },
+        |batch|::BatchResult::PageCapacity -> ProductPass::Finished { result: ProductResolution::PageCapacity },
+        |batch|::BatchResult::Refused { source_id, error } ->
+            ProductPass::Finished {
+                result: ProductResolution::RetainRefused { source_id: source_id, error: error }
+            }
     }
 }
 
@@ -255,7 +262,14 @@ public machine resolve_unbound_product_no_children(
                 true -> finish_bodies(result, inputs, additional, additional_bindings, scratch, product_pool, resolved)
             }
         },
-        _ -> capture_failure(captured)
+        |batch|::BatchResult::InvalidSource -> ProductPass::Finished {
+                result: ProductResolution::RetainInvalid { failure: inputs.failure }
+            },
+        |batch|::BatchResult::PageCapacity -> ProductPass::Finished { result: ProductResolution::PageCapacity },
+        |batch|::BatchResult::Refused { source_id, error } ->
+            ProductPass::Finished {
+                result: ProductResolution::RetainRefused { source_id: source_id, error: error }
+            }
     }
 }
 
@@ -290,7 +304,7 @@ public machine resolve_unbound_product(
                     previous,
                     true,
                     retained_children,
-                    inputs,
+                    |build_sources|::product_view(inputs, @scratch.sources),
                     packages_bufs,
                     |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
                     product_pool,
@@ -301,20 +315,14 @@ public machine resolve_unbound_product(
                 ProviderStep::Ready -> finish_bodies(result, inputs, additional, additional_bindings, scratch, product_pool, resolved)
             }
         },
-        _ -> capture_failure(captured)
-    }
-}
-
-machine capture_failure(
-    captured: |batch|::BatchResult
-) -> ProductPass {
-    match captured {
+        |batch|::BatchResult::InvalidSource -> ProductPass::Finished {
+                result: ProductResolution::RetainInvalid { failure: inputs.failure }
+            },
         |batch|::BatchResult::PageCapacity -> ProductPass::Finished { result: ProductResolution::PageCapacity },
         |batch|::BatchResult::Refused { source_id, error } ->
             ProductPass::Finished {
                 result: ProductResolution::RetainRefused { source_id: source_id, error: error }
-            },
-        _ -> ProductPass::Finished { result: ProductResolution::RetainInvalid }
+            }
     }
 }
 
@@ -329,7 +337,7 @@ machine prepare_providers(
     previous: u64,
     root_collected: bool8,
     retained_children: @|child_selections|::Retained,
-    inputs: @mutable |build_sources|::Workspace,
+    inputs: |build_sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolver|::ResolvedPage],
     product_pool: @[u8],
@@ -1874,6 +1882,7 @@ machine prepare_snapshot(
                                         roots,
                                         children,
                                         pages,
+                                        @scratch.sources,
                                         packages_bufs,
                                         |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
                                         @product_pool[..],
@@ -2074,6 +2083,7 @@ machine check_bound_member(
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
+    rows: @|slab_views|::SourceRows,
     packages_bufs: @mutable |packages|::ClosureBuffers,
     additional_bindings: @[|resolver|::ResolvedPage],
     product_pool: @[u8],
@@ -2105,7 +2115,7 @@ machine check_bound_member(
                         inputs_pool,
                         roots,
                         retained_children,
-                        pages,
+                        |build_sources|::product_view(pages, rows),
                         packages_bufs,
                         additional_bindings,
                         product_pool,
@@ -2127,7 +2137,7 @@ public machine bind_bound_member(
     inputs_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
-    pages: @mutable |build_sources|::Workspace,
+    pages: |build_sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolver|::ResolvedPage],
     product_pool: @[u8],
