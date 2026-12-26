@@ -101,8 +101,8 @@ pub(crate) fn lower_machine_contracts_with_signatures(
                 && !is_theorem_type_parameter(context, type_param)
             {
                 let name: Arc<str> = Arc::from(type_param.name.as_str(context.syntax));
-                requires_scope.formal_names.push(name.clone());
-                ensures_scope.formal_names.push(name);
+                requires_scope.push_formal_name(name.clone());
+                ensures_scope.push_formal_name(name);
             }
         }
     }
@@ -358,9 +358,10 @@ pub(crate) fn lower_machine_contracts_with_signatures(
                         )?;
                     }
                     let before = requires_clauses.len();
+                    let req_formal_names = requires_scope.formal_names_vec();
                     let mut rendered = clause_text_from_proof_fact(
                         context.syntax,
-                        &requires_scope.formal_names,
+                        &req_formal_names,
                         &requires_scope.const_bindings,
                         &evidence_bindings,
                         false,
@@ -412,6 +413,7 @@ pub(crate) fn lower_machine_contracts_with_signatures(
                 ensures_scope.premises.clear();
                 ensures_scope.premises.extend_from_slice(&requires_clauses);
                 ensures_scope.premises.extend_from_slice(&ensures_clauses);
+                let ens_formal_names = ensures_scope.formal_names_vec();
                 for fact in facts {
                     if let ProofFact::Expression(expression_handle) = fact {
                         super::collect_contract_layout_queries(
@@ -426,7 +428,7 @@ pub(crate) fn lower_machine_contracts_with_signatures(
                     let before = ensures_clauses.len();
                     let rendered = clause_text_from_proof_fact(
                         context.syntax,
-                        &ensures_scope.formal_names,
+                        &ens_formal_names,
                         &ensures_scope.const_bindings,
                         &evidence_bindings,
                         true,
@@ -483,6 +485,7 @@ pub(crate) fn lower_machine_contracts_with_signatures(
                 }
             }
             CapabilityContractKind::EnsuresForResultCase { result_case } => {
+                let ens_formal_names = ensures_scope.formal_names_vec();
                 lower_result_case_clauses(
                     context,
                     machine_id,
@@ -493,7 +496,7 @@ pub(crate) fn lower_machine_contracts_with_signatures(
                     |fact, count| {
                         let rendered = clause_text_from_proof_fact(
                             context.syntax,
-                            &ensures_scope.formal_names,
+                            &ens_formal_names,
                             &ensures_scope.const_bindings,
                             &evidence_bindings,
                             true,
@@ -1275,6 +1278,7 @@ pub(crate) fn lower_state_signature_contracts_with_signatures(
     }
     let mut origins = vec![(None, None); requires_clauses.len()];
     let mut authored = 0;
+    let req_formal_names = requires_scope.formal_names_vec();
     for contract in contracts {
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
         match contract.kind {
@@ -1283,7 +1287,7 @@ pub(crate) fn lower_state_signature_contracts_with_signatures(
                     let text = boundary_text.as_ref().map(|_| {
                         clause_text_from_proof_fact(
                             context.syntax,
-                            &requires_scope.formal_names,
+                            &req_formal_names,
                             &requires_scope.const_bindings,
                             &[],
                             false,
@@ -1394,8 +1398,7 @@ pub(crate) fn lower_state_signature_contracts_with_signatures(
     if let Some((formals, clauses)) = boundary_text
         && origins.iter().any(|(_, text)| text.is_some())
     {
-        *formals = requires_scope
-            .formal_names
+        *formals = req_formal_names
             .iter()
             .map(|name| name.as_ref().to_owned())
             .collect();

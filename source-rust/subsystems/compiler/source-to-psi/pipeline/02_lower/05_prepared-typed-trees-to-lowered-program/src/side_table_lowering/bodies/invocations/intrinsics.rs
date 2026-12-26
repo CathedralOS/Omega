@@ -2423,7 +2423,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 erased,
                 ..
             } if fields.is_empty() && erased.is_empty() => Some(*case),
-            ExpressionKind::Slot(slot) => self.scope.static_cases.get(*slot).copied().flatten(),
+            ExpressionKind::Slot(slot) => self.scope.static_case(*slot),
             _ => None,
         }
     }

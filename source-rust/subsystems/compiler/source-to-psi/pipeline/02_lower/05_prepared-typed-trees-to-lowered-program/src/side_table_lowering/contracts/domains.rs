@@ -507,15 +507,16 @@ pub(crate) fn lower_generic_width_requires(
     let scope = ClauseScope {
         machine_id,
         spec_type_args: &[],
-        formal_names: width_param_names
-            .iter()
-            .map(|name| Arc::from(name.as_str()))
+        formals: (0..formal_count)
+            .map(|position| ClauseFormal {
+                name: Some(Arc::from(width_param_names[position].as_str())),
+                value_type: signature.parameters[position],
+                domain: None,
+                value: formal_values[position],
+                place: None,
+                is_borrowed: false,
+            })
             .collect(),
-        formal_types: signature.parameters[..formal_count].to_vec(),
-        formal_domains: vec![None; formal_count],
-        formal_values: formal_values[..formal_count].to_vec(),
-        formal_places: vec![None; formal_count],
-        formal_is_borrowed: vec![false; formal_count],
         result_value: None,
         result_policy: None,
         result_place: None,
@@ -600,15 +601,16 @@ pub(crate) fn lower_open_generic_layout_requires(
     let mut scope = ClauseScope {
         machine_id,
         spec_type_args: &[],
-        formal_names: formal_names
-            .iter()
-            .map(|name| Arc::from(name.as_str()))
+        formals: (0..formal_count)
+            .map(|position| ClauseFormal {
+                name: Some(Arc::from(formal_names[position].as_str())),
+                value_type: signature.parameters[position],
+                domain: None,
+                value: formal_values[position],
+                place: None,
+                is_borrowed: false,
+            })
             .collect(),
-        formal_types: signature.parameters[..formal_count].to_vec(),
-        formal_domains: vec![None; formal_count],
-        formal_values: formal_values[..formal_count].to_vec(),
-        formal_places: vec![None; formal_count],
-        formal_is_borrowed: vec![false; formal_count],
         result_value: None,
         result_policy: None,
         result_place: None,
@@ -1467,7 +1469,7 @@ pub(super) fn lower_signature_fact(
     // A computed scalar has no persistent storage to which a grant could attach.
     let identified = match &subject {
         RuntimeMembershipSubject::Scalar(ScalarTerm::Value { id, .. }) => {
-            scope.formal_values.contains(&Some(*id))
+            scope.formals.iter().any(|formal| formal.value == Some(*id))
                 || scope.result_value.is_some_and(|(result, _)| result == *id)
         }
         RuntimeMembershipSubject::Structural { root, .. }
@@ -1476,7 +1478,10 @@ pub(super) fn lower_signature_fact(
             | ScalarTerm::IntegerField { root, .. }
             | ScalarTerm::IeeeFloatField { root, .. },
         ) => {
-            scope.formal_places.contains(&Some(*root))
+            scope
+                .formals
+                .iter()
+                .any(|formal| formal.place == Some(*root))
                 || scope
                     .result_place
                     .is_some_and(|(result, _)| result == *root)
@@ -2141,20 +2146,21 @@ pub(super) fn expand_formal_domain_predicates(
     if !type_reference_has_non_policy_domain(context, type_ref) {
         return Ok(());
     }
-    let Some(&formal_ty) = scope.formal_types.get(position) else {
+    let Some(formal) = scope.formals.get(position) else {
         return Ok(());
     };
+    let formal_ty = formal.value_type;
     let (self_scalar, self_structural) = match formal_ty {
         ValueType::Scalar(scalar_type, _) => {
-            if let Some(Some(value_id)) = scope.formal_values.get(position) {
+            if let Some(value_id) = formal.value {
                 (
-                    Some((ScalarTerm::value(*value_id, scalar_type), scalar_type)),
+                    Some((ScalarTerm::value(value_id, scalar_type), scalar_type)),
                     None,
                 )
-            } else if let Some(Some(place_id)) = scope.formal_places.get(position) {
+            } else if let Some(place_id) = formal.place {
                 (
                     Some((
-                        scalar_field_term(scope.place_version, *place_id, Vec::new(), scalar_type),
+                        scalar_field_term(scope.place_version, place_id, Vec::new(), scalar_type),
                         scalar_type,
                     )),
                     None,
@@ -2164,8 +2170,8 @@ pub(super) fn expand_formal_domain_predicates(
             }
         }
         ValueType::Record(record_id, _, _) => {
-            if let Some(Some(place_id)) = scope.formal_places.get(position) {
-                (None, Some((*place_id, record_id)))
+            if let Some(place_id) = formal.place {
+                (None, Some((place_id, record_id)))
             } else {
                 (None, None)
             }
@@ -2226,9 +2232,10 @@ pub(super) fn lower_inherited_guarantee(
     clauses: &mut Vec<Proposition>,
     texts: &mut Vec<Option<crate::ClauseText>>,
 ) -> Checked<()> {
+    let formal_names = scope.formal_names_vec();
     let text = clause_text_from_proof_fact(
         context.syntax,
-        &scope.formal_names,
+        &formal_names,
         &scope.const_bindings,
         &[],
         true,

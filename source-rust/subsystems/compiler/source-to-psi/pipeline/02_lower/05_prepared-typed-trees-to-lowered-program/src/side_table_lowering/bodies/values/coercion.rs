@@ -202,9 +202,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(());
         }
         let source_is_ref_carrier = matches!(
-            self.scope.slots.get(source_slot),
+            self.scope.slot_type(source_slot),
             Some(ValueType::Record(record_id, _, _))
-                if self.context.records.get(*record_id).is_some_and(|record| matches!(
+                if self.context.records.get(record_id).is_some_and(|record| matches!(
                     record.shape,
                     StorageShape::Reference { .. }
                         | StorageShape::ElementView { access: Some(_), .. }

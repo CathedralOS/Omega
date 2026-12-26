@@ -538,7 +538,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     && let Some(last) = values.pop()
                 {
                     let mut arms = Vec::with_capacity(values.len());
-                    let result = self.scope.slots.get(slot).copied();
+                    let result = self.scope.slot_type(slot);
                     for value in values {
                         let condition = Expression {
                             kind: ExpressionKind::Strict {

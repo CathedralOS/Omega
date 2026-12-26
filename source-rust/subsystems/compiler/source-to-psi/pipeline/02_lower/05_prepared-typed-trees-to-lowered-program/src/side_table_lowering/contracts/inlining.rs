@@ -1145,12 +1145,8 @@ pub(super) fn inlined_argument_semantic_domain(
                 if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
                     return inlined_argument_semantic_domain(context, &caller_scope, substituted);
                 }
-                if let Some(formal_index) = scope
-                    .formal_names
-                    .iter()
-                    .position(|formal_name| formal_name.as_ref() == name)
-                {
-                    return scope.formal_domains.get(formal_index).cloned().flatten();
+                if let Some(formal_index) = scope.lookup_formal(name) {
+                    return scope.formals[formal_index].domain;
                 }
             } else if idents.len() == 2
                 && idents[0].as_str(context.syntax) == "self"

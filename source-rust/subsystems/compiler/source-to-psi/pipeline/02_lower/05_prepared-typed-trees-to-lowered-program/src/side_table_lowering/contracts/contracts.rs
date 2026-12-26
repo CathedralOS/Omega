@@ -93,17 +93,23 @@ use crate::body::{Regions, Signature, StorageShape, ValueType};
 use crate::{Unserved, refuse};
 use std::sync::Arc;
 
+/// Per-formal binding metadata stored contiguously in `ClauseScope::formals`.
+#[derive(Clone)]
+struct ClauseFormal {
+    name: Option<Arc<str>>,
+    value_type: ValueType, // Lowered value type of this source formal parameter.
+    domain: Option<symbol_resolved_trees::side_table::SymbolId>, // Semantic domain symbol when constrained by a domain type.
+    value: Option<ValueId>, // `Some` for runtime scalar formals; `None` for places and erased formals.
+    place: Option<PlaceId>, // 1-based `PlaceId` for structural or borrowed formals; `None` for plain scalars.
+    is_borrowed: bool,      // True when passed by borrow rather than owned.
+}
+
 /// Read-only binding scope for lowering a `requires`, `ensures`, or `data ... requires` clause.
 #[derive(Clone)]
 struct ClauseScope<'a> {
     machine_id: MachineId, // Owning machine used to anchor refusals and canonicalize propositions.
     spec_type_args: &'a [u32], // Active Stage 04 specialization type/const arguments for this machine.
-    formal_names: Vec<Arc<str>>, // Parallel with `formal_types`, `formal_values`, `formal_places`, `formal_is_borrowed`.
-    formal_types: Vec<ValueType>, // Lowered value type of each source formal parameter.
-    formal_domains: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>, // Semantic domain symbol for each formal, when constrained by a domain type.
-    formal_values: Vec<Option<ValueId>>, // `Some` for runtime scalar formals; `None` for places and erased formals.
-    formal_places: Vec<Option<PlaceId>>, // 1-based `PlaceId` for structural or borrowed formals; `None` for plain scalars.
-    formal_is_borrowed: Vec<bool>, // True when the corresponding formal is passed by borrow rather than owned.
+    formals: Vec<ClauseFormal>,
     result_value: Option<(ValueId, ScalarType)>, // Present only when `allow_result` is set and the signature returns a scalar.
     result_policy: Option<crate::body::Policy>, // Arithmetic/domain policy attached to the return type, if any.
     result_place: Option<(PlaceId, StructuralTypeId)>, // Present only when `allow_result` is set and the signature returns a record.
@@ -184,9 +190,27 @@ impl<'a> ClauseScope<'a> {
         signature: &Signature,
         allow_result: bool,
     ) -> Self {
-        let mut formal_names = Vec::with_capacity(signature.parameters.len());
-        let mut formal_types = signature.parameters.clone();
-        let mut formal_domains = Vec::with_capacity(signature.parameters.len());
+        let formal_values = signature.formal_values();
+        let mut formals = Vec::with_capacity(signature.parameters.len());
+        let mut next_place = 1u64;
+        for (position, &value_type) in signature.parameters.iter().enumerate() {
+            let is_borrowed = signature.borrowed(position).is_some();
+            let place = if signature.is_place(position) {
+                let id = PlaceId::new(next_place);
+                next_place += 1;
+                id
+            } else {
+                None
+            };
+            formals.push(ClauseFormal {
+                name: None,
+                value_type,
+                domain: None,
+                value: formal_values.get(position).copied().flatten(),
+                place,
+                is_borrowed,
+            });
+        }
         let mut result_policy_from_syntax = None;
         if let Some(state_node) = state {
             for (position, &param_handle) in context
@@ -197,17 +221,20 @@ impl<'a> ClauseScope<'a> {
                 .enumerate()
             {
                 let param = context.syntax.items.state_parameter(param_handle);
-                formal_names.push(Arc::from(param.name.as_str(context.syntax)));
-                formal_domains
-                    .push(context.semantic_domain_for_type_reference(param.type_reference));
-                if let Some(ValueType::Scalar(_, qual)) = formal_types.get_mut(position)
-                    && qual.policy.is_none()
-                    && let Some(policy) = super::declarations::policy_for_type_reference_qualified(
-                        context,
-                        param.type_reference,
-                    )
-                {
-                    qual.policy = Some(policy);
+                if let Some(formal) = formals.get_mut(position) {
+                    formal.name = Some(Arc::from(param.name.as_str(context.syntax)));
+                    formal.domain =
+                        context.semantic_domain_for_type_reference(param.type_reference);
+                    if let ValueType::Scalar(_, qual) = &mut formal.value_type
+                        && qual.policy.is_none()
+                        && let Some(policy) =
+                            super::declarations::policy_for_type_reference_qualified(
+                                context,
+                                param.type_reference,
+                            )
+                    {
+                        qual.policy = Some(policy);
+                    }
                 }
             }
             if allow_result && state_node.return_type.is_valid() {
@@ -216,20 +243,6 @@ impl<'a> ClauseScope<'a> {
                         context,
                         state_node.return_type,
                     );
-            }
-        }
-        let formal_values = signature.formal_values();
-        let mut formal_places = Vec::with_capacity(signature.parameters.len());
-        let mut formal_is_borrowed = Vec::with_capacity(signature.parameters.len());
-        let mut next_place = 1u64;
-        for position in 0..signature.parameters.len() {
-            let borrowed = signature.borrowed(position).is_some();
-            formal_is_borrowed.push(borrowed);
-            if signature.is_place(position) {
-                formal_places.push(PlaceId::new(next_place));
-                next_place += 1;
-            } else {
-                formal_places.push(None);
             }
         }
 
@@ -271,12 +284,7 @@ impl<'a> ClauseScope<'a> {
         Self {
             machine_id,
             spec_type_args,
-            formal_names,
-            formal_types,
-            formal_domains,
-            formal_values,
-            formal_places,
-            formal_is_borrowed,
+            formals,
             result_value,
             result_policy: result_policy.or(result_policy_from_syntax),
             result_place,
@@ -319,15 +327,17 @@ impl<'a> ClauseScope<'a> {
             signature,
             allow_result,
         );
+        let mut slot = 0usize;
         for &param_handle in context
             .syntax
             .items
             .state_parameters(state_signature.parameters)
         {
             let param = context.syntax.items.state_parameter(param_handle);
-            scope
-                .formal_names
-                .push(Arc::from(param.name.as_str(context.syntax)));
+            if let Some(formal) = scope.formals.get_mut(slot) {
+                formal.name = Some(Arc::from(param.name.as_str(context.syntax)));
+            }
+            slot += 1;
         }
         scope.const_bindings = const_bindings_from_type_params(
             context,
@@ -342,9 +352,10 @@ impl<'a> ClauseScope<'a> {
             if matches!(parameter.kind, TypeParameterKind::Value { .. })
                 && !is_theorem_type_parameter(context, parameter)
             {
-                scope
-                    .formal_names
-                    .push(Arc::from(parameter.name.as_str(context.syntax)));
+                if let Some(formal) = scope.formals.get_mut(slot) {
+                    formal.name = Some(Arc::from(parameter.name.as_str(context.syntax)));
+                }
+                slot += 1;
             }
         }
         scope.is_state_signature = true;
@@ -359,12 +370,7 @@ impl<'a> ClauseScope<'a> {
         Self {
             machine_id,
             spec_type_args,
-            formal_names: Vec::new(),
-            formal_types: Vec::new(),
-            formal_domains: Vec::new(),
-            formal_values: Vec::new(),
-            formal_places: Vec::new(),
-            formal_is_borrowed: Vec::new(),
+            formals: Vec::new(),
             result_value: None,
             result_policy: None,
             result_place: None,
@@ -404,12 +410,7 @@ impl<'a> ClauseScope<'a> {
         Self {
             machine_id,
             spec_type_args,
-            formal_names: Vec::new(),
-            formal_types: Vec::new(),
-            formal_domains: Vec::new(),
-            formal_values: Vec::new(),
-            formal_places: Vec::new(),
-            formal_is_borrowed: Vec::new(),
+            formals: Vec::new(),
             result_value: None,
             result_policy: None,
             result_place: None,
@@ -524,9 +525,28 @@ impl<'a> ClauseScope<'a> {
     }
 
     fn lookup_formal(&self, name: &str) -> Option<usize> {
-        self.formal_names
+        self.formals
             .iter()
-            .position(|entry| entry.as_ref() == name)
+            .position(|entry| entry.name.as_deref() == Some(name))
+    }
+
+    fn set_formal_names(&mut self, names: &[Arc<str>]) {
+        for (formal, name) in self.formals.iter_mut().zip(names) {
+            formal.name = Some(Arc::clone(name));
+        }
+    }
+
+    fn push_formal_name(&mut self, name: Arc<str>) {
+        if let Some(formal) = self.formals.iter_mut().find(|formal| formal.name.is_none()) {
+            formal.name = Some(name);
+        }
+    }
+
+    fn formal_names_vec(&self) -> Vec<Arc<str>> {
+        self.formals
+            .iter()
+            .map(|formal| formal.name.clone().unwrap_or_else(|| Arc::from("")))
+            .collect()
     }
 }
 
@@ -643,10 +663,11 @@ fn bind_signature_indices(
     ensures: &mut Vec<Proposition>,
 ) -> Checked<()> {
     for (slot, reference) in parameters.enumerate() {
-        if let Some(ValueType::Record(record, ..)) = requires_scope.formal_types.get(slot)
-            && let Some(place) = requires_scope.formal_places.get(slot).copied().flatten()
+        if let Some(formal) = requires_scope.formals.get(slot)
+            && let ValueType::Record(record, ..) = formal.value_type
+            && let Some(place) = formal.place
         {
-            bind_value_indices(context, requires_scope, place, *record, reference, requires)?;
+            bind_value_indices(context, requires_scope, place, record, reference, requires)?;
             let mut cursor = reference;
             let mut is_mutable_ref = false;
             while cursor.is_valid() {
@@ -662,14 +683,13 @@ fn bind_signature_indices(
                 }
             }
             if is_mutable_ref
-                && let Some(ensures_place) =
-                    ensures_scope.formal_places.get(slot).copied().flatten()
+                && let Some(ensures_place) = ensures_scope.formals.get(slot).and_then(|f| f.place)
             {
                 bind_value_indices(
                     context,
                     ensures_scope,
                     ensures_place,
-                    *record,
+                    record,
                     reference,
                     ensures,
                 )?;
@@ -745,23 +765,12 @@ fn bind_value_indices(
             return Err(invalid());
         };
         let resolve_named = |spelling: &str| -> Checked<ScalarTerm> {
-            if let Some(slot) = scope
-                .formal_names
-                .iter()
-                .position(|formal| formal.as_ref() == spelling)
-            {
-                if scope.formal_types.get(slot) != Some(&field.value_type) {
+            if let Some(slot) = scope.lookup_formal(spelling) {
+                let formal = &scope.formals[slot];
+                if formal.value_type != field.value_type {
                     return Err(invalid());
                 }
-                return Ok(ScalarTerm::value(
-                    scope
-                        .formal_values
-                        .get(slot)
-                        .copied()
-                        .flatten()
-                        .ok_or_else(invalid)?,
-                    scalar,
-                ));
+                return Ok(ScalarTerm::value(formal.value.ok_or_else(invalid)?, scalar));
             }
             if let Some((_, bound_term, bound_scalar)) = scope
                 .const_bindings

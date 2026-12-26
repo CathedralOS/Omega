@@ -2962,16 +2962,19 @@ fn erased_dereference_reads_the_proof_column_without_a_runtime_place() {
     let mut scope =
         super::ClauseScope::for_domain_entry(MachineId::new(1).unwrap(), &[], scalar, Vec::new());
     let value = super::ValueId::new(3).unwrap();
-    scope.formal_names.push(std::sync::Arc::from("witness"));
-    scope.formal_values.push(Some(value));
-    scope.formal_places.push(None);
-    scope.formal_types.push(super::ValueType::plain(scalar));
-    scope.formal_is_borrowed.push(true);
+    scope.formals.push(super::ClauseFormal {
+        name: Some(std::sync::Arc::from("witness")),
+        value_type: super::ValueType::plain(scalar),
+        domain: None,
+        value: Some(value),
+        place: None,
+        is_borrowed: true,
+    });
     assert_eq!(
         super::lower_dereferenced_scalar_term(&context, &scope, operand).unwrap(),
         (ScalarTerm::value(value, scalar), scalar)
     );
-    scope.formal_is_borrowed[0] = false;
+    scope.formals[0].is_borrowed = false;
     assert!(super::lower_dereferenced_scalar_term(&context, &scope, operand).is_err());
 }
 

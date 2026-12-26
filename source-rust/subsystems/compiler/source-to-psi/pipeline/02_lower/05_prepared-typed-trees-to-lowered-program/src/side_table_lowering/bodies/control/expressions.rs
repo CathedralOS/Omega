@@ -1284,7 +1284,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 "runtime use of an erased binding",
                             ));
                         }
-                        let slot_type = self.scope.slots.get(slot).copied().or(result_type);
+                        let slot_type = self.scope.slot_type(slot).or(result_type);
                         return Ok(Expression {
                             call_context: None,
                             kind: ExpressionKind::Slot(slot),
@@ -1422,7 +1422,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 "runtime use of an erased binding",
                             ));
                         }
-                        let slot_type = self.scope.slots.get(slot).copied().or(result_type);
+                        let slot_type = self.scope.slot_type(slot).or(result_type);
                         return Ok(Expression {
                             call_context: None,
                             kind: ExpressionKind::Slot(slot),
