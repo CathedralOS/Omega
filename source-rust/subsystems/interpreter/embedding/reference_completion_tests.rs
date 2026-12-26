@@ -2968,21 +2968,50 @@ fn repeated_zeroed_record_storage_is_reclaimed_when_its_array_leaves_scope() {
         OperationResult::Structural(Box::new(result)),
         OperationKind::EstablishZeroedStructural {},
     );
+    use crate::instructions::vm::{CompiledMachinePools, FastEdge, VmPoolRange};
+    let pools = CompiledMachinePools {
+        places: Arc::from([keep]),
+        ..Default::default()
+    };
+    let edge = FastEdge {
+        edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+        target_id: execution.current,
+        target_block_idx: 0,
+        arg_slots: VmPoolRange::EMPTY,
+        param_slots: VmPoolRange::EMPTY,
+        has_self_rebind: false,
+        rebind_places: VmPoolRange::EMPTY,
+        retire_places: VmPoolRange { start: 0, len: 1 },
+        retire_has_primitive_locals: false,
+        cleanup_actions: VmPoolRange::EMPTY,
+        records_retired_homes: false,
+    };
+    let jump = Terminator::Jump {
+        edge: edge.edge,
+        target: edge.target_id,
+        arguments: vec![],
+        erased_arguments: vec![],
+        erased_proof_arguments: vec![],
+        structural_arguments: vec![],
+        cleanup_actions: vec![],
+    };
+    let mut meter = terminal_work::WorkMeter::with_budget(10_000_000);
     for _ in 0..100_000 {
-        execution.structural_values.remove(&keep);
         execution
             .execute_establish_zeroed_structural(&operation)
             .unwrap();
-        execution.settle_storage_transfers();
+        let retained =
+            StructuralRuntimePlace::from(execution.structural_values.get(&keep).unwrap());
         assert_eq!(execution.array_initialization.rows.len(), 1);
+        assert!(execution.array_initialization.rows.contains_key(&retained));
+        assert!(matches!(
+            execution
+                .try_execute_fast_edge(&edge, &pools, &jump, &mut meter)
+                .unwrap(),
+            Some(crate::engine::execution::TerminatorFlow::Continue)
+        ));
+        assert!(execution.array_initialization.rows.is_empty());
     }
-    let retained = StructuralRuntimePlace::from(execution.structural_values.get(&keep).unwrap());
-    execution.settle_storage_transfers();
-    assert_eq!(execution.array_initialization.rows.len(), 1);
-    assert!(execution.array_initialization.rows.contains_key(&retained));
-    execution.structural_values.remove(&keep);
-    execution.settle_storage_transfers();
-    assert!(execution.array_initialization.rows.is_empty());
 }
 
 #[test]
