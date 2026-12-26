@@ -12,6 +12,7 @@ use {system}/console/stderr.omg as err;
 
 public data Member [copy] {
     case File;
+    case Directory;
     case Absent(length: u64);
     case Unsupported;
 }
@@ -109,6 +110,7 @@ machine select_main(
     };
     transition build {
         Member::Absent { .. } -> original,
+        Member::Directory -> original,
         Member::Unsupported -> {
             |err|::ErrorConsole::write_line("omega: cannot capture hosted Build input `build.omg` as a regular file");
             Admission::Refused
@@ -183,7 +185,7 @@ machine check_members(
                         member in Member::Unsupported -> {
                             |err|::ErrorConsole::write("omega: cannot capture hosted Build input `");
                             |err|::ErrorConsole::write(name);
-                            |err|::ErrorConsole::write_line("` as a regular file");
+                            |err|::ErrorConsole::write_line("` as a regular file or directory");
                             false
                         },
                         member in Member::Absent && entry.obligation == |selection|::OBLIGATION_REQUIRED -> {
@@ -214,8 +216,8 @@ machine check_members(
     }
 }
 
-// A selected Build import must have the exact captured relative name.
-// Implicit inventories use the same component and exclusion checks.
+// A capture root may be a file or a directory. An import always needs a
+// regular file, with real directories at every preceding component.
 public machine admits_import(
     inventory: @|capture|::Inventory,
     path: @[u8],
@@ -228,8 +230,9 @@ public machine admits_import(
     blocks? import_member(inventory, path, start) in Member::File
 }
 
-// Report the first absent component in the original metadata walk.
-// A path outside an explicit inventory never reaches the filesystem.
+// Reject noncanonical paths before matching a selected prefix. In particular,
+// a spelling such as src/../other must never inherit the grant for src.
+// Implicit dependency walks have their own rules for external local parents.
 public machine admits_inventory_name(
     inventory: @|capture|::Inventory,
     name: @[u8]
@@ -237,6 +240,7 @@ public machine admits_inventory_name(
     transition {
         inventory.count > inventory.entries.length || inventory.used > inventory.paths.length -> false,
         inventory.count == 0 -> true,
+        !|selection|::source_snapshot_path_is_canonical(name, false) -> false,
         _ -> contains_name(@inventory.paths[..inventory.used], @inventory.entries[..inventory.count], name, 0)
     }
 
@@ -255,7 +259,9 @@ public machine admits_inventory_name(
                 let end: u64 = span.start +| span.len;
                 transition {
                     span.start > end || end > pool.length || end - span.start != span.len -> false,
-                    |tokens|::bytes_equal(target, @pool[span.start..end]) -> true,
+                    span.len == 0 -> false,
+                    span.len <= target.length && (span.len == target.length || target[span.len] == 47u8)
+                        && |tokens|::bytes_equal(@target[..span.len], @pool[span.start..end]) -> true,
                     _ -> contains_name(pool, entries, target, slot + 1)
                 }
             }
@@ -365,6 +371,7 @@ machine lookup(
                                     blocks? lookup(path, start, position + 1, position + 1, walk, next_len),
                                 position < path.length -> Member::Absent { length: position - start },
                                 |fs|::metadata_is_file(@meta) -> Member::File,
+                                |fs|::metadata_is_dir(@meta) -> Member::Directory,
                                 _ -> Member::Unsupported
                             }
                         }

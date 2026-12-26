@@ -1,3 +1,5 @@
+use arguments/build_inputs.omg as capture;
+use project_build/inputs/build_inputs.omg as inventory;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
 use project_build/inputs/slab_views.omg as slabs;
 use {system}/virtual_memory/pages.omg;
@@ -27,6 +29,25 @@ machine check(
             crash Trap;
         }
     }
+}
+
+public machine test_selected_build_inputs_stop_at_component_boundaries()
+    satisfies CapturedSourceTests::run
+    crashes? Trap {
+    mutable inputs: |capture|::Inventory;
+    |capture|::add(@mutable inputs, "src", false);
+    |capture|::add(@mutable inputs, "build.omg", false);
+    |capture|::add(@mutable inputs, "optional", true);
+    check(|capture|::finish(@inputs) in |capture|::Issue::None);
+    check(|inventory|::admits_inventory_name(@inputs, "build.omg"));
+    check(|inventory|::admits_inventory_name(@inputs, "src/lib/helper.omg"));
+    check(|inventory|::admits_inventory_name(@inputs, "optional/main.omg"));
+    check(!|inventory|::admits_inventory_name(@inputs, "src-extra/other.omg"));
+    check(!|inventory|::admits_inventory_name(@inputs, "other/src/helper.omg"));
+    check(!|inventory|::admits_inventory_name(@inputs, "src/../other.omg"));
+    check(!|inventory|::admits_inventory_name(@inputs, "src//helper.omg"));
+    check(!|inventory|::admits_inventory_name(@inputs, "src/./helper.omg"));
+    check(!|inventory|::admits_inventory_name(@inputs, "src/dir\\helper.omg"));
 }
 
 public machine test_hosted_build_and_product_keep_distinct_import_policies()
