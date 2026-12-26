@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use abstract_operations_test.omg as aotest;
+use place_facts_test.omg as pftest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,10 +8,12 @@ machine build(
     builder.product = BuildProduct::Package { name: "native_abstract_operations" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../machine-forms" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../function-identity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "optimization-unit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "optimization-unit-semantics" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verified-optimization-input" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../operation-operands" }));
     _ = builder.tests.group::<|aotest|::AbstractOperationsTests::run, |aotest|::with_ao_bufs>();
+    _ = builder.tests.group::<|pftest|::PlaceFactsTests::run, |pftest|::with_place_facts_bufs>();
 }

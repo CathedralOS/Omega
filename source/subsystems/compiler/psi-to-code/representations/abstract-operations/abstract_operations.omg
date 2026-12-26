@@ -32,6 +32,8 @@ use {native_optimization_unit_semantics}/results_and_case_conditions.omg as ores
 use {native_optimization_unit_semantics}/storage_and_access.omg as osto;
 use {native_optimization_unit_semantics}/unit_flow_adapter.omg as oadp;
 use {native_optimization_unit_semantics}/unit_flow_operations_and_calls.omg as ous;
+use {operation_operands}/place_facts.omg as opf;
+use place_facts.omg as pf;
 use {wire}/hashes/digest_encoder.omg as de;
 
 public data UnitFunctionAndSeedSummary [copy] {
@@ -356,4 +358,45 @@ public machine ao_access_is_exclusive_borrow(
     access: u8
 ) -> bool8 {
     |sm|::access_is_exclusive_borrow(access)
+}
+
+public machine ao_classify_structural_type(
+    types: @[|pf|::PfStructuralTypeRow],
+    fields: @[|pf|::PfRecordFieldRow],
+    type_id: u64
+) -> |pf|::PfLayoutResult {
+    |pf|::pf_classify_structural_type(types, fields, type_id)
+}
+
+public machine ao_compute_function_place_facts(
+    types: @[|pf|::PfStructuralTypeRow],
+    fields: @[|pf|::PfRecordFieldRow],
+    params: @[|pf|::PfStructuralParamRow],
+    has_structural_result: bool8,
+    result_place: u64,
+    result_type: u64,
+    ops: @[|pf|::PfOpRow],
+    call_args: @[|pf|::PfStructuralArgRow],
+    out_facts: @mutable [|opf|::PlaceFact],
+    escaped_scratch: @mutable [u64],
+    owned_args_scratch: @mutable [u64],
+    shared_refs_scratch: @mutable [|pf|::PfPlacePair],
+    field_shared_scratch: @mutable [|pf|::PfPlacePair]
+) -> |pf|::PfComputeResult
+    ensures result.fact_count <= out_facts.length {
+    |pf|::pf_compute_function_place_facts(
+        types,
+        fields,
+        params,
+        has_structural_result,
+        result_place,
+        result_type,
+        ops,
+        call_args,
+        out_facts,
+        escaped_scratch,
+        owned_args_scratch,
+        shared_refs_scratch,
+        field_shared_scratch
+    )
 }

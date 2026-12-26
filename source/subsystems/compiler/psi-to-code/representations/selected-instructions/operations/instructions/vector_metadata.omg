@@ -1,0 +1,296 @@
+// Fixed-width vector operation metadata and AVX-512DQ gating.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/operations/instructions/vector_metadata.rs` 1:1.
+// VectorWidthBits tags.
+public const VEC_WIDTH_64: u8 = 0u8;
+public const VEC_WIDTH_128: u8 = 1u8;
+public const VEC_WIDTH_256: u8 = 2u8;
+public const VEC_WIDTH_512: u8 = 3u8;
+
+// VectorMemoryRole tags.
+public const VEC_MEM_NONE: u8 = 0u8;
+public const VEC_MEM_LOAD: u8 = 1u8;
+public const VEC_MEM_STORE: u8 = 2u8;
+public const VEC_MEM_FRAME_LOAD: u8 = 3u8;
+public const VEC_MEM_FRAME_STORE: u8 = 4u8;
+
+// VnniEncoding tags for SDOT/USDOT dot-product instructions.
+public const VNNI_ENC_NONE: u8 = 0u8;
+public const VNNI_ENC_VEX: u8 = 1u8;
+public const VNNI_ENC_EVEX: u8 = 2u8;
+
+// Packed-operation family tags shared between `vector_metadata.omg` and `evex.omg`.
+public const VOP_SCALAR_OR_BULK: u16 = 0u16;
+public const VOP_VPTERNLOGD_128: u16 = 1u16;
+public const VOP_VPTERNLOGD_256: u16 = 2u16;
+public const VOP_VPTERNLOGD_512: u16 = 3u16;
+public const VOP_BROADCAST_GPR: u16 = 4u16;
+public const VOP_SDOT_I8X32_REG: u16 = 5u16;
+public const VOP_AVX_VNNI_DOT_U8I8X32_REG: u16 = 6u16;
+public const VOP_LOAD_64_EXT: u16 = 7u16;
+public const VOP_INTERLEAVE4_U8X8: u16 = 8u16;
+public const VOP_STORE_64: u16 = 9u16;
+public const VOP_INTERLEAVE4_U8X8_MEM: u16 = 10u16;
+public const VOP_VEC128_PURE_BASE: u16 = 11u16;
+public const VOP_VEC128_PURE_VL: u16 = 12u16;
+public const VOP_VEC128_PURE_BW: u16 = 13u16;
+public const VOP_VEC128_LOAD_BASE: u16 = 14u16;
+public const VOP_VEC128_LOAD_VL: u16 = 15u16;
+public const VOP_VEC128_STORE_BASE: u16 = 16u16;
+public const VOP_VEC128_STORE_VL: u16 = 17u16;
+public const VOP_VEC128_FRAME_LOAD_VL: u16 = 18u16;
+public const VOP_VEC128_FRAME_LOAD_PAIR: u16 = 19u16;
+public const VOP_VEC128_FRAME_STORE_VL: u16 = 20u16;
+public const VOP_VEC128_FRAME_STORE_PAIR: u16 = 21u16;
+public const VOP_VEC256_LOAD_BASE: u16 = 22u16;
+public const VOP_VEC256_LOAD_VL: u16 = 23u16;
+public const VOP_VEC256_STORE_BASE: u16 = 24u16;
+public const VOP_VEC256_STORE_VL: u16 = 25u16;
+public const VOP_VEC256_PURE_BASE: u16 = 26u16;
+public const VOP_VEC256_PURE_VL: u16 = 27u16;
+public const VOP_VEC256_PURE_BW: u16 = 28u16;
+public const VOP_VEC256_FRAME_LOAD_VL: u16 = 29u16;
+public const VOP_VEC256_FRAME_STORE_VL: u16 = 30u16;
+public const VOP_VEC512_INTEGER_BINARY: u16 = 31u16;
+public const VOP_VEC512_INTEGER_UNARY: u16 = 32u16;
+public const VOP_VEC512_INSERT_HIGH_256: u16 = 33u16;
+public const VOP_VEC512_EXTRACT_256: u16 = 34u16;
+public const VOP_VEC512_WIDEN_U8X32_TO_I16X32: u16 = 35u16;
+public const VOP_VEC512_PURE_OTHER: u16 = 36u16;
+public const VOP_VEC512_LOAD: u16 = 37u16;
+public const VOP_VEC512_STORE: u16 = 38u16;
+public const VOP_VEC512_FRAME_LOAD: u16 = 39u16;
+public const VOP_VEC512_FRAME_STORE: u16 = 40u16;
+public const VOP_VEC128_COPY_REG: u16 = 41u16;
+public const VOP_VEC256_COPY_REG: u16 = 42u16;
+public const VOP_VEC128_MAT_ZERO: u16 = 43u16;
+public const VOP_VEC256_MAT_ZERO: u16 = 44u16;
+
+public data VectorOpDesc [copy] {
+    op_tag: u16;
+    half_width: bool8;
+    linear_pack: bool8;
+    vnni_encoding: u8;
+    bin512_requires_avx512dq: bool8;
+}
+
+public data VectorOpMetadata [copy] {
+    width_bits: u8;
+    memory_role: u8;
+    requires_avx512: bool8;
+}
+
+public data OptionalVectorOpMetadata [copy] {
+    some: bool8;
+    metadata: VectorOpMetadata;
+}
+
+machine metadata_some(
+    width_bits: u8,
+    memory_role: u8,
+    requires_avx512: bool8
+) -> OptionalVectorOpMetadata {
+    OptionalVectorOpMetadata {
+        some: true,
+        metadata: VectorOpMetadata {
+            width_bits: width_bits,
+            memory_role: memory_role,
+            requires_avx512: requires_avx512
+        }
+    }
+}
+
+machine metadata_none(
+) -> OptionalVectorOpMetadata {
+    OptionalVectorOpMetadata {
+        some: false,
+        metadata: VectorOpMetadata {
+            width_bits: 0u8,
+            memory_role: VEC_MEM_NONE,
+            requires_avx512: false
+        }
+    }
+}
+
+machine metadata_vnni(
+    op: VectorOpDesc
+) -> OptionalVectorOpMetadata {
+    transition op.op_tag == VOP_SDOT_I8X32_REG {
+        true ->
+            match op.vnni_encoding == VNNI_ENC_EVEX {
+                true -> metadata_some(VEC_WIDTH_256, VEC_MEM_NONE, true),
+                false ->
+                    match op.vnni_encoding == VNNI_ENC_NONE || op.vnni_encoding == VNNI_ENC_VEX {
+                        true -> metadata_some(VEC_WIDTH_256, VEC_MEM_NONE, false),
+                        false -> metadata_none()
+                    }
+            },
+        false ->
+            match op.vnni_encoding == VNNI_ENC_EVEX {
+                true -> metadata_some(VEC_WIDTH_256, VEC_MEM_NONE, true),
+                false ->
+                    match op.vnni_encoding == VNNI_ENC_VEX {
+                        true -> metadata_some(VEC_WIDTH_256, VEC_MEM_NONE, false),
+                        false -> metadata_none()
+                    }
+            }
+    }
+}
+
+machine metadata_vec128(
+    tag: u16
+) -> OptionalVectorOpMetadata {
+    transition tag == VOP_VEC128_PURE_BASE || tag == VOP_VEC128_PURE_VL || tag == VOP_VEC128_PURE_BW || tag == VOP_VEC128_COPY_REG || tag == VOP_VEC128_MAT_ZERO {
+        true -> metadata_some(VEC_WIDTH_128, VEC_MEM_NONE, false),
+        false ->
+            match tag == VOP_VEC128_LOAD_BASE || tag == VOP_VEC128_LOAD_VL {
+                true -> metadata_some(VEC_WIDTH_128, VEC_MEM_LOAD, false),
+                false ->
+                    match tag == VOP_VEC128_STORE_BASE || tag == VOP_VEC128_STORE_VL {
+                        true -> metadata_some(VEC_WIDTH_128, VEC_MEM_STORE, false),
+                        false ->
+                            match tag == VOP_VEC128_FRAME_LOAD_VL || tag == VOP_VEC128_FRAME_LOAD_PAIR {
+                                true -> metadata_some(VEC_WIDTH_128, VEC_MEM_FRAME_LOAD, false),
+                                false ->
+                                    match tag == VOP_VEC128_FRAME_STORE_VL || tag == VOP_VEC128_FRAME_STORE_PAIR {
+                                        true -> metadata_some(VEC_WIDTH_128, VEC_MEM_FRAME_STORE, false),
+                                        false -> metadata_none()
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine metadata_vec256(
+    tag: u16
+) -> OptionalVectorOpMetadata {
+    transition tag == VOP_VEC256_PURE_BASE || tag == VOP_VEC256_PURE_VL || tag == VOP_VEC256_PURE_BW || tag == VOP_VEC256_COPY_REG || tag == VOP_VEC256_MAT_ZERO {
+        true -> metadata_some(VEC_WIDTH_256, VEC_MEM_NONE, false),
+        false ->
+            match tag == VOP_VEC256_LOAD_BASE || tag == VOP_VEC256_LOAD_VL {
+                true -> metadata_some(VEC_WIDTH_256, VEC_MEM_LOAD, false),
+                false ->
+                    match tag == VOP_VEC256_STORE_BASE || tag == VOP_VEC256_STORE_VL {
+                        true -> metadata_some(VEC_WIDTH_256, VEC_MEM_STORE, false),
+                        false ->
+                            match tag == VOP_VEC256_FRAME_LOAD_VL {
+                                true -> metadata_some(VEC_WIDTH_256, VEC_MEM_FRAME_LOAD, false),
+                                false ->
+                                    match tag == VOP_VEC256_FRAME_STORE_VL {
+                                        true -> metadata_some(VEC_WIDTH_256, VEC_MEM_FRAME_STORE, false),
+                                        false -> metadata_none()
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine metadata_vec512(
+    tag: u16
+) -> OptionalVectorOpMetadata {
+    transition tag == VOP_VEC512_INTEGER_BINARY || tag == VOP_VEC512_INTEGER_UNARY || tag == VOP_VEC512_INSERT_HIGH_256 || tag == VOP_VEC512_EXTRACT_256
+            || tag == VOP_VEC512_WIDEN_U8X32_TO_I16X32 || tag == VOP_VEC512_PURE_OTHER {
+        true -> metadata_some(VEC_WIDTH_512, VEC_MEM_NONE, true),
+        false ->
+            match tag == VOP_VEC512_LOAD {
+                true -> metadata_some(VEC_WIDTH_512, VEC_MEM_LOAD, true),
+                false ->
+                    match tag == VOP_VEC512_STORE {
+                        true -> metadata_some(VEC_WIDTH_512, VEC_MEM_STORE, true),
+                        false ->
+                            match tag == VOP_VEC512_FRAME_LOAD {
+                                true -> metadata_some(VEC_WIDTH_512, VEC_MEM_FRAME_LOAD, true),
+                                false ->
+                                    match tag == VOP_VEC512_FRAME_STORE {
+                                        true -> metadata_some(VEC_WIDTH_512, VEC_MEM_FRAME_STORE, true),
+                                        false -> metadata_none()
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine metadata_narrow(
+    op: VectorOpDesc
+) -> OptionalVectorOpMetadata {
+    transition op.op_tag == VOP_BROADCAST_GPR {
+        true ->
+            match op.half_width {
+                true -> metadata_some(VEC_WIDTH_64, VEC_MEM_NONE, false),
+                false -> metadata_some(VEC_WIDTH_128, VEC_MEM_NONE, false)
+            },
+        false ->
+            match op.op_tag == VOP_SDOT_I8X32_REG || op.op_tag == VOP_AVX_VNNI_DOT_U8I8X32_REG {
+                true -> metadata_vnni(op),
+                false ->
+                    match op.op_tag == VOP_LOAD_64_EXT {
+                        true -> metadata_some(VEC_WIDTH_64, VEC_MEM_LOAD, false),
+                        false ->
+                            match op.op_tag == VOP_INTERLEAVE4_U8X8 {
+                                true -> metadata_some(VEC_WIDTH_64, VEC_MEM_NONE, false),
+                                false ->
+                                    match op.op_tag == VOP_STORE_64 || op.op_tag == VOP_INTERLEAVE4_U8X8_MEM {
+                                        true -> metadata_some(VEC_WIDTH_64, VEC_MEM_STORE, false),
+                                        false -> metadata_none()
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine vector_metadata(
+    op: VectorOpDesc
+) -> OptionalVectorOpMetadata {
+    transition op.op_tag == VOP_SCALAR_OR_BULK {
+        true -> metadata_none(),
+        false ->
+            match op.op_tag == VOP_VPTERNLOGD_128 {
+                true -> metadata_some(VEC_WIDTH_128, VEC_MEM_NONE, true),
+                false ->
+                    match op.op_tag == VOP_VPTERNLOGD_256 {
+                        true -> metadata_some(VEC_WIDTH_256, VEC_MEM_NONE, true),
+                        false ->
+                            match op.op_tag == VOP_VPTERNLOGD_512 {
+                                true -> metadata_some(VEC_WIDTH_512, VEC_MEM_NONE, true),
+                                false -> dispatch_family(op)
+                            }
+                    }
+            }
+    }
+
+    machine dispatch_family(
+        desc: VectorOpDesc
+    ) -> OptionalVectorOpMetadata {
+        let narrow: OptionalVectorOpMetadata = metadata_narrow(desc);
+        transition narrow.some {
+            true -> narrow,
+            false -> dispatch_wide(desc.op_tag)
+        }
+    }
+
+    machine dispatch_wide(
+        tag: u16
+    ) -> OptionalVectorOpMetadata {
+        let v128: OptionalVectorOpMetadata = metadata_vec128(tag);
+        transition v128.some {
+            true -> v128,
+            false -> {
+                let v256: OptionalVectorOpMetadata = metadata_vec256(tag);
+                match v256.some {
+                    true -> v256,
+                    false -> metadata_vec512(tag)
+                }
+            }
+        }
+    }
+}
+
+// Whether lowering this instruction requires AVX512DQ (`vpmovm2d`/`vpmovm2q`).
+public machine requires_avx512dq(
+    op: VectorOpDesc
+) -> bool8 {
+    op.op_tag == VOP_VEC512_INTEGER_BINARY && op.bin512_requires_avx512dq
+}

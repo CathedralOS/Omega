@@ -5,6 +5,7 @@ use integer_arithmetic.omg as ia;
 use structural_stores.omg as ss;
 use access_references.omg as ar;
 use access_lifecycles.omg as al;
+use place_facts.omg as pf;
 
 public trait OperationOperandsTests {
     machine run()
@@ -233,4 +234,84 @@ public machine test_reference_call_arithmetic_and_store_operands()
     require_true(!|ss|::store_dest_borrowed_parameter(dest));
     let outcome: |val|::AbstractResult = |val|::abstract_result_empty();
     require_true(outcome.value == 0u64);
+}
+
+public machine test_place_facts_and_inlined_origins()
+    satisfies OperationOperandsTests::run
+    crashes? Trap {
+    let f32_desc: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_IEEE_FLOAT,
+        float_format: |sc|::IEEE_FMT_BINARY32,
+        ..
+    };
+    let u64_desc: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc { kind: |sc|::SCALAR_TYPE_INTEGER, int_bits: 64u16, .. };
+    require_true(|pf|::place_reg_class_is_float(|pf|::place_reg_class_scalar(f32_desc)));
+    require_true(!|pf|::place_reg_class_is_float(|pf|::place_reg_class_scalar(u64_desc)));
+    require_true(!|pf|::place_reg_class_is_vector(|pf|::place_reg_class_aggregate()));
+    require_true(|pf|::place_reg_class_is_vector(|pf|::place_reg_class_vector_128()));
+    require_true(|pf|::place_reg_class_is_vector(|pf|::place_reg_class_vector_256()));
+    require_true(|pf|::place_reg_class_is_vector(|pf|::place_reg_class_vector_512()));
+
+    mutable ops: [|pf|::InlinedOperationOrigin; 3] = [
+        |pf|::InlinedOperationOrigin {
+            operation: 30u64,
+            origin_machine: 3u64,
+            origin_operation: 300u64
+        },
+        |pf|::InlinedOperationOrigin {
+            operation: 10u64,
+            origin_machine: 1u64,
+            origin_operation: 100u64
+        },
+        |pf|::InlinedOperationOrigin {
+            operation: 20u64,
+            origin_machine: 2u64,
+            origin_operation: 200u64
+        }
+    ];
+    |pf|::sort_inlined_operations(@mutable ops[..], 3u64);
+    let hit_op: |pf|::ResolvedIdOrigin = |pf|::resolve_inlined_operation(@ops[..], 3u64, 99u64, 20u64);
+    let miss_op: |pf|::ResolvedIdOrigin = |pf|::resolve_inlined_operation(@ops[..], 3u64, 99u64, 25u64);
+    require_true(hit_op.machine_id == 2u64 && hit_op.item_id == 200u64);
+    require_true(miss_op.machine_id == 99u64 && miss_op.item_id == 25u64);
+
+    mutable edges: [|pf|::InlinedEdgeOrigin; 2] = [
+        |pf|::InlinedEdgeOrigin { edge: 8u64, origin_machine: 4u64, origin_edge: 80u64 },
+        |pf|::InlinedEdgeOrigin { edge: 2u64, origin_machine: 5u64, origin_edge: 20u64 }
+    ];
+    |pf|::sort_inlined_edges(@mutable edges[..], 2u64);
+    let hit_edge: |pf|::ResolvedIdOrigin = |pf|::resolve_inlined_edge(@edges[..], 2u64, 77u64, 2u64);
+    require_true(hit_edge.machine_id == 5u64 && hit_edge.item_id == 20u64);
+
+    mutable blocks: [|pf|::InlinedBlockOrigin; 2] = [
+        |pf|::InlinedBlockOrigin { block: 12u64, origin_machine: 6u64, origin_block: 120u64 },
+        |pf|::InlinedBlockOrigin { block: 4u64, origin_machine: 7u64, origin_block: 40u64 }
+    ];
+    |pf|::sort_inlined_blocks(@mutable blocks[..], 2u64);
+    let hit_blk: |pf|::ResolvedIdOrigin = |pf|::resolve_inlined_block(@blocks[..], 2u64, 88u64, 12u64);
+    require_true(hit_blk.machine_id == 6u64 && hit_blk.item_id == 120u64);
+
+    mutable obs: [|pf|::InlinedObligationOrigin; 2] = [
+        |pf|::InlinedObligationOrigin {
+            operation: 20u64,
+            obligation: 5u64,
+            origin_machine: 2u64,
+            origin_operation: 201u64,
+            origin_obligation: 50u64
+        },
+        |pf|::InlinedObligationOrigin {
+            operation: 10u64,
+            obligation: 2u64,
+            origin_machine: 1u64,
+            origin_operation: 101u64,
+            origin_obligation: 20u64
+        }
+    ];
+    let uns: |pf|::ResolvedObligationOrigin = |pf|::resolve_inlined_obligation_unsorted(@obs[..], 2u64, @ops[..], 3u64, 99u64, 20u64, 9u64);
+    require_true(uns.machine_id == 2u64 && uns.operation_id == 200u64 && uns.obligation_id == 9u64);
+    |pf|::sort_inlined_obligations(@mutable obs[..], 2u64);
+    let exact: |pf|::ResolvedObligationOrigin = |pf|::resolve_inlined_obligation(@obs[..], 2u64, @ops[..], 3u64, 99u64, 20u64, 5u64);
+    let fallback: |pf|::ResolvedObligationOrigin = |pf|::resolve_inlined_obligation(@obs[..], 2u64, @ops[..], 3u64, 99u64, 20u64, 9u64);
+    require_true(exact.machine_id == 2u64 && exact.operation_id == 201u64 && exact.obligation_id == 50u64);
+    require_true(fallback.machine_id == 2u64 && fallback.operation_id == 200u64 && fallback.obligation_id == 9u64);
 }
