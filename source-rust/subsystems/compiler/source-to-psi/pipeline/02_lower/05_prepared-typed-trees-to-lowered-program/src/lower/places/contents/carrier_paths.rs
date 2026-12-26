@@ -38,13 +38,17 @@ pub(crate) fn compute_type_tree_has_requires(types: &[StructuralTypeDeclaration]
     let mut has_requires = vec![false; count];
     enum Step {
         Visit(usize),
-        Finish(usize, Vec<usize>),
+        Finish(usize, usize, usize),
     }
+    let mut children_pool: Vec<usize> = Vec::new();
+    let mut pending: Vec<Step> = Vec::new();
     for root in 0..count {
         if visit_state[root] == 2 {
             continue;
         }
-        let mut pending = vec![Step::Visit(root)];
+        pending.clear();
+        children_pool.clear();
+        pending.push(Step::Visit(root));
         while let Some(step) = pending.pop() {
             match step {
                 Step::Visit(slot) => {
@@ -63,7 +67,7 @@ pub(crate) fn compute_type_tree_has_requires(types: &[StructuralTypeDeclaration]
                         visit_state[slot] = 2;
                         continue;
                     }
-                    let mut children = Vec::new();
+                    let children_start = children_pool.len();
                     match &declaration.shape {
                         StructuralTypeShape::Record { fields, .. } => {
                             for field in fields {
@@ -73,7 +77,7 @@ pub(crate) fn compute_type_tree_has_requires(types: &[StructuralTypeDeclaration]
                                 {
                                     let child_slot = (nested.get() - 1) as usize;
                                     if child_slot < count {
-                                        children.push(child_slot);
+                                        children_pool.push(child_slot);
                                     }
                                 }
                             }
@@ -91,7 +95,7 @@ pub(crate) fn compute_type_tree_has_requires(types: &[StructuralTypeDeclaration]
                                     {
                                         let child_slot = (nested.get() - 1) as usize;
                                         if child_slot < count {
-                                            children.push(child_slot);
+                                            children_pool.push(child_slot);
                                         }
                                     }
                                 }
@@ -104,7 +108,7 @@ pub(crate) fn compute_type_tree_has_requires(types: &[StructuralTypeDeclaration]
                                     {
                                         let child_slot = (nested.get() - 1) as usize;
                                         if child_slot < count {
-                                            children.push(child_slot);
+                                            children_pool.push(child_slot);
                                         }
                                     }
                                 }
@@ -114,25 +118,34 @@ pub(crate) fn compute_type_tree_has_requires(types: &[StructuralTypeDeclaration]
                         | StructuralTypeShape::ElementView { element, .. } => {
                             let child_slot = (element.get() - 1) as usize;
                             if child_slot < count {
-                                children.push(child_slot);
+                                children_pool.push(child_slot);
                             }
                         }
                         _ => {}
                     }
-                    if children.is_empty() {
+                    let children_end = children_pool.len();
+                    if children_start == children_end {
                         visit_state[slot] = 2;
                     } else {
                         visit_state[slot] = 1;
-                        pending.push(Step::Finish(slot, children.clone()));
-                        pending.extend(children.into_iter().rev().map(Step::Visit));
+                        pending.push(Step::Finish(slot, children_start, children_end));
+                        pending.extend(
+                            children_pool[children_start..children_end]
+                                .iter()
+                                .rev()
+                                .copied()
+                                .map(Step::Visit),
+                        );
                     }
                 }
-                Step::Finish(slot, children) => {
-                    if visit_state[slot] == 2 {
-                        continue;
+                Step::Finish(slot, children_start, children_end) => {
+                    if visit_state[slot] != 2 {
+                        has_requires[slot] = children_pool[children_start..children_end]
+                            .iter()
+                            .any(|&child| has_requires[child]);
+                        visit_state[slot] = 2;
                     }
-                    has_requires[slot] = children.into_iter().any(|child| has_requires[child]);
-                    visit_state[slot] = 2;
+                    children_pool.truncate(children_start);
                 }
             }
         }

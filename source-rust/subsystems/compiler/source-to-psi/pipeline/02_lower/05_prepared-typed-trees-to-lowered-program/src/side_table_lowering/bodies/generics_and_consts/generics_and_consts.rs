@@ -861,50 +861,68 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 CanonPropId,
                 CanonPropId,
             ),
-            Call(&'a str, Vec<CanonPropId>),
+            Call(&'a str, usize, usize),
         }
 
-        struct CanonPropArena<'a>(Vec<CanonProp<'a>>);
+        fn push_canon_prop<'a>(nodes: &mut Vec<CanonProp<'a>>, node: CanonProp<'a>) -> CanonPropId {
+            let id = CanonPropId(nodes.len());
+            nodes.push(node);
+            id
+        }
 
-        impl<'a> CanonPropArena<'a> {
-            fn push(&mut self, node: CanonProp<'a>) -> CanonPropId {
-                let id = CanonPropId(self.0.len());
-                self.0.push(node);
-                id
+        fn push_canon_call<'a>(
+            nodes: &mut Vec<CanonProp<'a>>,
+            call_args: &mut Vec<CanonPropId>,
+            callee: &'a str,
+            args: &[CanonPropId],
+        ) -> CanonPropId {
+            let start = call_args.len();
+            call_args.extend_from_slice(args);
+            push_canon_prop(nodes, CanonProp::Call(callee, start, args.len()))
+        }
+
+        fn canon_prop_eq(
+            nodes: &[CanonProp<'_>],
+            call_args: &[CanonPropId],
+            left: CanonPropId,
+            right: CanonPropId,
+        ) -> bool {
+            if left == right {
+                return true;
             }
-
-            fn eq(&self, left: CanonPropId, right: CanonPropId) -> bool {
-                if left == right {
-                    return true;
+            match (&nodes[left.0], &nodes[right.0]) {
+                (CanonProp::Param(left_param), CanonProp::Param(right_param)) => {
+                    left_param == right_param
                 }
-                match (&self.0[left.0], &self.0[right.0]) {
-                    (CanonProp::Param(left_param), CanonProp::Param(right_param)) => {
-                        left_param == right_param
-                    }
-                    (CanonProp::Int(left_int), CanonProp::Int(right_int)) => left_int == right_int,
-                    (CanonProp::Bool(left_bool), CanonProp::Bool(right_bool)) => {
-                        left_bool == right_bool
-                    }
-                    (CanonProp::Ident(left_ident), CanonProp::Ident(right_ident)) => {
-                        left_ident == right_ident
-                    }
-                    (CanonProp::Unary(op_a, sub_a), CanonProp::Unary(op_b, sub_b)) => {
-                        op_a == op_b && self.eq(*sub_a, *sub_b)
-                    }
-                    (
-                        CanonProp::Binary(op_a, lhs_a, rhs_a),
-                        CanonProp::Binary(op_b, lhs_b, rhs_b),
-                    ) => op_a == op_b && self.eq(*lhs_a, *lhs_b) && self.eq(*rhs_a, *rhs_b),
-                    (CanonProp::Call(name_a, args_a), CanonProp::Call(name_b, args_b)) => {
-                        name_a == name_b
-                            && args_a.len() == args_b.len()
-                            && args_a
-                                .iter()
-                                .zip(args_b.iter())
-                                .all(|(&left_arg, &right_arg)| self.eq(left_arg, right_arg))
-                    }
-                    _ => false,
+                (CanonProp::Int(left_int), CanonProp::Int(right_int)) => left_int == right_int,
+                (CanonProp::Bool(left_bool), CanonProp::Bool(right_bool)) => {
+                    left_bool == right_bool
                 }
+                (CanonProp::Ident(left_ident), CanonProp::Ident(right_ident)) => {
+                    left_ident == right_ident
+                }
+                (CanonProp::Unary(op_a, sub_a), CanonProp::Unary(op_b, sub_b)) => {
+                    op_a == op_b && canon_prop_eq(nodes, call_args, *sub_a, *sub_b)
+                }
+                (CanonProp::Binary(op_a, lhs_a, rhs_a), CanonProp::Binary(op_b, lhs_b, rhs_b)) => {
+                    op_a == op_b
+                        && canon_prop_eq(nodes, call_args, *lhs_a, *lhs_b)
+                        && canon_prop_eq(nodes, call_args, *rhs_a, *rhs_b)
+                }
+                (
+                    CanonProp::Call(name_a, start_a, len_a),
+                    CanonProp::Call(name_b, start_b, len_b),
+                ) => {
+                    name_a == name_b
+                        && len_a == len_b
+                        && call_args[*start_a..*start_a + *len_a]
+                            .iter()
+                            .zip(&call_args[*start_b..*start_b + *len_b])
+                            .all(|(&left_arg, &right_arg)| {
+                                canon_prop_eq(nodes, call_args, left_arg, right_arg)
+                            })
+                }
+                _ => false,
             }
         }
 
@@ -923,7 +941,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
 
         fn canon_expr<'a>(
-            arena: &mut CanonPropArena<'a>,
+            nodes: &mut Vec<CanonProp<'a>>,
+            call_args: &mut Vec<CanonPropId>,
             syntax: &'a syntax_trees::SyntaxTrees,
             expr: ExpressionHandle,
             params: &[(&'a str, CanonPropId)],
@@ -936,9 +955,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             match syntax.expressions.expression(expr) {
                 ExpressionNode::Integer(lit) => {
                     let value = lit.value_bignum()?.to_u64()?;
-                    Some(arena.push(CanonProp::Int(u128::from(value))))
+                    Some(push_canon_prop(nodes, CanonProp::Int(u128::from(value))))
                 }
-                ExpressionNode::Boolean(flag) => Some(arena.push(CanonProp::Bool(*flag))),
+                ExpressionNode::Boolean(flag) => {
+                    Some(push_canon_prop(nodes, CanonProp::Bool(*flag)))
+                }
                 ExpressionNode::Name { members, .. } => {
                     let idents = syntax.expressions.identifier_path_members(*members);
                     let name = idents.last()?.as_str(syntax);
@@ -955,18 +976,46 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .find(|(source_name, _)| *source_name == name)
                         .map(|(_, target_name)| *target_name)
                         .unwrap_or(name);
-                    Some(arena.push(CanonProp::Ident(mapped)))
+                    Some(push_canon_prop(nodes, CanonProp::Ident(mapped)))
                 }
                 ExpressionNode::Unary(unary) => {
-                    let operand =
-                        canon_expr(arena, syntax, unary.operand, params, siblings, depth + 1)?;
-                    Some(arena.push(CanonProp::Unary(unary.operator, operand)))
+                    let operand = canon_expr(
+                        nodes,
+                        call_args,
+                        syntax,
+                        unary.operand,
+                        params,
+                        siblings,
+                        depth + 1,
+                    )?;
+                    Some(push_canon_prop(
+                        nodes,
+                        CanonProp::Unary(unary.operator, operand),
+                    ))
                 }
                 ExpressionNode::Binary(binary) => {
-                    let left = canon_expr(arena, syntax, binary.left, params, siblings, depth + 1)?;
-                    let right =
-                        canon_expr(arena, syntax, binary.right, params, siblings, depth + 1)?;
-                    Some(arena.push(CanonProp::Binary(binary.operator, left, right)))
+                    let left = canon_expr(
+                        nodes,
+                        call_args,
+                        syntax,
+                        binary.left,
+                        params,
+                        siblings,
+                        depth + 1,
+                    )?;
+                    let right = canon_expr(
+                        nodes,
+                        call_args,
+                        syntax,
+                        binary.right,
+                        params,
+                        siblings,
+                        depth + 1,
+                    )?;
+                    Some(push_canon_prop(
+                        nodes,
+                        CanonProp::Binary(binary.operator, left, right),
+                    ))
                 }
                 ExpressionNode::Call(call) => {
                     let callee_name = if !call.target.as_str(syntax).is_empty() {
@@ -989,7 +1038,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let mut args = Vec::new();
                     for &arg_h in syntax.expressions.expression_handles(call.arguments) {
                         args.push(canon_expr(
-                            arena,
+                            nodes,
+                            call_args,
                             syntax,
                             arg_h,
                             params,
@@ -1012,7 +1062,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 nested_params.push((p_name, arg_val));
                             }
                             return canon_expr(
-                                arena,
+                                nodes,
+                                call_args,
                                 syntax,
                                 body_expr,
                                 &nested_params,
@@ -1021,17 +1072,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             );
                         }
                     }
-                    Some(arena.push(CanonProp::Call(mapped_callee, args)))
+                    Some(push_canon_call(nodes, call_args, mapped_callee, &args))
                 }
                 _ => None,
             }
         }
 
-        let mut arena = CanonPropArena(Vec::new());
+        let mut nodes = Vec::new();
+        let mut call_args = Vec::new();
         let target_params: Vec<(&str, CanonPropId)> = expected_binders
             .iter()
             .enumerate()
-            .map(|(param_index, &name)| (name, arena.push(CanonProp::Param(param_index))))
+            .map(|(param_index, &name)| {
+                (
+                    name,
+                    push_canon_prop(&mut nodes, CanonProp::Param(param_index)),
+                )
+            })
             .collect();
         let target_prop = match syntax.items.mathematical_type(current_math) {
             MathematicalTypeNode::Application { callee, arguments } => {
@@ -1056,9 +1113,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .unwrap_or(callee_name);
                 let mut args = Vec::new();
                 for &arg_h in syntax.expressions.expression_handles(*arguments) {
-                    let Some(arg_prop) =
-                        canon_expr(&mut arena, syntax, arg_h, &target_params, &sibling_subst, 0)
-                    else {
+                    let Some(arg_prop) = canon_expr(
+                        &mut nodes,
+                        &mut call_args,
+                        syntax,
+                        arg_h,
+                        &target_params,
+                        &sibling_subst,
+                        0,
+                    ) else {
                         return Err(mismatch_err());
                     };
                     args.push(arg_prop);
@@ -1079,7 +1142,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             })
                             .collect();
                         canon_expr(
-                            &mut arena,
+                            &mut nodes,
+                            &mut call_args,
                             syntax,
                             body_expr,
                             &nested_params,
@@ -1090,7 +1154,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         None
                     }
                 } else {
-                    Some(arena.push(CanonProp::Call(mapped_callee, args)))
+                    Some(push_canon_call(
+                        &mut nodes,
+                        &mut call_args,
+                        mapped_callee,
+                        &args,
+                    ))
                 }
             }
             MathematicalTypeNode::Ordinary(_) | MathematicalTypeNode::Arrow { .. } => None,
@@ -1102,7 +1171,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let cited_params: Vec<(&str, CanonPropId)> = cited_param_names
             .iter()
             .enumerate()
-            .map(|(param_index, &name)| (name, arena.push(CanonProp::Param(param_index))))
+            .map(|(param_index, &name)| {
+                (
+                    name,
+                    push_canon_prop(&mut nodes, CanonProp::Param(param_index)),
+                )
+            })
             .collect();
         let mut established = false;
         for contracts in [machine_decl.contracts, entry_state.contracts] {
@@ -1112,9 +1186,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 for fact in syntax.items.proof_facts(contract.facts) {
                     if let ProofFact::Expression(fact_expr) = fact
-                        && let Some(ensures_prop) =
-                            canon_expr(&mut arena, syntax, *fact_expr, &cited_params, &[], 0)
-                        && arena.eq(ensures_prop, target_prop)
+                        && let Some(ensures_prop) = canon_expr(
+                            &mut nodes,
+                            &mut call_args,
+                            syntax,
+                            *fact_expr,
+                            &cited_params,
+                            &[],
+                            0,
+                        )
+                        && canon_prop_eq(&nodes, &call_args, ensures_prop, target_prop)
                     {
                         established = true;
                         break;

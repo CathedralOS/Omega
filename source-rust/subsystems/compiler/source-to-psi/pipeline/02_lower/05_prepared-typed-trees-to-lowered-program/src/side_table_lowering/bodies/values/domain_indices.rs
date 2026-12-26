@@ -304,7 +304,7 @@ impl BodyLowerer<'_, '_> {
         }
         let supplier = Supplier {
             syntax,
-            methods,
+            methods: &methods,
             parameters,
             index_type: index_type.as_str(syntax),
         };
@@ -385,14 +385,14 @@ impl TermArena {
     }
 }
 
-struct Supplier<'syntax> {
+struct Supplier<'a, 'syntax> {
     syntax: &'syntax SyntaxTrees,
     index_type: &'syntax str, // Expected carrier spelling for all operator operands and return types.
-    methods: Vec<&'syntax StateSignature>, // Trait methods; ordinals index `TermNode::Apply`.
+    methods: &'a [&'syntax StateSignature], // Trait methods; ordinals index `TermNode::Apply`.
     parameters: &'syntax [syntax_trees::item::TypeParameter], // Machine type params; ordinals index `TermNode::Parameter`.
 }
 
-impl Supplier<'_> {
+impl Supplier<'_, '_> {
     fn is_index_type(&self, reference: TypeReferenceHandle) -> bool {
         reference.is_valid()
             && matches!(self.syntax.type_references.type_reference(reference),

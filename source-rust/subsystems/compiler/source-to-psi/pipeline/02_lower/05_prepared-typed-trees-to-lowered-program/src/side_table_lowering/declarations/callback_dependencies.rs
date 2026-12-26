@@ -46,8 +46,8 @@ struct Forwarding {
 
 #[derive(Default)]
 pub(in super::super) struct CallbackDependencies {
-    arguments: Vec<WaitingAxes>,
-    forwarding: Vec<Forwarding>,
+    arguments: std::sync::Arc<[WaitingAxes]>,
+    forwarding: std::sync::Arc<[Forwarding]>,
 }
 
 impl CallbackDependencies {
@@ -237,8 +237,8 @@ impl CallbackDependencies {
         }
         propagate(&mut arguments, &mut forwarded);
         Self {
-            arguments,
-            forwarding: forwarded,
+            arguments: std::sync::Arc::from(arguments),
+            forwarding: std::sync::Arc::from(forwarded),
         }
     }
 }
