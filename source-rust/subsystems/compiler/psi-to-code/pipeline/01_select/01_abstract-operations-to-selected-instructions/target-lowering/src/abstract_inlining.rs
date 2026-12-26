@@ -293,28 +293,48 @@ pub(crate) fn inline_acyclic_calls(
             }
         }
     }
-    // Build direct call graph and per-callee call-site counts.
-    let mut edges: Vec<Vec<usize>> = vec![Vec::new(); machine_count];
+    // Build direct call graph in a flat CSR table and record per-callee call-site counts.
     let mut call_site_counts: Vec<usize> = vec![0; machine_count];
+    let mut edge_builder = arena::CsrBuilder::new(machine_count as u32);
+    let mut edge_pairs: Vec<(u32, usize)> = Vec::new();
+    let mut caller_edges: Vec<usize> = Vec::new();
     for (caller_idx, function) in plan.functions.iter().enumerate() {
+        caller_edges.clear();
         for block in &function.blocks {
             for operation in &block.operations {
                 if let Some(callee_machine) = direct_callee_machine(operation)
                     && let Some(&callee_idx) = machine_index.get(&callee_machine)
                 {
-                    edges[caller_idx].push(callee_idx);
+                    caller_edges.push(callee_idx);
                     call_site_counts[callee_idx] += 1;
                 }
             }
         }
-        let caller_edges = &mut edges[caller_idx];
         if caller_edges.len() > 1 {
             if !caller_edges.is_sorted() {
                 caller_edges.sort_unstable();
             }
             caller_edges.dedup();
         }
+        let caller_row = caller_idx as u32;
+        for &callee_idx in &caller_edges {
+            edge_builder
+                .count(caller_row)
+                .expect("call graph caller row within machine count");
+            edge_pairs.push((caller_row, callee_idx));
+        }
     }
+    let mut edge_fill = edge_builder
+        .start_fill::<usize>()
+        .expect("call graph edge count fits in u32");
+    for (caller_row, callee_idx) in edge_pairs {
+        edge_fill
+            .push(caller_row, callee_idx)
+            .expect("call graph edge scatter matches count pass");
+    }
+    let edges = edge_fill
+        .finish()
+        .expect("call graph CSR scatter fills every counted edge");
     // Tarjan SCC: emits components in reverse topological order (callees before callers!).
     let (sccs, is_cyclic) = tarjan_sccs(machine_count, &edges);
     let mut scc_of = vec![0usize; machine_count];
@@ -327,7 +347,7 @@ pub(crate) fn inline_acyclic_calls(
     for (scc_idx, component) in sccs.iter().enumerate() {
         let mut max_child_height: Option<usize> = None;
         for &member in component {
-            for &callee_idx in &edges[member] {
+            for &callee_idx in edges.row(member as u32) {
                 let callee_scc = scc_of[callee_idx];
                 if callee_scc != scc_idx {
                     max_child_height =
@@ -361,7 +381,7 @@ pub(crate) fn inline_acyclic_calls(
         if lowering_facts.assembly_call_plan(caller_machine).is_some() {
             return None;
         }
-        let has_eligible_callee = edges[caller_idx].iter().any(|&callee_idx| {
+        let has_eligible_callee = edges.row(caller_idx as u32).iter().any(|&callee_idx| {
             callee_idx != caller_idx
                 && !is_cyclic[callee_idx]
                 && read_slots[callee_idx].as_ref().is_some_and(|callee| {
@@ -490,7 +510,7 @@ pub(crate) fn inline_acyclic_calls(
         // Actually compute facts for every callee referenced by this wave
         // once before borrowing `read_slots` immutably.
         for &caller_idx in &wave_indices {
-            for &callee_idx in &edges[caller_idx] {
+            for &callee_idx in edges.row(caller_idx as u32) {
                 if callee_idx == caller_idx || is_cyclic[callee_idx] {
                     continue;
                 }
@@ -704,75 +724,79 @@ fn direct_callee_machine(operation: &AbstractOperation) -> Option<MachineId> {
     }
 }
 
-fn tarjan_sccs(node_count: usize, edges: &[Vec<usize>]) -> (Vec<Vec<usize>>, Vec<bool>) {
-    struct State<'a> {
-        edges: &'a [Vec<usize>],
-        next_index: u32,
-        indices: Vec<Option<u32>>,
-        lowlinks: Vec<u32>,
-        on_stack: Vec<bool>,
-        stack: Vec<usize>,
-        sccs: Vec<Vec<usize>>,
-    }
+fn tarjan_sccs(node_count: usize, edges: &arena::CsrTable<usize>) -> (Vec<Vec<usize>>, Vec<bool>) {
+    let mut next_index = 0u32;
+    let mut indices: Vec<Option<u32>> = vec![None; node_count];
+    let mut lowlinks: Vec<u32> = vec![0; node_count];
+    let mut on_stack: Vec<bool> = vec![false; node_count];
+    let mut stack: Vec<usize> = Vec::new();
+    let mut sccs: Vec<Vec<usize>> = Vec::new();
+    let mut frames: Vec<(usize, usize)> = Vec::new();
 
-    fn strong_connect(node: usize, state: &mut State<'_>) {
-        let index = state.next_index;
-        state.next_index += 1;
-        state.indices[node] = Some(index);
-        state.lowlinks[node] = index;
-        state.stack.push(node);
-        state.on_stack[node] = true;
-
-        for &neighbor in &state.edges[node] {
-            if state.indices[neighbor].is_none() {
-                strong_connect(neighbor, state);
-                state.lowlinks[node] = state.lowlinks[node].min(state.lowlinks[neighbor]);
-            } else if state.on_stack[neighbor] {
-                let neighbor_index = state.indices[neighbor].unwrap();
-                state.lowlinks[node] = state.lowlinks[node].min(neighbor_index);
-            }
+    for start in 0..node_count {
+        if indices[start].is_some() {
+            continue;
         }
+        let index = next_index;
+        next_index += 1;
+        indices[start] = Some(index);
+        lowlinks[start] = index;
+        stack.push(start);
+        on_stack[start] = true;
+        frames.push((start, 0));
 
-        if state.lowlinks[node] == index {
-            let mut component = Vec::new();
-            while let Some(member) = state.stack.pop() {
-                state.on_stack[member] = false;
-                component.push(member);
-                if member == node {
-                    break;
+        while let Some((node, edge_cursor)) = frames.last_mut() {
+            let node = *node;
+            let neighbors = edges.row(node as u32);
+            if *edge_cursor < neighbors.len() {
+                let neighbor = neighbors[*edge_cursor];
+                *edge_cursor += 1;
+                if indices[neighbor].is_none() {
+                    let neighbor_index = next_index;
+                    next_index += 1;
+                    indices[neighbor] = Some(neighbor_index);
+                    lowlinks[neighbor] = neighbor_index;
+                    stack.push(neighbor);
+                    on_stack[neighbor] = true;
+                    frames.push((neighbor, 0));
+                } else if on_stack[neighbor] {
+                    let neighbor_index = indices[neighbor].unwrap();
+                    lowlinks[node] = lowlinks[node].min(neighbor_index);
+                }
+            } else {
+                let node_index = indices[node].unwrap();
+                if lowlinks[node] == node_index {
+                    let mut component = Vec::new();
+                    while let Some(member) = stack.pop() {
+                        on_stack[member] = false;
+                        component.push(member);
+                        if member == node {
+                            break;
+                        }
+                    }
+                    sccs.push(component);
+                }
+                frames.pop();
+                if let Some(&(parent, _)) = frames.last() {
+                    lowlinks[parent] = lowlinks[parent].min(lowlinks[node]);
                 }
             }
-            state.sccs.push(component);
         }
     }
 
-    let mut state = State {
-        edges,
-        next_index: 0,
-        indices: vec![None; node_count],
-        lowlinks: vec![0; node_count],
-        on_stack: vec![false; node_count],
-        stack: Vec::new(),
-        sccs: Vec::new(),
-    };
-    for node in 0..node_count {
-        if state.indices[node].is_none() {
-            strong_connect(node, &mut state);
-        }
-    }
     let mut is_cyclic = vec![false; node_count];
-    for component in &state.sccs {
+    for component in &sccs {
         if component.len() > 1 {
             for &member in component {
                 is_cyclic[member] = true;
             }
         } else if let &[single] = component.as_slice()
-            && edges[single].contains(&single)
+            && edges.row(single as u32).contains(&single)
         {
             is_cyclic[single] = true;
         }
     }
-    (state.sccs, is_cyclic)
+    (sccs, is_cyclic)
 }
 
 fn callee_non_vector_local_bytes(
@@ -1015,7 +1039,7 @@ struct Remapper<'a> {
     edge_map: DenseIdMap<EdgeId, EdgeId>,
     block_map: DenseIdMap<BlockId, BlockId>,
     new_window_roots: DenseIdMap<PlaceId, StructuralWindowRoot>,
-    caller_obligation_origins: Box<[(ObligationId, (MachineId, OperationId, ObligationId))]>,
+    caller_obligation_origins: &'a [(ObligationId, (MachineId, OperationId, ObligationId))],
     current_op: Cell<Option<OperationId>>,
     next_obligation: Cell<u64>,
     emitted_obligation_origins: RefCell<Vec<InlinedObligationOrigin>>,
