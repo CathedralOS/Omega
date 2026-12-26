@@ -23,10 +23,10 @@ machine search_create(
     slots: u64
 ) -> SearchCreate
     reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<bool8>(slots) {
+    transition |dyn|::allocate_zeroed::<bool8>(slots) {
         |dyn|::CreateOutcome::Failed -> SearchCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as used } -> {
-            transition |dyn|::allocate::<u32>(slots) {
+            transition |dyn|::allocate_zeroed::<u32>(slots) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<bool8>(move used);
                     SearchCreate::Failed

@@ -705,7 +705,7 @@ machine check_integer_cast(
             let valid_widths: bool8 = from_width > 0 && (from_width <= 64 || from_width == 128) && to_width > 0 && (to_width <= 64 || to_width == 128);
             transition {
                 (orig_kind != |lowered_types|::TY_KIND_INT && !from_untyped) || (target_kind != |lowered_types|::TY_KIND_INT && !to_untyped) || !valid_widths -> {},
-                original == target_carrier || (!address_boundary_cast && from_width < to_width && (!signed || target_signed)) -> {
+                original == target_carrier || (!address_boundary_cast && !from_untyped && from_width < to_width && (!signed || target_signed)) -> {
                     match from_width <= 64 && to_width <= 64 {
                         true -> {
                             let bits: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb(workspace, source, from_width);
@@ -762,6 +762,7 @@ machine check_integer_cast(
                     };
                     let seed_input: |cverdict|::Interval = match {
                         raw_input.known -> raw_input,
+                        from_untyped -> |scalar_facts|::untyped_integer_range(),
                         u128_seed.known -> u128_seed,
                         from_width == 128u32 && signed ->
                             |cverdict|::Interval {
@@ -772,7 +773,12 @@ machine check_integer_cast(
                         _ -> |branch_bounds|::carrier(from_width, signed)
                     };
                     let sub_lin_seed: |cverdict|::Interval = tighten_sub_cast_by_linear_guard(program, machine_idx, original, peeled_src, seed_input);
-                    let kb_seed: |cverdict|::Interval = intersect_cast_with_known_bits(workspace, source, from_width, signed, sub_lin_seed);
+                    // Untyped values admit both -1 and u64::MAX with identical low bits.
+                    // Only the mathematical interval distinguishes them at a join.
+                    let kb_seed: |cverdict|::Interval = match from_untyped {
+                        true -> sub_lin_seed,
+                        false -> intersect_cast_with_known_bits(workspace, source, from_width, signed, sub_lin_seed)
+                    };
                     let input: |cverdict|::Interval = refine_cast_operand_interval(
                         program,
                         facts,

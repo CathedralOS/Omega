@@ -3126,7 +3126,7 @@ machine tarjan_a_step2(
     count: u64
 ) -> TarjanScratchACreate
     reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u64>(count) {
+    transition |dyn|::allocate_zeroed::<u64>(count) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move edge_next_u64);
             |dyn|::release::<u64>(move edge_to_u64);
@@ -3134,7 +3134,7 @@ machine tarjan_a_step2(
             TarjanScratchACreate::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as disc } ->
-            match |dyn|::allocate::<u64>(count) {
+            match |dyn|::allocate_zeroed::<u64>(count) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u64>(move disc);
                     |dyn|::release::<u64>(move edge_next_u64);
@@ -3143,7 +3143,7 @@ machine tarjan_a_step2(
                     TarjanScratchACreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as low } ->
-                    match |dyn|::allocate::<u8>(count) {
+                    match |dyn|::allocate_zeroed::<u8>(count) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u64>(move low);
                             |dyn|::release::<u64>(move disc);
@@ -3173,16 +3173,16 @@ machine tarjan_a_create(
     edge_count: u64
 ) -> TarjanScratchACreate
     reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u64>(count) {
+    transition |dyn|::allocate_zeroed::<u64>(count) {
         |dyn|::CreateOutcome::Failed -> TarjanScratchACreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as head_u64 } ->
-            match |dyn|::allocate::<u64>(edge_count) {
+            match |dyn|::allocate_zeroed::<u64>(edge_count) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u64>(move head_u64);
                     TarjanScratchACreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as edge_to_u64 } ->
-                    match |dyn|::allocate::<u64>(edge_count) {
+                    match |dyn|::allocate_zeroed::<u64>(edge_count) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u64>(move edge_to_u64);
                             |dyn|::release::<u64>(move head_u64);
@@ -3214,7 +3214,7 @@ machine tarjan_b_step2(
     count: u64
 ) -> TarjanScratchBCreate
     reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u64>(count) {
+    transition |dyn|::allocate_zeroed::<u64>(count) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move dfs_edge);
             |dyn|::release::<u64>(move dfs_node);
@@ -3222,7 +3222,7 @@ machine tarjan_b_step2(
             TarjanScratchBCreate::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as scc_id } ->
-            match |dyn|::allocate::<u64>(count +| 1u64) {
+            match |dyn|::allocate_zeroed::<u64>(count +| 1u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u64>(move scc_id);
                     |dyn|::release::<u64>(move dfs_edge);
@@ -3231,7 +3231,7 @@ machine tarjan_b_step2(
                     TarjanScratchBCreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as scc_size } ->
-                    match |dyn|::allocate::<bool8>(count) {
+                    match |dyn|::allocate_zeroed::<bool8>(count) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u64>(move scc_size);
                             |dyn|::release::<u64>(move scc_id);
@@ -3260,16 +3260,16 @@ machine tarjan_b_create(
     count: u64
 ) -> TarjanScratchBCreate
     reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u64>(count) {
+    transition |dyn|::allocate_zeroed::<u64>(count) {
         |dyn|::CreateOutcome::Failed -> TarjanScratchBCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as t_stack } ->
-            match |dyn|::allocate::<u64>(count) {
+            match |dyn|::allocate_zeroed::<u64>(count) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u64>(move t_stack);
                     TarjanScratchBCreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as dfs_node } ->
-                    match |dyn|::allocate::<u64>(count) {
+                    match |dyn|::allocate_zeroed::<u64>(count) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u64>(move dfs_node);
                             |dyn|::release::<u64>(move t_stack);

@@ -4588,11 +4588,7 @@ machine check_instruction(
             let param_carrier: |cverdict|::Interval = match {
                 is_bool_param -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
                 is_float_param -> |scalar_facts|::float_carrier_interval(inst.type_id as u32),
-                is_untyped_int_param -> |cverdict|::Interval {
-                        known: true,
-                        minimum: -9223372036854775808i128,
-                        maximum: 18446744073709551615i128
-                    },
+                is_untyped_int_param -> |scalar_facts|::untyped_integer_range(),
                 _ -> carrier
             };
             match machine_slot > 0 && machine_slot <= program.machines.length && block > 0 && block <= program.blocks.length && block_idx != |lpir|::machines_at(

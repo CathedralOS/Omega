@@ -10875,7 +10875,8 @@ machine s06_wrap_check_p17_param_ensures_pfb(
         true -> f_idx as u32,
         false -> 0u32
     };
-    _ = |ir|::set_fields_at(program, f_idx, |ir|::SourceField { symbol: 4029u32, type_id: |types|::TYPE_U64, erased: false,.. });
+    require_true(|types|::set_sym_type_at(@mutable program.types, 4029u64 - 1u64, |types|::TYPE_U64));
+    require_true(|ir|::set_fields_at(program, f_idx, |ir|::SourceField { symbol: 4029u32, type_id: |types|::TYPE_U64, erased: false,.. }));
     |ir|::set_record_at(program, (4020u32 -| 1u32) as u64, |ir|::SourceRecord::Fields { first: f_first, count: 1u32 });
     program.field_count = f_idx +| 1u64;
 
@@ -11011,7 +11012,8 @@ machine s06_wrap_check_p17_field_write_shr(
         true -> f_idx as u32,
         false -> 0u32
     };
-    _ = |ir|::set_fields_at(program, f_idx, |ir|::SourceField { symbol: 4039u32, type_id: |types|::TYPE_U64, erased: false,.. });
+    require_true(|types|::set_sym_type_at(@mutable program.types, 4039u64 - 1u64, |types|::TYPE_U64));
+    require_true(|ir|::set_fields_at(program, f_idx, |ir|::SourceField { symbol: 4039u32, type_id: |types|::TYPE_U64, erased: false,.. }));
     |ir|::set_record_at(program, (4030u32 -| 1u32) as u64, |ir|::SourceRecord::Fields { first: f_first, count: 1u32 });
     program.field_count = f_idx +| 1u64;
 
@@ -11061,7 +11063,7 @@ machine s06_wrap_check_p17_field_write_shr(
     let v_u64: u32 = |ir|::append_inst(program, b1, |ir|::OP_CAST, |types|::TYPE_U64, v_b, 0u32, 0u64);
     let v_sh: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, shift_val);
     let v_val: u32 = |ir|::append_inst(program, b1, |ir|::OP_SHR, |types|::TYPE_U64, v_u64, v_sh, 0u64);
-    _ = |ir|::append_inst(program, b1, |ir|::OP_FIELD_WRITE, |types|::TYPE_UNIT, v_s, v_val, 0u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_FIELD_WRITE, |types|::TYPE_U64, v_s, v_val, 0u64);
     let ab: u32 = push_arg(program, v_s);
     let res: u32 = |ir|::append_inst(program, b1, |ir|::OP_CALL, |types|::TYPE_U64, 4031u32, ab, 1u64);
     |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);

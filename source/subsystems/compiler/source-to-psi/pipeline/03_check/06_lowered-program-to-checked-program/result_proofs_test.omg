@@ -11390,7 +11390,8 @@ public machine test_cast_field_guarded_index_twins()
 // taking an opaque @mutable slice (as in `run_analysis_on_module` calling
 // `index_activation_claims(..., as_mut_slice(...))` before `analyze_all_machine_cycles_loop(..., layouts.records)`):
 //   mode 0 (positive): immutable `outer` guarded `outer.inner.a <= 256` -> ADMITS
-//   mode 1 (negative): `mutable outer` -> REFUSES PRECONDITION
+//   mode 1 (negative): replace the guarded outer value with an unconstrained one -> REFUSES PRECONDITION
+//   mode 3 (positive): mutable outer, same storage version -> ADMITS
 //   mode 2 (negative): guards `outer.inner.b <= 256`, callee requires `inner.a <= 256` -> REFUSES PRECONDITION
 machine build_immutable_projected_field_across_call_program(
     program: @mutable |ir|::LoweredProgram,
@@ -11447,10 +11448,11 @@ machine build_immutable_projected_field_across_call_program(
     let m3_z: u32 = |ir|::append_inst(program, b3, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
     |ir|::set_block_terminator(program, b3, |ir|::TERM_RETURN, m3_z, 0u32, 0u32, 0u32);
 
-    // Machine 4: caller(src: Outer, buf: @mutable [u8]) -> u64
+    // Machine 4: caller(src: Outer, buf: @mutable [u8], replacement: Outer) -> u64
     let m4_src: u32 = |ir|::append_local(program, 53u32, outer_ty, true, false);
     let m4_buf: u32 = |ir|::append_local(program, 54u32, mut_slice_ty, true, false);
-    let m4_loc: u32 = |ir|::append_local(program, 55u32, outer_ty, false, mode == 1u8);
+    let replacement: u32 = |ir|::append_local(program, 56u32, outer_ty, true, false);
+    let m4_loc: u32 = |ir|::append_local(program, 55u32, outer_ty, false, mode == 1u8 || mode == 3u8);
     let guard_field: u32 = match mode == 2u8 {
         true -> 1u32,
         false -> 0u32
@@ -11463,6 +11465,7 @@ machine build_immutable_projected_field_across_call_program(
     |ir|::begin_block_insts(program, b4_0);
     _ = |ir|::append_inst(program, b4_0, |ir|::OP_PARAM, outer_ty, m4_src, 0u32, 0u64);
     _ = |ir|::append_inst(program, b4_0, |ir|::OP_PARAM, mut_slice_ty, m4_buf, 0u32, 0u64);
+    let replacement_value: u32 = |ir|::append_inst(program, b4_0, |ir|::OP_PARAM, outer_ty, replacement, 0u32, 0u64);
     let v_src: u32 = |ir|::append_inst(program, b4_0, |ir|::OP_LOAD_LOCAL, outer_ty, m4_src, 0u32, 0u64);
     _ = |ir|::append_inst(program, b4_0, |ir|::OP_STORE_LOCAL, outer_ty, m4_loc, v_src, 0u64);
     let v_o1: u32 = |ir|::append_inst(program, b4_0, |ir|::OP_LOAD_LOCAL, outer_ty, m4_loc, 0u32, 0u64);
@@ -11480,6 +11483,12 @@ machine build_immutable_projected_field_across_call_program(
     let a2: u32 = program.arg_count;
     require_ok(|ir|::append_arg(program, v_ms));
     _ = |ir|::append_inst(program, b4_ok, |ir|::OP_CALL, |types|::TYPE_U64, 2u32, a2, 1u64);
+    match mode == 1u8 {
+        true -> {
+            _ = |ir|::append_inst(program, b4_ok, |ir|::OP_STORE_LOCAL, outer_ty, m4_loc, replacement_value, 0u64);
+        },
+        false -> {}
+    };
     let v_o2: u32 = |ir|::append_inst(program, b4_ok, |ir|::OP_LOAD_LOCAL, outer_ty, m4_loc, 0u32, 0u64);
     let v_i2: u32 = |ir|::append_inst(program, b4_ok, |ir|::OP_FIELD_READ, inner_ty, v_o2, 0u32, 0u64);
     let a3: u32 = program.arg_count;
@@ -11549,9 +11558,9 @@ machine build_immutable_projected_field_across_call_program(
             sym_id: 4u32,
             spec_id: 4u32,
             param_start: 3u32,
-            param_count: 2u32,
+            param_count: 3u32,
             local_start: 3u32,
-            local_count: 3u32,
+            local_count: 4u32,
             return_type: |types|::TYPE_U64,
             entry_block: b4_0,
             block_start: 3u32,
@@ -11591,6 +11600,9 @@ public machine test_immutable_projected_field_across_call_twins()
     build_immutable_projected_field_across_call_program(@mutable program, 2u8);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+    build_immutable_projected_field_across_call_program(@mutable program, 3u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
     |checks|::verdict_release(move verdict);
     |ir|::lowered_program_release(move program);
 }
@@ -11600,7 +11612,8 @@ public machine test_immutable_projected_field_across_call_twins()
 // directly can rebind the slice header and must fail closed:
 //   mode 0 (positive): `slabs.scratch.length != 0`, `touch_elem(@mutable slabs.scratch[0])`, read `slabs.scratch[0]` -> ADMITS
 //   mode 1 (negative): `rebind_slice(@mutable slabs.scratch)`, read `slabs.scratch[0]` -> REFUSES INDEX_OUT_OF_BOUNDS
-//   mode 2 (negative): `mutate_slabs(slabs)`, read `slabs.scratch[0]` -> REFUSES INDEX_OUT_OF_BOUNDS
+//   mode 2 (negative): replace slabs.scratch before indexing -> REFUSES INDEX_OUT_OF_BOUNDS
+//   mode 3 (positive): mutable owner passed to a helper that leaves scratch alone -> ADMITS
 machine build_slice_elem_mutation_preserves_length_program(
     program: @mutable |ir|::LoweredProgram,
     mode: u8
@@ -11645,19 +11658,29 @@ machine build_slice_elem_mutation_preserves_length_program(
         _ -> mut_slabs_ty
     };
     let h_p: u32 = |ir|::append_local(program, 50u32, helper_param_ty, true, false);
+    let new_slice: u32 = |ir|::append_local(program, 52u32, mut_slice_ty, true, false);
     let bh: u32 = |ir|::append_block(program);
     |ir|::begin_block_insts(program, bh);
-    _ = |ir|::append_inst(program, bh, |ir|::OP_PARAM, helper_param_ty, h_p, 0u32, 0u64);
+    let owner: u32 = |ir|::append_inst(program, bh, |ir|::OP_PARAM, helper_param_ty, h_p, 0u32, 0u64);
+    let replacement: u32 = |ir|::append_inst(program, bh, |ir|::OP_PARAM, mut_slice_ty, new_slice, 0u32, 0u64);
+    match mode == 2u8 {
+        true -> {
+            _ = |ir|::append_inst(program, bh, |ir|::OP_FIELD_WRITE, mut_slice_ty, owner, replacement, 0u64);
+        },
+        false -> {}
+    };
     let h_z: u32 = |ir|::append_inst(program, bh, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
     |ir|::set_block_terminator(program, bh, |ir|::TERM_RETURN, h_z, 0u32, 0u32, 0u32);
 
     let c_slabs: u32 = |ir|::append_local(program, 51u32, mut_slabs_ty, true, false);
+    let other_slice: u32 = |ir|::append_local(program, 53u32, mut_slice_ty, true, false);
     let b0: u32 = |ir|::append_block(program);
     let b_ok: u32 = |ir|::append_block(program);
     let b_empty: u32 = |ir|::append_block(program);
 
     |ir|::begin_block_insts(program, b0);
     _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_slabs_ty, c_slabs, 0u32, 0u64);
+    let other: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_slice_ty, other_slice, 0u32, 0u64);
     let v_s1: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, mut_slabs_ty, c_slabs, 0u32, 0u64);
     let v_sc1: u32 = |ir|::append_inst(program, b0, |ir|::OP_FIELD_READ, mut_slice_ty, v_s1, 0u32, 0u64);
     let v_len: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_sc1, 0u32, 0u64);
@@ -11682,7 +11705,8 @@ machine build_slice_elem_mutation_preserves_length_program(
     };
     let a_call: u32 = program.arg_count;
     require_ok(|ir|::append_arg(program, call_arg));
-    _ = |ir|::append_inst(program, b_ok, |ir|::OP_CALL, |types|::TYPE_U64, 1u32, a_call, 1u64);
+    require_ok(|ir|::append_arg(program, other));
+    _ = |ir|::append_inst(program, b_ok, |ir|::OP_CALL, |types|::TYPE_U64, 1u32, a_call, 2u64);
     let v_s3: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, mut_slabs_ty, c_slabs, 0u32, 0u64);
     let v_sc3: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_FIELD_READ, mut_slice_ty, v_s3, 0u32, 0u64);
     let v_z1: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
@@ -11701,9 +11725,9 @@ machine build_slice_elem_mutation_preserves_length_program(
             sym_id: 1u32,
             spec_id: 1u32,
             param_start: 0u32,
-            param_count: 1u32,
+            param_count: 2u32,
             local_start: 0u32,
-            local_count: 1u32,
+            local_count: 2u32,
             return_type: |types|::TYPE_U64,
             entry_block: bh,
             block_start: 0u32,
@@ -11717,10 +11741,10 @@ machine build_slice_elem_mutation_preserves_length_program(
         |ir|::LoweredMachine {
             sym_id: 2u32,
             spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32,
+            param_start: 2u32,
+            param_count: 2u32,
+            local_start: 2u32,
+            local_count: 2u32,
             return_type: |types|::TYPE_U64,
             entry_block: b0,
             block_start: 1u32,
@@ -11749,6 +11773,9 @@ public machine test_slice_elem_mutation_preserves_length_twins()
     build_slice_elem_mutation_preserves_length_program(@mutable program, 2u8);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    build_slice_elem_mutation_preserves_length_program(@mutable program, 3u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
     |checks|::verdict_release(move verdict);
     |ir|::lowered_program_release(move program);
 }
