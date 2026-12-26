@@ -136,3 +136,24 @@ public machine package_command_report_needs_newline(
         false -> report_bytes[report_bytes.length - 1u64] != 10u8
     }
 }
+
+public const GIT_AUDIT_OK: u8 = 0u8;
+public const GIT_AUDIT_NO_REFS: u8 = 1u8;
+public const GIT_AUDIT_COMMAND_FAILED: u8 = 2u8;
+public const GIT_AUDIT_ABNORMAL_EXIT: u8 = 3u8;
+
+// Classifies a completed `git ls-remote` observation fail-closed so a
+// non-zero or signaled exit can never pass even when partial stdout arrived.
+public machine classify_git_source_audit_outcome(
+    exited: bool8,
+    exit_code: u32,
+    stdout_length: u64,
+    stdout_capacity: u64
+) -> u8 {
+    match {
+        !exited -> GIT_AUDIT_ABNORMAL_EXIT,
+        exit_code != 0u32 -> GIT_AUDIT_COMMAND_FAILED,
+        stdout_length == 0u64 || stdout_length > stdout_capacity -> GIT_AUDIT_NO_REFS,
+        _ -> GIT_AUDIT_OK
+    }
+}

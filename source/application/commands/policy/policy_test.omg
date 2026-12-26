@@ -85,4 +85,13 @@ public machine test_refusal_precedence_and_source_audit_policies()
     assert_true(!|ccp|::package_command_report_needs_newline(""));
     assert_true(!|ccp|::package_command_report_needs_newline("ok\n"));
     assert_true(|ccp|::package_command_report_needs_newline("ok"));
+
+    // Hardened git source audit classification must fail closed on abnormal
+    // exits, non-zero exit codes (even with stdout), empty output, or overflow.
+    assert_true(|ccp|::classify_git_source_audit_outcome(true, 0u32, 42u64, 128u64) == |ccp|::GIT_AUDIT_OK);
+    assert_true(|ccp|::classify_git_source_audit_outcome(true, 0u32, 128u64, 128u64) == |ccp|::GIT_AUDIT_OK);
+    assert_true(|ccp|::classify_git_source_audit_outcome(true, 0u32, 0u64, 128u64) == |ccp|::GIT_AUDIT_NO_REFS);
+    assert_true(|ccp|::classify_git_source_audit_outcome(true, 0u32, 129u64, 128u64) == |ccp|::GIT_AUDIT_NO_REFS);
+    assert_true(|ccp|::classify_git_source_audit_outcome(true, 128u32, 42u64, 128u64) == |ccp|::GIT_AUDIT_COMMAND_FAILED);
+    assert_true(|ccp|::classify_git_source_audit_outcome(false, 0u32, 42u64, 128u64) == |ccp|::GIT_AUDIT_ABNORMAL_EXIT);
 }

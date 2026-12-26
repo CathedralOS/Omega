@@ -37,6 +37,7 @@ use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as ide
 use {package_manager_local_capture_policy_and_identity}/tree_inventory.omg as inventory;
 use {pm_bundled_build_store}/member.omg;
 use {system}/console/console.omg;
+use {system}/console_process/console_process.omg as cp;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as fshost;
 use {system}/console/stderr.omg as err;
@@ -55,6 +56,8 @@ const MAX_TREE_BYTES: u64 = 268435456u64;
 const MAX_TREE_DEPTH: u64 = 64u64;
 const MAX_TREE_PATH_BYTES: u64 = 4194304u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
+// Matches GIT_REVISION_BYTE_LIMIT in source-acquisition/limits.rs.
+const MAX_GIT_REVISION_BYTES: u64 = 1024u64;
 
 public data PackageAuditScratch {
     entry_count: u64;
@@ -214,6 +217,28 @@ machine write_stdout_chunks(
             |console|::Console::write(@text[offset..next_offset]);
             transition next_offset <= text.length && text.length - next_offset < text.length - offset {
                 true -> write_stdout_chunks(text, next_offset),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine write_stderr_chunks(
+    text: @[u8],
+    offset: u64
+)
+    reaches |process|::StandardError
+    requires offset <= text.length
+    terminates by text.length - offset {
+    transition offset < text.length {
+        false -> {},
+        true -> {
+            let remaining: u64 = text.length - offset;
+            let chunk: u64 = min_chunk(remaining, WRITE_CHUNK_BYTES);
+            let next_offset: u64 = offset + chunk;
+            |err|::ErrorConsole::write(@text[offset..next_offset]);
+            transition next_offset <= text.length && text.length - next_offset < text.length - offset {
+                true -> write_stderr_chunks(text, next_offset),
                 false -> {}
             }
         }
@@ -1645,7 +1670,8 @@ machine run_hardened_git_source_audit(
         config_nosystem_env: true
     };
     let policy_status: u64 = |pm|::pm_verify_hardened_git_policy(policy, transport, transport, false);
-    transition policy_status != |git_policy|::HARDENED_OK || (has_rev && (rev.length == 0u64 || rev[0u64] == 45u8)) {
+    let rev_invalid: bool8 = has_rev && |git_policy|::validate_git_revision_slice(rev, MAX_GIT_REVISION_BYTES).err != |git_policy|::REV_OK;
+    transition policy_status != |git_policy|::HARDENED_OK || rev_invalid {
         true -> {
             |err|::ErrorConsole::write_line("cannot inspect package source: Git transport, revision, or launch policy refused");
             1i32
@@ -1741,6 +1767,78 @@ machine run_hardened_git_source_audit(
     }
 }
 
+machine git_revision_error_message(
+    error_code: u64
+) -> @[u8] {
+    match {
+        error_code == |git_policy|::REV_EMPTY -> "Git source revision is empty",
+        error_code == |git_policy|::REV_TOO_LONG -> "Git source revision exceeds 1024 bytes",
+        _ -> "Git source revision must be one closed selector without refspec syntax"
+    }
+}
+
+machine report_hardened_git_result(
+    locator: @[u8],
+    run_result: |native_capture|::Result,
+    out_slice: @[u8],
+    err_slice: @[u8]
+) -> i32
+    reaches |process|::StandardOutput + |process|::StandardError {
+    transition run_result {
+        |native_capture|::Result::SpawnFailed -> {
+            |err|::ErrorConsole::write_line("cannot inspect package source: failed to launch hardened git executable");
+            |command_policies|::package_source_audit_exit_status(true, true, false, false)
+        },
+        |native_capture|::Result::Incomplete -> {
+            |err|::ErrorConsole::write_line("cannot inspect package source: hardened git acquisition timed out or truncated");
+            |command_policies|::package_source_audit_exit_status(true, true, false, false)
+        },
+        |native_capture|::Result::Observed { status, stdout_length, stderr_length } -> {
+            let exited: bool8 = match status {
+                |cp|::ExitStatus::Exited { .. } -> true,
+                |cp|::ExitStatus::Signaled { .. } -> false,
+                |cp|::ExitStatus::Unknown -> false
+            };
+            let process_exit_code: u32 = match status {
+                |cp|::ExitStatus::Exited { code } -> code,
+                |cp|::ExitStatus::Signaled { .. } -> 1u32,
+                |cp|::ExitStatus::Unknown -> 1u32
+            };
+            let audit_outcome: u8 = |command_policies|::classify_git_source_audit_outcome(exited, process_exit_code, stdout_length, out_slice.length);
+            match {
+                audit_outcome == |command_policies|::GIT_AUDIT_OK && stdout_length <= out_slice.length -> {
+                    |console|::Console::write("git source audit (hardened): ");
+                    |console|::Console::write_line(locator);
+                    write_stdout_chunks(@out_slice[0u64..stdout_length], 0u64);
+                    |command_policies|::package_source_audit_exit_status(true, true, true, true)
+                },
+                audit_outcome == |command_policies|::GIT_AUDIT_NO_REFS -> {
+                    |err|::ErrorConsole::write_line("cannot inspect package source: hardened git returned no refs");
+                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                },
+                audit_outcome == |command_policies|::GIT_AUDIT_ABNORMAL_EXIT -> {
+                    |err|::ErrorConsole::write_line("cannot inspect package source: hardened git terminated abnormally");
+                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                },
+                _ -> {
+                    |err|::ErrorConsole::write_line("cannot inspect package source: hardened git failed");
+                    match stderr_length > 0u64 && stderr_length <= err_slice.length {
+                        true -> {
+                            write_stderr_chunks(@err_slice[0u64..stderr_length], 0u64);
+                            match |command_policies|::package_command_report_needs_newline(@err_slice[0u64..stderr_length]) {
+                                true -> |err|::ErrorConsole::write_line(""),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                }
+            }
+        }
+    }
+}
+
 machine run_hardened_git_with_stdout(
     locator: @[u8],
     git_args: @[@[u8]],
@@ -1753,7 +1851,7 @@ machine run_hardened_git_with_stdout(
     transition allocate_bytes_buffer(REPORT_BUFFER_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("cannot inspect package source: virtual memory allocation failed");
-            1i32
+            |command_policies|::package_source_audit_exit_status(true, true, false, false)
         },
         |db|::CreateOutcome::Ok { buffer as err_owned } -> {
             mutable err_buf: |db|::DynamicBuffer<u8> = move err_owned;
@@ -1765,31 +1863,9 @@ machine run_hardened_git_with_stdout(
                 out_slice,
                 |db|::as_mut_slice::<u8>(@mutable err_buf)
             );
+            let exit_code: i32 = report_hardened_git_result(locator, run_result, @out_slice[..], |db|::as_slice::<u8>(@err_buf));
             |db|::release::<u8>(move err_buf);
-            transition run_result {
-                |native_capture|::Result::SpawnFailed -> {
-                    |err|::ErrorConsole::write_line("cannot inspect package source: failed to launch hardened git executable");
-                    1i32
-                },
-                |native_capture|::Result::Incomplete -> {
-                    |err|::ErrorConsole::write_line("cannot inspect package source: hardened git acquisition timed out or truncated");
-                    1i32
-                },
-                |native_capture|::Result::Observed { stdout_length,.. } -> {
-                    match stdout_length > 0u64 && stdout_length <= out_slice.length {
-                        true -> {
-                            |console|::Console::write("git source audit (hardened): ");
-                            |console|::Console::write_line(locator);
-                            write_stdout_chunks(@out_slice[0u64..stdout_length], 0u64);
-                            0i32
-                        },
-                        false -> {
-                            |err|::ErrorConsole::write_line("cannot inspect package source: hardened git returned no refs");
-                            1i32
-                        }
-                    }
-                }
-            }
+            exit_code
         }
     }
 }
@@ -1808,28 +1884,34 @@ public machine run_source_audit(
     match is_git {
         true -> {
             let req: |pm_driver|::SourceAuditRequestSummary = |pm_driver|::check_source_audit_request("git", locator, has_rev);
-            match !req.ok {
-                true -> {
+            let rev_check: |git_policy|::RevisionCheckResult = match has_rev {
+                true -> |git_policy|::validate_git_revision_slice(rev, MAX_GIT_REVISION_BYTES),
+                false -> |git_policy|::RevisionCheckResult { err: |git_policy|::REV_OK, passes: 0u64 }
+            };
+            match {
+                !req.ok -> {
                     |err|::ErrorConsole::write_line("invalid package source request");
                     |process_exit|::ProcessExit::exit_process(|command_policies|::package_source_audit_exit_status(true, false, false, false));
                 },
-                false ->
-                    match !|pm_driver|::is_git_source_locator_valid(locator) {
-                        true -> {
-                            |err|::ErrorConsole::write("invalid package source request: ");
-                            |err|::ErrorConsole::write_line(|pm_driver|::git_source_locator_error_message(locator));
-                            |process_exit|::ProcessExit::exit_process(|command_policies|::package_source_audit_exit_status(true, false, false, false));
-                        },
+                !|pm_driver|::is_git_source_locator_valid(locator) -> {
+                    |err|::ErrorConsole::write("invalid package source request: ");
+                    |err|::ErrorConsole::write_line(|pm_driver|::git_source_locator_error_message(locator));
+                    |process_exit|::ProcessExit::exit_process(|command_policies|::package_source_audit_exit_status(true, false, false, false));
+                },
+                rev_check.err != |git_policy|::REV_OK -> {
+                    |err|::ErrorConsole::write("invalid package source request: ");
+                    |err|::ErrorConsole::write_line(git_revision_error_message(rev_check.err));
+                    |process_exit|::ProcessExit::exit_process(|command_policies|::package_source_audit_exit_status(true, false, false, false));
+                },
+                _ -> {
+                    let git_exit: i32 = blocks? run_hardened_git_source_audit(locator, has_rev, rev);
+                    match git_exit == 0i32 {
+                        true -> {},
                         false -> {
-                            let git_exit: i32 = blocks? run_hardened_git_source_audit(locator, has_rev, rev);
-                            match git_exit == 0i32 {
-                                true -> {},
-                                false -> {
-                                    |process_exit|::ProcessExit::exit_process(git_exit);
-                                }
-                            };
+                            |process_exit|::ProcessExit::exit_process(git_exit);
                         }
-                    }
+                    };
+                }
             };
         },
         false -> {
@@ -1976,6 +2058,21 @@ machine write_review_paths_loop(
     }
 }
 
+machine finish_package_command_status(
+    status: |command_policies|::PackageCommandStatusKind
+)
+    reaches |process_exit|::ProcessExit
+    crashes? Trap
+    crashes? Abort {
+    let exit_code: i32 = |command_policies|::package_command_exit_status(status);
+    match exit_code == 0i32 {
+        true -> {},
+        false -> {
+            |process_exit|::ProcessExit::exit_process(exit_code);
+        }
+    };
+}
+
 machine complete_transaction(
     path: @[u8],
     request: |recovery|::Request,
@@ -1999,6 +2096,7 @@ machine complete_transaction(
                 true -> |console|::Console::write_line(@footer_buf[1u64..footer.written]),
                 false -> |console|::Console::write_line("Published build.omg and omega.lock.")
             };
+            finish_package_command_status(|command_policies|::PackageCommandStatusKind::Published);
         },
         |publication|::Outcome::ReviewRequired { target_count, resolved_targets, accepted_count } -> {
             write_accepted_unread_banner(accepted_count);
@@ -2012,7 +2110,7 @@ machine complete_transaction(
                 false -> 32u64
             };
             write_review_paths_loop(path, @resolved_targets, bounded_count, 0u64);
-            |process_exit|::ProcessExit::exit_process(3);
+            finish_package_command_status(|command_policies|::PackageCommandStatusKind::ReviewRequired);
         },
         |publication|::Outcome::AdmissionError { status } -> {
             |err|::ErrorConsole::write_line(|tx_driver|::admission_error_message(status));
@@ -2034,8 +2132,14 @@ machine complete_transaction(
             report_build_edit(edit_result, @manual_proposal_buf[..]);
             |process_exit|::ProcessExit::exit_process(1);
         },
-        |publication|::Outcome::Discarded -> |console|::Console::write_line(|tx_driver|::discard_report(true)),
-        |publication|::Outcome::NoReview -> |console|::Console::write_line(|tx_driver|::discard_report(false)),
+        |publication|::Outcome::Discarded -> {
+            |console|::Console::write_line(|tx_driver|::discard_report(true));
+            finish_package_command_status(|command_policies|::PackageCommandStatusKind::ReviewDiscarded);
+        },
+        |publication|::Outcome::NoReview -> {
+            |console|::Console::write_line(|tx_driver|::discard_report(false));
+            finish_package_command_status(|command_policies|::PackageCommandStatusKind::ReviewDiscarded);
+        },
         |publication|::Outcome::Recovered ->
             match request {
                 |recovery|::Request::Discard -> |console|::Console::write_line(|tx_driver|::discard_report(false)),
