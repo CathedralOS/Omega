@@ -1,0 +1,52 @@
+// A command stores each native host spelling immediately before its
+// canonical guest name. Sorting the mounts only moves the entries.
+// Before installation backing_id is the start of the host spelling.
+use {platform_custody}/directories/directory_mappings.omg as mounts;
+use {omega_source_text}/source_text.omg as text;
+use validation.omg as policy;
+
+public machine insert(
+    header: @mutable |mounts|::DirectoryMappingsHeader,
+    entries: @mutable [|mounts|::MountEntry],
+    pool: @mutable [u8],
+    mapping: @[u8],
+    writable: bool8,
+    reject_colon: bool8
+) -> u8 {
+    let checked: |policy|::DirectoryMappingCheck = |policy|::validate_directory_mapping(mapping, reject_colon);
+    let split: u64 = checked.separator;
+    let start: u64 = header.pool_used;
+    transition {
+        checked.status != |policy|::DIR_MAP_OK || mapping.length < 3 || split > mapping.length - 3 -> |mounts|::MAP_ERR_INVALID_INPUT,
+        start > pool.length || split > pool.length - start -> |mounts|::MAP_ERR_CAPACITY,
+        _ -> {
+            mutable next: |mounts|::DirectoryMappingsHeader = $header;
+            next.pool_used = start + split;
+            let access: u8 = match writable {
+                true -> |mounts|::ACCESS_READ_WRITE,
+                false -> |mounts|::ACCESS_READ_ONLY
+            };
+            let status: u8 = |mounts|::mappings_insert_slice(@mutable next, entries, pool, @mapping[split + 2..], start, access, reject_colon);
+            match status == |mounts|::MAP_OK {
+                true -> {
+                    _ = |text|::append_bytes(pool, start, @mapping[..split]);
+                    $header = next;
+                },
+                false -> {}
+            };
+            status
+        }
+    }
+}
+
+public machine host(
+    entry: |mounts|::MountEntry,
+    pool: @[u8]
+) -> @[u8] {
+    let start: u64 = entry.backing_id;
+    let end: u64 = entry.guest_start;
+    match start < end && end <= pool.length {
+        true -> @pool[start..end],
+        false -> @pool[..0]
+    }
+}

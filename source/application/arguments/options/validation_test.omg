@@ -1,3 +1,5 @@
+use directories.omg;
+use {platform_custody}/directories/directory_mappings.omg as mounts;
 use validation.omg as cap;
 use version.omg;
 use {backend_target}/target_profile.omg as targets;
@@ -399,4 +401,26 @@ public machine test_cli_version_line_formatting()
 
     let tiny_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_LINUX_X64, @mutable line_buf[0u64..12u64]);
     assert_true(!tiny_res.ok && tiny_res.len == 0u64);
+}
+
+public machine test_directory_inputs_keep_mount_identity_and_native_host_bytes()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap {
+    mutable header: |mounts|::DirectoryMappingsHeader = |mounts|::mappings_empty_header();
+    mutable entries: [|mounts|::MountEntry; 3];
+    mutable pool: [u8; 32];
+    let native: [u8; 5] = [255u8, 58u8, 58u8, 47u8, 122u8];
+    let invalid: [u8; 5] = [122u8, 58u8, 58u8, 47u8, 255u8];
+    assert_true(|directories|::insert(@mutable header, @mutable entries[..], @mutable pool[..], @native[..], false, false) == |mounts|::MAP_OK);
+    assert_true(|directories|::insert(@mutable header, @mutable entries[..], @mutable pool[..], "aa::/b::/", true, false) == |mounts|::MAP_OK);
+    assert_true(header.count == 2 && header.pool_used == 10);
+    assert_true(entries[0].access == |mounts|::ACCESS_READ_WRITE && entries[1].access == |mounts|::ACCESS_READ_ONLY);
+    assert_true(|entry|::bytes_equal(|directories|::host(entries[0], @pool[..]), "aa::/b"));
+    assert_true(|entry|::bytes_equal(|directories|::host(entries[1], @pool[..]), @native[..1]));
+    assert_true(|directories|::insert(@mutable header, @mutable entries[..], @mutable pool[..], "other::/z", true, false) == |mounts|::MAP_ERR_ALREADY_EXISTS);
+    assert_true(|directories|::insert(@mutable header, @mutable entries[..], @mutable pool[..], @invalid[..], true, false) == |mounts|::MAP_ERR_INVALID_INPUT);
+    assert_true(|directories|::insert(@mutable header, @mutable entries[..], @mutable pool[..11], "xx::/b", true, false) == |mounts|::MAP_ERR_CAPACITY);
+    assert_true(header.count == 2 && header.pool_used == 10);
+    let resolved: |mounts|::ResolveResult = |mounts|::mappings_resolve_file_slice(@header, @entries[..], @pool[..], "/z/item", false);
+    assert_true(resolved.status == |mounts|::MAP_OK && resolved.access == |mounts|::ACCESS_READ_ONLY && resolved.backing_id == entries[1].backing_id);
 }

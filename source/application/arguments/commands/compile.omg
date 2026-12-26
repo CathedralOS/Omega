@@ -1,3 +1,5 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use arguments/directory_inputs.omg as directories;
 use {compiler_build_settings}/optimization_requests.omg as rollback;
 use arguments/cursor.omg;
 use {cli_options}/build_section.omg as section;
@@ -22,7 +24,7 @@ public machine parse_build(
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
     blocks?
     terminates? {
     mutable options: |compile|::BuildOptions = |compile|::BuildOptions { bare: bare, .. };
@@ -105,7 +107,7 @@ machine build_arguments(
     options: @mutable |compile|::BuildOptions,
     first_token: bool8
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
     blocks?
     terminates? {
     transition |cursor|::next_argument(args, output, false) {
@@ -152,7 +154,7 @@ machine build_arguments(
                                             transition count <= output.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true -> {
-                                                    transition accept_build_value(kind, @output[..count], value_index, options, names, inputs) {
+                                                    transition accept_build_value(kind, @output[..count], value_index, options, names, inputs, @mutable args.build_directories) {
                                                         BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options, false),
                                                         BuildStep::Stop { command } -> command,
                                                         _ -> |request|::Invocation::ReadError
@@ -186,7 +188,7 @@ data BuildValue [copy] {
     case Validator;
     case Profile;
     case WorkBudget;
-    case BuildDirectoryMapping;
+    case BuildDirectoryMapping(writable: bool8);
     case AllowService;
 }
 
@@ -247,7 +249,7 @@ machine missing_build_value(
                             true -> |compile|::BuildRefusal::InvalidWorkBudget,
                             false -> |compile|::BuildRefusal::MissingWorkBudget
                         },
-                    BuildValue::BuildDirectoryMapping ->
+                    BuildValue::BuildDirectoryMapping { .. } ->
                         match invalid {
                             true -> |compile|::BuildRefusal::InvalidBuildDirectoryMapping,
                             false -> |compile|::BuildRefusal::MissingBuildDirectoryMapping
@@ -266,15 +268,17 @@ machine accept_build_value(
     index: u64,
     options: @mutable |compile|::BuildOptions,
     names: @mutable |compile|::TargetNames,
-    inputs: @mutable |capture|::Inventory
-) -> BuildStep {
+    inputs: @mutable |capture|::Inventory,
+    mounts: @mutable |directories|::Scope
+) -> BuildStep
+    reaches |vm|::OsPageMemory {
     let valid: bool8 = match kind {
         BuildValue::Input { .. } -> |policies|::option_value_admissible(value),
         BuildValue::Directory -> |policies|::option_value_admissible(value),
         BuildValue::Report -> |policies|::option_value_admissible(value),
         BuildValue::Profile -> |build_profile|::retain(@mutable inputs.profile, value),
         BuildValue::WorkBudget -> |policies|::option_value_admissible(value),
-        BuildValue::BuildDirectoryMapping -> |policies|::option_value_admissible(value),
+        BuildValue::BuildDirectoryMapping { .. } -> |policies|::option_value_admissible(value),
         _ -> |policies|::take_value_admissible(value)
     };
     transition {
@@ -369,15 +373,18 @@ machine accept_build_value(
             }
         },
         kind in BuildValue::BuildDirectoryMapping -> {
-            let check: |policies|::DirectoryMappingCheck = |policies|::validate_directory_mapping(value, false);
-            transition check.status == |policies|::DIR_MAP_OK {
+            let accepted: bool8 = match kind {
+                BuildValue::BuildDirectoryMapping { writable } -> |directories|::retain(mounts, value, writable),
+                _ -> false
+            };
+            transition accepted {
                 false -> BuildStep::Stop {
                         command: |request|::Invocation::BuildUsage {
                             reason: |compile|::BuildRefusal::InvalidBuildDirectoryMapping
                         }
                     },
                 true -> {
-                    options.build_dir_mapping_count = options.build_dir_mapping_count +| 1u64;
+                    options.build_dir_mapping_count = mounts.header.count;
                     BuildStep::Next
                 }
             }
@@ -478,7 +485,7 @@ machine build_option(
                 |tokens|::bytes_equal(token, "--exclude-tag") -> BuildStep::TestSelector { kind: |filters|::Kind::ExcludeTag },
                 |tokens|::bytes_equal(token, "--psi-work-budget") -> build_value(BuildValue::WorkBudget, options.has_psi_work_budget, token.length),
                 |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
-                    BuildStep::Value { kind: BuildValue::BuildDirectoryMapping },
+                    BuildStep::Value { kind: BuildValue::BuildDirectoryMapping { writable: |tokens|::bytes_equal(token, "--build-directories-readwrite") } },
                 |tokens|::bytes_equal(token, "--allow") -> BuildStep::Value { kind: BuildValue::AllowService },
                 |tokens|::bytes_equal(token, "--build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: false } },
                 |tokens|::bytes_equal(token, "--optional-build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: true } },

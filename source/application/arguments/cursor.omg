@@ -1,3 +1,5 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use arguments/directory_inputs.omg as directories;
 // Read process arguments in order. Only option scanning skips global --verbose flags.
 use {system}/arguments/arguments.omg as argv;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -11,8 +13,30 @@ use {cli_options}/build_section.omg as section;
 use {cli_options}/test_selection.omg as filters;
 
 public data Arguments {
+    build_directories: |directories|::Scope;
+    product_directories: |directories|::Scope;
     index: u64;
     verbose: bool8;
+}
+
+public machine start(
+    windows: bool8
+) -> Arguments {
+    Arguments {
+        index: 1,
+        verbose: false,
+        build_directories: |directories|::empty(windows),
+        product_directories: |directories|::empty(windows)
+    }
+}
+
+public machine release(
+    args: Arguments
+)
+    reaches |vm|::OsPageMemory {
+    let { index as _, verbose as _, build_directories, product_directories } = move args;
+    |directories|::release(move build_directories);
+    |directories|::release(move product_directories);
 }
 
 public machine next_value(
