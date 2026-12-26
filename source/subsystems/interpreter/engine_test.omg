@@ -2953,6 +2953,42 @@ machine write_scalar_types(
     _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], length);
 }
 
+machine write_reference_types(
+    bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter
+)
+    crashes? Trap {
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0);
+    write_scalar_pair(bufs, writer, scalar_i64_type(), scalar_u64_type());
+    let types: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    types[2].header.type_id = 36;
+    types[2].header.shape.shape_tag = |stype|::TAG_REFERENCE;
+    types[2].header.shape.offset = writer.offset;
+    types[2].target_type = 34;
+    types[2].target_access = |tags|::ACCESS_SHARED_BORROW;
+    _ = |wire|::write_id(writer, @mutable bufs.semantic[..], 34);
+    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW);
+}
+
+machine write_shared_home(
+    bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    first: u64,
+    place: u64,
+    value: u64
+) {
+    write_u64_const_op(writer, @mutable bufs.semantic[..], first, place, scalar_i64_type(), value, 0);
+    write_op_header_struct(writer, @mutable bufs.semantic[..], first +| 1, place, 34);
+    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], 117);
+    _ = |wire|::write_id(writer, @mutable bufs.semantic[..], place);
+    _ = |wire|::write_optional_id(writer, @mutable bufs.semantic[..], false, 0);
+    write_op_trailer(writer, @mutable bufs.semantic[..]);
+    write_op_header_struct(writer, @mutable bufs.semantic[..], first +| 2, place +| 1, 36);
+    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], 69);
+    write_whole_struct_arg(writer, @mutable bufs.semantic[..], place, |tags|::ACCESS_SHARED_BORROW);
+    write_op_trailer(writer, @mutable bufs.semantic[..]);
+}
+
 // A constructor owns its two reference values. Both must still borrow the
 // same home, with no write access to its contents.
 machine run_reference_array(
@@ -2964,16 +3000,8 @@ machine run_reference_array(
     terminates?
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    write_scalar_pair(bufs, @mutable writer, scalar_i64_type(), scalar_u64_type());
+    write_reference_types(bufs, @mutable writer);
     let types: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
-    types[2].header.type_id = 36;
-    types[2].header.shape.shape_tag = |stype|::TAG_REFERENCE;
-    types[2].header.shape.offset = writer.offset;
-    types[2].target_type = 34;
-    types[2].target_access = |tags|::ACCESS_SHARED_BORROW;
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 34);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW);
     types[3].header.type_id = 37;
     types[3].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
     types[3].header.shape.offset = writer.offset;
@@ -6071,12 +6099,64 @@ machine product_assignment(
     writer.offset
 }
 
+machine run_reference_store(
+    bufs: @mutable EngineTestBufs,
+    operation: u8,
+    requested: u8
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    write_reference_types(bufs, @mutable writer);
+    let types: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    types[3].header.type_id = 37;
+    types[3].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    types[3].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    write_word_field(@mutable writer, @mutable bufs.semantic[..], 91, 9, 36);
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 8);
+    write_shared_home(bufs, @mutable writer, 1, 1, 11);
+    write_shared_home(bufs, @mutable writer, 4, 3, 85);
+
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 7, 5, 37);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 68);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 91);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 2);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2, |tags|::ACCESS_OWNED);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+
+    write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 8);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], operation);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 5);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 91);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 4, requested);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 9);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    run_module_with_types(bufs, writer.offset, 0, 0, 4)
+}
+
 public machine test_structural_store_requires_a_unit_result_and_whole_value(
     bufs: @mutable EngineTestBufs
 )
     satisfies EngineTests::dispatch
     terminates?
     crashes? Trap {
+    // A replacement installs the second descriptor and leaves both homes intact.
+    require_ok(is_complete_unit(run_reference_store(bufs, 118, |tags|::ACCESS_OWNED)));
+    let first: u64 = vm_place(@bufs.vm, 0).root_id;
+    let second: u64 = vm_place(@bufs.vm, 2).root_id;
+    let record: u64 = vm_place(@bufs.vm, 4).root_id;
+    let slot: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_FIELD, 9);
+    let stored: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, record, slot);
+    require_ok(stored.found && first != second && stored.binding.root_id == second && stored.binding.type_id == 34);
+    require_ok(stored.binding.access == |tags|::ACCESS_SHARED_BORROW && !stored.binding.layout.writable);
+    require_ok(|st|::cell_get(@bufs.vm, first, |st|::empty_path()).val.lo == 11 && |st|::cell_get(@bufs.vm, second, |st|::empty_path()).val.lo == 85);
+    require_ok(is_malformed(run_reference_store(bufs, 78, |tags|::ACCESS_OWNED)));
+    require_ok(is_malformed(run_reference_store(bufs, 118, |tags|::ACCESS_SHARED_BORROW)));
     reject(bufs, 118, |tags|::CALL_RESULT_SCALAR, false);
     reject(bufs, 157, |tags|::CALL_RESULT_STRUCTURAL, false);
     reject(bufs, 118, |tags|::CALL_RESULT_UNIT, true);

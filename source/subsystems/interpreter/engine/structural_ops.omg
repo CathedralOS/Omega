@@ -818,7 +818,20 @@ machine exec_store_struct_field(
         false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
     };
     let sa: |paths|::StructArgRead = match !has_result && fid.status == |codec|::CODEC_OK {
-        true -> |paths|::eval_structural_argument_with_access(reader, semantic, stypes, vm, |tags|::ACCESS_OWNED, true),
+        // The store owns a whole value. A reference field can own a copy
+        // of a shared descriptor without owning the referenced storage.
+        true ->
+            |paths|::read_argument(
+                reader,
+                semantic,
+                stypes,
+                vm,
+                |paths|::ArgumentPolicy {
+                    required_access: |tags|::ACCESS_OWNED,
+                    whole: true,
+                    constructor: fid.value != 0
+                }
+            ),
         false -> |paths|::StructArgRead {
                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 binding: |st|::empty_place()
@@ -845,12 +858,45 @@ machine exec_store_struct_field(
                     };
                     let depth: u64 = (pl.binding.path.len as u64) + (pr.path.len as u64);
                     let complete: bool8 = (parent.len as u64) == depth && (fid.value == 0 || target.len > parent.len);
-                    match complete && |st|::store_payload(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, target, replace) {
+                    let stored: bool8 = match {
+                        !complete -> false,
+                        sa.binding.access == |tags|::ACCESS_OWNED ->
+                            |st|::store_payload(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, target, replace),
+                        _ -> store_shared_field(vm, stypes, pl.binding.root_id, parent, pr.type_id, fid.value, sa.binding, replace)
+                    };
+                    match stored {
                         true -> |eng|::cont_op(),
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 89u8 })
                     }
                 }
             }
+        }
+    }
+}
+
+machine store_shared_field(
+    vm: @mutable |st|::InterpreterState,
+    stypes: @[|structural|::StructuralRow],
+    root: u64,
+    parent: |st|::PathKey,
+    owner: u64,
+    field: u64,
+    value: |st|::PlaceBinding,
+    replace: bool8
+) -> bool8 {
+    let record: u64 = |idx|::unwrap_ref_type_loop(stypes, owner, 8);
+    let selected: u64 = |st|::parent_case_id_ref(@parent);
+    let slot: u64 = |paths|::declared_field_slot(vm, record, selected, field);
+    let meta: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
+    transition {
+        field == 0 || root == 0 || slot >= meta.length || meta[slot].target_type != value.type_id -> false,
+        value.kind != |st|::PLACE_HOME || value.access != |tags|::ACCESS_SHARED_BORROW || value.layout.writable || value.root_id == 0 -> false,
+        _ -> {
+            let path: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_FIELD, meta[slot].identity as u64);
+            mutable loan: |st|::PlaceBinding = value;
+            loan.type_id = |paths|::shared_referent(stypes, value.type_id);
+            loan.type_id != 0 && path.len > parent.len && |st|::retire_payload(vm, |st|::Retirement::Subtree { root: root, prefix: path }, false, replace)
+                && |st|::byte_field_set_ref(vm, root, @path, @loan)
         }
     }
 }
