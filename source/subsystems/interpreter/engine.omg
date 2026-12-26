@@ -1900,8 +1900,10 @@ machine exec_boundary_call_op(
                     let row: |access_calling|::BoundaryMachineRow = bm_rows[bl.index];
                     let providers_ro: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
                     let has_installed_provider: bool8 = vm.provider_count == bcount && bl.index < providers_ro.length && providers_ro[bl.index] != 0u64;
-                    transition has_installed_provider {
-                        true ->
+                    transition {
+                        has_installed_provider && !|providers|::arguments_satisfy(semantic, @row, |st|::opt_as_slice::<|st|::ArgumentQualifications>(@vm.tmp_place_quals), counts.structural) ->
+                            yield_op(RunEvent::Malformed { code: 102u8 }),
+                        has_installed_provider ->
                             |ctl|::call_provider(
                                 semantic,
                                 |st|::catalog_machines_prefix(catalog_bufs, mcount),
@@ -1915,7 +1917,7 @@ machine exec_boundary_call_op(
                                 has_pres,
                                 pres_id
                             ),
-                        false -> {
+                        _ -> {
                             let slot: |st|::IndexLookupResult = |st|::find_host_boundary_slot(vm, bid.value);
                             let adapters_ro: @[|st|::HostAdapterSlot] = |st|::opt_as_slice::<|st|::HostAdapterSlot>(@vm.host_adapters);
                             let tmp_pl_ro: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);

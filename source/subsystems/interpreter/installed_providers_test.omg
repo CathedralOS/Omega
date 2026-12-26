@@ -117,6 +117,27 @@ public machine test_install_joins_the_selected_target_schema_and_body(
     implementations[0].contract.structural_parameter_count = 1;
     |fixtures|::require_ok(|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
     |fixtures|::require_ok(installed[0] == 43);
+    // Two canonical lists of one requirement on argument zero. The wire
+    // position after the empty path contains the exact applied domain ID.
+    mutable bytes: [u8; 48];
+    bytes[0] = 1;
+    bytes[12] = 41;
+    bytes[20] = 1;
+    bytes[32] = 41;
+    boundaries[0].has_contract_clauses = true;
+    bufs.tables.provider_candidates[0].required_domains_start = 20;
+    bufs.tables.provider_candidates[0].required_domain_count = 1;
+    bufs.tables.provider_candidates[0].realized_service_ceiling_start = 40;
+    bufs.tables.provider_selections[0].target_start = 40;
+    bufs.tables.provider_selections[0].target_length = 1;
+    bytes[40] = 120;
+    |fixtures|::require_ok(|providers|::install(@bytes[..], "x", @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
+    bytes[32] = 42;
+    |fixtures|::require_ok(!|providers|::install(@bytes[..], "x", @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
+    bufs.tables.provider_selections[0].target_start = 1;
+    bufs.tables.provider_selections[0].target_length = 12;
+    bufs.tables.provider_candidates[0].required_domain_count = 0;
+    boundaries[0].has_contract_clauses = false;
     implementations[0].contract.result_structural_type_id = 27;
     |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
     implementations[0].contract.result_structural_type_id = 23;
@@ -186,4 +207,45 @@ machine test_install_binary_numeric_boundary(
         |providers|::install(bytes, "linux_x86_64", @counts, @bufs.tables, @boundaries[..], |st|::catalog_machines(@bufs.catalog_bufs), @mutable bodies[..])
             && bodies[0] == 0
     }
+}
+
+public machine test_fused_calls_require_exact_argument_path_and_domain(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies InstalledProviderTests::run
+    terminates?
+    crashes? Trap {
+    mutable bytes: [u8; 64];
+    let boundary: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow { has_contract_clauses: true, structural_parameter_count: 1, .. };
+    mutable args: [|st|::ArgumentQualifications; 1];
+    // Require domain 41 at the root. A superset on the same argument suffices.
+    bytes[0] = 1;
+    bytes[12] = 41;
+    bytes[24] = 2;
+    bytes[28] = 37;
+    bytes[36] = 41;
+    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
+    args[0].carried.qual_start = 24;
+    args[0].carried.qual_end = 44;
+    |fixtures|::require_ok(|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
+    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 0));
+    bytes[4] = 1;
+    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
+    bytes[4] = 0;
+    bytes[12] = 42;
+    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
+    // A matching root is insufficient for a projected requirement.
+    bytes[8] = 1;
+    bytes[12] = 3;
+    bytes[13] = 41;
+    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
+    args[0].carried.proj_qual_start = 44;
+    args[0].carried.proj_qual_end = 61;
+    bytes[44] = 1;
+    bytes[48] = 1;
+    bytes[52] = 3;
+    bytes[53] = 41;
+    |fixtures|::require_ok(|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
+    bytes[52] = 10;
+    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
 }

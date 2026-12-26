@@ -187,6 +187,7 @@ public data ProviderCandidateRow [copy] {
     signature_parameter_start: u64;
     signature_parameter_count: u64;
     positional_parameter_count: u64;
+    required_domains_start: u64;
     required_domain_count: u64;
     realized_service_ceiling_start: u64;
     realized_service_ceiling_count: u64;
@@ -2091,6 +2092,7 @@ machine decode_provider_candidate_row(
         true -> decode_parameter_refinement_list(wire_reader, bytes),
         false -> signature_parameters
     };
+    let required_domains_start: u64 = wire_reader.offset;
     let required_domains: ReadCountResult = match positional_parameters.status == |codec|::CODEC_OK {
         true -> decode_domain_requirement_list(wire_reader, bytes),
         false -> positional_parameters
@@ -2121,6 +2123,7 @@ machine decode_provider_candidate_row(
             row.signature_parameter_start = signature_parameter_start;
             row.signature_parameter_count = signature_parameters.count;
             row.positional_parameter_count = positional_parameters.count;
+            row.required_domains_start = required_domains_start;
             row.required_domain_count = required_domains.count;
             row.realized_service_ceiling_start = realized_service_ceiling_start;
             row.realized_service_ceiling_count = realized_ceiling.count;
