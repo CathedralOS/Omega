@@ -16,7 +16,7 @@ pub enum TerminalScalarValue {
     /// Concrete integer runtime value whose magnitude exceeds compact `i128`/`u128`.
     WideInteger {
         scalar_type: IntegerType,
-        value: Box<bignum::BigInt>,
+        value: std::sync::Arc<bignum::BigInt>,
     },
     IeeeFloat(IeeeFloatValue),
     Callable {
@@ -55,7 +55,7 @@ impl TerminalScalarValue {
         }
         scalar_type.admits_big(&value).then(|| Self::WideInteger {
             scalar_type,
-            value: Box::new(value),
+            value: std::sync::Arc::new(value),
         })
     }
 
@@ -65,7 +65,9 @@ impl TerminalScalarValue {
             Self::Integer { scalar_type, value } => {
                 Some((*scalar_type, IntegerType::big_from_compact(*value)))
             }
-            Self::WideInteger { scalar_type, value } => Some((*scalar_type, (**value).clone())),
+            Self::WideInteger { scalar_type, value } => {
+                Some((*scalar_type, value.as_ref().clone()))
+            }
             _ => None,
         }
     }
@@ -134,7 +136,7 @@ impl TerminalScalarValue {
             Self::WideInteger { scalar_type, value } => {
                 semantic_vocabulary::ScalarTerm::WideInteger {
                     scalar_type: *scalar_type,
-                    value: value.clone(),
+                    value: Box::new(value.as_ref().clone()),
                 }
             }
             Self::IeeeFloat(value) => semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(*value),

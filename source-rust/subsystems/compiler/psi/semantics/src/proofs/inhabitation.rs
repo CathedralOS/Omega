@@ -757,7 +757,7 @@ pub struct TerminalContracts<'a> {
 
 enum DeclarationRows<'a> {
     Ordered(&'a [StructuralTypeDeclaration]),
-    Indexed(Box<[&'a StructuralTypeDeclaration]>),
+    Indexed(std::sync::Arc<[&'a StructuralTypeDeclaration]>),
 }
 
 impl<'a> TerminalContracts<'a> {
@@ -773,12 +773,12 @@ impl<'a> TerminalContracts<'a> {
 
     /// Use for noncontiguous inputs. Prefer `from_slice` for module tables.
     pub fn new(declarations: impl IntoIterator<Item = &'a StructuralTypeDeclaration>) -> Self {
-        let mut rows: Box<[_]> = declarations.into_iter().collect();
+        let mut rows: Vec<&'a StructuralTypeDeclaration> = declarations.into_iter().collect();
         if !rows.is_sorted_by_key(|row| row.id) {
             rows.sort_unstable_by_key(|row| row.id);
         }
         Self {
-            rows: DeclarationRows::Indexed(rows),
+            rows: DeclarationRows::Indexed(std::sync::Arc::from(rows)),
         }
     }
 

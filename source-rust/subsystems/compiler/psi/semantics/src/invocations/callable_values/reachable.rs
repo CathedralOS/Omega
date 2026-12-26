@@ -182,7 +182,7 @@ const EMPTY_FORMAL_INPUT_SLOT: u32 = u32::MAX;
 #[derive(Default)]
 pub(super) struct FormalInputTable {
     entries: Vec<FormalInputEntry>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl FormalInputTable {
@@ -200,11 +200,11 @@ impl FormalInputTable {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_FORMAL_INPUT_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_FORMAL_INPUT_SLOT; capacity];
         for (entry_index, entry) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, entry.hash, entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     pub(super) fn lookup(
@@ -257,6 +257,8 @@ impl FormalInputTable {
             let new_capacity = slots.len().saturating_mul(2);
             self.rebuild_slots(new_capacity);
         } else {
+            let slots =
+                std::sync::Arc::get_mut(slots).expect("FormalInputTable slots uniquely owned");
             Self::place_slot(slots, hash, entry_index);
         }
         entry_index

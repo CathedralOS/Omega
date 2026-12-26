@@ -116,14 +116,14 @@ impl AccessRamOrigin {
 /// Sparse machine IDs never determine the allocation size.
 pub struct MachineReachability<'a> {
     module: &'a TerminalModule,
-    words: Box<[u64]>,
+    words: std::sync::Arc<[u64]>,
 }
 
 impl<'a> MachineReachability<'a> {
     pub fn new(module: &'a TerminalModule) -> Self {
         Self {
             module,
-            words: vec![0; module.machines.len().div_ceil(64)].into_boxed_slice(),
+            words: std::sync::Arc::from(vec![0; module.machines.len().div_ceil(64)]),
         }
     }
 
@@ -142,7 +142,8 @@ impl<'a> MachineReachability<'a> {
     /// Return the resolved body and whether this was its first visit.
     pub fn visit(&mut self, id: MachineId) -> Option<(&'a terminal_psi::TerminalMachine, bool)> {
         let slot = self.position(id)?;
-        let word = &mut self.words[slot / 64];
+        let word = &mut std::sync::Arc::get_mut(&mut self.words)
+            .expect("MachineReachability words uniquely owned")[slot / 64];
         let mask = 1u64 << (slot % 64);
         let first_visit = *word & mask == 0;
         *word |= mask;

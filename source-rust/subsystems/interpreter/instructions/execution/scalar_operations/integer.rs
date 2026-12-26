@@ -2295,7 +2295,7 @@ mod tests {
         assert!(integer_bit_operation(SwapBytes, word, &high_bit).is_err());
         let wide = TerminalScalarValue::WideInteger {
             scalar_type: double_word,
-            value: Box::new(bignum::BigInt::from_u64(1).shl_bits(64)),
+            value: std::sync::Arc::new(bignum::BigInt::from_u64(1).shl_bits(64)),
         };
         assert!(integer_bit_operation(LeadingZeros, double_word, &wide).is_err());
         let host = TerminalScalarValue::HostAddress {
@@ -2397,7 +2397,7 @@ mod tests {
         );
         let wide = TerminalScalarValue::WideInteger {
             scalar_type: IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 256).unwrap(),
-            value: Box::new(bignum::BigInt::from_u64(1).shl_bits(200)),
+            value: std::sync::Arc::new(bignum::BigInt::from_u64(1).shl_bits(200)),
         };
         assert!(matches!(
             compare_integer_values(&interpreter(0), &wide),

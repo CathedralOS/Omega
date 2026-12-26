@@ -63,7 +63,7 @@ fn candidates_refusal(
         source_span,
         reason,
         site: terminal_check_tables::RefusalSite::Machine(error.machine, concerns),
-        detail: error.detail,
+        detail: error.detail.as_ref().into(),
         obligation: None,
     }
 }

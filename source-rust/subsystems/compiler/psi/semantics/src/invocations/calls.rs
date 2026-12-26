@@ -172,7 +172,7 @@ pub(crate) fn folded_nominal_types_match(
 #[derive(Default)]
 struct SeenStructuralTypes {
     low_words: [u64; 4], // Inline 256-bit set for dense IDs `< 256`; avoids heap allocation on small modules.
-    overflow_keys: Option<Box<[u64]>>, // Power-of-two open-addressed table; `0` is the empty sentinel because `StructuralTypeId` is non-zero.
+    overflow_keys: Option<std::sync::Arc<[u64]>>, // Power-of-two open-addressed table; `0` is the empty sentinel because `StructuralTypeId` is non-zero.
     overflow_occupied: usize, // Count of non-zero entries in `overflow_keys`; grows at > 75% load (`(n + 1) * 4 > slots * 3`).
 }
 
@@ -194,7 +194,7 @@ impl SeenStructuralTypes {
             .as_ref()
             .map_or(Self::INITIAL_OVERFLOW_SLOTS, |slots| slots.len() * 2);
         let mask = next_slots - 1;
-        let mut next_keys = vec![0u64; next_slots].into_boxed_slice();
+        let mut next_keys = vec![0u64; next_slots];
         if let Some(previous) = &self.overflow_keys {
             for &existing in previous.iter() {
                 if existing == 0 {
@@ -207,7 +207,7 @@ impl SeenStructuralTypes {
                 next_keys[slot_index] = existing;
             }
         }
-        self.overflow_keys = Some(next_keys);
+        self.overflow_keys = Some(std::sync::Arc::from(next_keys));
     }
 
     #[inline]
@@ -227,10 +227,12 @@ impl SeenStructuralTypes {
         if (self.overflow_occupied + 1) * 4 > current_slots * 3 {
             self.grow_overflow();
         }
-        let slots = self
-            .overflow_keys
-            .as_mut()
-            .expect("overflow slots initialized");
+        let slots = std::sync::Arc::get_mut(
+            self.overflow_keys
+                .as_mut()
+                .expect("overflow slots initialized"),
+        )
+        .expect("SeenStructuralTypes overflow_keys uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_index = Self::mix_id(raw_id) & mask;
         loop {
@@ -514,7 +516,7 @@ struct VisitedTypePairSet {
         semantic_vocabulary::StructuralTypeId,
         semantic_vocabulary::StructuralTypeId,
     )>, // Insertion-ordered pairs; scanned linearly until `rows.len() > VISITED_TYPE_PAIR_INLINE_LIMIT`.
-    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index into `rows`; `EMPTY_VISITED_TYPE_PAIR_SLOT` marks empty slots and grows at >= 50% load.
+    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressed index into `rows`; `EMPTY_VISITED_TYPE_PAIR_SLOT` marks empty slots and grows at >= 50% load.
 }
 
 impl VisitedTypePairSet {
@@ -549,7 +551,7 @@ impl VisitedTypePairSet {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_VISITED_TYPE_PAIR_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_VISITED_TYPE_PAIR_SLOT; slot_count];
         let mask = slot_count - 1;
         for (row_position, &(actual, expected)) in self.rows.iter().enumerate() {
             let mut slot_position = (type_pair_hash(actual, expected) as usize) & mask;
@@ -558,7 +560,7 @@ impl VisitedTypePairSet {
             }
             slots[slot_position] = Self::encode_slot(row_position);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn insert(
@@ -579,6 +581,8 @@ impl VisitedTypePairSet {
                 self.rebuild_slots(next_slot_count);
                 return true;
             }
+            let slots =
+                std::sync::Arc::get_mut(slots).expect("VisitedTypePairSet slots uniquely owned");
             let mask = slots.len() - 1;
             let mut slot_position = (type_pair_hash(pair.0, pair.1) as usize) & mask;
             while slots[slot_position] != EMPTY_VISITED_TYPE_PAIR_SLOT {

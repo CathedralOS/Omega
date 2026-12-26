@@ -305,7 +305,7 @@ fn binder_occurrences_share_words_and_reset_between_applications() {
 // need a separate index, and that index borrows the original rows.
 struct DeclarationIndex<'module, Row, Key> {
     rows: &'module [Row], // Original slice; queried directly by 1-based slot or binary search when strictly ordered.
-    sorted: Box<[&'module Row]>, // Non-empty only when `rows` is not strictly increasing by `identity`.
+    sorted: std::sync::Arc<[&'module Row]>, // Non-empty only when `rows` is not strictly increasing by `identity`.
     identity: Key,
 }
 
@@ -315,19 +315,20 @@ where
     Identity: arena::NumericId,
 {
     fn new(rows: &'module [Row], identity: Key) -> Option<Self> {
-        let mut sorted: Box<[&Row]> = Box::default();
+        let mut sorted: std::sync::Arc<[&Row]> = std::sync::Arc::default();
         if !rows
             .windows(2)
             .all(|pair| identity(&pair[0]) < identity(&pair[1]))
         {
-            sorted = rows.iter().collect();
-            sorted.sort_unstable_by_key(|row| identity(row));
-            if sorted
+            let mut entries: Vec<&Row> = rows.iter().collect();
+            entries.sort_unstable_by_key(|row| identity(row));
+            if entries
                 .windows(2)
                 .any(|pair| identity(pair[0]) == identity(pair[1]))
             {
                 return None;
             }
+            sorted = std::sync::Arc::from(entries);
         }
         Some(Self {
             rows,

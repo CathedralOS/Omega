@@ -686,7 +686,7 @@ mod tests {
 
         let negative_wide = TerminalScalarValue::WideInteger {
             scalar_type: unsigned_64,
-            value: Box::new(bignum::BigInt::from(-1i64)),
+            value: std::sync::Arc::new(bignum::BigInt::from(-1i64)),
         };
         assert!(!scalar_argument_admitted(&negative_wide, expected));
 

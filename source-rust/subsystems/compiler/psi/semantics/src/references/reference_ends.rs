@@ -302,14 +302,14 @@ pub struct Error {
     pub operation: Option<OperationId>,
     pub edge: Option<EdgeId>,
     pub block: Option<BlockId>,
-    pub detail: Box<str>,
+    pub detail: std::sync::Arc<str>,
 }
 
 impl Error {
     fn local(
         machine: MachineId,
         operation: Option<OperationId>,
-        detail: impl Into<Box<str>>,
+        detail: impl Into<std::sync::Arc<str>>,
     ) -> Self {
         Self {
             machine,
@@ -341,7 +341,7 @@ impl Error {
         position: DescriptorPosition,
         fallback_operation: Option<OperationId>,
         kind: ErrorKind,
-        detail: impl Into<Box<str>>,
+        detail: impl Into<std::sync::Arc<str>>,
     ) -> Self {
         let block = machine.block(&position.0);
         if let Some(operation) = block

@@ -79,7 +79,7 @@ fn hash_proposition_id(id: PropositionId) -> u64 {
 #[derive(Default)]
 struct AtomCorrespondenceTable {
     entries: Vec<(PropositionId, PropositionId)>, // `(source_atom, target_atom)` pairs; scanned linearly up to `ATOM_CORRESPONDENCE_INLINE_LIMIT`.
-    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index into `entries`; `EMPTY_REFINEMENT_SLOT` marks empty slots, grows at > 70% load (`(n + 1) * 10 > slots * 7`).
+    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressed index into `entries`; `EMPTY_REFINEMENT_SLOT` marks empty slots, grows at > 70% load (`(n + 1) * 10 > slots * 7`).
 }
 
 impl AtomCorrespondenceTable {
@@ -137,7 +137,8 @@ impl AtomCorrespondenceTable {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("AtomCorrespondenceTable slots uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_position = (hash_proposition_id(source) as usize) & mask;
         loop {
@@ -160,7 +161,7 @@ impl AtomCorrespondenceTable {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_REFINEMENT_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_REFINEMENT_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, &(entry_source, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_proposition_id(entry_source) as usize) & mask;
@@ -169,7 +170,7 @@ impl AtomCorrespondenceTable {
             }
             slots[slot_position] = encode_refinement_slot(entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 
@@ -183,7 +184,7 @@ fn hash_obligation_id(id: semantic_vocabulary::ObligationId) -> u64 {
 #[derive(Default)]
 struct RetainedObligationSet {
     entries: Vec<semantic_vocabulary::ObligationId>, // Seen obligation IDs; scanned linearly up to `RETAINED_OBLIGATION_INLINE_LIMIT`.
-    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index into `entries`; `EMPTY_REFINEMENT_SLOT` marks empty slots, grows at > 70% load.
+    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressed index into `entries`; `EMPTY_REFINEMENT_SLOT` marks empty slots, grows at > 70% load.
 }
 
 impl RetainedObligationSet {
@@ -203,7 +204,8 @@ impl RetainedObligationSet {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("RetainedObligationSet slots uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_position = (hash_obligation_id(id) as usize) & mask;
         loop {
@@ -222,7 +224,7 @@ impl RetainedObligationSet {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_REFINEMENT_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_REFINEMENT_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, &entry_id) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_obligation_id(entry_id) as usize) & mask;
@@ -231,7 +233,7 @@ impl RetainedObligationSet {
             }
             slots[slot_position] = encode_refinement_slot(entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 
@@ -365,7 +367,7 @@ pub struct CallableContractView<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallableResultRefinementError {
     pub machine: Option<MachineId>,
-    pub detail: Box<str>,
+    pub detail: std::sync::Arc<str>,
 }
 
 /// Validate the declared runtime account and each selected body's actual

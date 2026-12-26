@@ -29,7 +29,7 @@ fn find_declaration(
 #[derive(Default)]
 struct SmallU64Set {
     inline_words: [u64; 4], // 256-bit inline bitmap for IDs in 0..256; avoids heap allocation for small dense IDs.
-    overflow_slots: Option<Box<[u64]>>, // Open-addressed power-of-two table for IDs >= 256; 0 is the empty sentinel.
+    overflow_slots: Option<std::sync::Arc<[u64]>>, // Open-addressed power-of-two table for IDs >= 256; 0 is the empty sentinel.
     overflow_count: usize, // Populated entries in `overflow_slots`; grows when `(overflow_count + 1) * 4 >= capacity * 3`.
     total_count: usize,
 }
@@ -45,7 +45,9 @@ impl SmallU64Set {
         self.inline_words = [0; 4];
         if self.overflow_count > 0 {
             if let Some(slots) = &mut self.overflow_slots {
-                slots.fill(0);
+                std::sync::Arc::get_mut(slots)
+                    .expect("SmallU64Set overflow slots uniquely owned")
+                    .fill(0);
             }
             self.overflow_count = 0;
         }
@@ -76,10 +78,12 @@ impl SmallU64Set {
         } else if (self.overflow_count + 1) * 4 >= capacity * 3 {
             self.grow_overflow(capacity * 2);
         }
-        let slots = self
-            .overflow_slots
-            .as_mut()
-            .expect("overflow u64 set initialized");
+        let slots = std::sync::Arc::get_mut(
+            self.overflow_slots
+                .as_mut()
+                .expect("overflow u64 set initialized"),
+        )
+        .expect("SmallU64Set overflow slots uniquely owned");
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_u64(value) as usize) & slot_mask;
         loop {
@@ -98,7 +102,7 @@ impl SmallU64Set {
     }
 
     fn grow_overflow(&mut self, next_capacity: usize) {
-        let mut next_slots = vec![0u64; next_capacity].into_boxed_slice();
+        let mut next_slots = vec![0u64; next_capacity];
         let slot_mask = next_capacity - 1;
         if let Some(previous_slots) = self.overflow_slots.take() {
             for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
@@ -109,7 +113,7 @@ impl SmallU64Set {
                 next_slots[slot_position] = existing;
             }
         }
-        self.overflow_slots = Some(next_slots);
+        self.overflow_slots = Some(std::sync::Arc::from(next_slots));
     }
 }
 

@@ -39,7 +39,7 @@ struct StorageWriteTable {
     entries: Vec<(DescriptorPosition, Vec<(DescriptorLocation, Stored)>)>,
     // Stays `None` up to `STORAGE_WRITE_INLINE_LIMIT` entries so small machines scan linearly
     // without allocating a probe table; promotes to a power-of-two open-addressed index beyond that.
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl StorageWriteTable {
@@ -99,7 +99,8 @@ impl StorageWriteTable {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("StorageWriteTable slots uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_position = (hash_write_position(at) as usize) & mask;
         loop {
@@ -120,7 +121,7 @@ impl StorageWriteTable {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_STORAGE_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_STORAGE_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, &(entry_at, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_write_position(entry_at) as usize) & mask;
@@ -129,7 +130,7 @@ impl StorageWriteTable {
             }
             slots[slot_position] = encode_storage_slot(entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 
@@ -143,7 +144,7 @@ fn hash_visited_read(at: DescriptorPosition, location: &DescriptorLocation) -> u
 #[derive(Default)]
 struct VisitedReadSet {
     entries: Vec<(u64, DescriptorPosition, DescriptorLocation)>, // Caches the 64-bit hash so rehashes and probes skip re-hashing the path.
-    slots: Option<Box<[u32]>>, // `None` while `entries.len() <= VISITED_READ_INLINE_LIMIT`; power-of-two open-addressed table above it.
+    slots: Option<std::sync::Arc<[u32]>>, // `None` while `entries.len() <= VISITED_READ_INLINE_LIMIT`; power-of-two open-addressed table above it.
 }
 
 impl VisitedReadSet {
@@ -175,7 +176,8 @@ impl VisitedReadSet {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("VisitedReadSet slots uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
@@ -195,7 +197,7 @@ impl VisitedReadSet {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_STORAGE_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_STORAGE_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (*entry_hash as usize) & mask;
@@ -204,7 +206,7 @@ impl VisitedReadSet {
             }
             slots[slot_position] = encode_storage_slot(entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 
