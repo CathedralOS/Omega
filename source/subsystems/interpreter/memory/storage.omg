@@ -28,13 +28,7 @@ use {terminal_work}/meter.omg;
 use instructions/values.omg as vals;
 use record_requests.omg as requests;
 
-public const MAX_MACHINES_INDEXED: u64 = |catalog|::MAX_MACHINES;
-public const MAX_BLOCKS_INDEXED: u64 = 8192u64;
-public const MAX_CALL_DEPTH: u64 = 128u64;
-public const MAX_SCALAR_SLOTS: u64 = 16384u64;
-public const MAX_PLACE_SLOTS: u64 = 4096u64;
-// A field copy keeps its own scalar cells while the original array and
-// the enclosing record can both still be live in the same activation.
+// Legacy sizes used by growth regression fixtures. Execution uses live lengths.
 public const MAX_LEAF_CELLS: u64 = 16384u64;
 // One selected alternative can accompany every scalar leaf. A full layout
 // schema alone has 3,296 selections, and forwarding keeps prior homes live.
@@ -43,11 +37,6 @@ public const MAX_CASE_CELLS: u64 = MAX_LEAF_CELLS;
 // Each home needs a descriptor even when they share the same arena bytes.
 public const MAX_BYTE_FIELDS: u64 = 4096u64;
 public const MAX_BYTE_ARENA: u64 = 524288u64;
-public const MAX_OUT_BUF: u64 = 16384u64;
-public const MAX_STDIN_BUF: u64 = 4096u64;
-public const MAX_HOST_ADAPTERS: u64 = 64u64;
-public const MAX_CLEANUP_SPILL: u64 = 128u64;
-public const MAX_TRACKED_PATHS: u64 = 256u64;
 public const MAX_PATH_DEPTH: u64 = 8u64;
 public const PATH_OVERFLOW_LEN: u8 = 255u8;
 
@@ -62,15 +51,11 @@ public const CLEANUP_SUCCESSOR: u8 = 4u8;
 public const HOST_ADAPTER_KIND_NONE: u8 = 0u8;
 public const HOST_ADAPTER_KIND_NUMERIC: u8 = 240u8;
 public const HOST_ADAPTER_KIND_C_NUMERIC: u8 = 241u8;
-public const MAX_TMP_ARGS: u64 = 64u64;
 public const MAX_FIELD_MAP: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_FIELDS;
-public const MAX_ARRAY_MAP: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_TYPES;
 const SMALL_INDEX_THRESHOLD: u64 = 64u64;
 const MIN_HASH_SLOTS: u64 = 128u64;
 const MAX_U32_ENTRY_INDEX: u64 = 4294967294u64;
 public const MAX_U64: u64 = 18446744073709551615u64;
-// Legacy compatibility constant; hash tables grow dynamically as powers of two.
-public const STRUCT_ROW_INDEX_SLOTS: u64 = 2048u64;
 
 public const PLACE_EMPTY: u8 = 0u8;
 public const PLACE_HOME: u8 = 1u8;
@@ -206,7 +191,9 @@ public data ZeroShape [copy] {
     case_id: u64;
 }
 
-public machine shared_bytes(shape: @ZeroShape) -> bool8 {
+public machine shared_bytes(
+    shape: @ZeroShape
+) -> bool8 {
     shape.plain_byte_view && shape.byte_carrier_access == |tags|::ACCESS_SHARED_BORROW
 }
 
@@ -356,8 +343,6 @@ public data PlaceSlot [copy] {
     id: u64;
     binding: PlaceBinding;
 }
-
-const FRAME_DIR_MAX_ID: u64 = 4096u64;
 
 public data FrameDirEntry [copy] {
     epoch: u32;
@@ -1477,9 +1462,14 @@ public machine set_private_fs_active(
 
 // Compaction moves a row toward the start of its root span without
 // extending the upper bound. New rows may extend either end.
-machine include_first(span: @mutable RootSpan, encoded: u32) {
+machine include_first(
+    span: @mutable RootSpan,
+    encoded: u32
+) {
     transition span.first == 0u32 || encoded < span.first {
-        true -> { span.first = encoded; },
+        true -> {
+            span.first = encoded;
+        },
         false -> {}
     }
 }
@@ -2310,31 +2300,25 @@ public machine alloc_frame_dir_epoch(
     }
 }
 
-machine record_frame_dir_entry(
-    dir: @mutable OptionalBuffer<FrameDirPair>,
-    is_place: bool8,
+// Directory slots encode frame offsets as u32. Grow by the actual SSA or
+// place ID before publishing a slot. Epoch zero denotes an unindexed frame.
+machine reserve_frame_directory(
+    directory: @mutable OptionalBuffer<FrameDirPair>,
     item_id: u64,
-    epoch: u32,
-    slot: u64
-)
+    epoch: u32
+) -> bool8
     reaches |vmem|::OsPageMemory {
-    transition item_id > 0u64 && item_id < FRAME_DIR_MAX_ID && epoch != 0u32 && slot < MAX_U32_ENTRY_INDEX {
-        false -> {},
-        true -> {
+    transition {
+        item_id == 0u64 || item_id == MAX_U64 -> false,
+        epoch == 0u32 -> true,
+        item_id < opt_len::<FrameDirPair>(@($directory)) -> true,
+        _ -> {
             let needed: u64 = item_id + 1u64;
-            let cur_len: u64 = opt_len::<FrameDirPair>(@($dir));
-            let grow_to: u64 = match needed + 256u64 <= FRAME_DIR_MAX_ID {
+            let target: u64 = match needed <= MAX_U64 - 256u64 {
                 true -> needed + 256u64,
-                false -> FRAME_DIR_MAX_ID
+                false -> needed
             };
-            let ensured: bool8 = match needed <= cur_len {
-                true -> true,
-                false -> opt_ensure_len_with_cap::<FrameDirPair>(dir, grow_to, 1024u64)
-            };
-            transition ensured {
-                true -> set_frame_dir_entry_opt(dir, item_id, epoch, slot, is_place),
-                false -> {}
-            }
+            opt_ensure_len_with_cap::<FrameDirPair>(directory, target, 1024u64)
         }
     }
 }
@@ -2351,7 +2335,7 @@ machine set_frame_dir_entry_opt(
         OptionalBufferInner::Empty -> {},
         OptionalBufferInner::Live { buffer } -> {
             let dir_mut: @mutable [FrameDirPair] = |dyn|::as_mut_slice::<FrameDirPair>(@mutable buffer);
-            match item_id < dir_mut.length && slot <= MAX_U32_ENTRY_INDEX {
+            match epoch != 0u32 && item_id < dir_mut.length && slot <= MAX_U32_ENTRY_INDEX {
                 true ->
                     match is_place {
                         false -> {
@@ -2484,7 +2468,11 @@ public machine frame_set_scalar(
             let max_id: u64 = frames_ro[fidx].max_scalar_id;
             let dir_epoch: u32 = frames_ro[fidx].dir_epoch;
             let slots_len: u64 = opt_len::<ScalarSlot>(@vm.scalars);
-            transition base <= slots_len && count <= slots_len - base {
+            transition base <= slots_len && count <= slots_len - base && base + count <= MAX_U32_ENTRY_INDEX && reserve_frame_directory(
+                    @mutable vm.top_frame_dir,
+                    value_id,
+                    dir_epoch
+                ) {
                 false -> false,
                 true -> {
                     let end: u64 = base + count;
@@ -2516,7 +2504,7 @@ public machine frame_set_scalar(
                                     transition opt_set_at::<ScalarSlot>(@mutable vm.scalars, found.index, ScalarSlot { id: value_id, val: value }) {
                                         false -> false,
                                         true -> {
-                                            record_frame_dir_entry(@mutable vm.top_frame_dir, false, value_id, dir_epoch, found.index);
+                                            set_frame_dir_entry_opt(@mutable vm.top_frame_dir, value_id, dir_epoch, found.index, false);
                                             true
                                         }
                                     }
@@ -2543,7 +2531,7 @@ machine append_frame_scalar(
     value: |vals|::ScalarVal
 ) -> bool8
     reaches |vmem|::OsPageMemory {
-    transition end < MAX_U64 && count < MAX_U64 {
+    transition end < MAX_U32_ENTRY_INDEX && count < MAX_U64 {
         false -> false,
         true -> {
             let next_end: u64 = end + 1u64;
@@ -2572,7 +2560,7 @@ machine append_frame_scalar(
                                 false -> {}
                             };
                             vm.scalar_top = next_end;
-                            record_frame_dir_entry(@mutable vm.top_frame_dir, false, value_id, dir_epoch, end);
+                            set_frame_dir_entry_opt(@mutable vm.top_frame_dir, value_id, dir_epoch, end, false);
                             true
                         }
                     }
@@ -2828,7 +2816,11 @@ public machine frame_set_place_ref(
             let dir_epoch: u32 = frames_ro[fidx].dir_epoch;
             let slots_len: u64 = opt_len::<PlaceSlot>(@vm.places);
             let quals_ok: bool8 = !has_quals || (base <= slots_len && count <= slots_len - base && base + count <= opt_len::<PlaceQualificationSpans>(@vm.place_quals));
-            transition base <= slots_len && count <= slots_len - base && quals_ok {
+            transition base <= slots_len && count <= slots_len - base && quals_ok && base + count <= MAX_U32_ENTRY_INDEX && reserve_frame_directory(
+                    @mutable vm.top_frame_dir,
+                    place_id,
+                    dir_epoch
+                ) {
                 false -> false,
                 true -> {
                     let end: u64 = base + count;
@@ -2860,8 +2852,12 @@ public machine frame_set_place_ref(
                                     transition opt_set_at::<PlaceSlot>(@mutable vm.places, found.index, PlaceSlot { id: place_id, binding: $binding }) {
                                         false -> false,
                                         true -> {
-                                            record_frame_dir_entry(@mutable vm.top_frame_dir, true, place_id, dir_epoch, found.index);
-                                            !has_quals || opt_set_at::<PlaceQualificationSpans>(@mutable vm.place_quals, found.index, PlaceQualificationSpans { .. })
+                                            set_frame_dir_entry_opt(@mutable vm.top_frame_dir, place_id, dir_epoch, found.index, true);
+                                            !has_quals || opt_set_at::<PlaceQualificationSpans>(
+                                                @mutable vm.place_quals,
+                                                found.index,
+                                                PlaceQualificationSpans { .. }
+                                            )
                                         }
                                     }
                                 },
@@ -2888,7 +2884,7 @@ machine append_frame_place_ref(
     binding: @PlaceBinding
 ) -> bool8
     reaches |vmem|::OsPageMemory {
-    transition end < MAX_U64 && count < MAX_U64 {
+    transition end < MAX_U32_ENTRY_INDEX && count < MAX_U64 {
         false -> false,
         true -> {
             let next_end: u64 = end + 1u64;
@@ -2927,7 +2923,7 @@ machine append_frame_place_ref(
                                 false -> {}
                             };
                             vm.place_top = next_end;
-                            record_frame_dir_entry(@mutable vm.top_frame_dir, true, place_id, dir_epoch, end);
+                            set_frame_dir_entry_opt(@mutable vm.top_frame_dir, place_id, dir_epoch, end, true);
                             true
                         }
                     }
@@ -3417,7 +3413,7 @@ machine record_root_cell_bound(
     transition vm.root_cell_bounds_valid {
         false -> {},
         true -> {
-            transition root_id > 0u64 && root_id < 16777216u64 && cell_index < MAX_U32_ENTRY_INDEX {
+            transition root_id > 0u64 && root_id < MAX_U32_ENTRY_INDEX && cell_index < MAX_U32_ENTRY_INDEX {
                 false -> {
                     vm.root_cell_bounds_valid = false;
                 },
@@ -5529,8 +5525,7 @@ machine stage_bytes(
     let start: u64 = binding.offset;
     let count: u64 = binding.len;
     transition {
-        binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME ->
-            stage_elem_view_loop(semantic, vm, binding, count, 0u64),
+        binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME -> stage_elem_view_loop(semantic, vm, binding, count, 0u64),
         binding.kind == PLACE_BYTES_ARENA -> {
             let size: u64 = |dyn|::len::<u8>(@vm.byte_arena);
             transition start <= size && count <= size - start {
@@ -7920,8 +7915,7 @@ public machine write_place_le_scalar(
         binding.offset > MAX_U64 - binding.len -> false,
         binding.kind == PLACE_BYTES_ARENA -> {
             let length: u64 = |dyn|::len::<u8>(@vm.byte_arena);
-            binding.offset <= length && binding.len <= length - binding.offset
-                && store_le_bytes(vm, binding, byte_index, write_width, scalar_value.lo)
+            binding.offset <= length && binding.len <= length - binding.offset && store_le_bytes(vm, binding, byte_index, write_width, scalar_value.lo)
         },
         // Fixed u8 arrays keep their own cells. Validate the entire destination
         // before writing any byte so a bad higher lane cannot change a prefix.
@@ -9459,21 +9453,13 @@ public machine frame_copy_place_slot_fast(
             let max_id: u64 = frames_ro[fidx].max_place_id;
             let dir_epoch: u32 = frames_ro[fidx].dir_epoch;
             let end: u64 = base +% count;
-            let ensured_places: bool8 = match end < opt_len::<PlaceSlot>(@vm.places) {
+            let valid: bool8 = end >= base && end < MAX_U32_ENTRY_INDEX && src_slot < end && end <= opt_len::<PlaceSlot>(@vm.places);
+            let ensured_places: bool8 = valid && match end < opt_len::<PlaceSlot>(@vm.places) {
                 true -> true,
-                false -> opt_ensure_len_zeroed_in_place::<PlaceSlot>(@mutable vm.places, end +% 128u64)
+                false -> opt_ensure_len_zeroed_in_place::<PlaceSlot>(@mutable vm.places, end +| 128u64)
             };
-            let ensured_dir: bool8 = ensured_places && match dst_place_id < opt_len::<FrameDirPair>(@vm.top_frame_dir) || dst_place_id >= FRAME_DIR_MAX_ID {
-                true -> true,
-                false -> {
-                    let grow_dir: u64 = match dst_place_id + 256u64 <= FRAME_DIR_MAX_ID {
-                        true -> dst_place_id + 256u64,
-                        false -> FRAME_DIR_MAX_ID
-                    };
-                    opt_ensure_len_with_cap::<FrameDirPair>(@mutable vm.top_frame_dir, grow_dir, 1024u64)
-                }
-            };
-            transition ensured_dir && end < MAX_U32_ENTRY_INDEX && count < MAX_U64 {
+            transition ensured_places && reserve_frame_directory(@mutable vm.top_frame_dir, dst_place_id, dir_epoch) && end < MAX_U32_ENTRY_INDEX
+                    && count < MAX_U64 {
                 false -> false,
                 true -> {
                     let copied: bool8 = copy_place_slot_for_call_opt(@mutable vm.places, src_slot, end, dst_place_id, eff_type, req_acc);

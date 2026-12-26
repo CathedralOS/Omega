@@ -1,7 +1,8 @@
 // Staging sponsor limits and growth admission accounting.
-// Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/filesystem/staging.rs` 1:1.
+// An explicit sponsor can restrict entry count independently of storage.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public const COMPILER_DEFAULT_STAGING_ENTRY_LIMIT: u64 = 4096;
 public const COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES: u64 = 268435456;
 public const COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT: u64 = 268435456;
 
@@ -97,7 +98,7 @@ public data BindPathResult [copy] {
 public machine default_sponsor_limits(
 ) -> FilesystemSponsorLimits {
     FilesystemSponsorLimits {
-        maximum_entries: COMPILER_DEFAULT_STAGING_ENTRY_LIMIT,
+        maximum_entries: U64_MAX,
         maximum_total_logical_bytes: COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES,
         maximum_object_extent: COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT
     }
@@ -643,20 +644,30 @@ public machine prepare_create_object_open(
     path_account_id: u64,
     entry_exists: bool8,
     initial_extent: u64,
-    writer_capacity: u64
-) -> StagingPrepareResult {
-    let acct_check: u8 = check_account_id(account.id, path_account_id);
-    match acct_check != STAGING_OK {
-        true -> StagingPrepareResult { status: acct_check, transaction_id: 0 },
-        false ->
-            match entry_exists {
-                true -> StagingPrepareResult { status: STAGING_ENTRY_ALREADY_EXISTS, transaction_id: 0 },
-                false ->
-                    match account.writer_count >= writer_capacity {
-                        true -> StagingPrepareResult { status: STAGING_WRITER_CAPACITY_EXHAUSTED, transaction_id: 0 },
-                        false -> reserve_transaction(account, CHANGE_CREATE_WRITER, 0, initial_extent, 1, initial_extent, initial_extent)
+    writers: @mutable |dyn|::DynamicBuffer<StagingWriterSlot>
+) -> StagingPrepareResult
+    reaches |vm|::OsPageMemory {
+    let count: u64 = account.writer_count;
+    transition {
+        account.id != path_account_id -> StagingPrepareResult { status: STAGING_CROSS_ACCOUNT_OPERATION, transaction_id: 0 },
+        entry_exists -> StagingPrepareResult { status: STAGING_ENTRY_ALREADY_EXISTS, transaction_id: 0 },
+        count == 0 || count > writers.length || count == U64_MAX -> StagingPrepareResult { status: STAGING_WRITER_CAPACITY_EXHAUSTED, transaction_id: 0 },
+        _ -> {
+            // Publish the transaction only after its eventual commit has a slot.
+            mutable next: FilesystemAccountRuntime = $account;
+            let prepared: StagingPrepareResult = reserve_transaction(@mutable next, CHANGE_CREATE_WRITER, 0, initial_extent, 1, initial_extent, initial_extent);
+            transition prepared.status == STAGING_OK {
+                false -> prepared,
+                true ->
+                    match |dyn|::ensure_len_zeroed_in_place::<StagingWriterSlot>(writers, count + 1u64) {
+                        false -> StagingPrepareResult { status: STAGING_WRITER_CAPACITY_EXHAUSTED, transaction_id: 0 },
+                        true -> {
+                            $account = next;
+                            prepared
+                        }
                     }
             }
+        }
     }
 }
 

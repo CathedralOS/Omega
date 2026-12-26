@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use boundary_values.omg as bvep;
 use memory_ordering_and_layouts.omg as mol;
 use result_custody_and_entry_results.omg as rcer;
@@ -7,6 +8,7 @@ use boundary_value_errors.omg as bve;
 
 public trait InterpreterEmbeddingBoundaryValuesTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -25,6 +27,7 @@ machine require_true(
 
 public machine test_memory_ordering_and_native_code_layouts()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let x86_option: |mol|::MemoryOrderingOption = |mol|::private_sequential_memory_ordering(|mol|::TARGET_ARCH_X86_64);
     require_true(x86_option.has_environment);
@@ -143,6 +146,7 @@ public machine test_memory_ordering_and_native_code_layouts()
 
 public machine test_result_custody_accounting_and_deduplication()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable backings: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable allocations: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -228,6 +232,7 @@ public machine test_result_custody_accounting_and_deduplication()
 
 public machine test_entry_result_request_merge_and_lifecycle()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let empty_slot: |rcer|::EntryResultSlot = |rcer|::EntryResultSlot {
         value_id: 0u32,
@@ -329,6 +334,7 @@ public machine test_entry_result_request_merge_and_lifecycle()
 
 public machine test_adapters_suspension_and_call_observations()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let scalar_import: |aao|::ImportAdapterDescriptor = |aao|::ImportAdapterDescriptor {
         completion_kind: |aao|::COMPLETION_NORMAL_RETURN,
@@ -409,6 +415,7 @@ public machine test_adapters_suspension_and_call_observations()
 
 public machine test_aggregate_plan_summaries_and_indexed_lookup()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let nodes: [|ap|::IndexedNodeSummary; 2] = [
         |ap|::IndexedNodeSummary {
@@ -510,6 +517,7 @@ public machine test_aggregate_plan_summaries_and_indexed_lookup()
 
 public machine test_boundary_value_errors_catalog_and_wrapping()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_true(!|bve|::interpret_error_is_valid_kind(|bve|::ERR_NONE));
     require_true(|bve|::interpret_error_is_valid_kind(|bve|::ERR_UNSUPPLIED_ERASED_ENTRY_INPUTS));
@@ -564,18 +572,31 @@ public machine test_boundary_value_errors_catalog_and_wrapping()
     require_true(art_exec.layer == |bve|::ARTIFACT_ERR_EXECUTION && art_exec.execution_error.kind == |bve|::ERR_EXECUTION_SITE);
 }
 
+machine new_table(
+) -> |ap|::IdentityNodeTable
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |ap|::identity_node_table_empty() {
+        |ap|::IdentityTableAllocation::Failed -> {
+            crash Trap;
+        },
+        |ap|::IdentityTableAllocation::Ready { table } -> move table
+    }
+}
+
 machine fill_identity_nodes_loop(
     table: @mutable |ap|::IdentityNodeTable,
     step: u64,
     limit: u64
 )
-    requires step <= limit && limit <= 48u64
+    requires step <= limit && limit <= 257u64
+    reaches |vm|::OsPageMemory
     crashes? Trap
     terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
-            let type_id: u64 = 48u64 - step;
+            let type_id: u64 = limit - step;
             require_true(|ap|::identity_node_table_insert(table, type_id, type_id * 3u64));
             fill_identity_nodes_loop(table, step + 1u64, limit)
         }
@@ -587,13 +608,13 @@ machine verify_identity_nodes_loop(
     step: u64,
     limit: u64
 )
-    requires step <= limit && limit <= 48u64
+    requires step <= limit && limit <= 257u64
     crashes? Trap
     terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
-            let type_id: u64 = 48u64 - step;
+            let type_id: u64 = limit - step;
             let hit: |ap|::IdentityNodeLookup = |ap|::identity_node_table_get(table, type_id);
             require_true(hit.found && hit.node_index == type_id * 3u64);
             verify_identity_nodes_loop(table, step + 1u64, limit)
@@ -603,12 +624,20 @@ machine verify_identity_nodes_loop(
 
 public machine test_identity_node_table_rehash()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable nodes: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
-    fill_identity_nodes_loop(@mutable nodes, 0u64, 30u64);
-    require_true(nodes.use_slots && nodes.entry_count == 30u64);
-    verify_identity_nodes_loop(@nodes, 0u64, 30u64);
+    mutable nodes: |ap|::IdentityNodeTable = new_table();
+    fill_identity_nodes_loop(@mutable nodes, 0u64, 257u64);
+    require_true(nodes.slots.length > 128u64 && nodes.entry_count == 257u64);
+    verify_identity_nodes_loop(@nodes, 0u64, 257u64);
     require_true(!|ap|::identity_node_table_get(@nodes, 999u64).found);
+    require_true(|ap|::identity_node_table_insert(@mutable nodes, 33u64, 0u64));
+    require_true(nodes.entry_count == 257u64 && |ap|::identity_node_table_get(@nodes, 33u64).node_index == 0u64);
+    |ap|::identity_node_table_clear(@mutable nodes);
+    require_true(!|ap|::identity_node_table_get(@nodes, 33u64).found);
+    require_true(|ap|::identity_node_table_insert(@mutable nodes, 33u64, 7u64));
+    require_true(nodes.entry_count == 1u64 && |ap|::identity_node_table_get(@nodes, 33u64).node_index == 7u64);
+    |ap|::release_identity_table(move nodes);
 }
 
 machine make_decl(
@@ -694,7 +723,7 @@ machine test_build_aggregate_plan(
 ) -> |ap|::AggregatePlanResult
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    requires out_nodes.length >= |ap|::IDENTITY_NODE_MAX_ENTRIES {
+    reaches |vm|::OsPageMemory {
     mutable pending_decl: [u64; 32];
     mutable pending_finish: [bool8; 32];
     mutable active_ids: [u64; 32];
@@ -722,10 +751,23 @@ machine test_aggregate_supports_host_result(
     root_decl_index: u64
 ) -> bool8
     requires decl_count <= declarations.length
-    requires root_decl_index < decl_count {
+    requires root_decl_index < decl_count
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
     mutable scratch_nodes: [|ap|::AggregatePlanNode; 64];
-    mutable scratch_table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
-    test_build_aggregate_plan(declarations, decl_count, fields, cases, root_decl_index, true, @mutable scratch_nodes[..], @mutable scratch_table).is_valid
+    mutable scratch_table: |ap|::IdentityNodeTable = new_table();
+    let valid: bool8 = test_build_aggregate_plan(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        true,
+        @mutable scratch_nodes[..],
+        @mutable scratch_table
+    ).is_valid;
+    |ap|::release_identity_table(move scratch_table);
+    valid
 }
 
 machine test_expand_aggregate_scalar_fields(
@@ -772,7 +814,8 @@ machine test_validate_aggregate_scalar_fields(
 ) -> bool8
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    requires supplied_count <= supplied_fields.length {
+    requires supplied_count <= supplied_fields.length
+    reaches |vm|::OsPageMemory {
     mutable pending_decl: [u64; 32];
     mutable pending_finish: [bool8; 32];
     mutable active_ids: [u64; 32];
@@ -819,7 +862,8 @@ machine test_set_aggregate_declared_scalar_storage(
 ) -> bool8
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    requires supplied_count <= supplied_fields.length {
+    requires supplied_count <= supplied_fields.length
+    reaches |vm|::OsPageMemory {
     mutable pending_decl: [u64; 32];
     mutable pending_finish: [bool8; 32];
     mutable active_ids: [u64; 32];
@@ -853,6 +897,7 @@ machine test_set_aggregate_declared_scalar_storage(
 
 public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_true(|ap|::result_cases_allowed(|ap|::AGGREGATE_SHAPE_SUM, 0u64));
     require_true(|ap|::result_cases_allowed(|ap|::AGGREGATE_SHAPE_TARGET_SUM, 0u64));
@@ -901,7 +946,7 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
 
     // Zero array dimensions do not hide missing, cyclic, or unsupported elements.
     mutable scratch_nodes: [|ap|::AggregatePlanNode; 64] = zero_value::<[|ap|::AggregatePlanNode; 64]>();
-    mutable scratch_table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
+    mutable scratch_table: |ap|::IdentityNodeTable = new_table();
     let empty_fields: [|ap|::AggregateFieldDecl; 1] = [make_scalar_field(1u64, |ap|::SCALAR_TAG_U8)];
     let empty_cases: [|ap|::AggregateCaseDecl; 1] = [|ap|::AggregateCaseDecl { case_id: 1u64, field_start: 0u64, field_count: 0u64 }];
 
@@ -1022,10 +1067,12 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
         @mutable scratch_table
     );
     require_true(!bad_inner_plan.is_valid);
+    |ap|::release_identity_table(move scratch_table);
 }
 
 public machine test_aggregate_plan_scalar_expansion_validation_and_storage_binding()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Mirrors `Fixture::mixed_arrays()` from `aggregates.rs`:
     //   Record(1) { f1: Array(2, len=2) of Record(3) { f1: i64, f2: Array(4, len=4) of Prim(5, u8) } }
@@ -1056,7 +1103,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
     let cases: [|ap|::AggregateCaseDecl; 1] = [|ap|::AggregateCaseDecl { case_id: 1u64, field_start: 0u64, field_count: 0u64 }];
 
     mutable nodes: [|ap|::AggregatePlanNode; 64] = zero_value::<[|ap|::AggregatePlanNode; 64]>();
-    mutable table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
+    mutable table: |ap|::IdentityNodeTable = new_table();
     let plan: |ap|::AggregatePlanResult = test_build_aggregate_plan(@decls[..], 5u64, @fields[..], @cases[..], 0u64, false, @mutable nodes[..], @mutable table);
     require_true(plan.is_valid && plan.leaf_count == 10u64 && plan.is_scalar_only);
     require_true(plan.node_count <= 64u64 && plan.root_index < plan.node_count);
@@ -1433,10 +1480,12 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         2u64,
         @two_segs[..]
     ));
+    |ap|::release_identity_table(move table);
 }
 
 public machine test_wired_all_boundary_values_entrypoints()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let adapter: |aao|::ImportAdapterDescriptor = |aao|::ImportAdapterDescriptor {
         completion_kind: |aao|::COMPLETION_NORMAL_RETURN,
@@ -1474,7 +1523,7 @@ machine build_deep_nested_aggregate_fixture(
     level_cursor: u64,
     depth: u64
 )
-    requires depth == 40u64 && decls.length >= 40u64 && fields.length >= 40u64 && level_cursor <= depth
+    requires depth == 80u64 && decls.length >= 80u64 && fields.length >= 80u64 && level_cursor <= depth
     terminates by depth - level_cursor {
     transition level_cursor < depth {
         false -> {},
@@ -1528,22 +1577,23 @@ machine build_wide_record_fixture(
 
 public machine test_aggregate_plans_unbounded_stacks_with_scratch()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let empty_cases: [|ap|::AggregateCaseDecl; 1] = [|ap|::AggregateCaseDecl { case_id: 1u64, field_start: 0u64, field_count: 0u64 }];
 
-    // 1. 40-deep nested wrapper record chain (> legacy EXPAND_PATH_CAPACITY = 32).
-    mutable deep_decls: [|ap|::AggregateTypeDecl; 40] = zero_value::<[|ap|::AggregateTypeDecl; 40]>();
-    mutable deep_fields: [|ap|::AggregateFieldDecl; 40] = zero_value::<[|ap|::AggregateFieldDecl; 40]>();
-    build_deep_nested_aggregate_fixture(@mutable deep_decls[..], @mutable deep_fields[..], 0u64, 40u64);
+    // 1. 80-deep nested wrapper record chain (> legacy EXPAND_PATH_CAPACITY = 32).
+    mutable deep_decls: [|ap|::AggregateTypeDecl; 80] = zero_value::<[|ap|::AggregateTypeDecl; 80]>();
+    mutable deep_fields: [|ap|::AggregateFieldDecl; 80] = zero_value::<[|ap|::AggregateFieldDecl; 80]>();
+    build_deep_nested_aggregate_fixture(@mutable deep_decls[..], @mutable deep_fields[..], 0u64, 80u64);
 
-    mutable nodes: [|ap|::AggregatePlanNode; 64] = zero_value::<[|ap|::AggregatePlanNode; 64]>();
-    mutable table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
+    mutable nodes: [|ap|::AggregatePlanNode; 80] = zero_value::<[|ap|::AggregatePlanNode; 80]>();
+    mutable table: |ap|::IdentityNodeTable = new_table();
     mutable pending_decl: [u64; 200] = zero_value::<[u64; 200]>();
     mutable pending_finish: [bool8; 200] = zero_value::<[bool8; 200]>();
     mutable active_ids: [u64; 80] = zero_value::<[u64; 80]>();
     let deep_plan: |ap|::AggregatePlanResult = |bvep|::bv_build_aggregate_plan_with_scratch(
         @deep_decls[..],
-        40u64,
+        80u64,
         @deep_fields[..],
         @empty_cases[..],
         0u64,
@@ -1555,18 +1605,16 @@ public machine test_aggregate_plans_unbounded_stacks_with_scratch()
         @mutable active_ids[..],
         2048u64
     );
-    require_true(deep_plan.is_valid && deep_plan.node_count == 40u64 && deep_plan.leaf_count == 1u64 && deep_plan.is_scalar_only);
+    require_true(deep_plan.is_valid && deep_plan.node_count == 80u64 && deep_plan.leaf_count == 1u64 && deep_plan.is_scalar_only);
     let deep_node_count: u64 = deep_plan.node_count;
     let deep_root_index: u64 = deep_plan.root_index;
-    match deep_node_count <= 64u64 && deep_root_index < deep_node_count {
-        false -> {
-            crash Trap;
-        },
+    match deep_node_count <= 80u64 && deep_root_index < deep_node_count {
+        false -> require_true(false),
         true -> {
             mutable deep_leaves: [|ap|::ExpectedScalarLeaf; 4] = zero_value::<[|ap|::ExpectedScalarLeaf; 4]>();
-            mutable deep_segments: [|ap|::CanonicalPathSegment; 64] = zero_value::<[|ap|::CanonicalPathSegment; 64]>();
+            mutable deep_segments: [|ap|::CanonicalPathSegment; 80] = zero_value::<[|ap|::CanonicalPathSegment; 80]>();
             mutable visit_stack: [|ap|::ScalarVisitFrame; 200] = zero_value::<[|ap|::ScalarVisitFrame; 200]>();
-            mutable path_stack: [|ap|::CanonicalPathSegment; 64] = zero_value::<[|ap|::CanonicalPathSegment; 64]>();
+            mutable path_stack: [|ap|::CanonicalPathSegment; 80] = zero_value::<[|ap|::CanonicalPathSegment; 80]>();
             let deep_expanded: |ap|::ExpandScalarFieldsResult = |bvep|::bv_expand_aggregate_scalar_fields_with_scratch(
                 @deep_decls[..],
                 @deep_fields[..],
@@ -1580,10 +1628,10 @@ public machine test_aggregate_plans_unbounded_stacks_with_scratch()
                 @mutable path_stack[..],
                 4096u64
             );
-            require_true(deep_expanded.is_valid && deep_expanded.leaf_count == 1u64 && deep_expanded.segment_count == 40u64);
-            require_true(deep_leaves[0u64].path_len == 40u64 && deep_segments[0u64].value == 1000u64 && deep_segments[39u64].value == 1039u64);
+            require_true(deep_expanded.is_valid && deep_expanded.leaf_count == 1u64 && deep_expanded.segment_count == 80u64);
+            require_true(deep_leaves[0u64].path_len == 80u64 && deep_segments[0u64].value == 1000u64 && deep_segments[79u64].value == 1079u64);
 
-            // Negative twin: undersized path_stack (39 for depth 40) fails closed.
+            // Negative twin: undersized path_stack (79 for depth 80) fails closed.
             let short_path_expanded: |ap|::ExpandScalarFieldsResult = |bvep|::bv_expand_aggregate_scalar_fields_with_scratch(
                 @deep_decls[..],
                 @deep_fields[..],
@@ -1594,15 +1642,31 @@ public machine test_aggregate_plans_unbounded_stacks_with_scratch()
                 @mutable deep_leaves[..],
                 @mutable deep_segments[..],
                 @mutable visit_stack[..],
-                @mutable path_stack[0u64..39u64],
+                @mutable path_stack[0u64..79u64],
                 4096u64
             );
             require_true(!short_path_expanded.is_valid);
         }
     };
+    let short_plan: |ap|::AggregatePlanResult = |bvep|::bv_build_aggregate_plan_with_scratch(
+        @deep_decls[..],
+        80u64,
+        @deep_fields[..],
+        @empty_cases[..],
+        0u64,
+        false,
+        @mutable nodes[..79],
+        @mutable table,
+        @mutable pending_decl[..],
+        @mutable pending_finish[..],
+        @mutable active_ids[..],
+        2048u64
+    );
+    require_true(!short_plan.is_valid);
+    |ap|::release_identity_table(move table);
 
     mutable visit_stack: [|ap|::ScalarVisitFrame; 200] = zero_value::<[|ap|::ScalarVisitFrame; 200]>();
-    mutable path_stack: [|ap|::CanonicalPathSegment; 64] = zero_value::<[|ap|::CanonicalPathSegment; 64]>();
+    mutable path_stack: [|ap|::CanonicalPathSegment; 80] = zero_value::<[|ap|::CanonicalPathSegment; 80]>();
 
     // 2. Wide record with 140 scalar fields (> legacy EXPAND_VISIT_CAPACITY = 128 and expected_leaves[64]).
     mutable wide_decls: [|ap|::AggregateTypeDecl; 1] = [make_decl(700u64, |ap|::AGGREGATE_SHAPE_RECORD)];
@@ -1665,6 +1729,7 @@ public machine test_aggregate_plans_unbounded_stacks_with_scratch()
 
 public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. memory_ordering_and_layouts: unknown target architecture fails closed.
     let corrupted_env: |mol|::MemoryOrderingEnvironment = |mol|::MemoryOrderingEnvironment { target_architecture: 99u8 };
@@ -1758,14 +1823,15 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
     let non_scalar_arr: [|ap|::AggregatePlanNode; 1] = [|ap|::AggregatePlanNode { decl_index: 0u64, node_kind: |ap|::AGGREGATE_NODE_ARRAY, has_count: true, leaf_count: 1u64, requires_erased_establishment: false, is_scalar_only: false, element_node_index: 0u64, array_length: 1u64 }];
     require_true(!|ap|::aggregate_plan_is_scalar(@non_scalar_arr[..], 1u64));
 
-    //    (c) identity_node_table_insert updates duplicate type_id in place and clears stale slots before rehash;
-    mutable id_table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
-    id_table.slots[0u64] = 99u16;
+    //    (c) Duplicate type IDs update in place before the first rehash.
+    mutable id_table: |ap|::IdentityNodeTable = new_table();
     require_true(|ap|::identity_node_table_insert(@mutable id_table, 42u64, 1u64));
     require_true(|ap|::identity_node_table_insert(@mutable id_table, 42u64, 7u64));
     require_true(id_table.entry_count == 1u64);
     let updated_hit: |ap|::IdentityNodeLookup = |ap|::identity_node_table_get(@id_table, 42u64);
     require_true(updated_hit.found && updated_hit.node_index == 7u64);
+
+    |ap|::release_identity_table(move id_table);
 
     //    (d) unknown restriction_kind on primitive scalar fails plan construction;
     mutable bad_restr_decls: [|ap|::AggregateTypeDecl; 1] = [make_decl(1u64, |ap|::AGGREGATE_SHAPE_PRIMITIVE_SCALAR)];
@@ -1776,7 +1842,7 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
     let empty_decl_fields: [|ap|::AggregateFieldDecl; 0] = [];
     let empty_decl_cases: [|ap|::AggregateCaseDecl; 0] = [];
     mutable plan_nodes: [|ap|::AggregatePlanNode; 64] = zero_value::<[|ap|::AggregatePlanNode; 64]>();
-    mutable plan_table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
+    mutable plan_table: |ap|::IdentityNodeTable = new_table();
     require_true(!test_build_aggregate_plan(
         @bad_restr_decls[..],
         1u64,
@@ -1787,6 +1853,8 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
         @mutable plan_nodes[..],
         @mutable plan_table
     ).is_valid);
+
+    |ap|::release_identity_table(move plan_table);
 
     //    (e) set_aggregate_declared_scalar_storage_with_scratch is atomic on supplied_fields when a later field fails!
     mutable atomic_decls: [|ap|::AggregateTypeDecl; 2] = [
@@ -1866,6 +1934,7 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
 
 public machine test_aggregate_plans_unknown_scalar_tag_and_logical_range_hardening()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Unknown/zero scalar tags must fail closed in scalar_value_fits_storage.
     require_true(!|ap|::scalar_value_fits_storage(0u32, false, 0u64, 0i64));
@@ -1880,7 +1949,7 @@ public machine test_aggregate_plans_unknown_scalar_tag_and_logical_range_hardeni
     mutable bad_root_prim: [|ap|::AggregateTypeDecl; 1] = [make_decl(1u64, |ap|::AGGREGATE_SHAPE_PRIMITIVE_SCALAR)];
     bad_root_prim[0u64].scalar_type_tag = 0u32;
     mutable plan_nodes: [|ap|::AggregatePlanNode; 64] = zero_value::<[|ap|::AggregatePlanNode; 64]>();
-    mutable plan_table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
+    mutable plan_table: |ap|::IdentityNodeTable = new_table();
     require_true(!test_build_aggregate_plan(
         @bad_root_prim[..],
         1u64,
@@ -1910,6 +1979,8 @@ public machine test_aggregate_plans_unknown_scalar_tag_and_logical_range_hardeni
         @mutable plan_nodes[..],
         @mutable plan_table
     ).is_valid);
+
+    |ap|::release_identity_table(move plan_table);
 
     // 3. Record and sum-case validation must enforce BOTH logical scalar range and stored carrier range.
     // Logical u8 field stored in a wider u16 carrier: 200 succeeds, 300 overflows logical u8 and must fail.

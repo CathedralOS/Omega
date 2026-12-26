@@ -4,7 +4,6 @@
 
 public const BUILD_SOURCE_ROOT_IDENTITY: u64 = 1u64;
 public const BUILD_OUTPUT_ROOT_IDENTITY: u64 = 2u64;
-public const REQUIRED_BUILD_OUTPUT_LIMIT: u64 = 4096u64;
 
 public const ACCESS_VIRTUAL: u8 = 0u8;
 public const ACCESS_REAL_UNSCOPED: u8 = 1u8;
@@ -633,7 +632,7 @@ public machine admit_write_root_keys(
 }
 
 // Mirrors `BuildMachineFilesystemScope::with_required_outputs`:
-// 1. Validates count <= REQUIRED_BUILD_OUTPUT_LIMIT and every entry is a canonical non-empty relative name.
+// 1. Checks both scratch lengths and validates that every entry is a canonical non-empty relative name.
 // 2. Sorts in `ancestors_scratch` and rejects duplicates and ancestor/descendant collisions
 //    even across ASCII siblings (`'-'`, `'.'`, `'/'`, `'0'`) before touching `out_roster`.
 // 3. Copies the validated sorted roster into `out_roster` only on success.
@@ -645,48 +644,39 @@ public machine canonicalize_required_outputs(
     ancestors_scratch: @mutable [TextSpan]
 ) -> RequiredOutputsOutcome
     requires input_len <= inputs.length {
-    transition input_len > REQUIRED_BUILD_OUTPUT_LIMIT {
-        true -> RequiredOutputsOutcome {
-                status: SCOPE_ERR_LIMIT_EXCEEDED,
+    transition input_len <= out_roster.length && input_len <= ancestors_scratch.length {
+        false -> RequiredOutputsOutcome {
+                status: SCOPE_ERR_CAPACITY,
                 count: 0u64,
-                conflict_index: REQUIRED_BUILD_OUTPUT_LIMIT
+                conflict_index: 0u64
             },
-        false -> {
-            transition input_len <= out_roster.length && input_len <= ancestors_scratch.length {
-                false -> RequiredOutputsOutcome {
-                        status: SCOPE_ERR_CAPACITY,
+        true -> {
+            let bad_idx: u64 = validate_outputs_canonical(pool, inputs, input_len, 0u64);
+            transition bad_idx < input_len {
+                true -> RequiredOutputsOutcome {
+                        status: SCOPE_ERR_NON_CANONICAL_NAME,
                         count: 0u64,
-                        conflict_index: 0u64
+                        conflict_index: bad_idx
                     },
-                true -> {
-                    let bad_idx: u64 = validate_outputs_canonical(pool, inputs, input_len, 0u64);
-                    transition bad_idx < input_len {
+                false -> {
+                    copy_spans(inputs, ancestors_scratch, input_len, 0u64);
+                    sort_spans_if_needed(pool, ancestors_scratch, input_len);
+                    let collision_idx: u64 = match input_len <= 1u64 {
+                        true -> input_len,
+                        false -> find_sorted_collision_loop(pool, @ancestors_scratch[..], input_len, 1u64)
+                    };
+                    transition collision_idx < input_len {
                         true -> RequiredOutputsOutcome {
-                                status: SCOPE_ERR_NON_CANONICAL_NAME,
+                                status: SCOPE_ERR_DUPLICATE_OR_COLLISION,
                                 count: 0u64,
-                                conflict_index: bad_idx
+                                conflict_index: collision_idx
                             },
                         false -> {
-                            copy_spans(inputs, ancestors_scratch, input_len, 0u64);
-                            sort_spans_if_needed(pool, ancestors_scratch, input_len);
-                            let collision_idx: u64 = match input_len <= 1u64 {
-                                true -> input_len,
-                                false -> find_sorted_collision_loop(pool, @ancestors_scratch[..], input_len, 1u64)
-                            };
-                            transition collision_idx < input_len {
-                                true -> RequiredOutputsOutcome {
-                                        status: SCOPE_ERR_DUPLICATE_OR_COLLISION,
-                                        count: 0u64,
-                                        conflict_index: collision_idx
-                                    },
-                                false -> {
-                                    copy_spans(@ancestors_scratch[..], out_roster, input_len, 0u64);
-                                    RequiredOutputsOutcome {
-                                        status: SCOPE_OK,
-                                        count: input_len,
-                                        conflict_index: input_len
-                                    }
-                                }
+                            copy_spans(@ancestors_scratch[..], out_roster, input_len, 0u64);
+                            RequiredOutputsOutcome {
+                                status: SCOPE_OK,
+                                count: input_len,
+                                conflict_index: input_len
                             }
                         }
                     }

@@ -994,7 +994,7 @@ public machine test_reserve_successor_paths_without_activating_imports()
 machine fill_path_pool(
     imports: @mutable |authored|::EntryImports
 ) -> u64
-    ensures result <= |authored|::LOCAL_PATH_CAPACITY
+    ensures result == 64u64
     crashes? Trap {
     let chunks: u64 = 64u64;
     let chunk_bytes: u64 = imports.paths.length / chunks;

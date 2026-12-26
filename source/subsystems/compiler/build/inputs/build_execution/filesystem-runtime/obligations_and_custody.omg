@@ -1,9 +1,9 @@
-// 1:1 Omega port of
-// `source-rust/subsystems/compiler/build/inputs/build_execution/filesystem_scope/runtime/obligations.rs`.
+// Build filesystem obligations own their row order. Names borrow the caller's pool.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const BUILD_SOURCE_ROOT_IDENTITY: u64 = 1u64;
 public const BUILD_OUTPUT_ROOT_IDENTITY: u64 = 2u64;
-public const MAX_BUILD_OUTPUT_OBLIGATIONS: u64 = 4096u64;
 
 public const OBL_STATE_PENDING: u8 = 0u8;
 public const OBL_STATE_COMPLETED: u8 = 1u8;
@@ -172,51 +172,38 @@ machine obligations_collide(
 // Mirrors `BuildFilesystemRuntime::require`.
 public machine require_output_obligation(
     pool: @[u8],
-    obligations: @mutable [OutputObligationRow],
-    count: u64,
+    obligations: @mutable |dyn|::DynamicBuffer<OutputObligationRow>,
     attempt_count: u64,
     candidate: TextSpan
 ) -> RequireObligationOutcome
-    requires count <= obligations.length
-    ensures result.next_count <= obligations.length {
-    transition count >= MAX_BUILD_OUTPUT_OBLIGATIONS {
+    reaches |vm|::OsPageMemory {
+    let rows: @[OutputObligationRow] = |dyn|::as_slice::<OutputObligationRow>(@($obligations));
+    let count: u64 = rows.length;
+    transition !span_nonempty_in_bounds(pool, candidate) || obligations_collide(pool, rows, count, 0u64, candidate) {
         true -> RequireObligationOutcome {
-                status: RT_ERR_LIMIT_EXHAUSTED,
+                status: RT_ERR_NAME_COLLISION,
                 obligation_id: 0u64,
                 next_count: count
             },
         false -> {
-            transition !span_nonempty_in_bounds(pool, candidate) || obligations_collide(pool, obligations, count, 0u64, candidate) {
+            let row: OutputObligationRow = OutputObligationRow {
+                root: BUILD_OUTPUT_ROOT_IDENTITY,
+                name: candidate,
+                issued_at: attempt_count,
+                state: OBL_STATE_PENDING,
+                ..
+            };
+            transition count < 18446744073709551615u64 && |dyn|::push_in_place::<OutputObligationRow>(obligations, row) {
                 true -> RequireObligationOutcome {
-                        status: RT_ERR_NAME_COLLISION,
+                        status: RT_OK,
+                        obligation_id: count,
+                        next_count: count + 1u64
+                    },
+                false -> RequireObligationOutcome {
+                        status: RT_ERR_CAPACITY,
                         obligation_id: 0u64,
                         next_count: count
-                    },
-                false -> {
-                    transition count == obligations.length {
-                        true -> RequireObligationOutcome {
-                                status: RT_ERR_CAPACITY,
-                                obligation_id: 0u64,
-                                next_count: count
-                            },
-                        false -> {
-                            obligations[count] = OutputObligationRow {
-                                root: BUILD_OUTPUT_ROOT_IDENTITY,
-                                name: candidate,
-                                issued_at: attempt_count,
-                                state: OBL_STATE_PENDING,
-                                completed_at: 0u64,
-                                receipt_index: 0u64,
-                                failed_at: 0u64
-                            };
-                            RequireObligationOutcome {
-                                status: RT_OK,
-                                obligation_id: count,
-                                next_count: count + 1u64
-                            }
-                        }
                     }
-                }
             }
         }
     }
