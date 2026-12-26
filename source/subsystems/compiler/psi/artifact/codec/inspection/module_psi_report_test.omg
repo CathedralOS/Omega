@@ -2894,6 +2894,34 @@ public machine test_module_report_machine_bodies_and_control_cycle(
 
 // A standalone process may call an ordinary provider and pass its
 // result to an exit provider. Neither can discharge a third obligation.
+public machine test_atomic_rows_are_local_only_for_execution(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap {
+    mutable summary: |mi|::ModuleSummary;
+    summary.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    summary.counts.machine_count = 1;
+    mutable sync: |body|::MachineSyncSummary;
+    |body|::record_sync_op_tag(@mutable sync, 93u8, false);
+    |body|::record_sync_op_tag(@mutable sync, 131u8, false);
+    |body|::record_sync_op_tag(@mutable sync, 119u8, false);
+    |body|::record_sync_term_tag(@mutable sync, 1u8);
+    bufs.slices.machines[0].body.machine_id = 1;
+    bufs.slices.machines[0].body.sync = sync;
+    require_ok(sync.obligations == 3 && sync.atomic_rows == 3 && !sync.has_slots);
+    require_ok(!|report|::synchronization_free("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..]));
+    require_ok(!|report|::matches_sync_obligation_count("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0));
+    require_ok(|report|::matches_execution_calls("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0));
+    |body|::record_sync_op_tag(@mutable sync, 35u8, false);
+    bufs.slices.machines[0].body.sync = sync;
+    require_ok(|report|::matches_execution_calls("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 1));
+    |body|::record_sync_op_tag(@mutable sync, 93u8, true);
+    bufs.slices.machines[0].body.sync = sync;
+    require_ok(sync.obligations == 6 && sync.atomic_rows == 4);
+    require_ok(!|report|::matches_execution_calls("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 1));
+}
+
 public machine test_execution_with_providers_and_exit(
     bufs: @mutable ModuleReportTestBufs
 )

@@ -771,9 +771,9 @@ public machine matches_sync_obligation_count(
     classify_calls(semantic, summary, callable_descriptors, machines, expected_calls, CallReview::Direct).dispatch in ExecutionCalls::Ready
 }
 
-// A saved program can also discharge a catalog call when every possible
-// target has a local body. Keep the original obligation count for boundary
-// requests and refuse every other row, including a suspension crossing.
+// Execution can discharge a catalog call with only local targets and
+// perform atomic operations in the interpreter. These remain obligations
+// for inspection. A suspension crossing always has its own row.
 public machine matches_execution_calls(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
@@ -880,6 +880,7 @@ machine sum_machines_sync_stats(
             let sync: |machine_body|::MachineSyncSummary = row.body.sync;
             state.rows = state.rows +| sync.rows;
             state.obligations = state.obligations +| sync.obligations;
+            state.atomic_rows = state.atomic_rows +| sync.atomic_rows;
             state.boundary_calls = state.boundary_calls +| sync.boundary_calls;
             state.boundary_exits = state.boundary_exits +| sync.boundary_exits;
             match local_catalog {
@@ -943,7 +944,7 @@ machine classify_calls_with_exits(
             let reviewed: u64 = match review {
                 CallReview::NoEffects -> 0,
                 CallReview::Direct -> stats.may_block_rows,
-                CallReview::Execution -> stats.catalog_calls +| stats.may_block_rows
+                CallReview::Execution -> stats.catalog_calls +| stats.may_block_rows +| stats.atomic_rows
             };
             let outstanding: u64 = stats.obligations -| reviewed;
             let dispatch: ExecutionCalls = match {
