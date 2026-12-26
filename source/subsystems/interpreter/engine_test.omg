@@ -1042,11 +1042,7 @@ machine fixture_operation(
                                 |st|::catalog_structural_types_prefix(catalog_bufs, count),
                                 vm,
                                 fidx,
-                                site.scalar.identity != 0,
-                                site.scalar.identity,
-                                site.scalar.scalar_type,
-                                site.place != 0,
-                                site.place
+                                @site
                             )
                     }
                 }
@@ -1599,7 +1595,7 @@ public machine test_ieee_float_ops_and_boundaries(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
 
     // Op 12: BoundaryCall(501 = F64::to_i32_saturating, [v10]) -> v11 (2147483647)
-    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 111u64, 11u64, scalar_i32_type());
+    write_scalar_result(@mutable writer, @mutable bufs.semantic[..], 111u64, 11u64, scalar_i32_type(), 2);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 35u8);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 501u64);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
@@ -1636,6 +1632,7 @@ public machine test_ieee_float_ops_and_boundaries(
     require_ok(vm_scalar(@bufs.vm, 7u64).lo == 0x4022000000000000u64);
     require_ok(vm_scalar(@bufs.vm, 10u64).lo == 0x7fefffffffffffffu64);
     require_ok(vm_scalar(@bufs.vm, 11u64).lo == 2147483647u64);
+    require_ok(vm_scalar(@bufs.vm, 11u64).qualifications == 2 && vm_scalar(@bufs.vm, 13u64).qualifications == 0);
     require_ok(vm_scalar(@bufs.vm, 13u64).lo == 0xc01c000000000000u64);
 
     // Negative twin 1: FloatResultPolicy(Trapping) on +Inf -> Crashed(Trap)

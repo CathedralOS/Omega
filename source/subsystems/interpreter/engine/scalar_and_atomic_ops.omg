@@ -9,6 +9,7 @@ use {interpreter_host_numerics}/c_integer_word.omg as c_int;
 use {interpreter_host_numerics}/integer_division.omg as c_div;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {interpreter_scalar_array_init_loans}/ieee_binary16.omg as f16;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as machine_body;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
@@ -1428,11 +1429,9 @@ machine exec_numeric_boundary(
     realization: |num_imp|::NumericRealization,
     scalar_count: u64,
     struct_count: u64,
-    has_sres: bool8,
-    sres_id: u64,
-    sres_ty: |places|::ScalarTypeWire
+    result: |callable|::ScalarDeclaration
 ) -> |eng|::OpOutcome {
-    transition struct_count == 0u64 && has_sres && scalar_count >= 1u64 && scalar_count <= 3u64 {
+    transition struct_count == 0u64 && result.identity != 0 && scalar_count >= 1u64 && scalar_count <= 3u64 {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 104u8 }),
         true -> {
             let tmp_sc: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
@@ -1458,10 +1457,10 @@ machine exec_numeric_boundary(
                         realization,
                         @arg_buf[0u64..scalar_count]
                     );
-                    let converted: |vals|::ArithResult = |vals|::scalar_from_numeric_result(import_result, sres_ty);
+                    let converted: |vals|::ArithResult = |vals|::scalar_from_numeric_result(import_result, result.scalar_type);
                     transition {
                         converted.status == |vals|::ARITH_OK ->
-                            match |st|::frame_set_scalar(vm, sres_id, converted.val) {
+                            match |st|::frame_set_scalar(vm, result.identity, |vals|::with_qualifications(converted.val, result.qualifications)) {
                                 true -> |eng|::cont_op(),
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 105u8 })
                             },
