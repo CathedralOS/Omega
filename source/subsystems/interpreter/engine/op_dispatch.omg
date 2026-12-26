@@ -453,7 +453,7 @@ machine exec_op_payload(
             let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
             transition {
                 pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52u8 }),
-                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, vm, pl.binding, sres_id, sres_ty),
+                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, sres_id, sres_ty),
                 _ -> {
                     let pr: |paths|::PathRead = |paths|::eval_structural_path(reader, semantic, stypes, vm, pl.binding.type_id);
                     transition pr.status == |codec|::CODEC_OK {

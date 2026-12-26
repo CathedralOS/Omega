@@ -4175,7 +4175,8 @@ machine write_record_call(
     operation: u64,
     callee: u64,
     place: u64,
-    access: u8
+    access: u8,
+    segment: |places|::StructuralPathSeg
 ) {
     write_op_header_unit(writer, bytes, operation);
     _ = |wire|::write_u8(writer, bytes, 34);
@@ -4185,7 +4186,15 @@ machine write_record_call(
     _ = |wire|::write_u32(writer, bytes, 0);
     _ = |wire|::write_u32(writer, bytes, 0);
     _ = |wire|::write_u32(writer, bytes, 1);
-    write_whole_struct_arg(writer, bytes, place, access);
+    match segment.tag == 0 {
+        true -> { write_whole_struct_arg(writer, bytes, place, access); },
+        false -> {
+            _ = |wire|::write_id(writer, bytes, place);
+            _ = |wire|::write_u8(writer, bytes, access);
+            _ = |wire|::write_u32(writer, bytes, 1);
+            _ = |places|::encode_path_segment(writer, bytes, segment);
+        }
+    };
     // No claim transfers, obligations or crash routes.
     _ = |wire|::write_u32(writer, bytes, 0);
     _ = |wire|::write_u32(writer, bytes, 0);
@@ -4242,7 +4251,7 @@ machine check_view_parameter(
     cat_4077[0].target_type = element;
     let cat_4078: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
     cat_4078[0].target_access = target_access;
-    check_view_call(bufs, writer.offset, 1, scalar_u64_type(), formal, mode, accepted);
+    check_view_call(bufs, writer.offset, 1, scalar_u64_type(), formal, mode, |places|::StructuralPathSeg { .. }, accepted);
 }
 
 machine check_byte_view_parameter(
@@ -4257,7 +4266,7 @@ machine check_byte_view_parameter(
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     write_scalar_types(bufs, @mutable writer, element, scalar_u8_type(), 2);
     write_byte_view_type(@mutable writer, bufs, access, 3, 33);
-    check_view_call(bufs, writer.offset, 4, element, 33, |tags|::ACCESS_SHARED_BORROW, accepted);
+    check_view_call(bufs, writer.offset, 4, element, 33, |tags|::ACCESS_SHARED_BORROW, |places|::StructuralPathSeg { .. }, accepted);
 }
 
 machine check_view_call(
@@ -4267,6 +4276,7 @@ machine check_view_call(
     scalar: |places|::ScalarTypeWire,
     formal: u64,
     mode: u8,
+    segment: |places|::StructuralPathSeg,
     accepted: bool8
 )
     terminates?
@@ -4274,8 +4284,13 @@ machine check_view_call(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: blocks, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 4);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 560, 1, scalar, 10, 0);
-    write_pair_and_view(@mutable writer, @mutable bufs.semantic[..], false);
-    write_record_call(@mutable writer, @mutable bufs.semantic[..], 564, 2, 2, |tags|::ACCESS_SHARED_BORROW);
+    let project: bool8 = segment.tag != 0;
+    let loan: u8 = match project {
+        true -> mode,
+        false -> |tags|::ACCESS_SHARED_BORROW
+    };
+    write_pair_and_view(@mutable writer, @mutable bufs.semantic[..], loan == |tags|::ACCESS_MUTABLE_BORROW);
+    write_record_call(@mutable writer, @mutable bufs.semantic[..], 564, 2, 2, loan, segment);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
     register_entry_machine(bufs, 0, blocks, writer.offset);
 
@@ -4319,8 +4334,14 @@ machine check_view_call(
                 true -> {
                     require_ok(call.kind == 1 && bufs.vm.frame_depth == 2);
                     let arg: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
-                    require_ok(arg.found && arg.binding.kind == |st|::PLACE_ELEM_VIEW && arg.binding.type_id == 34);
-                    require_ok(arg.binding.access == mode && arg.binding.len == 2 && arg.binding.root_id == vm_place(@bufs.vm, 0).root_id);
+                    require_ok(arg.found && arg.binding.type_id == 34 && arg.binding.access == mode && arg.binding.root_id == vm_place(@bufs.vm, 0).root_id);
+                    match project {
+                        true -> {
+                            require_ok(arg.binding.kind == |st|::PLACE_HOME && arg.binding.path.len == 1);
+                            require_ok(|st|::starts_with_index(arg.binding.path) && arg.binding.path.id0 == segment.u64_a);
+                        },
+                        false -> { require_ok(arg.binding.kind == |st|::PLACE_ELEM_VIEW && arg.binding.len == 2); }
+                    };
                 }
             }
         }
@@ -4347,6 +4368,23 @@ public machine test_slice_parameter_checks_the_captured_element_and_access(
     check_byte_view_parameter(bufs, signed, shared, false);
     check_byte_view_parameter(bufs, scalar_u16_type(), shared, false);
     check_byte_view_parameter(bufs, scalar_u8_type(), |tags|::ACCESS_MUTABLE_BORROW, false);
+}
+
+public machine test_indexed_argument_lends_only_the_selected_cell(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap {
+    let loan: u8 = |tags|::ACCESS_MUTABLE_BORROW;
+    let second: |places|::StructuralPathSeg = |places|::StructuralPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: 1, .. };
+    let outside: |places|::StructuralPathSeg = |places|::StructuralPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: 2, .. };
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    write_scalar_pair(bufs, @mutable writer, scalar_u64_type(), scalar_u32_type());
+    check_view_call(bufs, writer.offset, 2, scalar_u64_type(), 34, loan, second, true);
+    check_view_call(bufs, writer.offset, 2, scalar_u64_type(), 35, loan, second, false);
+    check_view_call(bufs, writer.offset, 2, scalar_u64_type(), 34, loan, outside, false);
 }
 
 // A relay accepts the caller's record, then lends its parameter to a writer.
@@ -4383,7 +4421,7 @@ machine check_record_call(
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 4);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 101, 1, scalar_u32_type(), 7, 0);
     write_word_pair(@mutable writer, @mutable bufs.semantic[..], 102, 3, 1, 1, true);
-    write_record_call(@mutable writer, @mutable bufs.semantic[..], 103, 2, 3, access);
+    write_record_call(@mutable writer, @mutable bufs.semantic[..], 103, 2, 3, access, |places|::StructuralPathSeg { .. });
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 104, 2, scalar_u32_type());
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 47);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3);
@@ -4397,7 +4435,7 @@ machine check_record_call(
     write_record_parameter(@mutable writer, @mutable bufs.semantic[..], parameter_type, position, mode);
     let relay: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 1);
-    write_record_call(@mutable writer, @mutable bufs.semantic[..], 301, 3, 8, |tags|::ACCESS_MUTABLE_BORROW);
+    write_record_call(@mutable writer, @mutable bufs.semantic[..], 301, 3, 8, |tags|::ACCESS_MUTABLE_BORROW, |places|::StructuralPathSeg { .. });
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 903);
     let cat_4224: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
     cat_4224[1] = cat_4224[0];
@@ -4751,7 +4789,7 @@ machine run_zeroed_selection(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 1, field_index: 9,.. });
-    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 2, u64_a: 1,.. });
+    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: 1,.. });
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], wanted_case);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
@@ -5147,7 +5185,7 @@ machine run_shared_view_array(
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 59);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
-    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 2, u64_a: 1,.. });
+    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: 1,.. });
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 78);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
@@ -6224,7 +6262,7 @@ public machine test_literal_call_uses_the_current_machine_declaration(
         let blocks: u64 = writer.offset;
         write_block_prefix(@mutable writer, @mutable right.semantic[..], 10, 2);
         write_byte_literal_op(@mutable writer, @mutable right.semantic[..], 101, destination, "hello");
-        write_record_call(@mutable writer, @mutable right.semantic[..], 102, 2, 1, |tags|::ACCESS_SHARED_BORROW);
+        write_record_call(@mutable writer, @mutable right.semantic[..], 102, 2, 1, |tags|::ACCESS_SHARED_BORROW, |places|::StructuralPathSeg { .. });
         write_return_unit_terminator(@mutable writer, @mutable right.semantic[..], 901);
         register_entry_machine(right, 0, blocks, writer.offset);
         let params: u64 = writer.offset;
