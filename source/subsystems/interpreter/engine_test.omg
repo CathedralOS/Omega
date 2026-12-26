@@ -2160,6 +2160,21 @@ public machine test_byte_field_length_requires_stored_field(
     require_ok(vm_scalar(@bufs.vm, 1).lo == 1);
     require_ok(bufs.vm.byte_field_count == 1);
     require_ok(|st|::path_equal(vm_byte_field(@bufs.vm, 0).path, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7)));
+
+    // The same field ID also appears on another owner. A case field
+    // must resolve only through its selected payload, including for stores.
+    let types: @[|st|::CatalogStructuralRow] = test_structural_types(@bufs.catalog_bufs);
+    let slot: u64 = |eng_paths|::declared_field_slot(@bufs.vm, 21, 0, 77);
+    require_ok(slot < bufs.vm.field_map_count);
+    set_vm_field_case_id(@mutable bufs.vm, slot, 108);
+    let parent: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_CASE, 108);
+    let other: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_CASE, 109);
+    let field: |eng_paths|::PathRead = |eng_paths|::byte_leaf(types, @bufs.vm, 21, parent, 77, false);
+    require_ok(field.status == |codec|::CODEC_OK && |st|::path_equal(field.path, |st|::path_append(parent, |st|::SEG_KIND_FIELD, 7)));
+    require_ok(|eng_paths|::byte_leaf(types, @bufs.vm, 21, parent, 77, true).status == |codec|::CODEC_OK);
+    require_ok(|eng_paths|::byte_leaf(types, @bufs.vm, 21, other, 77, false).status != |codec|::CODEC_OK);
+    require_ok(|eng_paths|::byte_leaf(types, @bufs.vm, 21, |st|::empty_path(), 77, false).status != |codec|::CODEC_OK);
+
     require_ok(is_complete_unit(run_byte_field_length(bufs, @bytes[0u64..0u64], 21, 77, 77u64)));
     require_ok(vm_scalar(@bufs.vm, 0u64).lo == 0u64);
     require_ok(vm_scalar(@bufs.vm, 1).lo == 0);
