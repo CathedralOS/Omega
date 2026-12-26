@@ -392,26 +392,32 @@ fn compute_needs_walk_with_flags(
     }
 }
 
+pub(crate) struct ClaimPublishInputs<'a> {
+    pub origins: ClaimOrigins<'a>,
+    pub nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
+    pub finished_slots: &'a [bool],
+}
+
 /// Returns the carried analyses with the slots they have not seen edited yet:
 /// the machines whose completion receipts changed here, and `dirty` when no
 /// walk consumed it.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn publish(
     diagnostic: MachineId,
-    origins: ClaimOrigins<'_>,
+    inputs: ClaimPublishInputs<'_>,
     module: &mut TerminalModule,
-    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     mut dirty: crate::lower::machine_order::DirtySlots,
-    finished_slots: &[bool],
     prepublished_headers: Option<Option<Vec<bool>>>,
     mut saved_claims: Vec<Option<terminal_semantics::plain_affine::ClaimsPlan>>,
-    parallel: bool,
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     crate::lower::machine_order::DirtySlots,
 )> {
-    let _ = parallel;
+    let ClaimPublishInputs {
+        origins,
+        nominal_calls,
+        finished_slots,
+    } = inputs;
     let type_flags = match prepublished_headers {
         Some(flags) => flags,
         None => publish_headers(diagnostic, module, finished_slots)?.0,
@@ -691,34 +697,35 @@ mod tests {
                 kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
             });
         }
-        let run = |module: &mut TerminalModule, parallel| {
+        let run = |module: &mut TerminalModule| {
             publish(
                 id(1),
-                ClaimOrigins {
-                    sources: &IdTable::default(),
-                    names: &IdTable::default(),
+                ClaimPublishInputs {
+                    origins: ClaimOrigins {
+                        sources: &IdTable::default(),
+                        names: &IdTable::default(),
+                    },
+                    nominal_calls: &[],
+                    finished_slots: &[],
                 },
                 module,
-                &[],
                 None,
                 crate::lower::machine_order::DirtySlots::default(),
-                &[],
                 None,
                 Vec::new(),
-                parallel,
             )
             .unwrap();
         };
         let mut sequential = module.clone();
-        run(&mut sequential, false);
-        run(&mut module, true);
+        run(&mut sequential);
+        run(&mut module);
         assert_eq!(module, sequential);
         for machine in &module.machines {
             let transfers = machine.blocks[0].operations[0].kind.claim_transfers();
             assert_eq!(transfers.len(), 1);
             assert_eq!(transfers[0].claim, machine.contract.entry_claims[0].claim);
         }
-        run(&mut module, false);
+        run(&mut module);
         assert_eq!(module, sequential);
     }
 

@@ -8713,17 +8713,15 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
                 prepared: &prepared,
                 entry_specialization: None,
             },
+            super::orchestration::SideTableLoweringContext {
+                sources: None,
+                target,
+                publication: terminal_codec::TerminalPublication::Portable,
+                scope: super::EntryScope::PrimaryFile,
+                prelude_reuse: super::BuildPreludeLoweringReuse::default(),
+            },
+            super::orchestration::SideTableRootSelections::default(),
             None,
-            target,
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            terminal_codec::TerminalPublication::Portable,
-            None,
-            super::EntryScope::PrimaryFile,
-            super::BuildPreludeLoweringReuse::default(),
         )
         .expect("boundary opaque lowering must succeed")
         .0

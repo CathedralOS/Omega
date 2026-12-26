@@ -20,24 +20,36 @@ use crate::body::{CallTarget, CrashCeiling, Expression, ExpressionKind, Signatur
 use crate::canonical;
 use crate::{SourceOrigin, Unserved, refuse};
 
+#[derive(Clone, Copy)]
+pub(crate) struct WriteFrameDirty<'a> {
+    pub local_only: &'a [usize],
+    pub summary_changed: &'a [usize],
+    pub cleanup_only_local: bool,
+    pub finished_slots: &'a [bool],
+    pub spliced_contract_updates:
+        &'a [((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
+}
+
 /// A call need not replace every field it borrows. Once every body has its
 /// canonical operations, publish each machine's inferred write frame on its
 /// contract and commit it into interface identity. The checker derives each
 /// call's writes from these frames and the call's own operands; it never reads
 /// lowering's write log.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn publish_write_frames(
     module: &mut terminal_psi::TerminalModule,
     tables: &terminal_check_tables::CheckTables,
     static_reach_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     generic_callable_declarations: &mut [terminal_check_tables::contracts::GenericCallableDeclaration],
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
-    local_only_dirty: &[usize],
-    summary_changed_dirty: &[usize],
-    cleanup_only_local_dirty: bool,
-    finished_slots: &[bool],
-    spliced_contract_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
+    dirty: WriteFrameDirty<'_>,
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
+    let WriteFrameDirty {
+        local_only: local_only_dirty,
+        summary_changed: summary_changed_dirty,
+        cleanup_only_local: cleanup_only_local_dirty,
+        finished_slots,
+        spliced_contract_updates,
+    } = dirty;
     use terminal_semantics::borrowed_storage::{
         DirectWriteFrameRequest, direct_write_frame_dependencies, inferred_published_write_frames,
         inferred_published_write_frames_for_in, inferred_published_write_frames_in,

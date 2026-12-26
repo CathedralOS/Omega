@@ -63,7 +63,7 @@ macro_rules! continuing {
 
 mod boundaries_and_suspension;
 mod calls;
-pub(crate) use calls::publish_write_frames;
+pub(crate) use calls::{WriteFrameDirty, publish_write_frames};
 #[path = "control/control.rs"]
 mod control;
 mod frame_types_and_join_reads;

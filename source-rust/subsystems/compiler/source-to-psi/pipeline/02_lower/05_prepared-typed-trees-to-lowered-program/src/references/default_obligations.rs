@@ -30,7 +30,14 @@ fn build_defaults<'a>(
         })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(crate) struct DefaultObligationReuse<'a> {
+    pub dirty: &'a [usize],
+    pub finished_slots: &'a [bool],
+    pub spliced_origins: &'a [(MachineId, semantic_vocabulary::OperationId, u32, u32)],
+    pub parallel: bool,
+}
+
 pub(crate) fn install(
     module: &TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
@@ -38,14 +45,17 @@ pub(crate) fn install(
     tables: &mut CheckTables,
     sources: &mut IdTable<MachineId, MachineSources>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
-    dirty: &[usize],
-    finished_slots: &[bool],
-    spliced_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)],
-    parallel: bool,
+    reuse: DefaultObligationReuse<'_>,
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     Vec<(MachineId, semantic_vocabulary::OperationId, u32, u32)>,
 )> {
+    let DefaultObligationReuse {
+        dirty,
+        finished_slots,
+        spliced_origins,
+        parallel,
+    } = reuse;
     let no_graph = |error: terminal_semantics::descriptor_results::DescriptorGraphError| {
         if matches!(
             error,
@@ -424,10 +434,12 @@ mod tests {
             &mut tables,
             &mut sources,
             None,
-            &[],
-            &[],
-            &[],
-            false,
+            DefaultObligationReuse {
+                dirty: &[],
+                finished_slots: &[],
+                spliced_origins: &[],
+                parallel: false,
+            },
         ) {
             Ok(_) => panic!("missing machine tables must be refused"),
             Err(err) => err,

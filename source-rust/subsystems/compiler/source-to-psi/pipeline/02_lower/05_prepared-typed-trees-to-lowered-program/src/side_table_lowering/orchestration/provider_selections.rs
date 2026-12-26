@@ -2,58 +2,43 @@
 
 use super::*;
 
-#[allow(dead_code, clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(in crate::side_table_lowering) struct PreparedProviderInputs<'a> {
+    pub selections: &'a [PreparedProviderSelection],
+    pub conformance_members: &'a [SideTableLoweredConformanceMember],
+    pub lowered_requirements: &'a [LoweredRequirement],
+    pub native_services: &'a [NativeServiceInput<'a>],
+    pub roots: &'a SideTableLoweredRoots,
+    pub sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
+}
+
+pub(in crate::side_table_lowering) type FrozenTailCommit<'a> = (
+    &'a prelude_declarations::BuildPreludeDeclarations,
+    prelude_declarations::PendingTailPlanRecord,
+    Vec<crate::MachineNames>,
+    Vec<SideTableCallSite>,
+    terminal_psi::TerminalIdentityTable,
+    Vec<std::sync::Arc<str>>,
+);
+
 pub(in crate::side_table_lowering) fn attach_prepared_providers(
     entry: MachineId,
     elaboration: &mut Elaboration,
-    prepared_provider_selections: &[PreparedProviderSelection],
-    conformance_members: &[SideTableLoweredConformanceMember],
-    lowered_requirements: &[LoweredRequirement],
-    native_services: &[NativeServiceInput<'_>],
-    roots: &SideTableLoweredRoots,
-    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    inputs: PreparedProviderInputs<'_>,
     finished_prelude_storage: Option<
         &crate::elaboration::prelude_storage::FinishedPreludeStorageLedger,
     >,
+    frozen_tail: Option<&crate::elaboration::prelude_storage::FrozenTailElaboration>,
+    frozen_tail_commit: Option<FrozenTailCommit<'_>>,
 ) -> Checked<()> {
-    attach_prepared_providers_with_tail(
-        entry,
-        elaboration,
-        prepared_provider_selections,
+    let PreparedProviderInputs {
+        selections: prepared_provider_selections,
         conformance_members,
         lowered_requirements,
         native_services,
         roots,
         sources,
-        finished_prelude_storage,
-        None,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(in crate::side_table_lowering) fn attach_prepared_providers_with_tail(
-    entry: MachineId,
-    elaboration: &mut Elaboration,
-    prepared_provider_selections: &[PreparedProviderSelection],
-    conformance_members: &[SideTableLoweredConformanceMember],
-    lowered_requirements: &[LoweredRequirement],
-    native_services: &[NativeServiceInput<'_>],
-    roots: &SideTableLoweredRoots,
-    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
-    finished_prelude_storage: Option<
-        &crate::elaboration::prelude_storage::FinishedPreludeStorageLedger,
-    >,
-    frozen_tail: Option<&crate::elaboration::prelude_storage::FrozenTailElaboration>,
-    frozen_tail_commit: Option<(
-        &prelude_declarations::BuildPreludeDeclarations,
-        prelude_declarations::PendingTailPlanRecord,
-        Vec<crate::MachineNames>,
-        Vec<SideTableCallSite>,
-        terminal_psi::TerminalIdentityTable,
-        Vec<std::sync::Arc<str>>,
-    )>,
-) -> Checked<()> {
+    } = inputs;
     let mut flat_params: Vec<&str> = Vec::new();
     let mut method_param_ranges: Vec<(usize, usize)> = Vec::new();
     let mut selection_method_param_offsets: Vec<usize> =

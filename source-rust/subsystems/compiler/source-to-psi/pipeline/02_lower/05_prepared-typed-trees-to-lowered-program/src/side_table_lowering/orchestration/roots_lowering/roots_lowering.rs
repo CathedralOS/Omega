@@ -200,20 +200,28 @@ pub(in crate::side_table_lowering) fn boundary_method_operands(
     Some(operands)
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(in crate::side_table_lowering) struct SideTableLoweringContext<'a> {
+    pub sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
+    pub target: SideTableTarget<'a>,
+    pub publication: terminal_codec::TerminalPublication,
+    pub scope: EntryScope,
+    pub prelude_reuse: BuildPreludeLoweringReuse<'a>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::side_table_lowering) struct SideTableRootSelections<'a> {
+    pub extra_root_symbols: &'a [u32],
+    pub provider_conformance_symbols: &'a [(u32, bool)],
+    pub calling_policy_specs: &'a [SideTableCallingPolicySpec],
+    pub prepared_provider_selections: &'a [PreparedProviderSelection],
+    pub closed_native_specializations: &'a [ClosedNativeSpecialization],
+}
+
 pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
     input: SideTableLoweringInput<'_>,
-    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
-    target: SideTableTarget<'_>,
-    extra_root_symbols: &[u32],
-    provider_conformance_symbols: &[(u32, bool)],
-    calling_policy_specs: &[SideTableCallingPolicySpec],
-    prepared_provider_selections: &[PreparedProviderSelection],
-    closed_native_specializations: &[ClosedNativeSpecialization],
-    publication: terminal_codec::TerminalPublication,
+    lowering_context: SideTableLoweringContext<'_>,
+    selections: SideTableRootSelections<'_>,
     mathematics: Option<&mut MathematicalSignature>,
-    scope: EntryScope,
-    prelude_reuse: BuildPreludeLoweringReuse<'_>,
 ) -> Checked<(
     Elaboration,
     Vec<SideTableCallSite>,
@@ -221,6 +229,20 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
     SideTableLoweredRoots,
     Vec<LoweredRequirement>,
 )> {
+    let SideTableLoweringContext {
+        sources,
+        target,
+        publication,
+        scope,
+        prelude_reuse,
+    } = lowering_context;
+    let SideTableRootSelections {
+        extra_root_symbols,
+        provider_conformance_symbols,
+        calling_policy_specs,
+        prepared_provider_selections,
+        closed_native_specializations,
+    } = selections;
     let entry_fallback = MachineId::new(1).expect("entry machine id");
 
     // Fail closed if any upstream stage recorded a refusal.
