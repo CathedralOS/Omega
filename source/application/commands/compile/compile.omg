@@ -976,20 +976,7 @@ machine allocate_buffers_and_compile(
             |req_outcome|::outcome_internal_failure()
         },
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
-            blocks? compile_batch(
-                artifact,
-                ids,
-                rows,
-                batch,
-                result,
-                entry,
-                path,
-                request,
-                inputs,
-                project,
-                emission,
-                move owned_slabs
-            )
+            blocks? compile_batch(artifact, ids, rows, batch, result, entry, path, request, inputs, project, emission, move owned_slabs)
         }
     }
 }

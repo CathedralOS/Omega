@@ -8834,7 +8834,9 @@ public machine allocate_batch(
     crashes? Trap
     crashes? Abort {
     transition project.loaded && project.roots.free_build_machine_count == 1u64 {
-        false -> BatchAllocation::Ready { storage: BatchStorage { pages: BatchPages::Standalone { root: move root } } },
+        false -> BatchAllocation::Ready {
+                storage: BatchStorage { pages: BatchPages::Standalone { root: move root } }
+            },
         true ->
             match |page_slabs|::extend_root(move root) {
                 |page_slabs|::ProjectAllocation::Failed -> BatchAllocation::Failed,
@@ -8984,7 +8986,7 @@ public machine plan_target(
                         request.timings,
                         "",
                         |targets|::profile_target_name(directory.target),
-                        @mutable slabs.pages.buffers
+                        @slabs.pages.buffers
                     ),
                 outcome in |plan_core|::BuildInputResult::SuccessorRefused -> {
                     |children|::reset(@mutable slabs.pages.buffers.child_candidates);
@@ -9688,7 +9690,17 @@ machine emit_source(
             let staged: |frontend|::ApplicationPublication = stage_application(project, workspace, bound_checked, emission, slot, bound_pool);
             transition {
                 !staged.ok || staged.entry_machine_id == 0 ->
-                    blocks? publish_product(|executable|::Outcome::PublicationFailed, project, emission, @artifact_buf[..], retained_bytes, directory, false, false, ""),
+                    blocks? publish_product(
+                        |executable|::Outcome::PublicationFailed,
+                        project,
+                        emission,
+                        @artifact_buf[..],
+                        retained_bytes,
+                        directory,
+                        false,
+                        false,
+                        ""
+                    ),
                 _ ->
                     match |page_slabs|::allocate_installed_policy() {
                         |page_slabs|::InstalledPolicyAllocation::Failed -> failure("omega: could not allocate installed policy storage"),
