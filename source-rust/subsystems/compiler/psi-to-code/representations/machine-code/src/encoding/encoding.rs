@@ -396,13 +396,13 @@ pub enum SelectedFormEncodingState {
         alternatives: std::sync::Arc<crate::EncodedControlAlternatives>,
     },
     UnresolvedInternalMachineCall {
-        fixup: Box<SelectedFormInternalMachineFixup>,
+        fixup: std::sync::Arc<SelectedFormInternalMachineFixup>,
     },
     UnresolvedNormalizedForeignCall {
-        fixup: Box<crate::SelectedFormNormalizedForeignCallFixup>,
+        fixup: std::sync::Arc<crate::SelectedFormNormalizedForeignCallFixup>,
     },
     UnresolvedImageAddress {
-        fixup: Box<crate::SelectedFormImageAddressFixup>,
+        fixup: std::sync::Arc<crate::SelectedFormImageAddressFixup>,
     },
 }
 
@@ -414,7 +414,7 @@ pub enum SelectedFormMachineDisposition {
     },
     Aarch64FusedBranchNonZeroToCbnzV1 {
         compare: SelectedInstructionId,
-        source_read: Box<post_allocation_machine::QualifiedPhysicalRead>,
+        source_read: std::sync::Arc<post_allocation_machine::QualifiedPhysicalRead>,
     },
     Aarch64ElidedSameViewCopyI64V1 {
         consumer: SelectedInstructionId,

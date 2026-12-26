@@ -25,7 +25,7 @@ macro_rules! intern_unresolved_fixup {
             $encoded.effects(),
             $encoded.bytes(),
             SelectedFormEncodingState::UnresolvedNormalizedForeignCall {
-                fixup: Box::new(fixup),
+                fixup: std::sync::Arc::new(fixup),
             },
         )
     }};
@@ -124,7 +124,7 @@ pub(super) fn encode_scalar_call(
                 encoded.effects(),
                 encoded.bytes(),
                 SelectedFormEncodingState::UnresolvedInternalMachineCall {
-                    fixup: Box::new(fixup),
+                    fixup: std::sync::Arc::new(fixup),
                 },
             )
         }
@@ -169,7 +169,7 @@ pub(super) fn encode_scalar_call(
                 encoded.effects(),
                 encoded.bytes(),
                 SelectedFormEncodingState::UnresolvedInternalMachineCall {
-                    fixup: Box::new(fixup),
+                    fixup: std::sync::Arc::new(fixup),
                 },
             )
         }

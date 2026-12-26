@@ -29,7 +29,7 @@ pub enum InternalUnitCallSource {
     Authored,
     InstalledProvider {
         boundary: BoundaryMachineId,
-        provider: Box<ProviderCandidateConformance>,
+        provider: std::sync::Arc<ProviderCandidateConformance>,
         completion_claim_sources: Vec<operation_evidence::completion_claims::CompletionClaimSource>,
         completion_receipts: Vec<CompletionReceipt>,
     },

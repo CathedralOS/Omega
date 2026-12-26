@@ -237,7 +237,7 @@ pub fn prepare_exit_requirements(
                     || is_trap_kind
                     || is_process_exit_kind)
                     .then(|| {
-                        Box::new(ExitSpecialSourceRequirements {
+                        std::sync::Arc::new(ExitSpecialSourceRequirements {
                             comparison_branch,
                             call,
                             foreign,

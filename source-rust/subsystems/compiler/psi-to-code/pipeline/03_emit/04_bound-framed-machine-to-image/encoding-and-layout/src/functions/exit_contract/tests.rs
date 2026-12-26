@@ -236,7 +236,7 @@ fn contract_with_custody(
         red_zone_bytes: 128,
         result_view: RegisterViewId(1),
         callee_saved_units: Vec::new(),
-        functions: Box::new(Vec::new()),
+        functions: Arc::from([]),
     }
 }
 

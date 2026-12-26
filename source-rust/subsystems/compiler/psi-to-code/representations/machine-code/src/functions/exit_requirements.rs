@@ -86,8 +86,8 @@ pub enum ExitInstructionDisposition {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExitInstructionForm {
     Encoded,
-    InternalCall(Box<crate::SelectedFormInternalMachineFixup>),
-    ForeignCall(Box<crate::SelectedFormNormalizedForeignCallFixup>),
+    InternalCall(std::sync::Arc<crate::SelectedFormInternalMachineFixup>),
+    ForeignCall(std::sync::Arc<crate::SelectedFormNormalizedForeignCallFixup>),
     DeferredControl,
     ImageAddress,
 }
@@ -199,7 +199,7 @@ pub struct ExitSpecialSourceRequirements {
 pub struct ExitSourceRequirements {
     pub id: SelectedInstructionId,
     pub non_return: Result<NonReturnRequirements, WholeFunctionExitContractError>,
-    pub special: Option<Box<ExitSpecialSourceRequirements>>, // Boxed so ordinary non-terminating instructions stay compact.
+    pub special: Option<std::sync::Arc<ExitSpecialSourceRequirements>>, // Indirected so ordinary non-terminating instructions stay compact.
 }
 impl ExitSourceRequirements {
     pub fn comparison_branch(&self) -> Option<MachineAlternativeFamily> {
@@ -261,7 +261,7 @@ pub enum ProcessExitRequirements {
 pub enum NonReturnExpectedEffects {
     SharedHandle(crate::SelectedFormDecodedFootprintHandle),
     SharedControl(std::sync::Arc<crate::EncodedControlAlternatives>),
-    Inline(Box<MachineEncodedEffects>),
+    Inline(std::sync::Arc<MachineEncodedEffects>),
 }
 impl NonReturnExpectedEffects {
     pub fn encoded<'a>(

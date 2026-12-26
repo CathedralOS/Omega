@@ -162,8 +162,8 @@ impl<T> InstructionTable<T> {
 #[derive(Debug, Clone, Default)]
 pub struct WidenedBranches {
     inline_words: [u64; 4], // Direct bitset for instruction IDs `0..256`.
-    overflow_slots: Option<Box<[u32]>>, // Power-of-two linear-probing table for IDs `>= 256`; `0` is empty.
-    overflow_count: usize,              // Populated entries in `overflow_slots`; grown at 75% load.
+    overflow_slots: Option<std::sync::Arc<[u32]>>, // Power-of-two linear-probing table for IDs `>= 256`; `0` is empty.
+    overflow_count: usize, // Populated entries in `overflow_slots`; grown at 75% load.
 }
 
 impl PartialEq for WidenedBranches {
@@ -236,10 +236,18 @@ impl WidenedBranches {
             self.grow_overflow(32);
         } else if (self.overflow_count + 1) * 4 >= capacity * 3 {
             self.grow_overflow(capacity * 2);
+        } else if self
+            .overflow_slots
+            .as_mut()
+            .and_then(std::sync::Arc::get_mut)
+            .is_none()
+        {
+            self.grow_overflow(capacity);
         }
         let slots = self
             .overflow_slots
             .as_mut()
+            .and_then(std::sync::Arc::get_mut)
             .expect("overflow widened branches table initialized");
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_instruction_raw(raw) as usize) & slot_mask;
@@ -258,7 +266,7 @@ impl WidenedBranches {
     }
 
     fn grow_overflow(&mut self, next_capacity: usize) {
-        let mut next_slots = vec![0u32; next_capacity].into_boxed_slice();
+        let mut next_slots = vec![0u32; next_capacity];
         let slot_mask = next_capacity - 1;
         if let Some(previous_slots) = self.overflow_slots.take() {
             for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
@@ -269,7 +277,7 @@ impl WidenedBranches {
                 next_slots[slot_position] = existing;
             }
         }
-        self.overflow_slots = Some(next_slots);
+        self.overflow_slots = Some(std::sync::Arc::from(next_slots));
     }
 }
 

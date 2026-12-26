@@ -130,7 +130,7 @@ impl<Contracts> PlacedFunctionText<Contracts> {
 pub struct PlacedBodyEvidence {
     pub bindings: machine_code::import_code::EncodedBodyBindings,
     code: Arc<machine_code::placed_body::NativeBodyReadback>,
-    installed_branches: Option<Box<[InstalledFunctionBranches]>>, // Sorted by `MachineId`; `None` when branch readback was not requested.
+    installed_branches: Option<Arc<[InstalledFunctionBranches]>>, // Sorted by `MachineId`; `None` when branch readback was not requested.
 }
 
 impl PartialEq for PlacedBodyEvidence {
@@ -148,7 +148,7 @@ impl PlacedBodyEvidence {
         _issuer: PlacementIssuer,
         bindings: machine_code::import_code::EncodedBodyBindings,
         code: Arc<machine_code::placed_body::NativeBodyReadback>,
-        installed_branches: Option<Box<[InstalledFunctionBranches]>>,
+        installed_branches: Option<Arc<[InstalledFunctionBranches]>>,
     ) -> Self {
         Self {
             bindings,
@@ -168,7 +168,7 @@ impl PlacedBodyEvidence {
     ) -> (
         machine_code::import_code::EncodedBodyBindings,
         Arc<machine_code::placed_body::NativeBodyReadback>,
-        Option<Box<[InstalledFunctionBranches]>>,
+        Option<Arc<[InstalledFunctionBranches]>>,
     ) {
         (self.bindings, self.code, self.installed_branches)
     }
