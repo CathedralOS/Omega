@@ -1,3 +1,5 @@
+use {psi_declaration_encoding}/tags.omg;
+use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
 use memory/storage.omg as st;
 use boundaries.omg as bnd;
 use callable_dispatch.omg as dispatch;
@@ -41,7 +43,8 @@ machine header(
 // Descriptor 51 selects machine 8 under callable contract 23. The SSA
 // operand, descriptor, machine ID and table positions are all different.
 machine build_call(
-    bufs: @mutable |fixtures|::EngineTestBufs
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    returns_record: bool8
 ) -> u64
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
@@ -55,7 +58,14 @@ machine build_call(
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 138);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 51);
     |fixtures|::write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    |fixtures|::write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 72);
+    match returns_record {
+        true -> {
+            |fixtures|::write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 72, 17, 31);
+        },
+        false -> {
+            |fixtures|::write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 72);
+        }
+    };
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 139);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 6);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 23);
@@ -99,7 +109,7 @@ public machine test_closed_descriptor_call_enters_selected_machine(
     satisfies CallableDispatchTests::run
     terminates?
     crashes? Trap {
-    let length: u64 = build_call(bufs);
+    let length: u64 = build_call(bufs, false);
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
     summary.counts.machine_count = 2;
     summary.counts.callable_contract_count = 1;
@@ -165,33 +175,144 @@ public machine test_closed_descriptor_call_enters_selected_machine(
     }
 }
 
+// The call, descriptor contract and target all use distinct result places.
+// Their structural type and multiplicity must still agree.
+public machine test_closed_descriptor_call_places_owned_result(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies CallableDispatchTests::run
+    terminates?
+    crashes? Trap {
+    let start: u64 = build_call(bufs, true);
+    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
+    summary.counts.machine_count = 2;
+    summary.counts.callable_contract_count = 1;
+    summary.counts.callable_descriptor_count = 1;
+    let value: |vals|::ScalarVal = |vals|::callable_val(23, 51);
+    let shape: |dispatch|::CallShape = |dispatch|::CallShape { .. };
+    mutable site: |operations|::Operation = |operations|::Operation {
+        place: 17,
+        structural_type: 31,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, offset: start };
+    write_result(@mutable writer, @mutable bufs.semantic[..], 0);
+    let split: u64 = writer.offset;
+    write_result(@mutable writer, @mutable bufs.semantic[..], 37);
+    let proof_end: u64 = writer.offset;
+    write_result(@mutable writer, @mutable bufs.semantic[..], 43);
+    summary.sections.semantic_len = writer.offset;
+    let contracts: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
+    contracts[0].result_tag = |tags|::CALL_RESULT_STRUCTURAL;
+    contracts[0].proof_result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
+    contracts[0].result_start = start;
+    contracts[0].proof_contract_start = proof_end;
+    contracts[0].result_end = split;
+    let rows: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    rows[1].contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
+    rows[1].contract.result_structural_place_id = 43;
+    rows[1].contract.result_structural_type_id = 31;
+    rows[1].contract.result_start = proof_end;
+    rows[1].contract.end = writer.offset;
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, shape, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 8);
+    match writer.offset <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let bytes: @[u8] = @bufs.semantic[..writer.offset];
+            |fixtures|::require_ok(|engine|::init(bytes, @summary, @bufs.tables, @bufs.catalog_bufs, 10, @mutable bufs.vm) == |engine|::INIT_OK);
+            |fixtures|::require_ok(|engine|::exec_one_op(bytes, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            |fixtures|::require_ok(|engine|::exec_one_op(bytes, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 1);
+            |fixtures|::require_ok(bufs.vm.frame_depth == 2 && |fixtures|::vm_frame(@bufs.vm, 1).machine_id == 8);
+            |fixtures|::require_ok(|fixtures|::vm_frame(@bufs.vm, 0).result_place_id == 17);
+        }
+    };
+    site.structural_type = 32;
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, shape, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
+    site.structural_type = 31;
+    site.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, shape, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
+    site.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    site.qualification_start = 1;
+    |fixtures|::require_ok(!|dispatch|::supported_result(@site));
+    site.qualification_start = 0;
+    site.claims.count = 1;
+    |fixtures|::require_ok(!|dispatch|::supported_result(@site));
+    site.claims.count = 0;
+    let proof: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
+    proof[0].proof_contract_start = proof_end -| 1;
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, shape, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
+    let reset: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
+    reset[0].proof_contract_start = proof_end;
+    let changed: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    changed[1].contract.result_structural_type_id = 32;
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, shape, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
+
+    machine write_result(
+        out: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        place: u64
+    ) {
+        _ = |wire|::write_u8(out, bytes, |tags|::CALL_RESULT_STRUCTURAL);
+        match place != 0 {
+            true -> {
+                _ = |wire|::write_id(out, bytes, place);
+            },
+            false -> {}
+        };
+        _ = |wire|::write_id(out, bytes, 31);
+        _ = |wire|::write_u8(out, bytes, |tags|::MULTIPLICITY_UNRESTRICTED);
+        _ = |wire|::write_u32(out, bytes, 0);
+        _ = |wire|::write_u32(out, bytes, 0);
+        match place != 0 {
+            true -> {
+                _ = |wire|::write_u32(out, bytes, 0);
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_dispatch_rejects_stale_or_mismatched_operands(
     bufs: @mutable |fixtures|::EngineTestBufs
 )
     satisfies CallableDispatchTests::run
     terminates?
     crashes? Trap {
-    _ = build_call(bufs);
+    _ = build_call(bufs, false);
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
     summary.counts.machine_count = 2;
     summary.counts.callable_contract_count = 1;
     summary.counts.callable_descriptor_count = 1;
     let value: |vals|::ScalarVal = |vals|::callable_val(23, 51);
+    mutable site: |operations|::Operation;
     let unit: |dispatch|::CallShape = |dispatch|::CallShape { .. };
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @summary.counts, @bufs.catalog_bufs) == 8);
-    |fixtures|::require_ok(|dispatch|::resolve(value, 24, unit, @summary.counts, @bufs.catalog_bufs) == 0);
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, |dispatch|::CallShape { scalars: 1,.. }, @summary.counts, @bufs.catalog_bufs) == 0);
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, |dispatch|::CallShape { scalar_result: true,.. }, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 8);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 24, unit, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(
+        value,
+        23,
+        |dispatch|::CallShape { scalars: 1, .. },
+        @bufs.semantic[..],
+        @site,
+        @summary.counts,
+        @bufs.catalog_bufs
+    ) == 0);
+    site.scalar.identity = 1;
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
+    site.scalar.identity = 0;
     let with_record: |dispatch|::CallShape = |dispatch|::CallShape { structural: 1, .. };
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, with_record, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, with_record, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
     let contracts: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
     contracts[0].structural_parameter_count = 1;
     contracts[0].parameter_order_count = 1;
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, with_record, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, with_record, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
     let machines: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
     machines[1].contract.structural_parameter_count = 1;
     machines[1].contract.parameter_order_count = 1;
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, with_record, @summary.counts, @bufs.catalog_bufs) == 8);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, with_record, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 8);
     let reset_contracts: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
     reset_contracts[0].structural_parameter_count = 0;
     reset_contracts[0].parameter_order_count = 0;
@@ -200,16 +321,16 @@ public machine test_dispatch_rejects_stale_or_mismatched_operands(
     reset_machines[1].contract.parameter_order_count = 0;
     let cat_144: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
     cat_144[0].contract_id = 24;
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
     let cat_146: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
     cat_146[0].contract_id = 23;
     let cat_147: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
     cat_147[1] = cat_147[0];
     summary.counts.callable_descriptor_count = 2;
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
     summary.counts.callable_descriptor_count = 1;
     summary.counts.machine_count = 1;
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
 }
 
 public machine test_interpreter_entrypoints(
