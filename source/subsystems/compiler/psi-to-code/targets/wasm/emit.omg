@@ -631,6 +631,54 @@ data FunctionBindingsPlan [copy] {
     status: u8;
     binding_count: u64;
     next_locals_cursor: u64;
+    has_loop_cursor: bool8;
+    loop_cursor_local: u32;
+}
+
+machine block_ops_need_loop_cursor(
+    ops: @[|ir|::AbstractOperationEntry],
+    op_index: u64
+) -> bool8
+    requires op_index <= ops.length
+    terminates by ops.length - op_index {
+    transition op_index >= ops.length {
+        true -> false,
+        false -> {
+            let op: |ir|::AbstractOperationEntry = ops[op_index];
+            let needs: bool8 = op.operation_kind == |ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL || (op.operation_kind == |ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE
+                && (op.immediate_magnitude == (|ir|::SCAN_PRED_NO_NUL as u64) || op.immediate_magnitude == (|ir|::SCAN_PRED_ASCII_ONLY as u64)));
+            match needs {
+                true -> true,
+                false -> block_ops_need_loop_cursor(ops, op_index + 1u64)
+            }
+        }
+    }
+}
+
+machine block_range_needs_loop_cursor(
+    ab_blocks: @[|ir|::AbstractBlockEntry],
+    ab_operations: @[|ir|::AbstractOperationEntry],
+    block_index: u64,
+    block_end: u64
+) -> bool8
+    requires block_index <= block_end && block_end <= ab_blocks.length
+    terminates by block_end - block_index {
+    transition block_index >= block_end {
+        true -> false,
+        false -> {
+            let block: |ir|::AbstractBlockEntry = ab_blocks[block_index];
+            let base: u64 = block.operations_start as u64;
+            let count: u64 = block.operations_len as u64;
+            let needs: bool8 = base <= ab_operations.length && count <= ab_operations.length - base && block_ops_need_loop_cursor(
+                @ab_operations[base..base + count],
+                0u64
+            );
+            match needs {
+                true -> true,
+                false -> block_range_needs_loop_cursor(ab_blocks, ab_operations, block_index + 1u64, block_end)
+            }
+        }
+    }
 }
 
 machine bind_function_locals(
@@ -661,14 +709,41 @@ machine bind_function_locals(
         !parameters(@ab_types[pstart..pstart + params], @mutable plan, locals_pool, bindings, 0) || !bind_blocks(program, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_types, start, start + count, @mutable plan, locals_pool, bindings) ->
             FunctionBindingsPlan { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
         _ -> {
-            let cursor: u64 = plan.next_locals_cursor;
+            let need_loop_cursor: bool8 = block_range_needs_loop_cursor(ab_blocks, ab_operations, start, start + count);
+            let with_cursor: FunctionBindingsPlan = match need_loop_cursor {
+                false -> plan,
+                true -> {
+                    let loop_slot: u64 = plan.binding_count;
+                    let loop_loc: u64 = plan.next_locals_cursor;
+                    transition loop_slot >= WASM_INDEX_LIMIT || loop_loc >= locals_pool.length {
+                        true -> FunctionBindingsPlan { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
+                        false -> {
+                            locals_pool[loop_loc] = |atomics|::VALTYPE_I32;
+                            FunctionBindingsPlan {
+                                status: WASM_COMPILE_OK,
+                                binding_count: loop_slot + 1u64,
+                                next_locals_cursor: loop_loc + 1u64,
+                                has_loop_cursor: true,
+                                loop_cursor_local: loop_slot as u32
+                            }
+                        }
+                    }
+                }
+            };
+            let cursor: u64 = with_cursor.next_locals_cursor;
             transition {
-                !dispatch -> plan,
+                with_cursor.status != WASM_COMPILE_OK -> with_cursor,
+                !dispatch -> with_cursor,
                 cursor >= locals_pool.length -> FunctionBindingsPlan { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
                 _ -> {
                     locals_pool[cursor] = |atomics|::VALTYPE_I32;
-                    plan.next_locals_cursor = cursor + 1;
-                    plan
+                    FunctionBindingsPlan {
+                        status: WASM_COMPILE_OK,
+                        binding_count: with_cursor.binding_count,
+                        next_locals_cursor: cursor + 1,
+                        has_loop_cursor: with_cursor.has_loop_cursor,
+                        loop_cursor_local: with_cursor.loop_cursor_local
+                    }
                 }
             }
         }
@@ -897,6 +972,8 @@ machine lower_scalar_operation_to_wasm(
     operands: @[u32],
     operation: |ir|::AbstractOperationEntry,
     binding_count: u64,
+    has_loop_cursor: bool8,
+    loop_cursor_local: u32,
     ops_cursor: u64,
     workspace: @WasmWorkspace,
     machine_func_entries: @[|wasm_ids|::FlatIdEntry],
@@ -1168,7 +1245,320 @@ machine lower_scalar_operation_to_wasm(
                 }
             }
         },
+        kind == |ir|::ADMIT_OP_LOAD_FIELD -> emit_load_field_op(ops_pool, ops_cursor, workspace.memory, @operation, binding_count, bindings),
+        kind == |ir|::ADMIT_OP_STORE_FIELD -> emit_store_field_op(ops_pool, ops_cursor, workspace.memory, @operation, binding_count, bindings),
+        kind == |ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE ->
+            emit_scan_byte_sequence_op(ops_pool, ops_cursor, workspace.memory, @operation, binding_count, bindings, has_loop_cursor, loop_cursor_local),
+        kind == |ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL ->
+            emit_byte_sequence_equal_op(
+                operands,
+                ops_pool,
+                ops_cursor,
+                workspace.memory,
+                @operation,
+                binding_count,
+                bindings,
+                has_loop_cursor,
+                loop_cursor_local
+            ),
         _ -> ops_pool.length + 3u64
+    }
+
+    machine emit_checked_addr_operand(
+        ops: @mutable [|atomics|::WasmOp],
+        cursor: u64,
+        base: LocalBinding,
+        is_memory64: bool8
+    ) -> u64
+        requires ops.length <= WASM_INDEX_LIMIT && cursor <= ops.length + 1u64
+        ensures ops.length <= WASM_INDEX_LIMIT && result <= ops.length + 1u64 {
+        transition {
+            !|float_and_minmax|::is_int_val_type(base.val_type) -> ops.length + 1u64,
+            is_memory64 -> push_integer_operand(ops, cursor, base, true),
+            base.val_type == |atomics|::VALTYPE_I32 -> push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, base.local_index)),
+            _ -> {
+                let s0: u64 = push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, base.local_index));
+                let s1: u64 = push_wasm_op(ops, s0, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0xFFFFFFFFu64));
+                let s2: u64 = push_wasm_op(ops, s1, |atomics|::wasm_op_simple(|atomics|::OP_I64_GT_U));
+                let s3: u64 = push_wasm_op(ops, s2, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
+                let s4: u64 = push_wasm_op(ops, s3, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE));
+                let s5: u64 = push_wasm_op(ops, s4, |atomics|::wasm_op_simple(|atomics|::OP_END));
+                let s6: u64 = push_wasm_op(ops, s5, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, base.local_index));
+                push_wasm_op(ops, s6, |atomics|::wasm_op_simple(|atomics|::OP_I32_WRAP_I64))
+            }
+        }
+    }
+
+    machine select_load_opcode(
+        access_bytes: u8,
+        val_type: u8
+    ) -> u8 {
+        match {
+            access_bytes == 1u8 && val_type == |atomics|::VALTYPE_I32 -> |atomics|::OP_I32_LOAD8_U,
+            access_bytes == 2u8 && val_type == |atomics|::VALTYPE_I32 -> |atomics|::OP_I32_LOAD16_U,
+            access_bytes == 4u8 && val_type == |atomics|::VALTYPE_I32 -> |atomics|::OP_I32_LOAD,
+            access_bytes == 4u8 && val_type == |atomics|::VALTYPE_F32 -> |atomics|::OP_F32_LOAD,
+            access_bytes == 8u8 && val_type == |atomics|::VALTYPE_I64 -> |atomics|::OP_I64_LOAD,
+            access_bytes == 8u8 && val_type == |atomics|::VALTYPE_F64 -> |atomics|::OP_F64_LOAD,
+            _ -> 255u8
+        }
+    }
+
+    machine select_store_opcode(
+        access_bytes: u8,
+        val_type: u8
+    ) -> u8 {
+        match {
+            access_bytes == 1u8 && val_type == |atomics|::VALTYPE_I32 -> |atomics|::OP_I32_STORE8,
+            access_bytes == 2u8 && val_type == |atomics|::VALTYPE_I32 -> |atomics|::OP_I32_STORE16,
+            access_bytes == 4u8 && val_type == |atomics|::VALTYPE_I32 -> |atomics|::OP_I32_STORE,
+            access_bytes == 4u8 && val_type == |atomics|::VALTYPE_F32 -> |atomics|::OP_F32_STORE,
+            access_bytes == 8u8 && val_type == |atomics|::VALTYPE_I64 -> |atomics|::OP_I64_STORE,
+            access_bytes == 8u8 && val_type == |atomics|::VALTYPE_F64 -> |atomics|::OP_F64_STORE,
+            _ -> 255u8
+        }
+    }
+
+    machine emit_load_field_op(
+        ops: @mutable [|atomics|::WasmOp],
+        cursor: u64,
+        memory: LinearMemory,
+        op: @|ir|::AbstractOperationEntry,
+        val_binding_count: u64,
+        val_bindings: @[LocalBinding]
+    ) -> u64
+        requires ops.length <= WASM_INDEX_LIMIT && val_binding_count <= WASM_INDEX_LIMIT && cursor <= ops.length
+        ensures ops.length <= WASM_INDEX_LIMIT && result <= ops.length + 3u64 {
+        match memory {
+            LinearMemory::Absent -> ops.length + 3u64,
+            LinearMemory::Private { layout } -> {
+                let destination: LocalBinding = lookup_value_binding(val_bindings, val_binding_count, op.result_value_id);
+                let base: LocalBinding = lookup_value_binding(val_bindings, val_binding_count, op.left_value_id);
+                let load_kind: u8 = select_load_opcode(op.storage_access_bytes, destination.val_type);
+                transition {
+                    op.right_value_id != 0u64 -> ops.length + 3u64,
+                    destination.value_id == 0u64 || base.value_id == 0u64 -> ops.length + 2u64,
+                    !|float_and_minmax|::is_int_val_type(base.val_type) || load_kind == 255u8 -> ops.length + 3u64,
+                    _ -> {
+                        let addr: u64 = emit_checked_addr_operand(ops, cursor, base, layout.is_memory64);
+                        let loaded: u64 = push_wasm_op(ops, addr, |atomics|::wasm_op_mem(load_kind, 0u32, op.storage_byte_offset as u64));
+                        match |float_and_minmax|::is_int_val_type(destination.val_type) {
+                            true -> store_integer_result(ops, loaded, destination),
+                            false -> push_wasm_op(ops, loaded, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_store_field_op(
+        ops: @mutable [|atomics|::WasmOp],
+        cursor: u64,
+        memory: LinearMemory,
+        op: @|ir|::AbstractOperationEntry,
+        val_binding_count: u64,
+        val_bindings: @[LocalBinding]
+    ) -> u64
+        requires ops.length <= WASM_INDEX_LIMIT && val_binding_count <= WASM_INDEX_LIMIT && cursor <= ops.length
+        ensures ops.length <= WASM_INDEX_LIMIT && result <= ops.length + 3u64 {
+        match memory {
+            LinearMemory::Absent -> ops.length + 3u64,
+            LinearMemory::Private { layout } -> {
+                let base: LocalBinding = lookup_value_binding(val_bindings, val_binding_count, op.left_value_id);
+                let value: LocalBinding = lookup_value_binding(val_bindings, val_binding_count, op.right_value_id);
+                let store_kind: u8 = select_store_opcode(op.storage_access_bytes, value.val_type);
+                transition {
+                    op.result_value_id != 0u64 || op.result_scalar_type != |ir|::SCALAR_TYPE_UNIT -> ops.length + 3u64,
+                    base.value_id == 0u64 || value.value_id == 0u64 -> ops.length + 2u64,
+                    !|float_and_minmax|::is_int_val_type(base.val_type) || store_kind == 255u8 -> ops.length + 3u64,
+                    _ -> {
+                        let addr: u64 = emit_checked_addr_operand(ops, cursor, base, layout.is_memory64);
+                        let pushed: u64 = push_wasm_op(ops, addr, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, value.local_index));
+                        push_wasm_op(ops, pushed, |atomics|::wasm_op_mem(store_kind, 0u32, op.storage_byte_offset as u64))
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_scan_byte_sequence_op(
+        ops: @mutable [|atomics|::WasmOp],
+        cursor: u64,
+        memory: LinearMemory,
+        op: @|ir|::AbstractOperationEntry,
+        val_binding_count: u64,
+        val_bindings: @[LocalBinding],
+        has_cursor: bool8,
+        cursor_local: u32
+    ) -> u64
+        requires ops.length <= WASM_INDEX_LIMIT && val_binding_count <= WASM_INDEX_LIMIT && cursor <= ops.length
+        ensures ops.length <= WASM_INDEX_LIMIT && result <= ops.length + 3u64 {
+        let destination: LocalBinding = lookup_value_binding(val_bindings, val_binding_count, op.result_value_id);
+        let pointer: LocalBinding = lookup_value_binding(val_bindings, val_binding_count, op.left_value_id);
+        let byte_len: LocalBinding = lookup_value_binding(val_bindings, val_binding_count, op.right_value_id);
+        let pred: u64 = op.immediate_magnitude;
+        transition {
+            destination.value_id == 0u64 || pointer.value_id == 0u64 || byte_len.value_id == 0u64 -> ops.length + 2u64,
+            destination.val_type != |atomics|::VALTYPE_I32 || !|float_and_minmax|::is_int_val_type(pointer.val_type) || !|float_and_minmax|::is_int_val_type(byte_len.val_type) ->
+                ops.length + 3u64,
+            pred == (|ir|::SCAN_PRED_NON_EMPTY as u64) -> {
+                let wide: bool8 = byte_len.val_type == |atomics|::VALTYPE_I64;
+                let ne_op: u8 = match wide {
+                    true -> |atomics|::OP_I64_NE,
+                    false -> |atomics|::OP_I32_NE
+                };
+                let s0: u64 = push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, byte_len.local_index));
+                let s1: u64 = integer_constant(ops, s0, wide, 0u64);
+                let s2: u64 = push_wasm_op(ops, s1, |atomics|::wasm_op_simple(ne_op));
+                store_integer_result(ops, s2, destination)
+            },
+            pred != (|ir|::SCAN_PRED_NO_NUL as u64) && pred != (|ir|::SCAN_PRED_ASCII_ONLY as u64) -> ops.length + 3u64,
+            !has_cursor -> ops.length + 3u64,
+            _ ->
+                match memory {
+                    LinearMemory::Absent -> ops.length + 3u64,
+                    LinearMemory::Private { layout } ->
+                        match layout.is_memory64 {
+                            true -> ops.length + 3u64,
+                            false -> {
+                                let s0: u64 = push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 1u32));
+                                let s1: u64 = push_wasm_op(ops, s0, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index));
+                                let s2: u64 = push_wasm_op(ops, s1, |atomics|::wasm_op_block(|atomics|::OP_BLOCK, |atomics|::BLOCK_EMPTY));
+                                let s3: u64 = emit_checked_addr_operand(ops, s2, byte_len, false);
+                                let s4: u64 = push_wasm_op(ops, s3, |atomics|::wasm_op_simple(|atomics|::OP_I32_EQZ));
+                                let s5: u64 = push_wasm_op(ops, s4, |atomics|::wasm_op_u32(|atomics|::OP_BR_IF, 0u32));
+                                let s6: u64 = push_wasm_op(ops, s5, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0u32));
+                                let s7: u64 = push_wasm_op(ops, s6, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, cursor_local));
+                                let s8: u64 = push_wasm_op(ops, s7, |atomics|::wasm_op_block(|atomics|::OP_LOOP, |atomics|::BLOCK_EMPTY));
+                                let s9: u64 = emit_checked_addr_operand(ops, s8, pointer, false);
+                                let s10: u64 = push_wasm_op(ops, s9, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
+                                let s11: u64 = push_wasm_op(ops, s10, |atomics|::wasm_op_simple(|atomics|::OP_I32_ADD));
+                                let s12: u64 = push_wasm_op(ops, s11, |atomics|::wasm_op_mem(|atomics|::OP_I32_LOAD8_U, 0u32, 0u64));
+                                let s13: u64 = match pred == (|ir|::SCAN_PRED_NO_NUL as u64) {
+                                    true -> push_wasm_op(ops, s12, |atomics|::wasm_op_simple(|atomics|::OP_I32_EQZ)),
+                                    false -> {
+                                        let m0: u64 = push_wasm_op(ops, s12, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0x80u32));
+                                        push_wasm_op(ops, m0, |atomics|::wasm_op_simple(|atomics|::OP_I32_AND))
+                                    }
+                                };
+                                let s14: u64 = push_wasm_op(ops, s13, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
+                                let s15: u64 = push_wasm_op(ops, s14, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0u32));
+                                let s16: u64 = push_wasm_op(ops, s15, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index));
+                                let s17: u64 = push_wasm_op(ops, s16, |atomics|::wasm_op_u32(|atomics|::OP_BR, 2u32));
+                                let s18: u64 = push_wasm_op(ops, s17, |atomics|::wasm_op_simple(|atomics|::OP_END));
+                                let s19: u64 = push_wasm_op(ops, s18, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
+                                let s20: u64 = push_wasm_op(ops, s19, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 1u32));
+                                let s21: u64 = push_wasm_op(ops, s20, |atomics|::wasm_op_simple(|atomics|::OP_I32_ADD));
+                                let s22: u64 = push_wasm_op(ops, s21, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, cursor_local));
+                                let s23: u64 = emit_checked_addr_operand(ops, s22, byte_len, false);
+                                let s24: u64 = push_wasm_op(ops, s23, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
+                                let s25: u64 = push_wasm_op(ops, s24, |atomics|::wasm_op_simple(|atomics|::OP_I32_NE));
+                                let s26: u64 = push_wasm_op(ops, s25, |atomics|::wasm_op_u32(|atomics|::OP_BR_IF, 0u32));
+                                let s27: u64 = push_wasm_op(ops, s26, |atomics|::wasm_op_simple(|atomics|::OP_END));
+                                push_wasm_op(ops, s27, |atomics|::wasm_op_simple(|atomics|::OP_END))
+                            }
+                        }
+                }
+        }
+    }
+
+    machine emit_byte_sequence_equal_op(
+        ops_args: @[u32],
+        ops: @mutable [|atomics|::WasmOp],
+        cursor: u64,
+        memory: LinearMemory,
+        op: @|ir|::AbstractOperationEntry,
+        val_binding_count: u64,
+        val_bindings: @[LocalBinding],
+        has_cursor: bool8,
+        cursor_local: u32
+    ) -> u64
+        requires ops.length <= WASM_INDEX_LIMIT && val_binding_count <= WASM_INDEX_LIMIT && cursor <= ops.length
+        ensures ops.length <= WASM_INDEX_LIMIT && result <= ops.length + 3u64 {
+        let arg_start: u64 = op.arguments.start as u64;
+        let arg_count: u64 = op.arguments.count as u64;
+        let memory_ok: bool8 = match memory {
+            LinearMemory::Absent -> false,
+            LinearMemory::Private { layout } -> !layout.is_memory64
+        };
+        transition has_cursor && memory_ok && arg_count == 2u64 && ops_args.length >= 2u64 && arg_start < ops_args.length - 1u64 {
+            false -> ops.length + 3u64,
+            true -> {
+                let dst: LocalBinding = lookup_value_binding(val_bindings, val_binding_count, op.result_value_id);
+                let ptr_a: LocalBinding = lookup_value_binding(val_bindings, val_binding_count, op.left_value_id);
+                let ptr_b: LocalBinding = lookup_value_binding(val_bindings, val_binding_count, op.right_value_id);
+                let len_a: LocalBinding = lookup_value_binding(val_bindings, val_binding_count, ops_args[arg_start] as u64);
+                let len_b: LocalBinding = lookup_value_binding(val_bindings, val_binding_count, ops_args[arg_start + 1u64] as u64);
+                let all_bound: bool8 = dst.value_id != 0u64 && ptr_a.value_id != 0u64 && ptr_b.value_id != 0u64 && len_a.value_id != 0u64 && len_b.value_id != 0u64;
+                let types_ok: bool8 = dst.val_type == |atomics|::VALTYPE_I32 && |float_and_minmax|::is_int_val_type(ptr_a.val_type) && |float_and_minmax|::is_int_val_type(ptr_b.val_type)
+                    && |float_and_minmax|::is_int_val_type(len_a.val_type) && |float_and_minmax|::is_int_val_type(len_b.val_type);
+                match {
+                    !all_bound -> ops.length + 2u64,
+                    !types_ok -> ops.length + 3u64,
+                    _ -> emit_byte_equal_body(ops, cursor, dst, ptr_a, ptr_b, len_a, len_b, cursor_local)
+                }
+            }
+        }
+    }
+
+    machine emit_byte_equal_body(
+        ops: @mutable [|atomics|::WasmOp],
+        cursor: u64,
+        dst: LocalBinding,
+        ptr_a: LocalBinding,
+        ptr_b: LocalBinding,
+        len_a: LocalBinding,
+        len_b: LocalBinding,
+        cursor_local: u32
+    ) -> u64
+        requires ops.length <= WASM_INDEX_LIMIT && cursor <= ops.length
+        ensures ops.length <= WASM_INDEX_LIMIT && result <= ops.length + 1u64 {
+        let wide_len: bool8 = len_a.val_type == |atomics|::VALTYPE_I64 || len_b.val_type == |atomics|::VALTYPE_I64;
+        let eq_op: u8 = match wide_len {
+            true -> |atomics|::OP_I64_EQ,
+            false -> |atomics|::OP_I32_EQ
+        };
+        let s0: u64 = push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0u32));
+        let s1: u64 = push_wasm_op(ops, s0, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst.local_index));
+        let s2: u64 = push_integer_operand(ops, s1, len_a, wide_len);
+        let s3: u64 = push_integer_operand(ops, s2, len_b, wide_len);
+        let s4: u64 = push_wasm_op(ops, s3, |atomics|::wasm_op_simple(eq_op));
+        let s5: u64 = push_wasm_op(ops, s4, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
+        let s6: u64 = push_wasm_op(ops, s5, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 1u32));
+        let s7: u64 = push_wasm_op(ops, s6, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst.local_index));
+        let s8: u64 = push_wasm_op(ops, s7, |atomics|::wasm_op_block(|atomics|::OP_BLOCK, |atomics|::BLOCK_EMPTY));
+        let s9: u64 = emit_checked_addr_operand(ops, s8, len_a, false);
+        let s10: u64 = push_wasm_op(ops, s9, |atomics|::wasm_op_simple(|atomics|::OP_I32_EQZ));
+        let s11: u64 = push_wasm_op(ops, s10, |atomics|::wasm_op_u32(|atomics|::OP_BR_IF, 0u32));
+        let s12: u64 = push_wasm_op(ops, s11, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0u32));
+        let s13: u64 = push_wasm_op(ops, s12, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, cursor_local));
+        let s14: u64 = push_wasm_op(ops, s13, |atomics|::wasm_op_block(|atomics|::OP_LOOP, |atomics|::BLOCK_EMPTY));
+        let s15: u64 = emit_checked_addr_operand(ops, s14, ptr_a, false);
+        let s16: u64 = push_wasm_op(ops, s15, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
+        let s17: u64 = push_wasm_op(ops, s16, |atomics|::wasm_op_simple(|atomics|::OP_I32_ADD));
+        let s18: u64 = push_wasm_op(ops, s17, |atomics|::wasm_op_mem(|atomics|::OP_I32_LOAD8_U, 0u32, 0u64));
+        let s19: u64 = emit_checked_addr_operand(ops, s18, ptr_b, false);
+        let s20: u64 = push_wasm_op(ops, s19, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
+        let s21: u64 = push_wasm_op(ops, s20, |atomics|::wasm_op_simple(|atomics|::OP_I32_ADD));
+        let s22: u64 = push_wasm_op(ops, s21, |atomics|::wasm_op_mem(|atomics|::OP_I32_LOAD8_U, 0u32, 0u64));
+        let s23: u64 = push_wasm_op(ops, s22, |atomics|::wasm_op_simple(|atomics|::OP_I32_NE));
+        let s24: u64 = push_wasm_op(ops, s23, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
+        let s25: u64 = push_wasm_op(ops, s24, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0u32));
+        let s26: u64 = push_wasm_op(ops, s25, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst.local_index));
+        let s27: u64 = push_wasm_op(ops, s26, |atomics|::wasm_op_u32(|atomics|::OP_BR, 2u32));
+        let s28: u64 = push_wasm_op(ops, s27, |atomics|::wasm_op_simple(|atomics|::OP_END));
+        let s29: u64 = push_wasm_op(ops, s28, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
+        let s30: u64 = push_wasm_op(ops, s29, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 1u32));
+        let s31: u64 = push_wasm_op(ops, s30, |atomics|::wasm_op_simple(|atomics|::OP_I32_ADD));
+        let s32: u64 = push_wasm_op(ops, s31, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, cursor_local));
+        let s33: u64 = emit_checked_addr_operand(ops, s32, len_a, false);
+        let s34: u64 = push_wasm_op(ops, s33, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cursor_local));
+        let s35: u64 = push_wasm_op(ops, s34, |atomics|::wasm_op_simple(|atomics|::OP_I32_NE));
+        let s36: u64 = push_wasm_op(ops, s35, |atomics|::wasm_op_u32(|atomics|::OP_BR_IF, 0u32));
+        let s37: u64 = push_wasm_op(ops, s36, |atomics|::wasm_op_simple(|atomics|::OP_END));
+        let s38: u64 = push_wasm_op(ops, s37, |atomics|::wasm_op_simple(|atomics|::OP_END));
+        push_wasm_op(ops, s38, |atomics|::wasm_op_simple(|atomics|::OP_END))
     }
 
     machine emit_extend_op(
@@ -1372,6 +1762,8 @@ machine lower_block_operations_loop(
     block_op_count: u64,
     op_offset: u64,
     binding_count: u64,
+    has_loop_cursor: bool8,
+    loop_cursor_local: u32,
     ops_cursor: u64,
     workspace: @WasmWorkspace,
     machine_func_entries: @[|wasm_ids|::FlatIdEntry],
@@ -1398,6 +1790,8 @@ machine lower_block_operations_loop(
                 operands,
                 operation,
                 binding_count,
+                has_loop_cursor,
+                loop_cursor_local,
                 ops_cursor,
                 workspace,
                 machine_func_entries,
@@ -1415,6 +1809,8 @@ machine lower_block_operations_loop(
                         block_op_count,
                         op_offset + 1u64,
                         binding_count,
+                        has_loop_cursor,
+                        loop_cursor_local,
                         next_cursor,
                         workspace,
                         machine_func_entries,
@@ -1431,6 +1827,8 @@ data FunctionRange [copy] {
     first: u64;
     count: u64;
     locals: u64;
+    has_loop_cursor: bool8;
+    loop_cursor_local: u32;
 }
 
 machine emitted(
@@ -1901,6 +2299,53 @@ public machine validate_function_wasm_ops(
         }
     }
 
+    machine check_load_store(
+        stack: |validator|::StackCheckerState,
+        operation: |atomics|::WasmOp,
+        memory: LinearMemory,
+        is_load: bool8,
+        value_type: u8,
+        max_align: u32,
+        func_types: @[|module_codec|::WasmFuncTypeSpan],
+        val_type_pool: @[u8],
+        locals_pool: @[u8],
+        ops_pool: @[|atomics|::WasmOp],
+        stack_vals: @mutable [u8],
+        ctrl_frames: @mutable [|validator|::ControlFrame]
+    ) -> |validator|::StackCheckerState
+        requires func_types.length >= 2u64
+            && func_types.length <= WASM_INDEX_LIMIT
+            && val_type_pool.length <= WASM_INDEX_LIMIT
+            && locals_pool.length <= WASM_INDEX_LIMIT
+            && ops_pool.length <= WASM_INDEX_LIMIT
+            && ctrl_frames.length >= ops_pool.length + 1 {
+        match memory {
+            LinearMemory::Absent -> mismatch(stack),
+            LinearMemory::Private { layout } ->
+                match operation.mem_align > max_align {
+                    true -> mismatch(stack),
+                    false -> {
+                        let addr_ty: u8 = match layout.is_memory64 {
+                            true -> |atomics|::VALTYPE_I64,
+                            false -> |atomics|::VALTYPE_I32
+                        };
+                        match is_load {
+                            true -> check_unary_op(stack, addr_ty, value_type, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
+                            false -> {
+                                let after_val: |validator|::StackCheckerState = |validator|::stack_pop_expect(
+                                    @stack_vals[..],
+                                    @ctrl_frames[..],
+                                    stack,
+                                    value_type
+                                );
+                                |validator|::stack_pop_expect(@stack_vals[..], @ctrl_frames[..], after_val, addr_ty)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
     machine open_frame(
         stack: |validator|::StackCheckerState,
         operation: |atomics|::WasmOp,
@@ -2125,6 +2570,186 @@ public machine validate_function_wasm_ops(
                         check_memory(checker_state, instruction, memory, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
                     |atomics|::OP_MEMORY_COPY ->
                         check_memory(checker_state, instruction, memory, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
+                    |atomics|::OP_I32_LOAD8_U ->
+                        check_load_store(
+                            checker_state,
+                            instruction,
+                            memory,
+                            true,
+                            |atomics|::VALTYPE_I32,
+                            0u32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_I32_LOAD16_U ->
+                        check_load_store(
+                            checker_state,
+                            instruction,
+                            memory,
+                            true,
+                            |atomics|::VALTYPE_I32,
+                            1u32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_I32_LOAD ->
+                        check_load_store(
+                            checker_state,
+                            instruction,
+                            memory,
+                            true,
+                            |atomics|::VALTYPE_I32,
+                            2u32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_I64_LOAD ->
+                        check_load_store(
+                            checker_state,
+                            instruction,
+                            memory,
+                            true,
+                            |atomics|::VALTYPE_I64,
+                            3u32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_F32_LOAD ->
+                        check_load_store(
+                            checker_state,
+                            instruction,
+                            memory,
+                            true,
+                            |atomics|::VALTYPE_F32,
+                            2u32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_F64_LOAD ->
+                        check_load_store(
+                            checker_state,
+                            instruction,
+                            memory,
+                            true,
+                            |atomics|::VALTYPE_F64,
+                            3u32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_I32_STORE8 ->
+                        check_load_store(
+                            checker_state,
+                            instruction,
+                            memory,
+                            false,
+                            |atomics|::VALTYPE_I32,
+                            0u32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_I32_STORE16 ->
+                        check_load_store(
+                            checker_state,
+                            instruction,
+                            memory,
+                            false,
+                            |atomics|::VALTYPE_I32,
+                            1u32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_I32_STORE ->
+                        check_load_store(
+                            checker_state,
+                            instruction,
+                            memory,
+                            false,
+                            |atomics|::VALTYPE_I32,
+                            2u32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_I64_STORE ->
+                        check_load_store(
+                            checker_state,
+                            instruction,
+                            memory,
+                            false,
+                            |atomics|::VALTYPE_I64,
+                            3u32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_F32_STORE ->
+                        check_load_store(
+                            checker_state,
+                            instruction,
+                            memory,
+                            false,
+                            |atomics|::VALTYPE_F32,
+                            2u32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_F64_STORE ->
+                        check_load_store(
+                            checker_state,
+                            instruction,
+                            memory,
+                            false,
+                            |atomics|::VALTYPE_F64,
+                            3u32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
                     |atomics|::OP_DROP -> |validator|::stack_pop_val(@stack_vals[..], @ctrl_frames[..], checker_state).next_state,
                     |atomics|::OP_I32_CONST -> |validator|::stack_push_val(stack_vals, checker_state, |atomics|::VALTYPE_I32),
                     |atomics|::OP_I64_CONST -> |validator|::stack_push_val(stack_vals, checker_state, |atomics|::VALTYPE_I64),
@@ -2943,7 +3568,13 @@ machine lower_one_machine_to_wasm(
         locals_pool,
         bindings
     );
-    let scope: FunctionRange = FunctionRange { first: first, count: count, locals: plan.binding_count };
+    let scope: FunctionRange = FunctionRange {
+        first: first,
+        count: count,
+        locals: plan.binding_count,
+        has_loop_cursor: plan.has_loop_cursor,
+        loop_cursor_local: plan.loop_cursor_local
+    };
     transition {
         !ready || reachable == 0 || reachable > flow_pos.length || count > flow_pos.length || reachable > count ->
             LowerFunctionResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
@@ -3102,6 +3733,8 @@ machine lower_blocks(
                         count,
                         0,
                         function.locals,
+                        function.has_loop_cursor,
+                        function.loop_cursor_local,
                         guarded,
                         state,
                         machine_func_entries,
