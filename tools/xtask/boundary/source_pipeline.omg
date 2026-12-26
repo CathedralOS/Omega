@@ -450,22 +450,18 @@ public machine local_dependency(
                     false ->
                         match |byte_buffers|::starts_with(relative, "driver/parse_source_batch/parsed_files/") {
                             true -> |byte_buffers|::slice_equal(provider, "representations/syntax-trees"),
-                            false ->
-                                match |byte_buffers|::starts_with(relative, "driver/parse_source_batch/") {
-                                    true -> |byte_buffers|::slice_equal(provider, "representations/source-files"),
-                                    false -> {
-                                        let relative_area_span: |runtime|::TextSpan = first_area_span(relative);
-                                        match_areas(
-                                            half_index,
-                                            file,
-                                            dependency,
-                                            relative,
-                                            provider,
-                                            @relative[relative_area_span.offset..(relative_area_span.offset + relative_area_span.length)],
-                                            provider_area
-                                        )
-                                    }
-                                }
+                            false -> {
+                                let relative_area_span: |runtime|::TextSpan = first_area_span(relative);
+                                match_areas(
+                                    half_index,
+                                    file,
+                                    dependency,
+                                    relative,
+                                    provider,
+                                    @relative[relative_area_span.offset..(relative_area_span.offset + relative_area_span.length)],
+                                    provider_area
+                                )
+                            }
                         }
                 }
             }

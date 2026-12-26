@@ -769,27 +769,6 @@ machine permits_compiler_pair_part_one(
         imported,
         "/driver/source_batch/entry/entry_methods.omg",
         "commitment.omg"
-    )) || (|byte_buffers|::slice_equal(consumer, "source-to-psi/driver/parse_source_batch") && |byte_buffers|::slice_equal(
-        input,
-        "source-to-psi/representations/source-files/custody"
-    ) && (reads_from(owner, file, has_imported, imported, "/parse_source_batch.omg", "custody.omg") || reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/selection_test.omg",
-        "custody.omg"
-    ))) || (|byte_buffers|::slice_equal(consumer, "source-to-psi/driver/parse_source_batch") && |byte_buffers|::slice_equal(input, "foundation")
-        && reads_from(owner, file, has_imported, imported, "/parse_source_batch.omg", "source-provenance/source_provenance.omg")) || (|byte_buffers|::slice_equal(
-        consumer,
-        "source-to-psi/driver/parse_source_batch"
-    ) && |byte_buffers|::slice_equal(input, "source-to-psi/representations/symbol-resolved-trees/source_inputs") && reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/parse_source_batch.omg",
-        "source_inputs.omg"
     )) || (|byte_buffers|::slice_equal(consumer, "source-to-psi/representations/evaluation-receipts") && |byte_buffers|::slice_equal(input, "build/build-time")
         && reads_one(has_imported, imported, "receipts.omg")) || (|byte_buffers|::slice_equal(consumer, lowering_body_path()) && |byte_buffers|::slice_equal(
         input,
@@ -1088,58 +1067,44 @@ public machine permits(
                     let consumer: @[u8] = @owner[compiler_prefix.length..owner.length];
                     let publication_input: bool8 = consumer.length >= publish_prefix.length && |byte_buffers|::starts_with(consumer, publish_prefix)
                         && |byte_buffers|::slice_equal(@consumer[publish_prefix.length..consumer.length], "/source");
-                    match |byte_buffers|::slice_equal(consumer, "source-to-psi/driver/parse_source_batch") && |byte_buffers|::slice_equal(
-                            provider,
-                            "source/foundation/source-text"
-                        ) {
-                        true -> !has_imported,
+                    match |byte_buffers|::slice_equal(provider, "source/foundation/record-storage") {
+                        true -> publication_input && fixture_three(file, has_imported, imported, "limits.omg", "reader.omg", "writer.omg"),
                         false ->
-                            match |byte_buffers|::slice_equal(provider, "source/foundation/record-storage") {
-                                true -> publication_input && fixture_three(file, has_imported, imported, "limits.omg", "reader.omg", "writer.omg"),
+                            match |byte_buffers|::slice_equal(provider, "source/foundation/arena") {
+                                true -> permits_arena(consumer, owner, file, has_imported, imported),
                                 false ->
-                                    match |byte_buffers|::slice_equal(provider, "source/foundation/arena") {
-                                        true -> permits_arena(consumer, owner, file, has_imported, imported),
-                                        false ->
-                                            match provider.length >= compiler_prefix.length && |byte_buffers|::starts_with(provider, compiler_prefix) {
-                                                false -> permits_non_compiler_provider(consumer, owner, provider, file, has_imported, imported),
-                                                true -> {
-                                                    let input: @[u8] = @provider[compiler_prefix.length..provider.length];
-                                                    match provider_handoff(owner, provider) {
-                                                        true ->
-                                                            reads_from(owner, file, has_imported, imported, "/provider_demand.omg", "publication.omg")
-                                                                || reads_from(
+                                    match provider.length >= compiler_prefix.length && |byte_buffers|::starts_with(provider, compiler_prefix) {
+                                        false -> permits_non_compiler_provider(consumer, owner, provider, file, has_imported, imported),
+                                        true -> {
+                                            let input: @[u8] = @provider[compiler_prefix.length..provider.length];
+                                            match provider_handoff(owner, provider) {
+                                                true ->
+                                                    reads_from(owner, file, has_imported, imported, "/provider_demand.omg", "publication.omg")
+                                                        || reads_from(owner, file, has_imported, imported, "/provider_demand_test.omg", "publication.omg"),
+                                                false ->
+                                                    match |byte_buffers|::slice_equal(input, "foundation/checked-output") {
+                                                        true -> counts_output(consumer) && reads_one(has_imported, imported, "counts.omg"),
+                                                        false ->
+                                                            permits_compiler_pair_part_one(
+                                                                consumer,
+                                                                input,
                                                                 owner,
                                                                 file,
                                                                 has_imported,
                                                                 imported,
-                                                                "/provider_demand_test.omg",
-                                                                "publication.omg"
-                                                            ),
-                                                        false ->
-                                                            match |byte_buffers|::slice_equal(input, "foundation/checked-output") {
-                                                                true -> counts_output(consumer) && reads_one(has_imported, imported, "counts.omg"),
-                                                                false ->
-                                                                    permits_compiler_pair_part_one(
-                                                                        consumer,
-                                                                        input,
-                                                                        owner,
-                                                                        file,
-                                                                        has_imported,
-                                                                        imported,
-                                                                        publication_input
-                                                                    ) || permits_compiler_pair_part_two(
-                                                                        consumer,
-                                                                        input,
-                                                                        owner,
-                                                                        file,
-                                                                        has_imported,
-                                                                        imported,
-                                                                        publication_input
-                                                                    )
-                                                            }
+                                                                publication_input
+                                                            ) || permits_compiler_pair_part_two(
+                                                                consumer,
+                                                                input,
+                                                                owner,
+                                                                file,
+                                                                has_imported,
+                                                                imported,
+                                                                publication_input
+                                                            )
                                                     }
-                                                }
                                             }
+                                        }
                                     }
                             }
                     }
