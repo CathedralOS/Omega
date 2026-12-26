@@ -284,7 +284,7 @@ pub(super) fn audit_instruction_places(
             for arg in arguments {
                 reject_if_candidate(arg.place, rejected);
             }
-            for call in calls {
+            for call in calls.iter() {
                 for arg in &call.arguments {
                     if let LegalizedScalarArgument::Structural {
                         semantic, target, ..

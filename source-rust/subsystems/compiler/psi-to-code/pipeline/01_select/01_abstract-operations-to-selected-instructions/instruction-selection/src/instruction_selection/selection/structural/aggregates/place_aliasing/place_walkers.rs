@@ -344,7 +344,7 @@ pub(super) fn for_each_instruction_place(
             for argument in arguments {
                 visit(argument.place);
             }
-            for call in calls {
+            for call in calls.iter() {
                 for_each_call_place(call, &mut visit);
             }
         }

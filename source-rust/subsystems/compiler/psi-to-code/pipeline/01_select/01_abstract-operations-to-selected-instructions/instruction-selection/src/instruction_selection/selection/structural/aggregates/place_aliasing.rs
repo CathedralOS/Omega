@@ -601,7 +601,7 @@ impl PlaceAliasingFacts {
                             mutated.push(arg.place);
                             other_mutated.push(arg.place);
                         }
-                        for call in calls {
+                        for call in calls.iter() {
                             mark_call(
                                 call,
                                 false,

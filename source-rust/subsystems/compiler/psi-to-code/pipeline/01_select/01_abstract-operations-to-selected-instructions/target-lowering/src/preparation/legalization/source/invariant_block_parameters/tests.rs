@@ -2186,7 +2186,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
             boundary: id(1),
             arguments: Vec::new(),
             indices: Vec::new(),
-            calls: [make_call(v_sel, v_arg), make_call(v_root, v_root)],
+            calls: std::sync::Arc::new([make_call(v_sel, v_arg), make_call(v_root, v_root)]),
         },
         work: Vec::new(),
         effect: effect(),
