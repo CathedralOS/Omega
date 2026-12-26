@@ -174,6 +174,7 @@ public machine prepare_measure(
                 !selected_measure(resolved, typed, symbol, 0) || |tside|::type_kind(@typed.pool, result_type) != |tside|::TY_KIND_INT || (!declaration.lexicographic && body.count != 1) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNSUPPORTED_MEASURE, location.start as u64, location.end as u64, symbol),
                 _ -> {
+                    _ = |pside|::ensure_expr_len(prepared, tables.expressions.count);
                     prepare_terms(tables, resolved, typed, symbol, result_type, declaration.lexicographic, body, 0, prepared);
                     match |pside|::is_ok(prepared) {
                         true -> |pside|::set_sym_flag_bits(prepared, symbol, |pside|::SYM_FLAG_MEASURE),
@@ -1154,6 +1155,7 @@ public machine prepare_constants_pass(
     transition declarations.length == 0 {
         true -> |ps_root|::ConstPassOutcome { advanced: 0, waiting: false },
         false -> {
+            _ = |pside|::ensure_expr_len(prepared, tables.expressions.count);
             index_declarations(declarations, 0, prepared);
             evaluate(tables, resolved, typed, @declarations[..], 0, allow_external_wait, 0, false, prepared)
         }
@@ -1309,6 +1311,7 @@ public machine prepare_const_projection_substitution(
         struct_fields,
         array_elements
     );
+    _ = |pside|::ensure_expr_len(prepared, expression_count);
     write_folded_consts(@expressions[..], expression_start, expression_count, prepared);
     let folded_u32: u32 = match summary.folded_projection_count <= |ps_root|::MAX_U32_U64 {
         true -> summary.folded_projection_count as u32,

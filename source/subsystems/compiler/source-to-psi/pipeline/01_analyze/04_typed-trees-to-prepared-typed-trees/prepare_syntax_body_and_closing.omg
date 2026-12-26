@@ -31,6 +31,7 @@ public machine prepare_machine_body(
     transition !|pside|::is_ok(prepared) || machine_sym == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
+            _ = |pside|::ensure_expr_len(prepared, tables.expressions.count);
             prep_body(machine_sym, tables, resolved, typed, clauses, declaration, prepared);
             match declaration.nested_machines.count > 0u32 && |pside|::is_ok(prepared) {
                 true -> {

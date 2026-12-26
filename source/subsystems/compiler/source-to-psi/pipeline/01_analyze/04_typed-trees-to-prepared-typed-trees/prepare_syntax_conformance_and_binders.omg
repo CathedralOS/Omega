@@ -880,6 +880,7 @@ public machine prepare_predicates(
             transition first <= typed.fact_values.length && count <= typed.fact_values.length - first && first + count <= typed.fact_indices.length {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 true -> {
+                    _ = |pside|::ensure_expr_len(prepared, tables.expressions.count);
                     prepared.prep_work_length = 0u64;
                     prepare_facts(owner, tables, resolved, typed, indexed, first, first + count, 0, prepared);
                 }
