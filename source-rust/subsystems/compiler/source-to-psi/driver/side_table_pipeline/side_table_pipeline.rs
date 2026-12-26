@@ -23,8 +23,7 @@
 //
 // This module owns target-neutral side-table lowering, checking, and
 // portable Psi publication. Full Build-policy product orchestration
-// lives in `compile_product/`, bundled-core snapshot caching lives in
-// `side_table_core_store.rs`, and native lowering lives in `psi-to-code/`.
+// lives in `compile_product/`, and native lowering lives in `psi-to-code/`.
 
 // Provenance
 //
@@ -58,7 +57,6 @@ use typed_trees_to_prepared_typed_trees::{
 };
 
 use crate::driver::frontend_stats::FrontendStageStats;
-use crate::driver::side_table_core_store::{bundled_core_snapshot, default_bundled_core_snapshot};
 
 #[cfg(test)]
 mod tests;
@@ -588,23 +586,47 @@ impl SideTablePipelineRequest {
         request.resolution.sources = Some(Arc::new(sources));
         Ok(request)
     }
-    /// Creates an additive pipeline request by overlaying `user_sources` onto the
-    /// process-cached [`crate::driver::side_table_core_store::SideTableCoreSnapshot`]
-    /// (`OnceLock` / `Arc`-shared bundled core) without re-lexing or re-parsing core.
-    pub fn from_cached_bundled_core(
-        user_sources: &[(&str, &str)],
-    ) -> Result<Self, Vec<Diagnostic>> {
-        default_bundled_core_snapshot()?.overlay_user_request(user_sources)
-    }
-
-    /// Creates an additive pipeline request by overlaying `user_sources` onto the
-    /// process-cached [`crate::driver::side_table_core_store::SideTableCoreSnapshot`]
-    /// for the specified bundled `files` without re-lexing or re-parsing core.
-    pub fn from_cached_bundled_core_files(
+    /// Parses `user_sources` alongside the specified bundled `omega::language::core`
+    /// `files` directly in memory without any process-wide snapshot cache.
+    pub fn from_sources_with_bundled_core(
         files: &[BundledFile],
         user_sources: &[(&str, &str)],
     ) -> Result<Self, Vec<Diagnostic>> {
-        bundled_core_snapshot(files)?.overlay_user_request(user_sources)
+        let mut syntax = syntax_trees::SyntaxTrees::default();
+        let mut sources = crate::source_inputs::SourceMap::default();
+        append_bundled_core_files(&mut syntax, &mut sources, files)?;
+        let mut scratch = tokens::TokenScratch::default();
+        for &(path, source_text) in user_sources {
+            let source_id = sources
+                .add_with_metadata(
+                    PathBuf::from(path),
+                    source_text.to_owned(),
+                    PathBuf::new(),
+                    None,
+                    source_admission::SourceOrigin::User,
+                )
+                .source_id;
+            let lexed =
+                source_lexer::lex_unit_reusing(source_text, &mut scratch).map_err(|error| {
+                    vec![Diagnostic::error(format!(
+                        "user source `{path}` failed to lex: {error:?}"
+                    ))]
+                })?;
+            source_parser::parse_with_shared_source(
+                &mut syntax,
+                source_id,
+                Arc::from(source_text),
+                &lexed,
+            )
+            .map_err(|error| {
+                vec![Diagnostic::error(format!(
+                    "user source `{path}` failed to parse: {error:?}"
+                ))]
+            })?;
+        }
+        let mut request = Self::from_syntax_trees(syntax);
+        request.resolution.sources = Some(Arc::new(sources));
+        Ok(request)
     }
 }
 
@@ -1125,7 +1147,7 @@ mod policy_settlement_tests {
 
     #[test]
     fn side_table_pipeline_settles_const_helper_calls_and_checks_exact_addition() {
-        let positive_request = SideTablePipelineRequest::from_cached_bundled_core_files(
+        let positive_request = SideTablePipelineRequest::from_sources_with_bundled_core(
             &[],
             &[(
                 "main.omg",
@@ -1142,7 +1164,7 @@ mod policy_settlement_tests {
             "auto-settled const helper call must populate PreparedSideTable constants"
         );
 
-        let negative_request = SideTablePipelineRequest::from_cached_bundled_core_files(
+        let negative_request = SideTablePipelineRequest::from_sources_with_bundled_core(
             &[],
             &[(
                 "main.omg",
@@ -1170,7 +1192,7 @@ mod policy_settlement_tests {
     #[test]
     fn side_table_pipeline_with_policies_fails_closed_on_missing_target_or_declarations() {
         let make_request = || {
-            SideTablePipelineRequest::from_cached_bundled_core_files(
+            SideTablePipelineRequest::from_sources_with_bundled_core(
                 &[],
                 &[("main.omg", "machine main() -> u64 { 1 }")],
             )
@@ -1293,7 +1315,7 @@ machine main() -> u8 {{
         };
 
         let positive_source = make_source("bytes[1u64]");
-        let positive_request = SideTablePipelineRequest::from_cached_bundled_core_files(
+        let positive_request = SideTablePipelineRequest::from_sources_with_bundled_core(
             &[language_core::bundled_files::BundledFile::CoreFoundation],
             &[("main.omg", &positive_source)],
         )
@@ -1302,7 +1324,7 @@ machine main() -> u8 {{
             .expect("record Identity, supertrait conformance, and ViewExtent should pass Stage 06");
 
         let negative_source = make_source("bytes[0u64]");
-        let negative_request = SideTablePipelineRequest::from_cached_bundled_core_files(
+        let negative_request = SideTablePipelineRequest::from_sources_with_bundled_core(
             &[language_core::bundled_files::BundledFile::CoreFoundation],
             &[("main.omg", &negative_source)],
         )

@@ -60,8 +60,6 @@ mod provider_publication_tests;
 pub mod registered_tests;
 #[path = "analysis/rewrite_analysis.rs"]
 pub(crate) mod rewrite_analysis;
-#[path = "stores/side_table_core_store.rs"]
-pub mod side_table_core_store;
 #[path = "side_table_pipeline/side_table_pipeline.rs"]
 pub mod side_table_pipeline;
 #[path = "preparation/stage_sources.rs"]
