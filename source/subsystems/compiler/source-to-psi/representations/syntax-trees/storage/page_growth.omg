@@ -1,0 +1,34 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Page handles are one-based. Leave the invalid u32 sentinel unused.
+// A failed resize must not publish a longer prefix to the next parse.
+public machine ensure_slot<Element [copy]>(
+    buffer: @mutable |dyn|::DynamicBuffer<Element>,
+    slot: u32
+) -> bool8
+    requires buffer.length <= 4294967294u64
+    ensures buffer.length <= 4294967294u64
+    ensures !result || (slot as u64) < buffer.length
+    reaches |vm|::OsPageMemory {
+    let previous: u64 = buffer.length;
+    transition {
+        (slot as u64) < previous -> true,
+        slot >= 4294967294u32 -> false,
+        _ -> {
+            let needed: u64 = (slot as u64) + 1u64;
+            transition |dyn|::resize_zeroed_in_place::<Element>(buffer, needed) {
+                true -> true,
+                false -> {
+                    transition buffer.length > previous {
+                        true -> {
+                            buffer.length = previous;
+                            false
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
