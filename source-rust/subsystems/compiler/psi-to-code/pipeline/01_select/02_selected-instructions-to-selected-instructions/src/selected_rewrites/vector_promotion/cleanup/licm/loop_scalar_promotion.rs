@@ -49,11 +49,14 @@ struct FieldKey {
     width: u8,
 }
 
+const NO_FIELD_ACCESS: u32 = u32::MAX;
+
 #[derive(Clone, Copy)]
 struct FieldAccessRef {
     block_index: usize,
     instruction_index: usize,
     is_store: bool,
+    next: u32,
 }
 
 struct FieldCandidate {
@@ -65,7 +68,8 @@ struct FieldCandidate {
     store_constraint: Option<RegisterConstraintKey>,
     access_place: Option<PlaceId>,
     access_role_is_local: Option<LocalStorageSlotId>,
-    accesses: Vec<FieldAccessRef>,
+    first_access: u32,
+    last_access: u32,
 }
 
 fn scalar_load_width_and_offset(kind: &SelectedInstructionKind) -> Option<(u32, u8)> {
@@ -846,6 +850,7 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
             let mut disqualified_places: Vec<PlaceId> = Vec::new();
             let mut disqualify_all_structural_params = false;
             let mut candidates: Vec<FieldCandidate> = Vec::new();
+            let mut candidate_accesses: Vec<FieldAccessRef> = Vec::new();
             let record_untracked_access =
                 |inst_id: SelectedInstructionId,
                  disqualified_roots: &mut SmallSet<LicmPtrRoot>,
@@ -1232,6 +1237,13 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                             total_offset,
                             width,
                         };
+                        let access_id = candidate_accesses.len() as u32;
+                        candidate_accesses.push(FieldAccessRef {
+                            block_index: block_idx,
+                            instruction_index: inst_idx,
+                            is_store,
+                            next: NO_FIELD_ACCESS,
+                        });
                         if let Some(existing) = candidates.iter_mut().find(|cand| cand.key == key) {
                             if is_store {
                                 existing.store_count += 1;
@@ -1240,11 +1252,8 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                                 existing.load_count += 1;
                                 existing.load_constraint.get_or_insert(inst.constraint);
                             }
-                            existing.accesses.push(FieldAccessRef {
-                                block_index: block_idx,
-                                instruction_index: inst_idx,
-                                is_store,
-                            });
+                            candidate_accesses[existing.last_access as usize].next = access_id;
+                            existing.last_access = access_id;
                         } else {
                             let (access_place, access_role_is_local) = match accesses_by_inst
                                 .get(inst.id.0)
@@ -1266,11 +1275,8 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                                 store_constraint: is_store.then_some(inst.constraint),
                                 access_place,
                                 access_role_is_local,
-                                accesses: vec![FieldAccessRef {
-                                    block_index: block_idx,
-                                    instruction_index: inst_idx,
-                                    is_store,
-                                }],
+                                first_access: access_id,
+                                last_access: access_id,
                             });
                         }
                     }
@@ -1486,12 +1492,15 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
             // Build quick lookup from `(block_idx, inst_idx)` to `(field_idx, is_store)`.
             let mut rewrite_map: Vec<Vec<(usize, usize, bool)>> = vec![Vec::new(); cur_num_blocks];
             for (field_idx, cand) in selected.iter().enumerate() {
-                for access_ref in &cand.accesses {
+                let mut access_cursor = cand.first_access;
+                while access_cursor != NO_FIELD_ACCESS {
+                    let access_ref = &candidate_accesses[access_cursor as usize];
                     rewrite_map[access_ref.block_index].push((
                         access_ref.instruction_index,
                         field_idx,
                         access_ref.is_store,
                     ));
+                    access_cursor = access_ref.next;
                 }
             }
             for entries in &mut rewrite_map {

@@ -27,7 +27,6 @@ fn is_scalar_compare(kind: &SelectedInstructionKind) -> bool {
 pub(in crate::selected_rewrites::vector_promotion) struct BooleanBranchScratch {
     mem_access_insts: StampSet,
     use_counts: StampMap<usize>,
-    remove_indices: Vec<usize>,
     fallthrough_pred_counts: StampMap<usize>,
     fallthrough_next: StampMap<SelectedBlockId>,
 }
@@ -105,7 +104,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
     collect_vreg_use_counts_into(function, use_counts);
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
-    let remove_indices = &mut scratch.remove_indices;
+    let mut remove_indices: Vec<usize> = Vec::new();
 
     for block in &mut function.blocks {
         if has_settlements && settled_blocks.contains(block.id.0) {
