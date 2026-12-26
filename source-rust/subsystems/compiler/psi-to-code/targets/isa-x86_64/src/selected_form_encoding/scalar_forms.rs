@@ -1280,25 +1280,26 @@ pub(crate) fn fill_footprint(
         let form = SaturatingForm::of(operation, carrier);
         let (reads, writes) = form.operand_reads_and_writes();
         scratch.clear_effects();
-        scratch
+        let footprint = &mut scratch.encoding.footprint;
+        footprint
             .encoded
             .external_operand_reads
             .extend_from_slice(&reads);
-        scratch
+        footprint
             .encoded
             .external_operand_writes
             .extend_from_slice(&writes);
-        scratch.register_reads.extend(
+        footprint.register_reads.extend(
             reads
                 .iter()
                 .map(|&operand_index| operands[usize::from(operand_index)]),
         );
-        scratch.register_writes.extend(
+        footprint.register_writes.extend(
             writes
                 .iter()
                 .map(|&operand_index| operands[usize::from(operand_index)]),
         );
-        scratch.writes_rflags = true;
+        footprint.writes_rflags = true;
         if form.is_division() {
             let clobbers = if matches!(
                 form,
@@ -1308,13 +1309,13 @@ pub(crate) fn fill_footprint(
             } else {
                 &static_units.rdx_and_condition_flags
             };
-            scratch
+            footprint
                 .encoded
                 .implicit_unit_clobbers
                 .extend_from_slice(clobbers);
-            scratch.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+            footprint.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
         } else {
-            scratch
+            footprint
                 .encoded
                 .implicit_unit_clobbers
                 .extend_from_slice(&static_units.condition_flags);
@@ -1330,13 +1331,7 @@ pub(crate) fn fill_footprint(
             | Kind::FloatResultPolicy { .. }
     ) || super::installed_interrupt::Form::from_kind(kind).is_some()
     {
-        let built = footprint(kind, alternative, operands);
-        let saved_bytes = std::mem::take(&mut scratch.bytes);
-        scratch.assign_from_validated(super::ValidatedX86_64SelectedFormEncoding {
-            bytes: Vec::new(),
-            footprint: built,
-        });
-        scratch.bytes = saved_bytes;
+        scratch.assign_footprint(footprint(kind, alternative, operands));
         return;
     }
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
@@ -1428,55 +1423,56 @@ pub(crate) fn fill_footprint(
         _ => (&[], &[], false),
     };
     scratch.clear_effects();
-    scratch.register_reads.extend(
+    let footprint = &mut scratch.encoding.footprint;
+    footprint.register_reads.extend(
         reads
             .iter()
             .map(|&operand_index| operands[usize::from(operand_index)]),
     );
-    scratch.register_writes.extend(
+    footprint.register_writes.extend(
         writes
             .iter()
             .map(|&operand_index| operands[usize::from(operand_index)]),
     );
-    scratch.writes_rflags = writes_rflags;
+    footprint.writes_rflags = writes_rflags;
     // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::PortWrite { .. } => {
-            scratch.encoded = super::port_write::effects();
+            footprint.encoded = super::port_write::effects();
         }
         Kind::AtomicFence => {
-            scratch.encoded = MachineEncodedEffects::atomic_fence_v1();
+            footprint.encoded = MachineEncodedEffects::atomic_fence_v1();
         }
         Kind::PrivilegedCrash => {
-            scratch.encoded = MachineEncodedEffects::privileged_stop_v1(
+            footprint.encoded = MachineEncodedEffects::privileged_stop_v1(
                 &static_units.rip,
                 &static_units.control_flags,
             );
         }
         Kind::Crash => {
-            scratch.encoded = MachineEncodedEffects::crash_v1(&static_units.rip);
+            footprint.encoded = MachineEncodedEffects::crash_v1(&static_units.rip);
         }
         Kind::ReturnScalar | Kind::ReturnAggregate { .. } | Kind::ReturnUnit => {
             let rsp = static_units.rsp_view;
-            scratch
+            footprint
                 .encoded
                 .implicit_unit_uses
                 .extend_from_slice(&static_units.rsp);
-            scratch
+            footprint
                 .encoded
                 .implicit_unit_defs
                 .extend_from_slice(&static_units.rsp_and_rip);
-            scratch.encoded.memory = MachineEncodedMemoryEffect::ReadActivationStackV1 {
+            footprint.encoded.memory = MachineEncodedMemoryEffect::ReadActivationStackV1 {
                 stack_pointer: rsp,
                 byte_count: 8,
             };
-            scratch.encoded.stack = MachineEncodedStackEffect::PopBytesV1 {
+            footprint.encoded.stack = MachineEncodedStackEffect::PopBytesV1 {
                 stack_pointer: rsp,
                 byte_count: 8,
             };
-            scratch.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
-            scratch.encoded.control = MachineEncodedControlEffect::ReturnFromActivationStackV1;
+            footprint.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+            footprint.encoded.control = MachineEncodedControlEffect::ReturnFromActivationStackV1;
         }
         Kind::ConditionalBranchNonZero
         | Kind::ConditionalBranchZero
@@ -1486,23 +1482,23 @@ pub(crate) fn fill_footprint(
         | Kind::ConditionalBranchI64GreaterOrEqual
         | Kind::ConditionalBranchU64LessOrEqual
         | Kind::ConditionalBranchU64GreaterThan => {
-            scratch
+            footprint
                 .encoded
                 .implicit_unit_uses
                 .extend_from_slice(&static_units.condition_flags_and_rip);
-            scratch
+            footprint
                 .encoded
                 .implicit_unit_defs
                 .extend_from_slice(&static_units.rip);
-            scratch.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
-            scratch.encoded.control = MachineEncodedControlEffect::ConditionalRelativeBranchV1;
+            footprint.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+            footprint.encoded.control = MachineEncodedControlEffect::ConditionalRelativeBranchV1;
         }
         _ => {
-            scratch
+            footprint
                 .encoded
                 .external_operand_reads
                 .extend_from_slice(reads);
-            scratch
+            footprint
                 .encoded
                 .external_operand_writes
                 .extend_from_slice(writes);
@@ -1510,12 +1506,12 @@ pub(crate) fn fill_footprint(
                 kind,
                 Kind::CompareI64Zero | Kind::CompareI64 | Kind::CompareI64Immediate { .. }
             ) {
-                scratch
+                footprint
                     .encoded
                     .implicit_unit_defs
                     .extend_from_slice(&static_units.condition_flags);
             } else if writes_rflags {
-                scratch
+                footprint
                     .encoded
                     .implicit_unit_clobbers
                     .extend_from_slice(&static_units.condition_flags);
@@ -1530,28 +1526,28 @@ pub(crate) fn fill_footprint(
                     | Kind::MaterializeBooleanI64LessOrEqual
                     | Kind::SelectI64 { .. }
             ) {
-                scratch
+                footprint
                     .encoded
                     .implicit_unit_uses
                     .extend_from_slice(&static_units.condition_flags);
             }
             if matches!(kind, Kind::CountOnesU64 | Kind::CountOnesU32) {
-                scratch.encoded.implicit_unit_clobbers.clear();
-                scratch
+                footprint.encoded.implicit_unit_clobbers.clear();
+                footprint
                     .encoded
                     .implicit_unit_clobbers
                     .extend_from_slice(&static_units.rax_rcx_rdx_and_condition_flags);
             }
             if matches!(kind, Kind::ExactDivideU64 { .. }) {
-                scratch.encoded.implicit_unit_clobbers.clear();
-                scratch
+                footprint.encoded.implicit_unit_clobbers.clear();
+                footprint
                     .encoded
                     .implicit_unit_clobbers
                     .extend_from_slice(&static_units.rdx_and_condition_flags);
-                scratch.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+                footprint.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
             }
             if matches!(kind, exact_wrapping_divrem_set_pattern!(..)) {
-                scratch.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+                footprint.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
             }
         }
     }
