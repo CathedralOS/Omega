@@ -337,20 +337,90 @@ machine compress_slice_in_place(
     mutable words_3: [u32; 4];
     load_u32x4(@write words_3, @block[48u64..64u64] as @[u8; 16]);
     // 0x39, 0x4e and 0x93 select lanes 1230, 2301 and 3012.
-    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words_0[0], words_0[2], words_1[0], words_1[2]], [words_0[1], words_0[3], words_1[1], words_1[3]]);
-    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words_2[0], words_2[2], words_3[0], words_3[2]], [words_2[1], words_2[3], words_3[1], words_3[3]]);
-    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words_0[2], words_0[3], words_1[3], words_1[0]], [words_1[2], words_2[2], words_0[0], words_3[1]]);
-    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words_0[1], words_3[0], words_2[1], words_3[3]], [words_2[3], words_1[1], words_3[2], words_2[0]]);
-    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words_0[3], words_2[2], words_3[1], words_1[3]], [words_1[0], words_3[0], words_0[2], words_3[2]]);
-    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words_1[2], words_2[1], words_2[3], words_2[0]], [words_1[1], words_0[0], words_3[3], words_0[1]]);
-    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words_2[2], words_3[0], words_3[2], words_3[1]], [words_1[3], words_2[1], words_0[3], words_3[3]]);
-    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words_1[0], words_2[3], words_1[1], words_0[1]], [words_0[0], words_0[2], words_2[0], words_1[2]]);
-    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words_3[0], words_2[1], words_3[3], words_3[2]], [words_3[1], words_2[3], words_2[2], words_2[0]]);
-    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words_1[3], words_1[1], words_0[0], words_1[2]], [words_0[2], words_0[3], words_0[1], words_1[0]]);
-    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words_2[1], words_2[3], words_2[0], words_3[3]], [words_3[2], words_1[1], words_3[0], words_0[1]]);
-    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words_3[1], words_0[0], words_0[2], words_1[0]], [words_0[3], words_2[2], words_1[2], words_1[3]]);
-    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words_2[3], words_1[1], words_0[1], words_2[0]], [words_3[3], words_0[0], words_2[1], words_1[2]]);
-    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words_3[2], words_0[2], words_0[3], words_1[3]], [words_2[2], words_3[0], words_1[0], words_3[1]]);
+    mix_rows::<0x39u64, 0x93u64>(
+        @columns,
+        @mutable diagonals,
+        [words_0[0], words_0[2], words_1[0], words_1[2]],
+        [words_0[1], words_0[3], words_1[1], words_1[3]]
+    );
+    mix_rows::<0x93u64, 0x39u64>(
+        @diagonals,
+        @mutable columns,
+        [words_2[0], words_2[2], words_3[0], words_3[2]],
+        [words_2[1], words_2[3], words_3[1], words_3[3]]
+    );
+    mix_rows::<0x39u64, 0x93u64>(
+        @columns,
+        @mutable diagonals,
+        [words_0[2], words_0[3], words_1[3], words_1[0]],
+        [words_1[2], words_2[2], words_0[0], words_3[1]]
+    );
+    mix_rows::<0x93u64, 0x39u64>(
+        @diagonals,
+        @mutable columns,
+        [words_0[1], words_3[0], words_2[1], words_3[3]],
+        [words_2[3], words_1[1], words_3[2], words_2[0]]
+    );
+    mix_rows::<0x39u64, 0x93u64>(
+        @columns,
+        @mutable diagonals,
+        [words_0[3], words_2[2], words_3[1], words_1[3]],
+        [words_1[0], words_3[0], words_0[2], words_3[2]]
+    );
+    mix_rows::<0x93u64, 0x39u64>(
+        @diagonals,
+        @mutable columns,
+        [words_1[2], words_2[1], words_2[3], words_2[0]],
+        [words_1[1], words_0[0], words_3[3], words_0[1]]
+    );
+    mix_rows::<0x39u64, 0x93u64>(
+        @columns,
+        @mutable diagonals,
+        [words_2[2], words_3[0], words_3[2], words_3[1]],
+        [words_1[3], words_2[1], words_0[3], words_3[3]]
+    );
+    mix_rows::<0x93u64, 0x39u64>(
+        @diagonals,
+        @mutable columns,
+        [words_1[0], words_2[3], words_1[1], words_0[1]],
+        [words_0[0], words_0[2], words_2[0], words_1[2]]
+    );
+    mix_rows::<0x39u64, 0x93u64>(
+        @columns,
+        @mutable diagonals,
+        [words_3[0], words_2[1], words_3[3], words_3[2]],
+        [words_3[1], words_2[3], words_2[2], words_2[0]]
+    );
+    mix_rows::<0x93u64, 0x39u64>(
+        @diagonals,
+        @mutable columns,
+        [words_1[3], words_1[1], words_0[0], words_1[2]],
+        [words_0[2], words_0[3], words_0[1], words_1[0]]
+    );
+    mix_rows::<0x39u64, 0x93u64>(
+        @columns,
+        @mutable diagonals,
+        [words_2[1], words_2[3], words_2[0], words_3[3]],
+        [words_3[2], words_1[1], words_3[0], words_0[1]]
+    );
+    mix_rows::<0x93u64, 0x39u64>(
+        @diagonals,
+        @mutable columns,
+        [words_3[1], words_0[0], words_0[2], words_1[0]],
+        [words_0[3], words_2[2], words_1[2], words_1[3]]
+    );
+    mix_rows::<0x39u64, 0x93u64>(
+        @columns,
+        @mutable diagonals,
+        [words_2[3], words_1[1], words_0[1], words_2[0]],
+        [words_3[3], words_0[0], words_2[1], words_1[2]]
+    );
+    mix_rows::<0x93u64, 0x39u64>(
+        @diagonals,
+        @mutable columns,
+        [words_3[2], words_0[2], words_0[3], words_1[3]],
+        [words_2[2], words_3[0], words_1[0], words_3[1]]
+    );
     mutable low: [u32; 4];
     mutable high: [u32; 4];
     xor4(@write low, @columns.top, @columns.bottom);
