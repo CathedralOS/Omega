@@ -321,7 +321,6 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     register: VirtualRegisterId,
     victim: &VirtualRegister,
     definitions: &[StorageDefinition],
-    definition_anchors: &[u32],
     dedicated_tie_uses: &super::SparseBlockLists<(usize, u16)>,
     dominance: &BlockDominance,
     use_positions: &mut [slot::BlockUsePositions],
@@ -333,7 +332,6 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         register,
         victim,
         definitions,
-        definition_anchors,
         dedicated_tie_uses,
         dominance,
         use_positions,
@@ -349,7 +347,6 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
     register: VirtualRegisterId,
     victim: &VirtualRegister,
     definitions: &[StorageDefinition],
-    definition_anchors: &[u32],
     dedicated_tie_uses: &super::SparseBlockLists<(usize, u16)>,
     dominance: &BlockDominance,
     use_positions: &mut [slot::BlockUsePositions],
@@ -363,22 +360,20 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
     }
     let def = &definitions[0];
     let def_block = def.block_index;
-    let (def_start_idx, def_is_fixed) = match (
-        def.position,
-        super::decode_definition_anchor(definition_anchors[0]),
-    ) {
-        (StoragePosition::AfterInstruction(_), Some(idx)) => {
-            let def_inst = &function.blocks[def_block].instructions[idx];
-            let fixed = def_inst.operands.iter().any(|op| {
-                op.virtual_register == register
-                    && op.access != RegisterOperandAccess::Use
-                    && op.fixed_view.is_some()
-            });
-            (idx + 1, fixed)
-        }
-        (StoragePosition::BlockStart, _) => (0, victim.entry_fixed_view.is_some()),
-        _ => return CallBoundaryPlan::empty(),
-    };
+    let (def_start_idx, def_is_fixed) =
+        match (def.position, super::decode_definition_anchor(def.anchor)) {
+            (StoragePosition::AfterInstruction(_), Some(idx)) => {
+                let def_inst = &function.blocks[def_block].instructions[idx];
+                let fixed = def_inst.operands.iter().any(|op| {
+                    op.virtual_register == register
+                        && op.access != RegisterOperandAccess::Use
+                        && op.fixed_view.is_some()
+                });
+                (idx + 1, fixed)
+            }
+            (StoragePosition::BlockStart, _) => (0, victim.entry_fixed_view.is_some()),
+            _ => return CallBoundaryPlan::empty(),
+        };
 
     let mut local_snapshot = None;
     let snapshot = snapshot_slot
@@ -978,8 +973,8 @@ mod tests {
             block_index: 0,
             position: StoragePosition::AfterInstruction(SelectedInstructionId(0)),
             register: victim_reg,
+            anchor: super::super::encode_definition_anchor(Some(0)).unwrap(),
         }];
-        let definition_anchors = vec![super::super::encode_definition_anchor(Some(0)).unwrap()];
         let dedicated_tie_uses = super::super::SparseBlockLists::empty();
         let mut use_positions = vec![
             slot::BlockUsePositions::default(),
@@ -999,7 +994,6 @@ mod tests {
             victim_reg,
             &victim,
             &definitions,
-            &definition_anchors,
             &dedicated_tie_uses,
             &dominance,
             &mut use_positions,
@@ -1027,7 +1021,6 @@ mod tests {
             victim_reg,
             &victim,
             &definitions,
-            &definition_anchors,
             &dedicated_tie_uses,
             &dominance,
             &mut use_positions,
@@ -1043,7 +1036,6 @@ mod tests {
             victim_reg,
             &victim,
             &definitions,
-            &definition_anchors,
             &dedicated_tie_uses,
             &dominance,
             &mut use_positions,

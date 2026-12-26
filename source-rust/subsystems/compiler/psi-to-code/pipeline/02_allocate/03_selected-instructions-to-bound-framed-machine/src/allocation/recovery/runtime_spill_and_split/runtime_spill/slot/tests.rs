@@ -247,6 +247,7 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
         block_index: 1,
         position: StoragePosition::AfterInstruction(SelectedInstructionId(1)),
         register: VirtualRegisterId(1),
+        anchor: super::super::derivation::NO_DEFINITION_ANCHOR,
     }];
 
     // 1. Replacement skips non-dominating sibling r2 and picks dominating r0.

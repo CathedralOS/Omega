@@ -302,6 +302,7 @@ pub(super) fn collect_victim_uses<'source>(
                 block_index,
                 position: StoragePosition::AfterInstruction(instruction),
                 register,
+                anchor: super::NO_DEFINITION_ANCHOR,
             }],
             Vec::new(),
         )
@@ -677,6 +678,7 @@ pub(super) fn collect_victim_uses<'source>(
                                         block_index: current_block_index,
                                         position: StoragePosition::AfterInstruction(instruction.id),
                                         register,
+                                        anchor: super::NO_DEFINITION_ANCHOR,
                                     });
                                 } else if instruction_has_usedef {
                                     return Err(RuntimeSpillError::UnsupportedUse);
@@ -798,6 +800,7 @@ pub(super) fn collect_victim_uses<'source>(
                                         operand: operand.operand,
                                     },
                                     register,
+                                    anchor: super::NO_DEFINITION_ANCHOR,
                                 });
                                 use_positions[current_block_index]
                                     .record_use(instruction_index, operand.fixed_view.is_some());
@@ -1172,6 +1175,7 @@ fn parameter_definitions(
                         block_index,
                         position: StoragePosition::AfterInstruction(definition_instruction),
                         register: argument,
+                        anchor: super::NO_DEFINITION_ANCHOR,
                     });
                     continue;
                 }
@@ -1309,6 +1313,7 @@ fn parameter_definitions(
                 block_index,
                 position,
                 register: argument,
+                anchor: super::NO_DEFINITION_ANCHOR,
             });
         }
     }

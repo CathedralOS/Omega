@@ -257,6 +257,7 @@ pub(crate) struct StorageDefinition {
     pub block_index: usize,          // Block where the spill store is emitted.
     pub position: StoragePosition,   // Exact insertion point inside `block_index`.
     pub register: VirtualRegisterId, // Register whose value is stored into the spill slot.
+    pub anchor: u32, // Encoded instruction index in `block_index`, or `NO_DEFINITION_ANCHOR`.
 }
 
 /// A dominated back-edge (`block_index` -> `BlockParameter` owner) that passes

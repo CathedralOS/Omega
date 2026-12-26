@@ -1262,6 +1262,7 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
                         func.blocks[block_idx].instructions[end].id,
                     ),
                     register: candidate,
+                    anchor: super::runtime_spill::derivation::NO_DEFINITION_ANCHOR,
                 });
             }
             if unit_effects::preserve_live_units(

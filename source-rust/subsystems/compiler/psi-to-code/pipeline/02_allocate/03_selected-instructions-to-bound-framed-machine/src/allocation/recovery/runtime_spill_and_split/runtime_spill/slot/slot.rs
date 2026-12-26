@@ -500,52 +500,7 @@ impl CandidateAccesses {
     }
 }
 
-struct SparseBlockTable<T> {
-    items: Vec<T>,
-    block_ranges: Vec<(usize, u32, u32)>,
-}
-
-impl<T> SparseBlockTable<T> {
-    fn from_sorted_pairs(pairs: Vec<(usize, T)>) -> Self {
-        let mut items = Vec::with_capacity(pairs.len());
-        let mut block_ranges = Vec::new();
-        let mut iter = pairs.into_iter().peekable();
-        while let Some(&(block_index, _)) = iter.peek() {
-            let start = items.len() as u32;
-            while let Some((current_block, value)) = iter.next_if(|(b, _)| *b == block_index) {
-                let _ = current_block;
-                items.push(value);
-            }
-            let end = items.len() as u32;
-            block_ranges.push((block_index, start, end));
-        }
-        Self {
-            items,
-            block_ranges,
-        }
-    }
-
-    #[inline]
-    fn block_slice(&self, block_index: usize) -> &[T] {
-        match self.block_ranges.as_slice() {
-            [] => &[],
-            [(single_block, start, end)] => {
-                if *single_block == block_index {
-                    &self.items[*start as usize..*end as usize]
-                } else {
-                    &[]
-                }
-            }
-            ranges => match ranges.binary_search_by_key(&block_index, |&(b, _, _)| b) {
-                Ok(pos) => {
-                    let (_, start, end) = ranges[pos];
-                    &self.items[start as usize..end as usize]
-                }
-                Err(_) => &[],
-            },
-        }
-    }
-}
+use super::derivation::SparseBlockLists as SparseBlockTable;
 
 #[derive(Clone, Copy, Default)]
 struct BlockLoadMark {

@@ -134,7 +134,7 @@ pub(crate) fn is_batchable_runtime_spill(
         || !admitted.assignment.elided_instructions.is_empty()
         || !admitted.assignment.elided_stores.is_empty()
         || !admitted.assignment.binding_rewrites.is_empty()
-        || !admitted.retained_end_of_block.is_empty()
+        || admitted.has_retained_end_of_block
         || !admitted.hoisted_loop_reloads.is_empty()
     {
         return false;
@@ -338,9 +338,7 @@ pub(crate) fn apply_runtime_spills_batch(
                             virtual_registers.extend(registers);
                             instructions.extend(sequence);
                         } else if let Some(anchor_idx) =
-                            super::derivation::decode_definition_anchor(
-                                admitted.definition_anchors[def_idx],
-                            )
+                            super::derivation::decode_definition_anchor(definition.anchor)
                         {
                             after_defs.push((anchor_idx, s_idx, def_idx));
                         }
@@ -407,7 +405,7 @@ pub(crate) fn apply_runtime_spills_batch(
                             admitted,
                             load_slot,
                             *register,
-                            admitted.shared_reload[block_index]
+                            admitted.register_instruction_spans[block_index].shared_reload
                                 && operand.fixed_view.is_none()
                                 && !dedicated,
                             &mut open_reloads[s_idx],
@@ -451,7 +449,8 @@ pub(crate) fn apply_runtime_spills_batch(
                                 .operand(operand)
                                 .map(|operand| operand.virtual_register)
                                 .ok_or(RuntimeSpillError::SourceMismatch)?,
-                            super::StoragePosition::AfterInstruction(_) | super::StoragePosition::BlockStart => definition.register,
+                            super::StoragePosition::AfterInstruction(_)
+                            | super::StoragePosition::BlockStart => definition.register,
                         };
                         let store_slot = admitted.assignment.store_slot(def_idx);
                         if is_redundant_immediate_spill_store(
@@ -462,9 +461,7 @@ pub(crate) fn apply_runtime_spills_batch(
                         ) {
                             if store_slot != admitted.assignment.private {
                                 if let Some(last) = instructions.last() {
-                                    reused_boundaries[s_idx]
-                                        .entry_mut(store_slot)
-                                        .push(last.id);
+                                    reused_boundaries[s_idx].entry_mut(store_slot).push(last.id);
                                 } else {
                                     reused_block_start_boundaries[s_idx]
                                         .entry_mut(store_slot)
@@ -538,7 +535,8 @@ pub(crate) fn apply_runtime_spills_batch(
                     if operand.access != RegisterOperandAccess::Use {
                         continue;
                     }
-                    if let Some(&s_idx_u32) = victim_to_spill.get(operand.virtual_register.0 as usize)
+                    if let Some(&s_idx_u32) =
+                        victim_to_spill.get(operand.virtual_register.0 as usize)
                         && s_idx_u32 != u32::MAX
                     {
                         let s_idx = s_idx_u32 as usize;
@@ -1074,12 +1072,9 @@ pub(crate) fn apply_runtime_spill(
                         continue;
                     }
                     let block_hoist_vreg = block_hoisted_vreg.get(block_index).copied().flatten();
-                    let retain_end_of_block = admitted
-                        .retained_end_of_block
-                        .get(block_index)
-                        .copied()
-                        .unwrap_or(false);
-                    let shared = admitted.shared_reload[block_index];
+                    let block_span = admitted.register_instruction_spans[block_index];
+                    let retain_end_of_block = block_span.retained_end_of_block;
+                    let shared = block_span.shared_reload;
                     let mut open_reload = None;
                     let needs_use_reloads = structural_use_index.needs_use_reloads(block_index);
                     let mut use_reloads = UseReloadLookup::new();
@@ -1180,16 +1175,12 @@ pub(crate) fn apply_runtime_spill(
                                 window_has_interior = interior;
                                 (span_start, span_end)
                             });
-                        for (definition, &anchor_slot) in admitted
-                            .definitions
-                            .iter()
-                            .zip(&admitted.definition_anchors)
-                        {
+                        for definition in &admitted.definitions {
                             if definition.block_index != block_index {
                                 continue;
                             }
                             if let Some(anchor_index) =
-                                super::derivation::decode_definition_anchor(anchor_slot)
+                                super::derivation::decode_definition_anchor(definition.anchor)
                             {
                                 window = Some(match window {
                                     Some((span_start, span_end)) => {
