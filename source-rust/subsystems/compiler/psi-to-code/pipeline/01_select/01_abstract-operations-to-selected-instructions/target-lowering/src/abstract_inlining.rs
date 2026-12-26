@@ -421,22 +421,26 @@ pub(crate) fn inline_acyclic_calls(
             }
             let next_site = find_next_inline_site(
                 caller,
-                read_slots,
-                caller_idx,
-                &machine_index,
-                &is_cyclic,
-                &call_site_counts,
-                read_facts,
-                &excluded_machines,
-                lowering_facts,
-                &slice_borrows,
-                structural_types,
-                &layouts,
-                mode,
-                caller_ops,
-                caller_local_bytes,
-                cursor_block,
-                cursor_op,
+                InlineSearchContext {
+                    read_slots,
+                    caller_idx,
+                    machine_index: &machine_index,
+                    is_cyclic: &is_cyclic,
+                    call_site_counts: &call_site_counts,
+                    callee_facts: read_facts,
+                    excluded_machines: &excluded_machines,
+                    lowering_facts,
+                    slice_borrows: &slice_borrows,
+                    structural_types,
+                    layouts: &layouts,
+                    mode,
+                },
+                CallerScanState {
+                    caller_ops,
+                    caller_local_bytes,
+                    start_block: cursor_block,
+                    start_op: cursor_op,
+                },
                 &mut caller_roots,
             );
             let Some((block_idx, op_idx, callee_idx)) = next_site else {
@@ -1066,8 +1070,8 @@ mod tests;
 #[cfg(test)]
 use compatibility::call_site_arguments_compatible;
 use compatibility::{
-    callee_is_sound_to_inline, find_next_inline_site, operation_structural_result,
-    try_convert_path_to_canonical,
+    CallerScanState, InlineSearchContext, callee_is_sound_to_inline, find_next_inline_site,
+    operation_structural_result, try_convert_path_to_canonical,
 };
 use inline_site::{
     fold_impossible_cpu_feature_probes, inline_call_site, merge_trivial_jump_blocks,

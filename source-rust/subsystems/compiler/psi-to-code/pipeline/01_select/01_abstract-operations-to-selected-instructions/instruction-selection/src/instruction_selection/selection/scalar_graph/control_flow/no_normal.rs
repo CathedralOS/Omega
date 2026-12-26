@@ -6,7 +6,7 @@ use super::super::{
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::scalar_call_abi::{
-    no_normal_key_indexed, validate_with_resolved_key,
+    ResolvedCallValidation, no_normal_key_indexed, validate_with_resolved_key,
 };
 use legalized_operations::{LegalizedScalarBlock, LegalizedScalarTerminator};
 use selected_instructions::{FrameStorageSlotId, LocalStorageSlotId, SelectedTerminator};
@@ -70,13 +70,15 @@ pub(crate) fn build(
         function,
         source,
         call,
-        owner,
-        key,
-        row,
-        environment,
-        builder.call_key_index,
-        builder.call_tables,
-        true,
+        ResolvedCallValidation {
+            owner,
+            key,
+            row,
+            environment,
+            key_index: builder.call_key_index,
+            call_tables: builder.call_tables,
+            key_already_verified: true,
+        },
     )?;
     let site = super::super::call_arguments::TerminalInvocation {
         site: semantic_vocabulary::InvocationSite::InvokeNoNormal(*psi_edge),

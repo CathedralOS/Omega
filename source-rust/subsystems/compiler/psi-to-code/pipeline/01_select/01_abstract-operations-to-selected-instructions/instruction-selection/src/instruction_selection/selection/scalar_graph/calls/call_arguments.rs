@@ -902,13 +902,15 @@ pub(crate) fn validated_call_key(
         function,
         source,
         call,
-        owner,
-        key,
-        row(builder.catalog, key)?,
-        environment,
-        builder.call_key_index,
-        builder.call_tables,
-        true,
+        crate::instruction_selection::selection::scalar_call_abi::ResolvedCallValidation {
+            owner,
+            key,
+            row: row(builder.catalog, key)?,
+            environment,
+            key_index: builder.call_key_index,
+            call_tables: builder.call_tables,
+            key_already_verified: true,
+        },
     )?;
     Ok(key)
 }

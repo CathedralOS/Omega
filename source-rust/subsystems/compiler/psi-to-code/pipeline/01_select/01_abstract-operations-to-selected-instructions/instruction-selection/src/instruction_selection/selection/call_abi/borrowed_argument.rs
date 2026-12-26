@@ -12,7 +12,6 @@ use crate::instruction_selection::structural_inputs::structural_reference_input:
     runtime_borrowed_projection_at, stored_value_shape,
 };
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_borrowed_argument(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     call: &LegalizedScalarCall,
@@ -55,10 +54,12 @@ pub(crate) fn validate_borrowed_argument(
             source,
             call,
             used,
-            argument_index,
-            semantic,
-            target,
-            indices,
+            ReferenceArg {
+                argument_index,
+                semantic,
+                target,
+                indices,
+            },
             plan_and_scalars_checked,
             call_tables,
         );
@@ -540,18 +541,28 @@ pub(crate) fn validate_borrowed_argument(
     Some(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct ReferenceArg<'a> {
+    argument_index: usize,
+    semantic: &'a terminal_psi::StructuralArgument,
+    target: &'a target_vocabulary::TargetStructuralArgument,
+    indices: &'a [legalized_operations::LegalizedRuntimeIndexOperand],
+}
+
 fn validate_reference_argument(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     call: &LegalizedScalarCall,
     used: (semantic_vocabulary::BlockId, usize),
-    argument_index: usize,
-    semantic: &terminal_psi::StructuralArgument,
-    target: &target_vocabulary::TargetStructuralArgument,
-    indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
+    arg: ReferenceArg<'_>,
     plan_and_scalars_checked: bool,
     call_tables: &super::function_tables::FunctionCallTables,
 ) -> Option<()> {
+    let ReferenceArg {
+        argument_index,
+        semantic,
+        target,
+        indices,
+    } = arg;
     if let target_vocabulary::TargetStructuralArgumentSource::StructuralHome { psi_operation } =
         target.source
     {

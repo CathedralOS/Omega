@@ -1024,35 +1024,31 @@ pub(super) fn hoist_entry_parameter_descriptor_loads(
     hoisted_vregs
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct DescriptorReuseContext<'a> {
+    pub(super) function: &'a SelectedFunction,
+    pub(super) inst_accesses: &'a InstructionAccessIndex,
+    pub(super) usage: &'a RegisterUsage,
+    pub(super) base_view: &'a [Option<(PlaceId, Option<LocalStorageSlotId>)>],
+    pub(super) view_places: &'a [PlaceId],
+    pub(super) mutability: &'a DescriptorMutability,
+    pub(super) foreign_call_ops: &'a [semantic_vocabulary::OperationId],
+    pub(super) is_hoisted_vreg: &'a [bool],
+}
+
 pub(super) fn reuse_in_dom_tree(
     block_idx: usize,
-    function: &SelectedFunction,
-    inst_accesses: &InstructionAccessIndex,
-    usage: &RegisterUsage,
-    base_view: &[Option<(PlaceId, Option<LocalStorageSlotId>)>],
-    view_places: &[PlaceId],
+    context: DescriptorReuseContext<'_>,
     cfg: &CfgDominators,
-    mutability: &DescriptorMutability,
-    foreign_call_ops: &[semantic_vocabulary::OperationId],
-    is_hoisted_vreg: &[bool],
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
     active_start: usize,
     blocks: &mut [PureCseBlockSlot],
-    vregs: &mut Vec<PureCseVregSlot>,
-    any_substituted: &mut bool,
+    (vregs, any_substituted): (&mut Vec<PureCseVregSlot>, &mut bool),
 ) {
     blocks[block_idx].flags = 1;
     reuse_in_block(
         block_idx,
-        function,
-        inst_accesses,
-        usage,
-        base_view,
-        view_places,
-        mutability,
-        foreign_call_ops,
-        is_hoisted_vreg,
+        context,
         available_words,
         active_start,
         vregs,
@@ -1069,26 +1065,18 @@ pub(super) fn reuse_in_dom_tree(
     retain_available_words_from(
         available_words,
         active_start,
-        |&((place, slot_opt, _), _)| mutability.is_function_immutable(place, slot_opt),
+        |&((place, slot_opt, _), _)| context.mutability.is_function_immutable(place, slot_opt),
     );
 
     if children.len() == 1 {
         reuse_in_dom_tree(
             children[0] as usize,
-            function,
-            inst_accesses,
-            usage,
-            base_view,
-            view_places,
+            context,
             cfg,
-            mutability,
-            foreign_call_ops,
-            is_hoisted_vreg,
             available_words,
             active_start,
             blocks,
-            vregs,
-            any_substituted,
+            (vregs, any_substituted),
         );
         return;
     }
@@ -1098,41 +1086,35 @@ pub(super) fn reuse_in_dom_tree(
         available_words.extend_from_within(active_start..saved_end);
         reuse_in_dom_tree(
             child_idx as usize,
-            function,
-            inst_accesses,
-            usage,
-            base_view,
-            view_places,
+            context,
             cfg,
-            mutability,
-            foreign_call_ops,
-            is_hoisted_vreg,
             available_words,
             saved_end,
             blocks,
-            vregs,
-            any_substituted,
+            (vregs, any_substituted),
         );
         available_words.truncate(saved_end);
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn reuse_in_block(
     block_idx: usize,
-    function: &SelectedFunction,
-    inst_accesses: &InstructionAccessIndex,
-    usage: &RegisterUsage,
-    base_view: &[Option<(PlaceId, Option<LocalStorageSlotId>)>],
-    view_places: &[PlaceId],
-    mutability: &DescriptorMutability,
-    foreign_call_ops: &[semantic_vocabulary::OperationId],
-    is_hoisted_vreg: &[bool],
+    context: DescriptorReuseContext<'_>,
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
     active_start: usize,
     vregs: &mut Vec<PureCseVregSlot>,
     any_substituted: &mut bool,
 ) {
+    let DescriptorReuseContext {
+        function,
+        inst_accesses,
+        usage,
+        base_view,
+        view_places,
+        mutability,
+        foreign_call_ops,
+        is_hoisted_vreg,
+    } = context;
     let block = &function.blocks[block_idx];
     for inst in &block.instructions {
         if let SelectedInstructionKind::Load64 {
