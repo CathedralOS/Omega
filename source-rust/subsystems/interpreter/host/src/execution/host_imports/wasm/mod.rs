@@ -1073,7 +1073,7 @@ mod tests {
         let filesystem =
             FilesystemContext::new(crate::execution::TerminalFilesystemDelegation::Private {
                 initial_files: Default::default(),
-                output_paths: Vec::new(),
+                output_paths: std::sync::Arc::from([]),
                 capture_bytes: 0,
             })
             .unwrap();

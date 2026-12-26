@@ -260,7 +260,7 @@ fn prepare_filesystem(
                 output_paths: expected
                     .files
                     .iter()
-                    .map(|(path, _)| path.clone())
+                    .map(|(path, _)| std::sync::Arc::from(path.as_slice()))
                     .collect(),
                 capture_bytes: TEST_FILE_CAPTURE_BYTES,
             },
