@@ -449,10 +449,38 @@ machine is_shared_byte_view_type(
     row.found && row.index < shapes.length && shapes[row.index].shared_bytes
 }
 
-// Record, case, and structural-array constructors encode `Owned` access on a
-// shared readable byte-view field operand (copying the immutable descriptor,
-// never upgrading mutability). Keep `access = ACCESS_SHARED_BORROW` and
-// `layout.writable = false` so borrowed views stay strictly read-only.
+// A shared reference is a value with its own type. Retain the borrowed
+// home and path, including its read-only access, when binding that value.
+machine bind_reference_type(
+    stypes: @[|structural|::StructuralRow],
+    binding: @mutable |st|::PlaceBinding,
+    reference: u64
+) -> bool8 {
+    transition {
+        reference == 0 || binding.kind != |st|::PLACE_HOME || binding.access != |tags|::ACCESS_SHARED_BORROW -> true,
+        binding.type_id == 0 || shared_referent(stypes, reference) != binding.type_id -> false,
+        _ -> {
+            binding.type_id = reference;
+            binding.layout.writable = false;
+            true
+        }
+    }
+}
+
+machine shared_referent(
+    stypes: @[|structural|::StructuralRow],
+    reference: u64
+) -> u64 {
+    let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, reference, 0);
+    transition {
+        !row.found || row.index >= stypes.length -> 0,
+        stypes[row.index].header.shape.shape_tag != |stype|::TAG_REFERENCE || stypes[row.index].target_access != |tags|::ACCESS_SHARED_BORROW -> 0,
+        _ -> stypes[row.index].target_type
+    }
+}
+
+// Owned operands can copy the descriptor of an immutable view or
+// shared reference. They never grant ownership of the borrowed storage.
 machine eval_constructor_structural_argument(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -484,9 +512,11 @@ machine eval_constructor_structural_argument(
                             match selected {
                                 |eng|::ViewProjection::Invalid -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
                                 |eng|::ViewProjection::Inline { path } ->
-                                    match direct_ok {
-                                        false -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
-                                        true -> {
+                                    match {
+                                        shared_carrier_copy && base.binding.kind == |st|::PLACE_HOME && pr.type_id == base.binding.type_id && pr.path.len == 0 && shared_referent(stypes, pr.type_id) != 0 ->
+                                            StructArgRead { status: |codec|::CODEC_OK, binding: base.binding },
+                                        !direct_ok -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                                        _ -> {
                                             mutable right: |st|::PlaceBinding = base.binding;
                                             right.path = path;
                                             right.type_id = pr.type_id;
