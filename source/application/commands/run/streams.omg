@@ -1,5 +1,6 @@
 use commands/run/directories.omg as roots;
 use commands/run/files.omg;
+use commands/run/open_files.omg as handles;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/time/time_host.omg;
 use {system}/time/time.omg;
@@ -26,15 +27,15 @@ public machine finish(
     reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
-    mutable table: |files|::Table = |files|::empty();
+    mutable table: |handles|::Table = |handles|::empty();
     let result: |engine|::RunEvent = blocks? drive(active, @mutable table, event, artifact, tables, catalog_bufs, vm);
-    |files|::release(move table);
+    |handles|::release(move table);
     result
 }
 
 machine drive(
     active: @|roots|::Installation,
-    table: @mutable |files|::Table,
+    table: @mutable |handles|::Table,
     event: |engine|::RunEvent,
     artifact: @[u8],
     tables: @|catalog|::ModuleCatalogTables,

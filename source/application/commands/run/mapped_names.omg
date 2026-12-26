@@ -2,7 +2,7 @@
 // Rename holds both parents through the operation. Only the last component
 // reaches a namespace syscall and neither side may name a mount itself.
 use commands/run/directories.omg as roots;
-use commands/run/files.omg;
+use commands/run/open_files.omg as handles;
 use {interpreter_host_filesystem}/guest_descriptors.omg as fd;
 use {platform_custody}/directories/directory_mappings.omg as mounts;
 use {system}/filesystem/live_directory.omg as live;
@@ -19,7 +19,7 @@ public data Entry [copy] {
 
 public machine resolve(
     mounted: @|roots|::Roots,
-    table: @|files|::Table,
+    table: @|handles|::Table,
     artifact: @[u8],
     state: @|st|::InterpreterState,
     directory: i32,
@@ -37,9 +37,11 @@ public machine resolve(
     }
 }
 
+// Absolute paths ignore dirfd. AT_FDCWD is the guest root even when
+// explicit mappings replace the default working-directory mount.
 machine select(
     mounted: @|roots|::Roots,
-    table: @|files|::Table,
+    table: @|handles|::Table,
     directory: i32,
     spelling: @[u8],
     guest: @mutable [u8]
@@ -65,7 +67,7 @@ machine select(
             }
         },
         _ -> {
-            let slot: |fd|::GuestDescriptorSlot = |files|::issued(table, directory);
+            let slot: |fd|::GuestDescriptorSlot = |handles|::issued(table, directory);
             let pool: @[u8] = |st|::opt_as_slice::<u8>(@table.paths);
             let offset: u64 = slot.path_start;
             let n: u64 = slot.path_len;
@@ -221,7 +223,7 @@ machine pin(
 
 public machine change(
     mounted: @|roots|::Roots,
-    table: @|files|::Table,
+    table: @|handles|::Table,
     entry: Entry,
     guest: @[u8],
     operation: |io|::NameRequest,
@@ -253,7 +255,7 @@ public machine change(
 
 machine rename(
     mounted: @|roots|::Roots,
-    table: @|files|::Table,
+    table: @|handles|::Table,
     parent: Parent,
     from: @[u8; 4096],
     directory: i32,
