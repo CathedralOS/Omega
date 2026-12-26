@@ -16,3 +16,10 @@ fn retain_build_releases_only_the_selected_origins_references() {
         .join("tests/fixtures/calls/run/retain_build");
     program::assert_selected_fixture_silent_return(&fixture, &["SelectedAcyclicCallInlining"]);
 }
+
+#[test]
+fn read_product_forwards_the_registered_reference_from_its_loop_parameter() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/calls/run/read_product");
+    program::assert_fixture_silent_return(&fixture);
+}
