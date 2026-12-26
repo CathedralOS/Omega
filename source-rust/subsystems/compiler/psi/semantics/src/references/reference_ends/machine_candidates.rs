@@ -87,11 +87,10 @@ pub(super) fn machine_candidates(
         expansion: SlotSymmetryExpansion<'t>,
     }
     let mut symmetry_lifetimes: Vec<SymmetryLifetime<'_>> = Vec::new();
-    let raw_dead_by_pos = &mut scratch.raw_dead_by_pos;
-    let overflow_dead = &mut scratch.overflow_dead;
+    let dead_locations = &mut scratch.dead_locations;
     let live = &mut scratch.live;
     let lifetimes = &mut scratch.lifetimes;
-    let shared_windows = &mut scratch.shared_windows;
+    let mut shared_windows: Vec<(DescriptorPosition, DescriptorLocation, usize)> = Vec::new();
     let compact_lifetimes = &mut scratch.compact_lifetimes;
     let retained_inputs = &mut scratch.retained_inputs;
     let dependencies = &mut scratch.dependencies;
@@ -259,11 +258,7 @@ pub(super) fn machine_candidates(
                         )
                         .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
                         for parent in parents {
-                            push_retained_input(
-                                &mut *retained_inputs,
-                                birth,
-                                (parent, lifetimes.len()),
-                            );
+                            retained_inputs.push(birth, (parent, lifetimes.len()));
                         }
                         lifetimes.push(retained.lifetime);
                     }
@@ -366,11 +361,7 @@ pub(super) fn machine_candidates(
                             shared_windows.push((birth, input.clone(), lifetimes.len()));
                         }
                         for parent in parents {
-                            push_retained_input(
-                                &mut *retained_inputs,
-                                birth,
-                                (parent, lifetimes.len()),
-                            );
+                            retained_inputs.push(birth, (parent, lifetimes.len()));
                         }
                     }
                     lifetimes.push(lifetime);
@@ -412,9 +403,6 @@ pub(super) fn machine_candidates(
     // including across a branch join where the child only survives via a block
     // parameter. Order the child before every surviving home of the parent loan.
     if !retained_inputs.is_empty() {
-        if !retained_inputs.is_sorted_by_key(|(at, _)| *at) {
-            retained_inputs.sort_unstable_by_key(|(at, _)| *at);
-        }
         let mut windows_at = Vec::new();
         if shared_windows.len() > 1 {
             for (birth, input, index) in shared_windows.iter() {
@@ -501,11 +489,8 @@ pub(super) fn machine_candidates(
         // Build O(1) position lookup for `retained_inputs` so parent-home
         // matching skips untouched positions without binary searches or
         // quadratic `lifetimes × retained_inputs` scans.
-        scratch.retained_by_pos.clear();
-        scratch.retained_by_pos.resize(positions.len(), u32::MAX);
-        scratch.retained_overflow.clear();
+        scratch.retained_by_pos.reset(positions.len());
         let retained_by_pos = &mut scratch.retained_by_pos;
-        let retained_overflow = &mut scratch.retained_overflow;
         let indexed_retained: Vec<(
             DescriptorPosition,
             Option<u32>,
@@ -513,27 +498,16 @@ pub(super) fn machine_candidates(
         )> = retained_inputs
             .iter()
             .enumerate()
-            .map(|(ret_idx, (at, inputs))| {
-                let pos_idx = predecessors.position_index(*at);
-                if let Some(position_index) = pos_idx {
-                    retained_by_pos[position_index as usize] = ret_idx as u32;
-                } else {
-                    retained_overflow.insert((at.0.get(), u64::from(at.1)), ret_idx as u32);
-                }
-                (*at, pos_idx, inputs.as_slice())
+            .map(|(ret_idx, (&at, inputs))| {
+                let pos_idx = predecessors.position_index(at);
+                let encoded = u32::try_from(ret_idx + 1).expect("retained input index fits in u32");
+                *retained_by_pos.entry_mut(at, &predecessors) = encoded;
+                (at, pos_idx, inputs)
             })
             .collect();
         let lookup_retained_idx = |at: DescriptorPosition| -> Option<usize> {
-            if let Some(position_index) = predecessors.position_index(at) {
-                let raw = retained_by_pos[position_index as usize];
-                (raw != u32::MAX).then_some(raw as usize)
-            } else if !retained_overflow.is_empty() {
-                retained_overflow
-                    .get((at.0.get(), u64::from(at.1)))
-                    .map(|&raw| raw as usize)
-            } else {
-                None
-            }
+            let raw = retained_by_pos.get(at, &predecessors).copied().unwrap_or(0);
+            (raw != 0).then_some((raw - 1) as usize)
         };
         // Find the loans that supplied each input at birth, before edge
         // cleanup can retire their descriptor homes.
@@ -609,16 +583,16 @@ pub(super) fn machine_candidates(
         // leaves of this ancestry walk. Match descendants at the same birth
         // and exact path as the intermediate loan.
         if any_descendant {
-            for (_, inputs) in retained_inputs.iter_mut() {
-                for index in 0..inputs.len() {
-                    let (input, child) = &inputs[index];
-                    if !descendants[*child].is_empty() {
-                        let input = input.clone();
-                        for &descendant in &descendants[*child] {
-                            inputs.push((input.clone(), descendant));
-                        }
+            let mut expanded: Vec<(DescriptorPosition, (DescriptorLocation, usize))> = Vec::new();
+            for (&at, inputs) in retained_inputs.iter() {
+                for (input, child) in inputs {
+                    for &descendant in &descendants[*child] {
+                        expanded.push((at, (input.clone(), descendant)));
                     }
                 }
+            }
+            for (at, entry) in expanded {
+                retained_inputs.push(at, entry);
             }
         }
         // Re-bind slices after `retained_inputs` buckets may have grown above.
@@ -628,7 +602,7 @@ pub(super) fn machine_candidates(
             &[(DescriptorLocation, usize)],
         )> = retained_inputs
             .iter()
-            .map(|(at, inputs)| (*at, predecessors.position_index(*at), inputs.as_slice()))
+            .map(|(&at, inputs)| (at, predecessors.position_index(at), inputs))
             .collect();
         let retained_root_mask = indexed_retained.iter().fold(0u64, |mask, (_, _, inputs)| {
             inputs.iter().fold(mask, |inner, (input, _)| {
@@ -693,15 +667,15 @@ pub(super) fn machine_candidates(
                 <= indexed_retained.len()
             {
                 for &(pos_idx, ref auth_set) in &parent.authorized.by_pos {
-                    let raw = retained_by_pos[pos_idx as usize];
-                    if raw != u32::MAX {
-                        check_match(auth_set, indexed_retained[raw as usize].2);
+                    let raw = retained_by_pos.by_pos[pos_idx as usize];
+                    if raw != 0 {
+                        check_match(auth_set, indexed_retained[(raw - 1) as usize].2);
                     }
                 }
-                if !retained_overflow.is_empty() {
+                if !retained_by_pos.overflow.is_empty() {
                     for &(at, ref auth_set) in &parent.authorized.overflow {
-                        if let Some(&raw) = retained_overflow.get((at.0.get(), u64::from(at.1))) {
-                            check_match(auth_set, indexed_retained[raw as usize].2);
+                        if let Some(&raw) = retained_by_pos.overflow.get(&at) {
+                            check_match(auth_set, indexed_retained[(raw - 1) as usize].2);
                         }
                     }
                 }
@@ -802,15 +776,15 @@ pub(super) fn machine_candidates(
                 <= indexed_retained.len()
             {
                 for &(pos_idx, ref auth_set) in &parent.rep.authorized.by_pos {
-                    let raw = retained_by_pos[pos_idx as usize];
-                    if raw != u32::MAX {
-                        check_sym_match(auth_set, indexed_retained[raw as usize].2);
+                    let raw = retained_by_pos.by_pos[pos_idx as usize];
+                    if raw != 0 {
+                        check_sym_match(auth_set, indexed_retained[(raw - 1) as usize].2);
                     }
                 }
-                if !retained_overflow.is_empty() {
+                if !retained_by_pos.overflow.is_empty() {
                     for &(at, ref auth_set) in &parent.rep.authorized.overflow {
-                        if let Some(&raw) = retained_overflow.get((at.0.get(), u64::from(at.1))) {
-                            check_sym_match(auth_set, indexed_retained[raw as usize].2);
+                        if let Some(&raw) = retained_by_pos.overflow.get(&at) {
+                            check_sym_match(auth_set, indexed_retained[(raw - 1) as usize].2);
                         }
                     }
                 }
@@ -879,29 +853,24 @@ pub(super) fn machine_candidates(
             });
         }
     }
-    let deferred_live_retained = &mut scratch.deferred_live_retained;
+    let mut deferred_live_retained: Vec<(DescriptorPosition, FlatIdSet<DescriptorLocation>)> =
+        Vec::new();
     for lifetime in lifetimes.drain(..) {
-        let mut live_entries = Vec::new();
         for (at, locations) in lifetime.authorized {
             if locations.is_empty() {
                 continue;
             }
             if lifetime.live.contains(&at) {
-                live_entries.push((at, locations));
-            } else if let Some(pos_idx) = predecessors.position_index(at) {
-                scratch.dead_or_dep.mark(pos_idx);
-                any_dead_or_dep = true;
-                for loc in locations {
-                    raw_dead_by_pos.push((pos_idx, loc));
-                }
+                deferred_live_retained.push((at, locations));
             } else {
+                if let Some(pos_idx) = predecessors.position_index(at) {
+                    scratch.dead_or_dep.mark(pos_idx);
+                    any_dead_or_dep = true;
+                }
                 for loc in locations {
-                    overflow_dead.push((at, loc));
+                    dead_locations.push((at, loc));
                 }
             }
-        }
-        if !live_entries.is_empty() {
-            deferred_live_retained.push(live_entries);
         }
     }
     for lifetime in compact_lifetimes.iter() {
@@ -914,18 +883,19 @@ pub(super) fn machine_candidates(
             if live_cursor < live_pos.len() && live_pos[live_cursor] == pos_idx {
                 continue;
             }
-            let before_len = raw_dead_by_pos.len();
+            let at = positions[pos_idx as usize];
+            let before_len = dead_locations.len();
             set.for_each_bit(|id| {
-                raw_dead_by_pos.push((pos_idx, lifetime.authorized.locs[id as usize].clone()));
+                dead_locations.push((at, lifetime.authorized.locs[id as usize].clone()));
             });
-            if raw_dead_by_pos.len() > before_len {
+            if dead_locations.len() > before_len {
                 scratch.dead_or_dep.mark(pos_idx);
                 any_dead_or_dep = true;
             }
         }
         for &(at, ref set) in &lifetime.authorized.overflow {
             set.for_each_bit(|id| {
-                overflow_dead.push((at, lifetime.authorized.locs[id as usize].clone()));
+                dead_locations.push((at, lifetime.authorized.locs[id as usize].clone()));
             });
         }
     }
@@ -939,14 +909,15 @@ pub(super) fn machine_candidates(
             if live_cursor < live_pos.len() && live_pos[live_cursor] == pos_idx {
                 continue;
             }
-            let before_len = raw_dead_by_pos.len();
+            let at = positions[pos_idx as usize];
+            let before_len = dead_locations.len();
             set.for_each_bit(|id| {
                 let loc = &sym.rep.authorized.locs[id as usize];
                 sym.expansion
-                    .for_each_expanded(loc, |expanded| raw_dead_by_pos.push((pos_idx, expanded)));
-                raw_dead_by_pos.push((pos_idx, loc.clone()));
+                    .for_each_expanded(loc, |expanded| dead_locations.push((at, expanded)));
+                dead_locations.push((at, loc.clone()));
             });
-            if raw_dead_by_pos.len() > before_len {
+            if dead_locations.len() > before_len {
                 scratch.dead_or_dep.mark(pos_idx);
                 any_dead_or_dep = true;
             }
@@ -955,50 +926,36 @@ pub(super) fn machine_candidates(
             set.for_each_bit(|id| {
                 let loc = &sym.rep.authorized.locs[id as usize];
                 sym.expansion.for_each_expanded(loc, |expanded| {
-                    overflow_dead.push((at, expanded));
+                    dead_locations.push((at, expanded));
                 });
-                overflow_dead.push((at, loc.clone()));
+                dead_locations.push((at, loc.clone()));
             });
         }
     }
-    if raw_dead_by_pos.is_empty() && overflow_dead.is_empty() {
+    if dead_locations.is_empty() {
         return Ok(Candidates::new());
     }
-    let overflow_dead_grouped = &mut scratch.overflow_dead_grouped;
-    if !overflow_dead.is_empty() {
-        sort_dedup_if_needed(overflow_dead);
-        for (at, loc) in overflow_dead.drain(..) {
-            if let Some((last_at, locs)) = overflow_dead_grouped.last_mut()
-                && *last_at == at
-            {
-                locs.push(loc);
-            } else {
-                overflow_dead_grouped.push((at, vec![loc]));
-            }
-        }
-    }
+    sort_dedup_if_needed(dead_locations);
     for (position_index, dep_bucket) in dependencies.by_pos[..positions.len()].iter().enumerate() {
         if !dep_bucket.is_empty() {
             scratch.dead_or_dep.mark(position_index as u32);
             any_dead_or_dep = true;
         }
     }
-    for live_entries in deferred_live_retained.drain(..) {
-        for (at, locations) in live_entries {
-            let active = predecessors.position_index(at).map_or_else(
-                || {
-                    overflow_dead_grouped
-                        .binary_search_by_key(&at, |(position, _)| *position)
-                        .is_ok()
-                        || dependencies
-                            .get(at, &predecessors)
-                            .is_some_and(|deps| !deps.is_empty())
-                },
-                |position_index| scratch.dead_or_dep.is_marked(position_index),
-            );
-            if active {
-                live.entry_mut(at, &predecessors).extend(locations);
-            }
+    for (at, locations) in deferred_live_retained {
+        let active = predecessors.position_index(at).map_or_else(
+            || {
+                dead_locations
+                    .binary_search_by_key(&at, |(position, _)| *position)
+                    .is_ok()
+                    || dependencies
+                        .get(at, &predecessors)
+                        .is_some_and(|deps| !deps.is_empty())
+            },
+            |position_index| scratch.dead_or_dep.is_marked(position_index),
+        );
+        if active {
+            live.entry_mut(at, &predecessors).extend(locations);
         }
     }
     if any_dead_or_dep {
@@ -1074,34 +1031,19 @@ pub(super) fn machine_candidates(
             live_parents.propagate(edges, live.entry_mut(position, &predecessors));
         }
     }
-    let dead_entries = &mut scratch.dead_entries;
-    if !raw_dead_by_pos.is_empty() {
-        sort_dedup_if_needed(raw_dead_by_pos);
-        let mut iter = raw_dead_by_pos.drain(..).peekable();
-        while let Some(&(pos_idx, _)) = iter.peek() {
-            let mut locs = Vec::new();
-            while let Some((_, loc)) = iter.next_if(|(position, _)| *position == pos_idx) {
-                locs.push(loc);
-            }
-            dead_entries.push((positions[pos_idx as usize], locs));
-        }
-    }
-    if !overflow_dead_grouped.is_empty() {
-        dead_entries.append(overflow_dead_grouped);
-        if !dead_entries.is_sorted_by_key(|(at, _)| *at) {
-            dead_entries.sort_unstable_by_key(|(at, _)| *at);
-        }
-    }
     let mut resolved_segments_by_type: StructuralTypeTable<ResolvedSegmentTable> =
         StructuralTypeTable::new();
     let mut candidates = Candidates::new();
     let selected = &mut scratch.selected;
     let release_order = &mut scratch.release_order;
-    for (at, locations) in dead_entries.drain(..) {
+    let mut dead_drain = dead_locations.drain(..).peekable();
+    while let Some(&(at, _)) = dead_drain.peek() {
         let live_slice = live.get(at, &predecessors).map_or(&[][..], Vec::as_slice);
         let mut live_cursor = 0usize;
         selected.clear();
-        'locations: for location in locations {
+        'locations: while let Some((_, location)) =
+            dead_drain.next_if(|(position, _)| *position == at)
+        {
             while live_cursor < live_slice.len() && live_slice[live_cursor] < location {
                 live_cursor += 1;
             }

@@ -976,7 +976,7 @@ fn structural_type_table_and_invocation_owner_dedup_handle_dense_and_sparse() {
         assert_eq!(built, 1);
         assert_eq!(reused, Some(expected.as_slice()));
     }
-    assert!(segments_table.slots.is_some());
+    assert!(!segments_table.slots.is_empty());
     let missing_key = [crate::descriptor_lifetimes::DescriptorPathSegment::FixedIndex(999)];
     let missing = segments_table
         .get_or_try_insert_with::<()>(&missing_key, || Ok(None))
