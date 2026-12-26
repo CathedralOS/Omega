@@ -10018,7 +10018,7 @@ public machine cover_syntax(
         },
         SyntaxExtent::Unknown -> {}
     };
-    resolved.syntax_extent = match resolved.syntax_extent {
+    let combined: SyntaxExtent = match resolved.syntax_extent {
         SyntaxExtent::Unknown -> SyntaxExtent::Unknown,
         SyntaxExtent::Rows { rows as current } ->
             match extent {
@@ -10032,6 +10032,22 @@ public machine cover_syntax(
                     )
             }
     };
+    // An unscoped write may have touched a row outside both declarations.
+    resolved.syntax_extent = match combined {
+        SyntaxExtent::Unknown -> SyntaxExtent::Unknown,
+        SyntaxExtent::Rows { rows } ->
+            match contains_dirty_rows(rows, resolved.dirty_syntax) {
+                true -> combined,
+                false -> SyntaxExtent::Unknown
+            }
+    };
+}
+
+machine contains_dirty_rows(
+    rows: SyntaxRows,
+    dirty: SyntaxRows
+) -> bool8 {
+    dirty.static_arguments <= rows.static_arguments && dirty.type_references <= rows.type_references && dirty.statements <= rows.statements && dirty.facts <= rows.facts
 }
 
 machine larger(
@@ -10081,7 +10097,16 @@ public machine clear_syntax(
             clear_syntax_columns(resolved);
         }
     };
-    resolved.syntax_extent = SyntaxExtent::Unknown;
+    // Only a partial clear can leave an untracked suffix. A full clear
+    // establishes a known empty page for the next cover operation.
+    resolved.syntax_extent = match extent {
+        SyntaxExtent::Unknown -> syntax_extent(0, 0, 0, 0),
+        SyntaxExtent::Rows { rows } ->
+            match !cleared || contains_dirty_rows(rows, dirty) {
+                true -> syntax_extent(0, 0, 0, 0),
+                false -> SyntaxExtent::Unknown
+            }
+    };
 }
 
 // An index epoch wraps once in 65,535 resets. Assigning a whole zero column

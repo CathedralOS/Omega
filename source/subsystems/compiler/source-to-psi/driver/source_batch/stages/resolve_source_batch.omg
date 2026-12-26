@@ -1406,6 +1406,7 @@ public machine load_binding(
     // Clear the whole previous page, not only its tail. A refused restore
     // then leaves empty rows instead of the previous file's symbols.
     |rside|::clear_expressions(resolved);
+    resolved.expression_extent = |rside|::ExpressionExtent::Rows { count: 0 };
     |rside|::cover_expressions(resolved, binding.occurrence_count);
     restore_occurrences(binding, resolved, 0);
 }
@@ -1470,6 +1471,11 @@ machine load_syntax_rows(
     transition loaded {
         true -> {
             resolved.syntax_extent = binding.syntax_extent;
+            // The bulk copy above bypasses the individual column setters.
+            resolved.dirty_syntax = match binding.syntax_extent {
+                |rside|::SyntaxExtent::Unknown -> |rside|::SyntaxRows { .. },
+                |rside|::SyntaxExtent::Rows { rows } -> rows
+            };
         },
         false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
     }

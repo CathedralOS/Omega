@@ -450,7 +450,7 @@ public machine resolve_mathematical_definition(
     let binders: |rel|::PageHandleSpan = definition.type_parameters;
     match binders.count != 0 {
         true -> {
-            transition work_stack_create() {
+            match work_stack_create() {
                 WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, owner, 0u32),
                 WorkStackCreateOutcome::Ok { stack as created_stack } -> {
                     mutable stack: WorkStack = move created_stack;
@@ -458,7 +458,7 @@ public machine resolve_mathematical_definition(
                     drain_worklist(source, tables, signatures, params, @mutable stack, resolved);
                     work_stack_release(move stack);
                 }
-            }
+            };
         },
         false -> {}
     };
@@ -2323,31 +2323,23 @@ machine ensure_tables_rows(
     resolved: @mutable ResolvedSyntaxSideTable
 )
     reaches |vm|::OsPageMemory {
-    match resolved.expr_syms.length < tables.expressions.count {
-        true -> {
-            _ = |rside|::ensure_expr_len(resolved, tables.expressions.count);
-        },
-        false -> {}
+    match resolved.expr_syms.length >= tables.expressions.count || |rside|::ensure_expr_len(resolved, tables.expressions.count) {
+        true -> {},
+        false -> |rside|::record_capacity(resolved, |rside|::CapacityTable::Expressions, resolved.expr_syms.length, tables.expressions.count, 0, 0, 0, 0)
     };
-    match resolved.type_syms.length < tables.type_references.count {
-        true -> {
-            _ = |rside|::ensure_type_sym_len(resolved, tables.type_references.count);
-        },
-        false -> {}
+    match resolved.type_syms.length >= tables.type_references.count || |rside|::ensure_type_sym_len(resolved, tables.type_references.count) {
+        true -> {},
+        false -> |rside|::record_capacity(resolved, |rside|::CapacityTable::TypeSyms, resolved.type_syms.length, tables.type_references.count, 0, 0, 0, 0)
     };
     let stmt_count: u64 = tables.statements.count as u64;
-    match resolved.local_syms.length < stmt_count {
-        true -> {
-            _ = |rside|::ensure_local_sym_len(resolved, stmt_count);
-        },
-        false -> {}
+    match resolved.local_syms.length >= stmt_count || |rside|::ensure_local_sym_len(resolved, stmt_count) {
+        true -> {},
+        false -> |rside|::record_capacity(resolved, |rside|::CapacityTable::LocalSyms, resolved.local_syms.length, stmt_count, 0, 0, 0, 0)
     };
     let static_count: u64 = tables.expressions.static_count as u64;
-    match resolved.static_syms.length < static_count {
-        true -> {
-            _ = |rside|::ensure_static_sym_len(resolved, static_count);
-        },
-        false -> {}
+    match resolved.static_syms.length >= static_count || |rside|::ensure_static_sym_len(resolved, static_count) {
+        true -> {},
+        false -> |rside|::record_capacity(resolved, |rside|::CapacityTable::StaticSyms, resolved.static_syms.length, static_count, 0, 0, 0, 0)
     };
 }
 
