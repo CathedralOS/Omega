@@ -1,3 +1,5 @@
+use boundaries.omg as bounds;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 // Resolve one execution boundary using the callable preserved in its Psi
 // declaration, the selected target installation and the shared descriptor ABI.
 // A missing supply cannot confer any authority through a spelling match.
@@ -150,6 +152,56 @@ machine borrowed_scalar(
                 || ty.value.tag == |places|::SCALAR_IEEE_FLOAT || (ty.value.tag == |places|::SCALAR_INTEGER
                     && (ty.value.sub_tag == |places|::INT_WIRE_SIGNED || ty.value.sub_tag == |places|::INT_WIRE_UNSIGNED)
                     && ty.value.width_bits >= 8 && ty.value.width_bits <= 128 && ty.value.width_bits % 8 == 0))
+        }
+    }
+}
+
+machine install(
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    counts: @|catalog|::ModuleSectionCounts,
+    buffers: @|st|::CatalogBuffers,
+    target: @[u8],
+    storage: @[u8],
+    supplies: @[|native|::Binding],
+    vm: @mutable |st|::InterpreterState
+) -> bool8 {
+    let rows: @[|calling|::BoundaryMachineRow] = |st|::catalog_boundary_machines(buffers);
+    let types: @[|structural|::StructuralRow] = |st|::catalog_structural_types(buffers);
+    transition {
+        supplies.length == 0 -> true,
+        counts.boundary_machine_count > rows.length || counts.structural_type_count > types.length -> false,
+        _ -> install_rows(semantic, names, @types[..counts.structural_type_count], @rows[..counts.boundary_machine_count], target, storage, supplies, vm, 0)
+    }
+}
+
+machine install_rows(
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    types: @[|structural|::StructuralRow],
+    rows: @[|calling|::BoundaryMachineRow],
+    target: @[u8],
+    storage: @[u8],
+    supplies: @[|native|::Binding],
+    vm: @mutable |st|::InterpreterState,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index == rows.length {
+        true -> true,
+        false -> {
+            let id: u64 = rows[index].boundary_id;
+            let admitted: bool8 = match bind(semantic, names, types, @rows[index], target, storage, supplies) {
+                Binding::Missing -> true,
+                Binding::Refused -> false,
+                Binding::Input -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
+                Binding::Output -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true)
+            };
+            transition admitted {
+                false -> false,
+                true -> install_rows(semantic, names, types, rows, target, storage, supplies, vm, index + 1)
+            }
         }
     }
 }

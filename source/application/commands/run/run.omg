@@ -22,6 +22,8 @@ use project_build/inputs/page_slabs.omg;
 // default 8 MiB stack limit (`ulimit -s 8192`).
 
 use saved_program/host_packages.omg;
+use saved_program/host_packages/installation.omg;
+use commands/run/streams.omg;
 use saved_program/input.omg as saved;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {cli_execution}/execution.omg as exec_entry;
@@ -391,32 +393,38 @@ machine execute_saved_with_catalog(
                             let host_windows: bool8 = host_profile == |targets|::PROFILE_WINDOWS_X64 || host_profile == |targets|::PROFILE_WINDOWS_ARM64;
                             transition {
                                 target == |targets|::PROFILE_NONE -> |run_policy|::compile_failure_exit_status(true, false),
-                                (blocks? |host_packages|::check_configured_host_packages(host_windows, target)) in |host_packages|::HostPackageCheck::Refused ->
-                                    |run_policy|::RUN_FAILURE_EXIT,
                                 _ -> {
-                                    let contained_run: bool8 = saved_route in |run_policy|::SavedProgramRoute::Contained;
-                                    match |executable|::verify_saved_for_execution(
-                                            artifact_bytes,
-                                            limits,
-                                            target,
-                                            contained_run,
-                                            |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
-                                            @mutable scratch.verify_scratch
-                                        ) {
-                                        |executable|::SavedExecutionCheck::MissingTargetEntry -> execution_result(|engine|::RunEvent::NoTargetEntry, target),
-                                        |executable|::SavedExecutionCheck::Refused -> execution_result(|engine|::RunEvent::InvalidArtifact, target),
-                                        |executable|::SavedExecutionCheck::Admitted ->
-                                            run_guest(
-                                                GuestProgram::Saved { limits: limits, contained: contained_run },
-                                                target,
-                                                budget,
-                                                options,
-                                                scratch,
-                                                dec_scratch,
-                                                artifact_bytes,
-                                                @hex[..manifest_len],
-                                                catalog_bufs
-                                            )
+                                    transition blocks? |host_packages|::check_configured_host_packages(host_windows, target) {
+                                        |host_packages|::HostPackageCheck::Refused -> |run_policy|::RUN_FAILURE_EXIT,
+                                        |host_packages|::HostPackageCheck::Ready { configured as _, bindings } -> {
+                                            let contained_run: bool8 = saved_route in |run_policy|::SavedProgramRoute::Contained;
+                                            let status: i32 = match |executable|::verify_saved_for_execution(
+                                                    artifact_bytes,
+                                                    limits,
+                                                    target,
+                                                    contained_run,
+                                                    |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                                                    @mutable scratch.verify_scratch
+                                                ) {
+                                                |executable|::SavedExecutionCheck::MissingTargetEntry -> execution_result(|engine|::RunEvent::NoTargetEntry, target),
+                                                |executable|::SavedExecutionCheck::Refused -> execution_result(|engine|::RunEvent::InvalidArtifact, target),
+                                                |executable|::SavedExecutionCheck::Admitted ->
+                                                    run_guest(
+                                                        GuestProgram::Saved { limits: limits, contained: contained_run },
+                                                        @bindings,
+                                                        target,
+                                                        budget,
+                                                        options,
+                                                        scratch,
+                                                        dec_scratch,
+                                                        artifact_bytes,
+                                                        @hex[..manifest_len],
+                                                        catalog_bufs
+                                                    )
+                                            };
+                                            |installation|::release(move bindings);
+                                            status
+                                        }
                                     }
                                 }
                             }
@@ -774,7 +782,7 @@ machine compile_and_run(
     artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -881,7 +889,7 @@ machine finish_checked_source(
     frontend_workspace: @|frontend|::Stage06Workspace,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -915,6 +923,7 @@ data GuestProgram [copy] {
 
 machine launch_guest(
     program: GuestProgram,
+    bindings: @|installation|::Bindings,
     target: u8,
     budget: u64,
     scratch: @mutable RunScratch,
@@ -970,6 +979,8 @@ machine launch_guest(
                 @mutable scratch.runtime.metadata,
                 @mutable scratch.runtime.tables,
                 catalog_bufs,
+                |installation|::material(bindings),
+                |installation|::supplies(bindings),
                 vm
             )
         }
@@ -987,6 +998,7 @@ machine guest_failure(
 
 machine execute_guest(
     program: GuestProgram,
+    bindings: @|installation|::Bindings,
     target: u8,
     budget: u64,
     options: |invocation|::RunOptions,
@@ -997,7 +1009,7 @@ machine execute_guest(
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     guest: @mutable GuestArgumentsBuffers
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory
     terminates? {
     let first: u64 = options.guest_first;
     let end: u64 = options.guest_end;
@@ -1013,8 +1025,9 @@ machine execute_guest(
                 },
                 |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
                     mutable vm: |storage|::InterpreterState = move live_vm;
-                    let event: |engine|::RunEvent = launch_guest(
+                    let first_event: |engine|::RunEvent = launch_guest(
                         program,
+                        bindings,
                         target,
                         budget,
                         scratch,
@@ -1025,6 +1038,7 @@ machine execute_guest(
                         guest,
                         @mutable vm
                     );
+                    let event: |engine|::RunEvent = |streams|::finish(first_event, artifact, @scratch.runtime.tables, catalog_bufs, @mutable vm);
                     |storage|::release_interpreter_state(move vm);
 
                     execution_result(event, target)
@@ -1035,6 +1049,7 @@ machine execute_guest(
 
 machine run_guest(
     program: GuestProgram,
+    bindings: @|installation|::Bindings,
     target: u8,
     budget: u64,
     options: |invocation|::RunOptions,
@@ -1044,13 +1059,13 @@ machine run_guest(
     manifest: @[u8],
     catalog_bufs: @mutable |storage|::CatalogBuffers
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory
     terminates? {
     transition allocate_guest_arguments() {
         GuestArgumentsOutcome::Failed -> guest_failure("virtual memory allocation failed"),
         GuestArgumentsOutcome::Ok { buffers as owned } -> {
             mutable guest: GuestArgumentsBuffers = move owned;
-            let code: i32 = execute_guest(program, target, budget, options, scratch, dec_scratch, artifact, manifest, catalog_bufs, @mutable guest);
+            let code: i32 = execute_guest(program, bindings, target, budget, options, scratch, dec_scratch, artifact, manifest, catalog_bufs, @mutable guest);
             release_guest_arguments(move guest);
             code
         }
@@ -1067,7 +1082,7 @@ machine run_cli_entry(
     bound_checked: @|frontend|::Stage06Workspace,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap {
@@ -1099,8 +1114,10 @@ machine run_cli_entry(
                         |storage|::CatalogBuffersOutcome::Failed -> guest_failure("virtual memory allocation failed"),
                         |storage|::CatalogBuffersOutcome::Ok { buffers as owned } -> {
                             mutable catalog_bufs: |storage|::CatalogBuffers = move owned;
+                            let bindings: |installation|::Bindings = |installation|::empty();
                             let code: i32 = run_guest(
                                 GuestProgram::Published { publication: published },
+                                @bindings,
                                 target,
                                 budget,
                                 options,
@@ -1110,6 +1127,7 @@ machine run_cli_entry(
                                 "",
                                 @mutable catalog_bufs
                             );
+                            |installation|::release(move bindings);
                             |storage|::release_catalog_buffers(move catalog_bufs);
                             code
                         }
@@ -1129,7 +1147,7 @@ machine execute_source(
     dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates? {
     transition {
@@ -1149,7 +1167,7 @@ machine execute_source(
                         |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
                             mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
                             vm.cpu_observations = cpu_observations(target, false);
-                            let event: |engine|::RunEvent = |engine|::execute_compilation(
+                            let first_event: |engine|::RunEvent = |engine|::execute_compilation(
                                 @artifact_bytes[..published.written],
                                 published.fingerprint,
                                 published.entry_machine_id,
@@ -1162,6 +1180,7 @@ machine execute_source(
                                 @mutable catalog_bufs,
                                 @mutable vm
                             );
+                            let event: |engine|::RunEvent = |streams|::finish(first_event, @artifact_bytes[..published.written], @scratch.runtime.tables, @catalog_bufs, @mutable vm);
                             |storage|::release_catalog_buffers(move catalog_bufs);
                             |storage|::release_interpreter_state(move vm);
                             blocks? present(event, target, outputs_arg_index)
@@ -1184,7 +1203,7 @@ machine run_source_with_workspaces(
     artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1266,7 +1285,7 @@ machine run_build_with_slabs(
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1332,7 +1351,7 @@ machine run_build_with_library_bytes(
     slabs: @mutable |page_slabs|::ProjectStorage,
     library_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1498,7 +1517,7 @@ machine run_source_in_slots(
     slots: @mutable [SourceRunScratch],
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1538,7 +1557,7 @@ machine run_source_with_buffer(
     tests: bool8,
     slots: @mutable [SourceRunScratch]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap

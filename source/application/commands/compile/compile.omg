@@ -705,9 +705,9 @@ machine check_host_packages_batch(
     match index == count {
         true -> true,
         false ->
-            match blocks? |host_packages|::check_configured_host_packages(windows, profiles[index]) {
-                |host_packages|::HostPackageCheck::Refused -> false,
-                |host_packages|::HostPackageCheck::Disabled -> blocks? check_host_packages_batch(windows, profiles, count, index + 1u64)
+            match blocks? |host_packages|::check_native_host_packages(windows, profiles[index]) {
+                false -> false,
+                true -> blocks? check_host_packages_batch(windows, profiles, count, index + 1u64)
             }
     }
 }
@@ -721,9 +721,9 @@ machine check_host_packages_for_targets(
     terminates? {
     match targets {
         |compile|::RequestedTargets::Host ->
-            !(blocks? |host_packages|::check_configured_host_packages(windows, |hosted|::HostTarget::profile()) in |host_packages|::HostPackageCheck::Refused),
+            blocks? |host_packages|::check_native_host_packages(windows, |hosted|::HostTarget::profile()),
         |compile|::RequestedTargets::Single { profile } ->
-            !(blocks? |host_packages|::check_configured_host_packages(windows, profile) in |host_packages|::HostPackageCheck::Refused),
+            blocks? |host_packages|::check_native_host_packages(windows, profile),
         |compile|::RequestedTargets::Batch { count, profiles } ->
             match count <= profiles.length {
                 true -> blocks? check_host_packages_batch(windows, @profiles[..], count, 0u64),

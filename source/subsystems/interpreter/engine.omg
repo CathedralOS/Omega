@@ -1,3 +1,5 @@
+use {compiler_build_model}/native_bindings.omg as native;
+use descriptor_bindings.omg as hosted;
 use numeric_boundaries.omg as numeric;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 // Interpreter execution engine entry point (`engine`).
@@ -1054,6 +1056,9 @@ machine begin_launch(
     vm: @mutable |st|::InterpreterState
 ) {
     |st|::retire_process(vm);
+    // Boundary IDs are local to the admitted artifact.
+    vm.host_adapter_count = 0;
+    |st|::opt_clear::<|st|::HostAdapterSlot>(@mutable vm.host_adapters);
     retire_entry(vm);
 }
 
@@ -1061,6 +1066,7 @@ machine retire_entry(
     vm: @mutable |st|::InterpreterState
 ) {
     vm.waiting.call.available = false;
+    vm.waiting.process_output = false;
     vm.prepared_record.machine_id = 0;
     vm.entry_result = |st|::EntryResult::Absent;
 }
@@ -4341,7 +4347,9 @@ machine execute_selected(
         dispatch in |report|::ExecutionCalls::Refused -> RunEvent::SynchronizationRefused,
         init_status == INIT_ERR_UNAVAILABLE -> RunEvent::Unavailable,
         init_status != INIT_OK -> RunEvent::Malformed { code: 138u8 },
-        needs_providers && (!|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable vm.provider_machines, selected.counts.boundary_machine_count) || !install_provider_machines_into_opt(semantic, target, selected, tables, catalog_bufs, @mutable vm.provider_machines)) ->
+        needs_providers && (!|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable vm.provider_machines, selected.counts.boundary_machine_count)
+                || !install_provider_machines_into_opt(semantic, target, selected, tables, catalog_bufs, @mutable vm.provider_machines)
+                || (calls.length == 0 && !|providers|::confirm_calls(semantic, @selected.counts, catalog_bufs, vm))) ->
             RunEvent::SynchronizationRefused,
         _ -> {
             match needs_providers {
@@ -4358,7 +4366,8 @@ machine execute_selected(
                 true -> RunEvent::SynchronizationRefused,
                 false -> step_until_event(semantic, selected, tables, catalog_bufs, vm, calls, @mutable input.pending)
             };
-            match input.pending.available {
+            vm.waiting.process_output = input.isolated_process && calls.length == 0 && wrote_stream(event);
+            match input.pending.available || vm.waiting.process_output {
                 true -> {
                     vm.waiting.summary = $selected;
                 },
@@ -4368,6 +4377,38 @@ machine execute_selected(
         }
     };
     BoundStart::Started { summary: $selected, first: first, can_exit: review.can_exit }
+}
+
+machine wrote_stream(event: RunEvent) -> bool8 {
+    event in RunEvent::WriteStdout || event in RunEvent::WriteStderr
+}
+
+// Keep the same artifact, catalog and activation alive across stream writes.
+// No instruction is replayed or charged again when the host drains the buffer.
+public machine resume_after_output(
+    artifact: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
+    vm: @mutable |st|::InterpreterState
+) -> RunEvent
+    terminates? {
+    let ready: bool8 = vm.waiting.process_output;
+    vm.waiting.process_output = false;
+    let summary: |mi|::ModuleSummary = vm.waiting.summary;
+    let start: u64 = summary.sections.semantic_start;
+    let length: u64 = summary.sections.semantic_len;
+    transition {
+        !ready || vm.waiting.call.available -> RunEvent::SynchronizationRefused,
+        start > artifact.length || length > artifact.length - start -> RunEvent::InvalidArtifact,
+        _ -> {
+            vm.out_len = 0;
+            let calls: [|requests|::Site; 0] = [];
+            mutable pending: |requests|::Pending;
+            let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, catalog_bufs, vm, @calls[..], @mutable pending);
+            vm.waiting.process_output = wrote_stream(next);
+            next
+        }
+    }
 }
 
 // Only the admitted launch and the corresponding one-shot reply resume the loop.
@@ -4455,6 +4496,8 @@ public machine execute_artifact(
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |st|::CatalogBuffers,
+    reviewed_bytes: @[u8],
+    supplies: @[|native|::Binding],
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
@@ -4491,9 +4534,10 @@ public machine execute_artifact(
                                 target,
                                 true
                             );
-                            transition contract.entry == 0u64 {
-                                true -> RunEvent::NoTargetEntry,
-                                false -> {
+                            transition {
+                                contract.entry == 0u64 -> RunEvent::NoTargetEntry,
+                                !|hosted|::install(semantic, names, @summary.counts, catalog_bufs, target, reviewed_bytes, supplies, vm) -> RunEvent::SynchronizationRefused,
+                                _ -> {
                                     mutable selected: |mi|::ModuleSummary = summary;
                                     selected.entry = |prefix|::CallableEntry::Machine { id: contract.entry };
                                     mutable input: EntryInput = saved_entry_input(semantic, names, contract.schema_application, cli_schema);

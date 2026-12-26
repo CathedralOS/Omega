@@ -1,3 +1,4 @@
+use {compiler_build_model}/native_bindings.omg as native;
 // End-to-end positive and negative-twin spec-compliance tests for all 7
 // Pure-Omega interpreter audit defects:
 //   - AUD3-05: ByteSequenceConcat capacity/overflow, ByteSequenceStore access/cap/aliasing,
@@ -1061,6 +1062,7 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
     let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
 
     let spans: [|views|::FieldSpan; 0] = [];
+    let supplies: [|native|::Binding; 0] = [];
     // A trusted request cannot fall back to containment when the pin is missing.
     bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Absent;
     expect_true(|eng|::execute_artifact(
@@ -1078,6 +1080,8 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         @mutable metadata,
         @mutable bufs.tables,
         @mutable bufs.catalog_bufs,
+        "",
+        @supplies[..],
         @mutable bufs.vm
     ) in |eng|::RunEvent::ManifestMismatch);
 
@@ -1098,6 +1102,8 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         @mutable metadata,
         @mutable bufs.tables,
         @mutable bufs.catalog_bufs,
+        "",
+        @supplies[..],
         @mutable bufs.vm
     ) in |eng|::RunEvent::SynchronizationRefused);
     expect_true(bufs.vm.contained);
@@ -1119,6 +1125,8 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         @mutable metadata,
         @mutable bufs.tables,
         @mutable bufs.catalog_bufs,
+        "",
+        @supplies[..],
         @mutable bufs.vm
     ) in |eng|::RunEvent::SynchronizationRefused);
     bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Absent;
@@ -1139,6 +1147,8 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         @mutable metadata,
         @mutable bufs.tables,
         @mutable bufs.catalog_bufs,
+        "",
+        @supplies[..],
         @mutable bufs.vm
     ) in |eng|::RunEvent::ManifestMismatch);
     bufs.vm.contained = false;
