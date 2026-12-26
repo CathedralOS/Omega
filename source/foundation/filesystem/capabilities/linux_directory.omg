@@ -1,0 +1,81 @@
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/filesystem/platforms/posix/filesystem_host.omg as posix;
+use {system}/filesystem/platforms/linux/directory_io.omg as linux;
+use capabilities/live_directory.omg as live;
+
+public Linux satisfies |live|::DirectoryHost {
+    machine anchor(path: @[u8]) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        blocks? anchor_root(path)
+    }
+    machine open(root: i32, relative: @[u8], flags: u32, mode: u32) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        blocks? open_relative(root, relative, flags, mode)
+    }
+    machine read(fd: i32, bytes: @mutable [u8]) -> i64
+        blocks?
+        reaches |auth|::FilesystemContentRead {
+        |posix|::PosixFilesystemHost::read(fd, bytes, bytes.length)
+    }
+    machine write(fd: i32, bytes: @[u8]) -> i64
+        blocks?
+        reaches |auth|::FilesystemContentWrite {
+        |posix|::PosixFilesystemHost::write(fd, bytes)
+    }
+    machine close(fd: i32) -> i32
+        reaches none {
+        |posix|::PosixFilesystemHost::close(fd)
+    }
+}
+
+machine anchor_root(path: @[u8]) -> i32
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+    transition {
+        path.length == 0 || !|bytes|::no_nul(path) -> (-22),
+        path.length >= 4096 -> (-36),
+        _ -> {
+            let named: i32 = verified(path);
+            transition named < 0 {
+                true -> named,
+                false -> {
+                    // Resolve the anchor itself under the same rules as every
+                    // guest open. Refuse unavailable kernel support before entry.
+                    let root: i32 = blocks? open_relative(named, ".", 2162688, 0);
+                    _ = |posix|::PosixFilesystemHost::close(named);
+                    root
+                }
+            }
+        }
+    }
+
+    machine verified(path: @[u8]) -> i32
+        requires |bytes|::no_nul(path)
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        // O_PATH | O_DIRECTORY | O_CLOEXEC. Pin the root named by the caller.
+        |posix|::PosixFilesystemHost::open(path as + |paths|::Path, 2686976)
+    }
+}
+
+machine open_relative(root: i32, path: @[u8], flags: u32, mode: u32) -> i32
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+    transition {
+        root < 0 || path.length == 0 || path[0] == 47 || !|bytes|::no_nul(path) -> (-22),
+        path.length >= 4096 -> (-36),
+        _ -> {
+            mutable name: [u8; 4096];
+            let fits: bool8 = |posix|::posix_terminated_path(path, @mutable name[..]);
+            name[4095] = 0;
+            let terminated: [u8; 4096] in |linux|::Terminated = name as + |linux|::Terminated;
+            transition fits {
+                true -> blocks? |linux|::OpenBeneath::open(root, @terminated, flags, mode),
+                false -> (-36)
+            }
+        }
+    }
+}

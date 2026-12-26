@@ -26,6 +26,8 @@ use project_build/inputs/page_slabs.omg;
 use saved_program/host_packages.omg;
 use saved_program/host_packages/installation.omg;
 use commands/run/streams.omg;
+use commands/run/directories.omg as mounts;
+use arguments/directory_inputs.omg as inputs;
 use saved_program/input.omg as saved;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {cli_execution}/execution.omg as exec_entry;
@@ -65,6 +67,26 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 
 public const DEFAULT_PSI_WORK_BUDGET: u64 = |exec_policy|::DEFAULT_PSI_WORK_ALLOWANCE;
 const RUN_ARTIFACT_INITIAL_BYTES: u64 = 8388608u64;
+
+// Keep invocation options and their owned Product scope together through
+// selection and publication. Only guest entry may install its directories.
+public data ProductRun {
+    options: |invocation|::RunOptions;
+    directories: |inputs|::Scope;
+}
+
+public machine take_product(options: |invocation|::RunOptions, scope: @mutable |inputs|::Scope) -> ProductRun {
+    let windows: bool8 = scope.windows;
+    let product: |inputs|::Scope = move $scope;
+    $scope = |inputs|::empty(windows);
+    ProductRun { options: options, directories: move product }
+}
+
+public machine release_product(runtime: ProductRun)
+    reaches |vmem|::OsPageMemory {
+    let { options as _, directories } = move runtime;
+    |inputs|::release(move directories);
+}
 
 public data RunScratch {
     runtime: |activation|::InterpreterWorkspace;
@@ -289,7 +311,7 @@ machine execute_saved_checked(
     has_trusted_artifact: bool8,
     trusted_arg_index: u64,
     target_arg_index: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     scratch: @mutable RunScratch,
     dec_scratch: @mutable |decode|::Storage
 ) -> i32
@@ -314,7 +336,7 @@ machine execute_saved_checked(
                         has_trusted_artifact,
                         trusted_arg_index,
                         target_arg_index,
-                        options,
+                        product_run,
                         scratch,
                         dec_scratch,
                         @mutable catalog_bufs
@@ -334,7 +356,7 @@ machine execute_saved_with_catalog(
     has_trusted_artifact: bool8,
     trusted_arg_index: u64,
     target_arg_index: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     scratch: @mutable RunScratch,
     dec_scratch: @mutable |decode|::Storage,
     catalog_bufs: @mutable |storage|::CatalogBuffers
@@ -381,7 +403,7 @@ machine execute_saved_with_catalog(
                     };
                     let contained_admitted: bool8 = match saved_route {
                         |run_policy|::SavedProgramRoute::Trusted -> true,
-                        |run_policy|::SavedProgramRoute::Contained -> |exec_policy|::admit_contained_execution(options.has_work_budget, options.work_budget)
+                        |run_policy|::SavedProgramRoute::Contained -> |exec_policy|::admit_contained_execution(product_run.options.has_work_budget, product_run.options.work_budget)
                     };
                     transition {
                         !contained_admitted -> {
@@ -393,8 +415,8 @@ machine execute_saved_with_catalog(
                         manifest_len == 64u64 && !|engine|::verify_trusted_manifest(artifact_bytes, @summary, @hex[..64u64]) ->
                             execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE),
                         _ -> {
-                            let budget: u64 = |exec_policy|::resolve_run_work_budget(options.has_work_budget, options.work_budget, true);
-                            let target: u8 = run_target(options.target_arg_index);
+                            let budget: u64 = |exec_policy|::resolve_run_work_budget(product_run.options.has_work_budget, product_run.options.work_budget, true);
+                            let target: u8 = run_target(product_run.options.target_arg_index);
                             let host_profile: u8 = |hosted|::HostTarget::profile();
                             let host_windows: bool8 = host_profile == |targets|::PROFILE_WINDOWS_X64 || host_profile == |targets|::PROFILE_WINDOWS_ARM64;
                             transition {
@@ -423,7 +445,7 @@ machine execute_saved_with_catalog(
                                                         @no_publication[..],
                                                         target,
                                                         budget,
-                                                        options,
+                                                        product_run,
                                                         scratch,
                                                         dec_scratch,
                                                         artifact_bytes,
@@ -457,7 +479,7 @@ machine run_in_scratch(
     max_bytes: u64,
     has_trusted_artifact: bool8,
     trusted_arg_index: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     scratch: @mutable RunScratch,
     dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
@@ -465,7 +487,7 @@ machine run_in_scratch(
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost
     blocks?
     terminates? {
-    transition !|exec_policy|::validate_work_budget(options.has_work_budget, options.work_budget) {
+    transition !|exec_policy|::validate_work_budget(product_run.options.has_work_budget, product_run.options.work_budget) {
         true -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
             |run_policy|::RUN_FAILURE_EXIT
@@ -506,8 +528,8 @@ machine run_in_scratch(
                                 limits,
                                 has_trusted_artifact,
                                 trusted_arg_index,
-                                options.target_arg_index,
-                                options,
+                                product_run.options.target_arg_index,
+                                product_run,
                                 scratch,
                                 dec_scratch
                             )
@@ -524,7 +546,7 @@ machine run_in_scratch_slots(
     max_bytes: u64,
     has_trusted_artifact: bool8,
     trusted_arg_index: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     slots: @mutable [RunScratch],
     dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
@@ -544,7 +566,7 @@ machine run_in_scratch_slots(
                 max_bytes,
                 has_trusted_artifact,
                 trusted_arg_index,
-                options,
+                product_run,
                 @mutable slots[0u64],
                 dec_scratch,
                 artifact_bytes
@@ -558,7 +580,7 @@ machine run_artifact_with_buffer(
     max_bytes: u64,
     has_trusted_artifact: bool8,
     trusted_arg_index: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     slots: @mutable [RunScratch]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost
@@ -585,7 +607,7 @@ machine run_artifact_with_buffer(
                         max_bytes,
                         has_trusted_artifact,
                         trusted_arg_index,
-                        options,
+                        product_run,
                         slots,
                         @mutable dec_active,
                         |db|::as_mut_slice::<u8>(@mutable active)
@@ -605,7 +627,7 @@ public machine run_artifact(
     max_bytes: u64,
     has_trusted_artifact: bool8,
     trusted_arg_index: u64,
-    options: |invocation|::RunOptions
+    product_run: @mutable ProductRun
 )
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost
     blocks?
@@ -613,11 +635,11 @@ public machine run_artifact(
     crashes? Trap
     crashes? Abort {
     transition {
-        options.build_dir_mapping_count > 0u64 || options.run_dir_mapping_count > 0u64 -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: directory mapping options are not yet wired in the hosted compiler");
+        product_run.options.build_dir_mapping_count > 0u64 -> {
+            |err|::ErrorConsole::write_line("Psi execution FAILED: the hosted Build cannot install live directory mappings");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
-        options.run_allow_program_launch -> {
+        product_run.options.run_allow_program_launch -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: --run-allow ProgramLaunch is not yet wired in the hosted compiler");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
@@ -631,7 +653,7 @@ public machine run_artifact(
                         max_bytes,
                         has_trusted_artifact,
                         trusted_arg_index,
-                        options,
+                        product_run,
                         |vm_pages|::as_mut_slice::<RunScratch>(@mutable storage)
                     );
                     |vm_pages|::release_plain::<RunScratch>(move storage);
@@ -785,7 +807,7 @@ machine compile_and_run(
     source: @[u8],
     target: u8,
     budget: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     tests: bool8,
     scratch: @mutable SourceRunScratch,
     artifact_bytes: @mutable [u8],
@@ -832,7 +854,7 @@ machine compile_and_run(
                                 inventory,
                                 target,
                                 budget,
-                                options,
+                                product_run,
                                 tests,
                                 scratch,
                                 artifact_bytes,
@@ -867,6 +889,7 @@ machine compile_and_run(
                                 frontend_workspace
                             ));
                             let code: i32 = blocks? finish_checked_source(
+                                product_run,
                                 checked,
                                 tests,
                                 slot,
@@ -888,6 +911,7 @@ machine compile_and_run(
 }
 
 machine finish_checked_source(
+    product_run: @mutable ProductRun,
     checked: bool8,
     tests: bool8,
     slot: |targets|::EntrySlotInfo,
@@ -919,7 +943,7 @@ machine finish_checked_source(
                 true -> |frontend|::publish_checked_application("main", target, frontend_workspace, @mutable scratch.publication_workspace, artifact_bytes)
             };
             blocks? execute_source(
-                published, @scratch.publication_workspace, false, |invocation|::RunOptions { .. }, target, budget,
+                published, @scratch.publication_workspace, false, product_run, target, budget,
                 @mutable scratch.execution, dec_scratch, artifact_bytes
             )
         }
@@ -1020,7 +1044,7 @@ machine execute_guest(
     published: @[|native|::Published],
     target: u8,
     budget: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     scratch: @mutable RunScratch,
     dec_scratch: @mutable |decode|::Storage,
     artifact: @[u8],
@@ -1028,11 +1052,11 @@ machine execute_guest(
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     guest: @mutable GuestArgumentsBuffers
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
-    let first: u64 = options.guest_first;
-    let end: u64 = options.guest_end;
+    let first: u64 = product_run.options.guest_first;
+    let end: u64 = product_run.options.guest_end;
     let retained: bool8 = first <= end && read_guest(first, end, 0u64, guest);
     transition retained && |db|::len::<|views|::FieldSpan>(@guest.spans) == end -| first {
         false -> {
@@ -1045,26 +1069,41 @@ machine execute_guest(
                 },
                 |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
                     mutable vm: |storage|::InterpreterState = move live_vm;
-                    vm.live_stdin = true;
-                    let first_event: |engine|::RunEvent = launch_guest(
-                        program,
-                        material,
-                        reviewed,
-                        published,
-                        target,
-                        budget,
-                        scratch,
-                        dec_scratch,
-                        artifact,
-                        manifest,
-                        catalog_bufs,
-                        guest,
-                        @mutable vm
-                    );
-                    let event: |engine|::RunEvent = blocks? |streams|::finish(first_event, artifact, @scratch.runtime.tables, catalog_bufs, @mutable vm);
-                    |storage|::release_interpreter_state(move vm);
-
-                    execution_result(event, target)
+                    let enabled: bool8 = product_run.options.run_dir_mapping_count != 0 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64
+                        || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64;
+                    let active: |mounts|::Installation = match enabled {
+                        true -> blocks? |mounts|::install(@mutable product_run.directories),
+                        false -> |mounts|::Installation::Inactive
+                    };
+                    transition active in |mounts|::Installation::Refused {
+                        true -> {
+                            |mounts|::finish(move active);
+                            |storage|::release_interpreter_state(move vm);
+                            guest_failure("could not install Product directory mappings")
+                        },
+                        false -> {
+                            vm.live_stdin = true;
+                            let first_event: |engine|::RunEvent = launch_guest(
+                                program,
+                                material,
+                                reviewed,
+                                published,
+                                target,
+                                budget,
+                                scratch,
+                                dec_scratch,
+                                artifact,
+                                manifest,
+                                catalog_bufs,
+                                guest,
+                                @mutable vm
+                            );
+                            let event: |engine|::RunEvent = blocks? |streams|::finish(first_event, artifact, @scratch.runtime.tables, catalog_bufs, @mutable vm);
+                            |mounts|::finish(move active);
+                            |storage|::release_interpreter_state(move vm);
+                            execution_result(event, target)
+                        }
+                    }
                 }
             }
     }
@@ -1077,21 +1116,21 @@ machine run_guest(
     published: @[|native|::Published],
     target: u8,
     budget: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     scratch: @mutable RunScratch,
     dec_scratch: @mutable |decode|::Storage,
     artifact: @[u8],
     manifest: @[u8],
     catalog_bufs: @mutable |storage|::CatalogBuffers
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     transition allocate_guest_arguments() {
         GuestArgumentsOutcome::Failed -> guest_failure("virtual memory allocation failed"),
         GuestArgumentsOutcome::Ok { buffers as owned } -> {
             mutable guest: GuestArgumentsBuffers = move owned;
-            let code: i32 = blocks? execute_guest(program, material, reviewed, published, target, budget, options, scratch, dec_scratch, artifact, manifest, catalog_bufs, @mutable guest);
+            let code: i32 = blocks? execute_guest(program, material, reviewed, published, target, budget, product_run, scratch, dec_scratch, artifact, manifest, catalog_bufs, @mutable guest);
             release_guest_arguments(move guest);
             code
         }
@@ -1101,7 +1140,7 @@ machine run_guest(
 machine run_cli_entry(
     target: u8,
     budget: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     scratch: @mutable SourceRunScratch,
     bound_pool: @[u8],
     dec_scratch: @mutable |decode|::Storage,
@@ -1134,7 +1173,7 @@ machine run_cli_entry(
             match published.entry_machine_id == scratch.bound.machine_id {
                 false -> source_failure("could not bind the selected CLI entry"),
                 true -> blocks? execute_source(
-                    published, @scratch.publication_workspace, true, options, target, budget,
+                    published, @scratch.publication_workspace, true, product_run, target, budget,
                     @mutable scratch.execution, dec_scratch, artifact_bytes
                 )
             }
@@ -1148,14 +1187,14 @@ machine execute_source(
     published: |frontend|::ApplicationPublication,
     workspace: @|frontend|::ApplicationPublicationWorkspace,
     linux_cli: bool8,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     target: u8,
     budget: u64,
     scratch: @mutable RunScratch,
     dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     let bindings: @[|native|::Published] = |frontend|::published_bindings(workspace);
@@ -1177,7 +1216,7 @@ machine execute_source(
                         bindings,
                         target,
                         budget,
-                        options,
+                        product_run,
                         scratch,
                         dec_scratch,
                         @artifact_bytes[..published.written],
@@ -1196,7 +1235,7 @@ machine run_source_with_workspaces(
     path: @[u8],
     target: u8,
     budget: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     tests: bool8,
     scratch: @mutable SourceRunScratch,
     artifact_bytes: @mutable [u8],
@@ -1237,7 +1276,7 @@ machine run_source_with_workspaces(
                                                         @storage[..length],
                                                         target,
                                                         budget,
-                                                        options,
+                                                        product_run,
                                                         tests,
                                                         scratch,
                                                         artifact_bytes,
@@ -1277,7 +1316,7 @@ machine run_build_with_slabs(
     inventory: @|capture|::Inventory,
     target: u8,
     budget: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     tests: bool8,
     scratch: @mutable SourceRunScratch,
     artifact_bytes: @mutable [u8],
@@ -1316,7 +1355,7 @@ machine run_build_with_slabs(
                         inventory,
                         target,
                         budget,
-                        options,
+                        product_run,
                         tests,
                         scratch,
                         artifact_bytes,
@@ -1342,7 +1381,7 @@ machine run_build_with_library_bytes(
     inventory: @|capture|::Inventory,
     target: u8,
     budget: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     tests: bool8,
     scratch: @mutable SourceRunScratch,
     artifact_bytes: @mutable [u8],
@@ -1461,7 +1500,7 @@ machine run_build_with_library_bytes(
                                     blocks? run_cli_entry(
                                         target,
                                         budget,
-                                        options,
+                                        product_run,
                                         scratch,
                                         |page_slabs|::slice_bytes(@slabs.root.bound_pool),
                                         @mutable slabs.root.dec_scratch,
@@ -1480,7 +1519,7 @@ machine run_build_with_library_bytes(
                                         published,
                                         @scratch.publication_workspace,
                                         false,
-                                        |invocation|::RunOptions { .. },
+                                        product_run,
                                         target,
                                         budget,
                                         @mutable scratch.execution,
@@ -1513,7 +1552,7 @@ machine run_source_in_slots(
     path: @[u8],
     target: u8,
     budget: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     tests: bool8,
     slots: @mutable [SourceRunScratch],
     artifact_bytes: @mutable [u8]
@@ -1535,7 +1574,7 @@ machine run_source_in_slots(
                         path,
                         target,
                         budget,
-                        options,
+                        product_run,
                         tests,
                         @mutable slots[0],
                         artifact_bytes,
@@ -1554,7 +1593,7 @@ machine run_source_with_buffer(
     path: @[u8],
     target: u8,
     budget: u64,
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     tests: bool8,
     slots: @mutable [SourceRunScratch]
 ) -> i32
@@ -1570,7 +1609,7 @@ machine run_source_with_buffer(
         },
         |db|::CreateOutcome::Ok { buffer } -> {
             mutable active: |db|::DynamicBuffer<u8> = move buffer;
-            let code: i32 = blocks? run_source_in_slots(inventory, path, target, budget, options, tests, slots, |db|::as_mut_slice::<u8>(@mutable active));
+            let code: i32 = blocks? run_source_in_slots(inventory, path, target, budget, product_run, tests, slots, |db|::as_mut_slice::<u8>(@mutable active));
             |db|::release::<u8>(move active);
             code
         }
@@ -1580,7 +1619,7 @@ machine run_source_with_buffer(
 public machine run_source(
     inventory: @|capture|::Inventory,
     path: @[u8],
-    options: |invocation|::RunOptions,
+    product_run: @mutable ProductRun,
     tests: bool8
 )
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
@@ -1589,15 +1628,15 @@ public machine run_source(
     crashes? Trap
     crashes? Abort {
     transition {
-        options.build_dir_mapping_count > 0u64 || options.run_dir_mapping_count > 0u64 -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: directory mapping options are not yet wired in the hosted compiler");
+        product_run.options.build_dir_mapping_count > 0u64 -> {
+            |err|::ErrorConsole::write_line("Psi execution FAILED: the hosted Build cannot install live directory mappings");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
-        options.run_allow_program_launch -> {
+        product_run.options.run_allow_program_launch -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: --run-allow ProgramLaunch is not yet wired in the hosted compiler");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
-        !|exec_policy|::validate_work_budget(options.has_work_budget, options.work_budget) -> {
+        !|exec_policy|::validate_work_budget(product_run.options.has_work_budget, product_run.options.work_budget) -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
@@ -1614,15 +1653,15 @@ public machine run_source(
                         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
                             mutable storage: |vm_pages|::PageBuffer<SourceRunScratch> = move owned;
                             let budget: u64 = match tests {
-                                true -> |test_schedule|::resolve_test_work_budget(options.has_work_budget, options.work_budget),
-                                false -> |exec_policy|::resolve_run_work_budget(options.has_work_budget, options.work_budget, false)
+                                true -> |test_schedule|::resolve_test_work_budget(product_run.options.has_work_budget, product_run.options.work_budget),
+                                false -> |exec_policy|::resolve_run_work_budget(product_run.options.has_work_budget, product_run.options.work_budget, false)
                             };
                             let exit_code: i32 = blocks? run_source_with_buffer(
                                 inventory,
                                 path,
-                                run_target(options.target_arg_index),
+                                run_target(product_run.options.target_arg_index),
                                 budget,
-                                options,
+                                product_run,
                                 tests,
                                 |vm_pages|::as_mut_slice::<SourceRunScratch>(@mutable storage)
                             );
