@@ -116,6 +116,13 @@ machine report_wire_error(
         detail_code == |lockwire|::LOCK_WIRE_ERR_TARGET_ORDER -> refuse("host package lock targets are not in canonical ascending order"),
         detail_code == |lockwire|::LOCK_WIRE_ERR_TARGET_MISMATCH -> refuse("host package lock occurrence target does not match target section"),
         detail_code == |lockwire|::LOCK_WIRE_ERR_COUNT_LIMIT -> refuse("host package lock exceeds the maximum target or occurrence count"),
+        detail_code == |lockwire|::LOCK_WIRE_ERR_INVALID_FRAMING -> refuse("host package lock has invalid omega_lock 4 framing"),
+        detail_code == |lockwire|::LOCK_WIRE_ERR_CHILD_ACCEPTANCE -> refuse("host package lock has invalid child acceptance record"),
+        detail_code == |lockwire|::LOCK_WIRE_ERR_CHILD_COMPILATION -> refuse("host package lock has invalid child compilation record"),
+        detail_code == |lockwire|::LOCK_WIRE_ERR_CHILD_DECISIONS -> refuse("host package lock has invalid child decision record"),
+        detail_code == |lockwire|::LOCK_WIRE_ERR_CHILD_SOURCE -> refuse("host package lock has invalid child source record"),
+        detail_code == |lockwire|::LOCK_WIRE_ERR_OCCURRENCE_COVERAGE -> refuse("host package lock occurrence table does not cover the source graph"),
+        detail_code == |lockwire|::LOCK_WIRE_ERR_SOURCE_GRAPH_MISMATCH -> refuse("host package lock targets disagree on the reviewed source graph"),
         _ -> refuse("host package lock has invalid omega_lock 4 framing")
     }
 }
@@ -146,10 +153,11 @@ machine project_target(
         selection.status != |lockfile|::HOST_LOCK_PROJ_OK -> report_target_selection(selection, target_profile),
         selection.target_index >= targets.length -> refuse("host package lock target index is invalid"),
         // Occurrence offsets are absolute within the recovered table.
-        _ -> match |installation|::project(content, @targets[selection.target_index], occurrences) {
-            |installation|::Projection::Refused -> refuse("host package lock provider verification failed"),
-            |installation|::Projection::Ready { bindings } -> HostPackageCheck::Ready { configured: true, bindings: move bindings }
-        }
+        _ ->
+            match |installation|::project(content, @targets[selection.target_index], occurrences) {
+                |installation|::Projection::Refused -> refuse("host package lock provider verification failed"),
+                |installation|::Projection::Ready { bindings } -> HostPackageCheck::Ready { configured: true, bindings: move bindings }
+            }
     }
 }
 
@@ -507,7 +515,6 @@ public machine check_configured_host_packages(
         _ -> refuse("could not read OMEGA_HOST_PACKAGE_LOCK environment configuration")
     }
 }
-
 
 // The native compiler must consume the reviewed records before it can
 // accept a configured installation. Never discard a grant and proceed.
