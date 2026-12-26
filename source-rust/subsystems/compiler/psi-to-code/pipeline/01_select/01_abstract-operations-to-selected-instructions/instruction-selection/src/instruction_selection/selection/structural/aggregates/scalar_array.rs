@@ -55,13 +55,12 @@ pub(crate) struct ByteSliceArrayAliasPlan {
 }
 
 const IMMUTABLE_SEQ_INLINE_BITS: usize = 256;
-const IMMUTABLE_SEQ_OVERFLOW_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
+const EMPTY_PLACE_RAW: u64 = 0;
 
 // SplitMix64 finalizer to spread sequential `PlaceId` values across the power-of-two overflow table.
 #[inline]
-fn hash_place_id(place: PlaceId) -> u64 {
-    let mut mixed = place.get();
+fn hash_place_raw(raw: u64) -> u64 {
+    let mut mixed = raw;
     mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     mixed ^ (mixed >> 31)
@@ -70,8 +69,8 @@ fn hash_place_id(place: PlaceId) -> u64 {
 #[derive(Default)]
 struct ImmutableByteSeqSet {
     inline_words: [u64; 4], // Inline 256-bit bitset covering `PlaceId` values < 256 without heap allocation.
-    overflow_entries: Vec<PlaceId>, // High `PlaceId` values >= 256; scanned linearly until `overflow_slots` is allocated.
-    overflow_slots: Option<Box<[u32]>>, // Power-of-two linear-probing index into `overflow_entries` once len > 16; `EMPTY_SLOT` marks unused.
+    overflow_slots: Option<Box<[u64]>>, // Open-addressed table of raw `PlaceId` values >= 256 (`0` = empty).
+    overflow_len: usize,
     non_empty: bool, // Tracks whether any ID was inserted so `is_empty()` is O(1) without scanning `inline_words`.
 }
 
@@ -87,16 +86,16 @@ impl ImmutableByteSeqSet {
             return (self.inline_words[bit_index >> 6] & (1u64 << (bit_index & 63))) != 0;
         }
         let Some(slots) = self.overflow_slots.as_deref() else {
-            return self.overflow_entries.contains(&place);
+            return false;
         };
         let slot_mask = slots.len() - 1;
-        let mut slot_position = (hash_place_id(place) as usize) & slot_mask;
+        let mut slot_position = (hash_place_raw(raw) as usize) & slot_mask;
         loop {
-            let entry_slot = slots[slot_position];
-            if entry_slot == EMPTY_SLOT {
+            let entry = slots[slot_position];
+            if entry == EMPTY_PLACE_RAW {
                 return false;
             }
-            if self.overflow_entries[entry_slot as usize] == place {
+            if entry == raw {
                 return true;
             }
             slot_position = (slot_position + 1) & slot_mask;
@@ -120,61 +119,40 @@ impl ImmutableByteSeqSet {
         if self.contains(place) {
             return false;
         }
-        let entry_index = self.overflow_entries.len();
-        self.overflow_entries.push(place);
-        if self.overflow_slots.is_some() {
-            if self.overflow_entries.len() * 2
-                > self.overflow_slots.as_ref().map_or(0, |slots| slots.len())
-            {
-                self.rehash_overflow();
-            } else {
-                self.place_overflow_slot(entry_index);
-            }
-        } else if self.overflow_entries.len() > IMMUTABLE_SEQ_OVERFLOW_INLINE_LIMIT {
-            self.rehash_overflow();
+        let current_cap = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
+        if (self.overflow_len + 1).saturating_mul(2) > current_cap {
+            self.rehash_overflow(current_cap.saturating_mul(2).max(32));
         }
+        let slots = self
+            .overflow_slots
+            .as_deref_mut()
+            .expect("overflow slots initialized above");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (hash_place_raw(raw) as usize) & slot_mask;
+        while slots[slot_position] != EMPTY_PLACE_RAW {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = raw;
+        self.overflow_len += 1;
         true
     }
 
-    fn rehash_overflow(&mut self) {
-        let slot_count = (self.overflow_entries.len() * 2)
-            .next_power_of_two()
-            .max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+    fn rehash_overflow(&mut self, slot_count: usize) {
+        let mut slots = vec![EMPTY_PLACE_RAW; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
-        for (entry_index, &entry_place) in self.overflow_entries.iter().enumerate() {
-            let entry_slot =
-                u32::try_from(entry_index).expect("immutable byte seq set exceeded u32 limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "immutable byte seq set exceeded u32 limit"
-            );
-            let mut slot_position = (hash_place_id(entry_place) as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
+        if let Some(old_slots) = self.overflow_slots.as_deref() {
+            for &entry_raw in old_slots {
+                if entry_raw == EMPTY_PLACE_RAW {
+                    continue;
+                }
+                let mut slot_position = (hash_place_raw(entry_raw) as usize) & slot_mask;
+                while slots[slot_position] != EMPTY_PLACE_RAW {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = entry_raw;
             }
-            slots[slot_position] = entry_slot;
         }
         self.overflow_slots = Some(slots);
-    }
-
-    fn place_overflow_slot(&mut self, entry_index: usize) {
-        let entry_slot =
-            u32::try_from(entry_index).expect("immutable byte seq set exceeded u32 limit");
-        assert!(
-            entry_slot != EMPTY_SLOT,
-            "immutable byte seq set exceeded u32 limit"
-        );
-        let place_hash = hash_place_id(self.overflow_entries[entry_index]);
-        let Some(slots) = self.overflow_slots.as_deref_mut() else {
-            return;
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (place_hash as usize) & slot_mask;
-        while slots[slot_position] != EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        slots[slot_position] = entry_slot;
     }
 }
 
