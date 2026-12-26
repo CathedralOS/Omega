@@ -207,7 +207,7 @@ machine check_arg_list(
 }
 
 // A nonzero position identifies a call or array argument. Zero denotes a direct
-// load followed by a store, with no intervening write or loan.
+// load or field projection followed by a store, with no intervening write or loan.
 // An affine transfer consumes fresh storage or the current resident.
 // A field transfer also invalidates the whole resident. A disjoint loan
 // already evaluated for this call may still borrow its sibling.
@@ -273,7 +273,7 @@ machine transfer_value(
             transition {
                 root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS || |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
-                position == 0 && !restored_mut_field && !local_store(program, facts, slot, inst_id, source.type_id as u32, resident, block_idx, states) ->
+                position == 0 && !local_store(program, facts, slot, inst_id, source.type_id as u32, resident, block_idx, field, states) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 !|check_workspace|::state_init_at(states, resident) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
@@ -337,6 +337,7 @@ machine transfer_value(
         ty: u32,
         resident: u64,
         block_id: u32,
+        field: bool8,
         states: @|check_workspace|::LocalStateTable
     ) -> bool8 {
         let at: u64 = (inst_id as u64) -| 1;
@@ -347,10 +348,14 @@ machine transfer_value(
             true -> {
                 let store: |lpir|::LoweredInst = |lpir|::insts_at(program, at);
                 let target: u64 = store.arg_a as u64;
-                transition store.op == |lpir|::OP_STORE_LOCAL && target > 0 && target <= program.locals.length && store.type_id == ty && |lpir|::locals_at(
-                        program,
-                        resident
-                    ).type_id == ty {
+                // A projection has the field type. The separate ownership
+                // check proves that the parent can be consumed or restored.
+                let source_matches: bool8 = match field {
+                    true -> |lpir|::insts_at(program, source).op == |lpir|::OP_FIELD_READ && |lpir|::insts_at(program, source).type_id == ty,
+                    false -> |lpir|::locals_at(program, resident).type_id == ty
+                };
+                transition store.op == |lpir|::OP_STORE_LOCAL && store.arg_b as u64 == source +| 1u64 && target > 0 && target <= program.locals.length
+                        && store.type_id == ty && source_matches {
                     false -> false,
                     true -> {
                         let local_ty: u32 = |lpir|::locals_at(program, target -1).type_id as u32;

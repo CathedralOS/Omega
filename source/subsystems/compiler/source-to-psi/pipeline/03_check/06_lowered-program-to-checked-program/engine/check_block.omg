@@ -114,6 +114,8 @@ machine check_block(
             match {
                 block.terminator_kind == |lpir|::TERM_NONE ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR, machine_idx, block_id, 0u32, 0u32),
+                block.terminator_kind == |lpir|::TERM_CRASH && block.term_val_a != |lpir|::CRASH_TRAP && block.term_val_a != |lpir|::CRASH_ABORT ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_id, 0u32, block.term_val_a),
                 block.terminator_kind == |lpir|::TERM_CRASH -> {
                     let routes: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
                     let covered: bool8 = (block.term_val_a == |lpir|::CRASH_TRAP && routes.trap.unconditional) || (block.term_val_a == |lpir|::CRASH_ABORT

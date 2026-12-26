@@ -4816,7 +4816,7 @@ machine check_instruction(
                                                     ),
                                                 false -> {}
                                             };
-                                            match source.op == |lpir|::OP_LOAD_LOCAL || source.op == |lpir|::OP_PARAM {
+                                            match source.op == |lpir|::OP_LOAD_LOCAL || source.op == |lpir|::OP_PARAM || source.op == |lpir|::OP_FIELD_READ {
                                                 true ->
                                                     |value_transfer|::transfer_value(
                                                         program,
