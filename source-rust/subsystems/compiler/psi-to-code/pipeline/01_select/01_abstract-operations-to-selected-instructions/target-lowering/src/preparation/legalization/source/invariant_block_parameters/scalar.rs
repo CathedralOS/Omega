@@ -450,7 +450,7 @@ pub(super) fn audit_unsupported_scalar_uses(
             for runtime_index in indices.iter().flatten() {
                 reject(runtime_index.operand.value, rejected);
             }
-            for call in calls {
+            for call in calls.iter() {
                 audit_call_unsupported_scalars(call, resolved, rejected);
                 if let Some(sel) = call.target.selector() {
                     reject(sel, rejected);

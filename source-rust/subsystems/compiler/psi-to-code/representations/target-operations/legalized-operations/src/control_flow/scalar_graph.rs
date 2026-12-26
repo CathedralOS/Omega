@@ -411,7 +411,7 @@ impl LegalizedScalarInstruction {
                 for operand in indices.iter().flatten() {
                     visit(operand.operand.value)?;
                 }
-                for call in calls {
+                for call in calls.iter() {
                     Self::try_visit_call_operands(call, &mut visit)?;
                 }
             }
@@ -898,7 +898,9 @@ pub enum LegalizedScalarInstructionKind {
         boundary: BoundaryMachineId,
         arguments: Vec<terminal_psi::StructuralArgument>,
         indices: Vec<Vec<LegalizedRuntimeIndexOperand>>,
-        calls: [crate::LegalizedScalarCall; 2], // Independently retained order is Validate followed by Work.
+        // Keep Validate and Work in that order. The immutable pair lives
+        // out of line so ordinary instructions never reserve space for it.
+        calls: std::sync::Arc<[crate::LegalizedScalarCall; 2]>,
     },
     StaticInterrupt {
         boundary: BoundaryMachineId,
@@ -2067,10 +2069,16 @@ mod operand_visitor_tests {
     }
 
     #[test]
+    fn an_instruction_is_smaller_than_the_installation_call_pair() {
+        assert!(size_of::<LegalizedScalarInstruction>() < size_of::<[LegalizedScalarCall; 2]>());
+    }
+
+    #[test]
     fn references_value_tracks_invoke_callable_selector_cleanup_calls_and_install_calls() {
         let callee_val = ValueId::new(10).unwrap();
         let cleanup_arg = ValueId::new(11).unwrap();
         let install_arg = ValueId::new(12).unwrap();
+        let work_arg = ValueId::new(13).unwrap();
         let unused_val = ValueId::new(99).unwrap();
 
         let invoke_term = LegalizedScalarTerminator::InvokeNoNormal {
@@ -2125,16 +2133,16 @@ mod operand_visitor_tests {
                 boundary: BoundaryMachineId::new(1).unwrap(),
                 arguments: Vec::new(),
                 indices: Vec::new(),
-                calls: [
+                calls: std::sync::Arc::new([
                     dummy_call(
                         target_vocabulary::NativeCallTarget::Machine(MachineId::new(3).unwrap()),
                         Some(install_arg),
                     ),
                     dummy_call(
                         target_vocabulary::NativeCallTarget::Machine(MachineId::new(4).unwrap()),
-                        None,
+                        Some(work_arg),
                     ),
-                ],
+                ]),
             },
             work: Vec::new(),
             effect: EffectLink {
@@ -2144,6 +2152,7 @@ mod operand_visitor_tests {
             ownership: Vec::new(),
         };
         assert!(install_inst.references_value(install_arg));
+        assert!(install_inst.references_value(work_arg));
         assert!(!install_inst.references_value(unused_val));
 
         let read_inst = LegalizedScalarInstruction {

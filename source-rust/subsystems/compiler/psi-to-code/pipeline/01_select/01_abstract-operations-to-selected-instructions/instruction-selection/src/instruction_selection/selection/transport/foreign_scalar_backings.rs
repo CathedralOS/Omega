@@ -98,7 +98,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
                         &mut worklist,
                     )?;
                 } else if let I::InstallStaticInterrupt { calls, .. } = &instruction.kind {
-                    for call in calls {
+                    for call in calls.iter() {
                         context.retain_call(
                             position,
                             target_vocabulary::CallSiteOwner::Operation(instruction.operation),

@@ -173,7 +173,7 @@ pub(crate) fn project<'a>(
                     crash_continuations: Vec::new(),
                 })
             };
-            let calls = [call(0)?, call(1)?];
+            let calls = std::sync::Arc::new([call(0)?, call(1)?]);
             Kind::InstallStaticInterrupt {
                 boundary: *boundary,
                 arguments: arguments.clone(),
