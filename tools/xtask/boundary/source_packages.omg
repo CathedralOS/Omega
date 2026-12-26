@@ -554,9 +554,6 @@ machine shared_input_permits(
         "source/subsystems/package-manager/source-acquisition/local"
     ) && |runtime|::under(file, "source/subsystems/package-manager/project/bundled-build-store")) || (|byte_buffers|::slice_equal(
         dependency,
-        "source/subsystems/interpreter/host/native-worker"
-    ) && |runtime|::under(file, "source/subsystems/interpreter/host/native-sponsor")) || (|byte_buffers|::slice_equal(
-        dependency,
         "source/subsystems/source/lexer-literals"
     ) && (|runtime|::under(file, "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens") || |runtime|::under(
         file,
