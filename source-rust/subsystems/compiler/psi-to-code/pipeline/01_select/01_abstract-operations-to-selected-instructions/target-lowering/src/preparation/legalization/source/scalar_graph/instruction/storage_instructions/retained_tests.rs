@@ -95,7 +95,7 @@ fn scalar_storage_operands_need_only_target_rows_and_admitted_facts() {
     };
     assert_eq!(
         (source, actual_path, storage_scalar),
-        (place, path.clone(), scalar_type)
+        (place, std::sync::Arc::from(path.as_slice()), scalar_type)
     );
     assert_eq!(
         (

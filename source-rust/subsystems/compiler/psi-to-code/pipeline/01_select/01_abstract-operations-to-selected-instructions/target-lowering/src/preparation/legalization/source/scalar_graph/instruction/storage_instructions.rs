@@ -43,7 +43,7 @@ pub(crate) fn project_structural_case_membership<'facts>(
     }
     Ok(LegalizedScalarInstructionKind::StructuralCaseMembership {
         source: *source,
-        path: path.clone(),
+        path: std::sync::Arc::from(path.as_slice()),
         case: *case,
         case_tag: *case_tag,
         tag_byte_offset: *tag_byte_offset,
@@ -54,8 +54,9 @@ pub(crate) fn project_structural_case_membership<'facts>(
             machine,
             *psi_operation,
             indices,
-        )?,
-        pointer_slots: pointer_slots.clone(),
+        )?
+        .into(),
+        pointer_slots: std::sync::Arc::from(pointer_slots.as_slice()),
     })
 }
 
@@ -96,7 +97,8 @@ pub(crate) fn project_structural_leaf_copy<'facts>(
             machine,
             *psi_operation,
             indices,
-        )?,
+        )?
+        .into(),
     })
 }
 
@@ -127,7 +129,7 @@ pub(crate) fn project_structural_field_store<'facts>(
     Ok(LegalizedScalarInstructionKind::StoreStructuralField {
         streaming: *streaming,
         destination: destination.clone(),
-        path: path.clone(),
+        path: std::sync::Arc::from(path.as_slice()),
         field: *field,
         value: *value,
         byte_offset: *byte_offset,
@@ -138,7 +140,8 @@ pub(crate) fn project_structural_field_store<'facts>(
             machine,
             *psi_operation,
             indices,
-        )?,
+        )?
+        .into(),
     })
 }
 
@@ -170,7 +173,8 @@ pub(crate) fn project_sequence_length<'facts>(
                 field: *field,
                 indices: crate::preparation::legalization::runtime_indices::retained_operands(
                     facts, machine, operation, indices,
-                )?,
+                )?
+                .into(),
             },
         );
     }
@@ -193,9 +197,15 @@ pub(crate) fn project_sequence_length<'facts>(
         return Err(Error::custody());
     }
 
-    let retained_indices = |indices: &[target_operations::TargetStructuralRuntimeIndex]| {
-        crate::preparation::legalization::runtime_indices::retained_operands(
-            facts, machine, operation, indices,
+    let retained_indices = |indices: &[target_operations::TargetStructuralRuntimeIndex]| -> Result<
+        std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]>,
+        LegalizationError,
+    > {
+        Ok(
+            crate::preparation::legalization::runtime_indices::retained_operands(
+                facts, machine, operation, indices,
+            )?
+            .into(),
         )
     };
     // Length descriptors live at byte offset 0 (length-only carrier) or 8 (after the
@@ -283,13 +293,14 @@ pub(crate) fn project_primitive_scalar_read<'facts>(
     Ok(LegalizedScalarInstructionKind::PrimitiveScalarRead {
         storage_scalar: *storage_scalar,
         source: *source,
-        path: path.clone(),
+        path: std::sync::Arc::from(path.as_slice()),
         indices: crate::preparation::legalization::runtime_indices::retained_operands(
             facts,
             machine,
             *psi_operation,
             indices,
-        )?,
+        )?
+        .into(),
     })
 }
 
@@ -314,7 +325,7 @@ pub(crate) fn project_write_only_primitive_store<'facts>(
     };
     Ok(LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore {
         destination: destination.clone(),
-        path: path.clone(),
+        path: std::sync::Arc::from(path.as_slice()),
         value: abstract_operations::AbstractResult {
             value: source.source_value(),
             scalar_type: source.scalar_type(),
@@ -326,7 +337,8 @@ pub(crate) fn project_write_only_primitive_store<'facts>(
             machine,
             *psi_operation,
             indices,
-        )?,
+        )?
+        .into(),
     })
 }
 
@@ -353,7 +365,7 @@ pub(crate) fn project_structural_scalar_field_store<'facts>(
     };
     Ok(LegalizedScalarInstructionKind::StructuralScalarFieldStore {
         destination: destination.clone(),
-        path: path.clone(),
+        path: std::sync::Arc::from(path.as_slice()),
         field: *field,
         storage_scalar: *storage_scalar,
         value: abstract_operations::AbstractResult {
@@ -367,7 +379,8 @@ pub(crate) fn project_structural_scalar_field_store<'facts>(
             machine,
             *psi_operation,
             indices,
-        )?,
+        )?
+        .into(),
     })
 }
 
@@ -427,12 +440,14 @@ pub(crate) fn project_subslice<'facts>(
     if place != result.place {
         return Err(Error::custody());
     }
-    let indices = crate::preparation::legalization::runtime_indices::retained_operands(
-        facts,
-        machine,
-        psi_operation,
-        indices,
-    )?;
+    let indices: std::sync::Arc<[_]> =
+        crate::preparation::legalization::runtime_indices::retained_operands(
+            facts,
+            machine,
+            psi_operation,
+            indices,
+        )?
+        .into();
     let accepted_fact = crate::preparation::legalization::obligations::retained_fact(
         facts,
         machine,
@@ -534,7 +549,8 @@ pub(crate) fn project_established_view<'facts>(
             machine,
             *psi_operation,
             indices,
-        )?,
+        )?
+        .into(),
         result: result.clone(),
         destination: *place,
         source: source_argument.clone(),
@@ -572,7 +588,8 @@ pub(crate) fn project_byte_view_store<'facts>(
                 machine,
                 *psi_operation,
                 indices,
-            )?,
+            )?
+            .into(),
         },
     )
 }
@@ -605,7 +622,8 @@ pub(crate) fn project_structural_byte_sequence_field_read<'facts>(
                 machine,
                 *psi_operation,
                 indices,
-            )?,
+            )?
+            .into(),
             index: index.source_value(),
             length: *length,
             obligation: *obligation,
@@ -635,9 +653,15 @@ pub(crate) fn project_byte_access<'facts>(
             facts, machine, operation, obligation,
         )
     };
-    let retained_indices = |indices: &[target_operations::TargetStructuralRuntimeIndex]| {
-        crate::preparation::legalization::runtime_indices::retained_operands(
-            facts, machine, operation, indices,
+    let retained_indices = |indices: &[target_operations::TargetStructuralRuntimeIndex]| -> Result<
+        std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]>,
+        LegalizationError,
+    > {
+        Ok(
+            crate::preparation::legalization::runtime_indices::retained_operands(
+                facts, machine, operation, indices,
+            )?
+            .into(),
         )
     };
     #[allow(
@@ -795,10 +819,11 @@ pub(crate) fn project_element_view_read<'facts>(
             operation,
             *obligation,
         )?,
-        path: path.clone(),
+        path: std::sync::Arc::from(path.as_slice()),
         indices: crate::preparation::legalization::runtime_indices::retained_operands(
             facts, machine, operation, indices,
-        )?,
+        )?
+        .into(),
     }))
 }
 

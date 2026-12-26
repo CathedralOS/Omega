@@ -289,7 +289,7 @@ pub(crate) fn parameter_homes(
                     mark(third_operand.place);
                 }
                 LegalizedScalarInstructionKind::EstablishStructuralArray { elements, .. } => {
-                    for argument in elements {
+                    for argument in elements.iter() {
                         if !argument.path.is_empty() {
                             mark(argument.place);
                         }
@@ -297,7 +297,7 @@ pub(crate) fn parameter_homes(
                 }
                 LegalizedScalarInstructionKind::EstablishRecord { fields, .. }
                 | LegalizedScalarInstructionKind::EstablishCase { fields, .. } => {
-                    for field in fields {
+                    for field in fields.iter() {
                         if let terminal_psi::RecordFieldValue::Structural(argument) = &field.value
                             && !argument.path.is_empty()
                         {
@@ -336,7 +336,7 @@ pub(crate) fn parameter_homes(
                 }
                 LegalizedScalarInstructionKind::StaticInterrupt { token, .. } => mark(token.place),
                 LegalizedScalarInstructionKind::InstallStaticInterrupt { arguments, .. } => {
-                    for argument in arguments {
+                    for argument in arguments.iter() {
                         mark(argument.place);
                     }
                 }

@@ -613,7 +613,7 @@
 3 source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/provider_bindings.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/body-plan/src/lib.rs
 5 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/control_flow.rs
-93 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/control_flow/scalar_graph.rs
+41 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/control_flow/scalar_graph.rs
 5 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/lib.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/native_geometry.rs
 3 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/structural_inputs/structural_reference_input/byte_views.rs

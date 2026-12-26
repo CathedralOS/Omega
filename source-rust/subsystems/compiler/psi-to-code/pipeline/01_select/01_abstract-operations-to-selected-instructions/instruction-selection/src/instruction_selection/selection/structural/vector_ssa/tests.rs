@@ -334,7 +334,7 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
                     LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
                         destination: literal_decl,
                         structural_type: array_decl,
-                        bytes: vec![0u8; 16],
+                        bytes: vec![0u8; 16].into(),
                     },
                 ),
                 make_inst(
@@ -546,8 +546,8 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
                 kind: LegalizedScalarInstructionKind::PrimitiveScalarRead {
                     storage_scalar: byte_scalar,
                     source: simd_place,
-                    path: vec![StructuralPathSegment::FixedIndex(lane as u64)],
-                    indices: Vec::new(),
+                    path: vec![StructuralPathSegment::FixedIndex(lane as u64)].into(),
+                    indices: Vec::new().into(),
                 },
                 work: Vec::new(),
                 effect: EffectLink {

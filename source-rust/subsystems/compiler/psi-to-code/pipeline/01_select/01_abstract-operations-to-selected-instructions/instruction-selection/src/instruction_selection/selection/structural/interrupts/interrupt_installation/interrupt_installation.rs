@@ -57,7 +57,7 @@ pub(crate) fn emit(
     let scope = installations
         .installation((source.machine, row.operation))
         .map_err(failure)?;
-    if &scope.arguments != arguments {
+    if scope.arguments.as_slice() != arguments.as_ref() {
         return Err(failure("installation has conflicting admitted operands"));
     }
     let entries = installations

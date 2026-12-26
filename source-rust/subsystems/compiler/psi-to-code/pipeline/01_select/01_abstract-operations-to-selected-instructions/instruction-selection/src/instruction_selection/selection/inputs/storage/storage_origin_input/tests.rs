@@ -310,7 +310,7 @@ fn foreign_reference_origin_does_not_supply_unknown_or_cyclic_backing() {
         path: operation_operands::structural_stores::StructuralCopyPath::Ordinary(Vec::new()),
         byte_offset: 0,
         shape: ValueShape::integer(16, 8),
-        indices: Vec::new(),
+        indices: Vec::new().into(),
     };
     assert!(origins(&function, vec![StructuralPathSegment::Referent]).is_err());
 }

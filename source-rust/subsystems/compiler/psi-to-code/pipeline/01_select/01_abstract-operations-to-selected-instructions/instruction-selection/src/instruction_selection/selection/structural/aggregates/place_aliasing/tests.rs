@@ -226,12 +226,12 @@ fn deferred_local_aliases_across_single_predecessor_jump() {
                             producer: OperationId::new(1).unwrap(),
                             result: dest_res,
                         },
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         field: None,
                         value: src,
                         byte_offset: 0,
                         shape,
-                        indices: Vec::new(),
+                        indices: Vec::new().into(),
                     },
                 )],
                 terminator: ret_unit(2),
@@ -263,12 +263,12 @@ fn deferred_local_rejects_second_store_or_intervening_read() {
                     producer: OperationId::new(1).unwrap(),
                     result: dest_res.clone(),
                 },
-                path: Vec::new(),
+                path: Vec::new().into(),
                 field: None,
                 value: src,
                 byte_offset: 0,
                 shape,
-                indices: Vec::new(),
+                indices: Vec::new().into(),
             },
         )
     };
@@ -335,7 +335,7 @@ fn deferred_local_rejects_second_store_or_intervening_read() {
                         source: dest,
                         byte_offset: 0,
                         shape,
-                        indices: Vec::new(),
+                        indices: Vec::new().into(),
                         path: StructuralCopyPath::Ordinary(Vec::new()),
                     },
                 ),
@@ -524,8 +524,8 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
         3,
         Kind::PrimitiveScalarRead {
             source: frag_place,
-            path: vec![terminal_psi::StructuralPathSegment::Field(lo_ident)],
-            indices: Vec::new(),
+            path: vec![terminal_psi::StructuralPathSegment::Field(lo_ident)].into(),
+            indices: Vec::new().into(),
             storage_scalar: u64_scalar,
         },
     );
@@ -810,12 +810,12 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
                     producer: OperationId::new(producer).unwrap(),
                     result: test_result(dest, rec_ty, StructuralMultiplicity::Unrestricted),
                 },
-                path: Vec::new(),
+                path: Vec::new().into(),
                 field: None,
                 value: src_place,
                 byte_offset: 0,
                 shape,
-                indices: Vec::new(),
+                indices: Vec::new().into(),
             },
         )
     };
@@ -954,12 +954,12 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
                         producer: op_local,
                         result: test_result(local, arr_ty, StructuralMultiplicity::Unrestricted),
                     },
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     field: None,
                     value: packed,
                     byte_offset: 0,
                     shape,
-                    indices: Vec::new(),
+                    indices: Vec::new().into(),
                 },
             ),
             test_instruction(
@@ -970,7 +970,7 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
                     path: StructuralCopyPath::Ordinary(Vec::new()),
                     byte_offset: 0,
                     shape,
-                    indices: Vec::new(),
+                    indices: Vec::new().into(),
                 },
             ),
         ];
@@ -1167,12 +1167,12 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
                             StructuralMultiplicity::Unrestricted,
                         ),
                     },
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     field: None,
                     value: prod_tmp,
                     byte_offset: 0,
                     shape,
-                    indices: Vec::new(),
+                    indices: Vec::new().into(),
                 },
             ),
             test_instruction(
@@ -1419,7 +1419,7 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
             Kind::EstablishRecord {
                 result: test_result(rec_place, big_ty, StructuralMultiplicity::Unrestricted),
                 instantiated: Default::default(),
-                fields: Vec::new(),
+                fields: Vec::new().into(),
                 shape: big_shape,
             },
         ));
@@ -1431,7 +1431,7 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
                     source: rec_place,
                     byte_offset: 0,
                     shape: big_shape,
-                    indices: Vec::new(),
+                    indices: Vec::new().into(),
                     path: StructuralCopyPath::Ordinary(Vec::new()),
                 },
             ));
@@ -1449,12 +1449,12 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
                             StructuralMultiplicity::Unrestricted,
                         ),
                     },
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     field: None,
                     value: rec_place,
                     byte_offset: 0,
                     shape: big_shape,
-                    indices: Vec::new(),
+                    indices: Vec::new().into(),
                 },
             ));
         }
@@ -1630,12 +1630,12 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
                     producer: OperationId::new(1).unwrap(),
                     result: test_result(src_place, arr_ty, StructuralMultiplicity::Unrestricted),
                 },
-                path: Vec::new(),
+                path: Vec::new().into(),
                 field: None,
                 value: updated_place,
                 byte_offset: 0,
                 shape,
-                indices: Vec::new(),
+                indices: Vec::new().into(),
             },
         )
     };
@@ -1667,7 +1667,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
                     source: src_place,
                     byte_offset: 0,
                     shape,
-                    indices: Vec::new(),
+                    indices: Vec::new().into(),
                     path: StructuralCopyPath::Ordinary(Vec::new()),
                 },
             ),
@@ -1896,12 +1896,12 @@ fn direct_zero_store_admits_single_use_zeroed_and_rejects_streaming_multi_use_or
             Kind::StoreStructuralField {
                 streaming,
                 destination: StructuralWindowRoot::Parameter(param_decl.clone()),
-                path: Vec::new(),
+                path: Vec::new().into(),
                 field: None,
                 value: zero_place,
                 byte_offset: 0,
                 shape,
-                indices: Vec::new(),
+                indices: Vec::new().into(),
             },
         )
     };
@@ -1946,12 +1946,12 @@ fn direct_zero_store_admits_single_use_zeroed_and_rejects_streaming_multi_use_or
                     producer: op_extra,
                     result: test_result(local_place, arr_ty, StructuralMultiplicity::Unrestricted),
                 },
-                path: Vec::new(),
+                path: Vec::new().into(),
                 field: None,
                 value: zero_place,
                 byte_offset: 0,
                 shape,
-                indices: Vec::new(),
+                indices: Vec::new().into(),
             },
         ),
     ]);
@@ -1994,7 +1994,8 @@ fn entry_vector128_parameter_retains_mention_index_without_packed_ops() {
                 path: vec![terminal_psi::StructuralPathSegment::RuntimeIndex {
                     index: semantic_vocabulary::ValueId::new(1).unwrap(),
                     obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
-                }],
+                }]
+                .into(),
                 indices: vec![legalized_operations::LegalizedRuntimeIndexOperand {
                     operand: abstract_operations::AbstractResult {
                         value: semantic_vocabulary::ValueId::new(1).unwrap(),
@@ -2008,7 +2009,8 @@ fn entry_vector128_parameter_retains_mention_index_without_packed_ops() {
                     accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
                         [0; 32],
                     ),
-                }],
+                }]
+                .into(),
                 storage_scalar: u32_scalar,
             },
         );
@@ -2120,7 +2122,7 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
         Kind::EstablishByteSequenceLiteral {
             destination: literal_decl,
             structural_type: array_decl,
-            bytes: vec![1, 2, 3, 4],
+            bytes: vec![1, 2, 3, 4].into(),
         },
     );
     let op_classify = test_instruction(
@@ -2164,12 +2166,12 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
         Kind::StoreStructuralField {
             streaming: false,
             destination: StructuralWindowRoot::Parameter(destination_param.clone()),
-            path: Vec::new(),
+            path: Vec::new().into(),
             field: None,
             value: zero_place,
             byte_offset: 0,
             shape: array_shape,
-            indices: Vec::new(),
+            indices: Vec::new().into(),
         },
     );
     let copy_op = OperationId::new(5).unwrap();
@@ -2181,7 +2183,7 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
             path: StructuralCopyPath::Ordinary(Vec::new()),
             byte_offset: 0,
             shape: array_shape,
-            indices: Vec::new(),
+            indices: Vec::new().into(),
         },
     );
     let op_read_copy = test_instruction(
@@ -2199,7 +2201,7 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
     let op_byte_view_store = test_instruction(
         7,
         Kind::StructuralByteViewFieldStore {
-            indices: Vec::new(),
+            indices: Vec::new().into(),
             destination: StructuralArgument {
                 place: destination_place,
                 access: StructuralAccess::MutableBorrow,

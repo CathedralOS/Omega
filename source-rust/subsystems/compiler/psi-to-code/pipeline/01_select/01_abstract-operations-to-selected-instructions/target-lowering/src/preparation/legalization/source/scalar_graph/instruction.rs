@@ -84,7 +84,7 @@ pub(crate) fn project_reference<'a>(
             LegalizedScalarInstructionKind::UpgradeMutability {
                 result: result.clone(),
                 source: source.clone(),
-                indices,
+                indices: indices.into(),
                 shape,
             }
         }
@@ -94,7 +94,7 @@ pub(crate) fn project_reference<'a>(
             result: result.clone(),
             source: source.clone(),
             storage: *storage,
-            indices,
+            indices: indices.into(),
             shape,
         },
         Target::EstablishAccessReference {
@@ -105,7 +105,7 @@ pub(crate) fn project_reference<'a>(
             result: result.clone(),
             source: source.clone(),
             correspondence: correspondence.clone(),
-            indices,
+            indices: indices.into(),
             shape,
         },
         _ => return Err(Error::custody()),
@@ -141,7 +141,8 @@ pub(crate) fn project_fixed_array<'a>(
         machine,
         *psi_operation,
         indices,
-    )?;
+    )?
+    .into();
     let accepted_fact = crate::preparation::legalization::obligations::retained_fact(
         facts,
         machine,

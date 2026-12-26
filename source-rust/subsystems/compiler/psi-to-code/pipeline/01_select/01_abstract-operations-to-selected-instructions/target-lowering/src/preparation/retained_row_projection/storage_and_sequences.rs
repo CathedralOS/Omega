@@ -490,8 +490,8 @@ fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
                 length: val(2),
                 obligation: bound,
                 accepted_fact: fact.identity,
-                path: path.clone(),
-                indices: Vec::new(),
+                path: path.clone().into(),
+                indices: Vec::new().into(),
             }),
         );
         assert!(project_element_view_read(machine(), &[], op(3), &retained).is_err());
@@ -623,7 +623,7 @@ fn retained_primitive_store_projects_indexed_leaf_and_audits_exact_geometry() {
         panic!("primitive store");
     };
     assert_eq!(projected_destination, destination);
-    assert_eq!(projected_path, path);
+    assert_eq!(projected_path.as_ref(), path.as_slice());
     assert_eq!(projected_value, value);
     assert_eq!((byte_offset, byte_size), (16, 8));
     assert_eq!(indices.len(), 1);

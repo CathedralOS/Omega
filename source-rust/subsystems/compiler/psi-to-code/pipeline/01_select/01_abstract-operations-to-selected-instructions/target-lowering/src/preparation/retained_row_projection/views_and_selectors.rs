@@ -139,7 +139,7 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
         project_byte_access(machine(), &facts, op(3), &retained_read).unwrap(),
         Kind::ByteSequenceRead {
             source: read_source,
-            indices: Vec::new(),
+            indices: Vec::new().into(),
             index: val(1),
             length: val(2),
             obligation: bound,
@@ -150,7 +150,7 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
         project_byte_access(machine(), &facts, op(4), &retained_write).unwrap(),
         Kind::ByteSequenceWrite {
             destination: write_destination,
-            indices: Vec::new(),
+            indices: Vec::new().into(),
             index: val(1),
             value: result.value,
             length: val(2),

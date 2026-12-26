@@ -378,7 +378,7 @@ fn audit_call_unsupported_scalars(
                     rejected.insert(value_id);
                 }
             }
-            for runtime_index in indices {
+            for runtime_index in indices.iter() {
                 if resolved.contains_key(&runtime_index.operand.value) {
                     rejected.insert(runtime_index.operand.value);
                 }
@@ -431,7 +431,7 @@ pub(super) fn audit_unsupported_scalar_uses(
             ..
         } => {
             reject_path(&location.path, rejected);
-            for index in indices {
+            for index in indices.iter() {
                 reject(index.operand.value, rejected);
             }
             for value_id in event.operands() {
@@ -444,10 +444,10 @@ pub(super) fn audit_unsupported_scalar_uses(
             calls,
             ..
         } => {
-            for arg in arguments {
+            for arg in arguments.iter() {
                 reject_path(&arg.path, rejected);
             }
-            for runtime_index in indices.iter().flatten() {
+            for runtime_index in indices.iter().flat_map(|items| items.iter()) {
                 reject(runtime_index.operand.value, rejected);
             }
             for call in calls.iter() {
@@ -464,7 +464,7 @@ pub(super) fn audit_unsupported_scalar_uses(
         }
         Kind::StaticInterrupt { token, indices, .. } => {
             reject_path(&token.path, rejected);
-            for runtime_index in indices {
+            for runtime_index in indices.iter() {
                 reject(runtime_index.operand.value, rejected);
             }
         }
@@ -474,7 +474,7 @@ pub(super) fn audit_unsupported_scalar_uses(
             for arg in operands.arguments() {
                 reject_path(&arg.path, rejected);
             }
-            for runtime_index in indices {
+            for runtime_index in indices.iter() {
                 reject(runtime_index.operand.value, rejected);
             }
         }
@@ -488,7 +488,7 @@ pub(super) fn audit_unsupported_scalar_uses(
             for arg in [gdt, task_state, scratch] {
                 reject_path(&arg.path, rejected);
             }
-            for runtime_index in indices.iter().flatten() {
+            for runtime_index in indices.iter().flat_map(|items| items.iter()) {
                 reject(runtime_index.operand.value, rejected);
             }
         }
@@ -501,7 +501,7 @@ pub(super) fn audit_unsupported_scalar_uses(
             for arg in [gdt, scratch] {
                 reject_path(&arg.path, rejected);
             }
-            for runtime_index in indices.iter().flatten() {
+            for runtime_index in indices.iter().flat_map(|items| items.iter()) {
                 reject(runtime_index.operand.value, rejected);
             }
         }
@@ -512,7 +512,7 @@ pub(super) fn audit_unsupported_scalar_uses(
             ..
         } => {
             reject_path(&location.path, rejected);
-            for runtime_index in indices {
+            for runtime_index in indices.iter() {
                 reject(runtime_index.operand.value, rejected);
             }
             if let target_vocabulary::storage::AccessorTransfer::Structural {
@@ -567,7 +567,7 @@ pub(super) fn audit_unsupported_scalar_uses(
             reject_path(&third_operand.path, rejected);
         }
         Kind::EstablishStructuralArray { elements, .. } => {
-            for arg in elements {
+            for arg in elements.iter() {
                 reject_path(&arg.path, rejected);
             }
         }
@@ -804,7 +804,7 @@ pub(super) fn audit_terminator_scalar_uses(
             structural_arguments,
             ..
         } => {
-            for arg in arguments {
+            for arg in arguments.iter() {
                 reject(arg.source.source_value(), rejected);
             }
             for arg in structural_arguments {
@@ -833,7 +833,7 @@ pub(super) fn audit_terminator_scalar_uses(
                     reject(*index, rejected);
                 }
             }
-            for runtime_index in indices {
+            for runtime_index in indices.iter() {
                 reject(runtime_index.operand.value, rejected);
             }
             for case in cases {
@@ -897,6 +897,26 @@ fn remap_path_indices(path: &mut [StructuralPathSegment], map: &DenseIdMap<Value
     }
 }
 
+fn mutate_arc_slice<T: Clone>(slice: &mut std::sync::Arc<[T]>, mut update: impl FnMut(&mut [T])) {
+    if slice.is_empty() {
+        return;
+    }
+    if let Some(unique) = std::sync::Arc::get_mut(slice) {
+        update(unique);
+    } else {
+        let mut owned = slice.to_vec();
+        update(&mut owned);
+        *slice = owned.into();
+    }
+}
+
+fn remap_arc_path_indices(
+    path: &mut std::sync::Arc<[StructuralPathSegment]>,
+    map: &DenseIdMap<ValueId, ValueId>,
+) {
+    mutate_arc_slice(path, |path| remap_path_indices(path, map));
+}
+
 fn remap_runtime_indices(
     indices: &mut [LegalizedRuntimeIndexOperand],
     map: &DenseIdMap<ValueId, ValueId>,
@@ -904,6 +924,13 @@ fn remap_runtime_indices(
     for runtime_index in indices {
         remap_val(&mut runtime_index.operand.value, map);
     }
+}
+
+fn remap_arc_runtime_indices(
+    indices: &mut std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
+    map: &DenseIdMap<ValueId, ValueId>,
+) {
+    mutate_arc_slice(indices, |indices| remap_runtime_indices(indices, map));
 }
 
 fn remap_call_scalars(call: &mut LegalizedScalarCall, map: &DenseIdMap<ValueId, ValueId>) {
@@ -931,21 +958,25 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 right.remap_length(&mut map_fn);
             }
             Kind::EstablishScalarArray { elements, .. } => {
-                for value_id in elements {
-                    remap_val(value_id, map);
-                }
+                mutate_arc_slice(elements, |elements| {
+                    for value_id in elements {
+                        remap_val(value_id, map);
+                    }
+                });
             }
             Kind::EstablishRecord { fields, .. } | Kind::EstablishCase { fields, .. } => {
-                for field in fields {
-                    match &mut field.value {
-                        RecordFieldValue::Scalar { value, .. }
-                        | RecordFieldValue::PendingScalar { value } => remap_val(value, map),
-                        RecordFieldValue::Structural(arg) => {
-                            remap_path_indices(&mut arg.path, map);
+                mutate_arc_slice(fields, |fields| {
+                    for field in fields {
+                        match &mut field.value {
+                            RecordFieldValue::Scalar { value, .. }
+                            | RecordFieldValue::PendingScalar { value } => remap_val(value, map),
+                            RecordFieldValue::Structural(arg) => {
+                                remap_path_indices(&mut arg.path, map);
+                            }
+                            RecordFieldValue::Uninitialized => {}
                         }
-                        RecordFieldValue::Uninitialized => {}
                     }
-                }
+                });
             }
             Kind::HostedWriteByteI32 { source, .. }
             | Kind::AlphaConsoleWriteByte { source, .. } => remap_val(source, map),
@@ -962,8 +993,8 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 indices,
                 ..
             } => {
-                remap_path_indices(path, map);
-                remap_runtime_indices(indices, map);
+                remap_arc_path_indices(path, map);
+                remap_arc_runtime_indices(indices, map);
                 remap_val(&mut value.value, map);
             }
             Kind::EstablishPrimitiveLocal { value, .. }
@@ -983,7 +1014,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 ..
             } => {
                 remap_path_indices(&mut source.path, map);
-                remap_runtime_indices(indices, map);
+                remap_arc_runtime_indices(indices, map);
             }
             Kind::GlobalDescriptorTable { path, indices, .. }
             | Kind::FxState { path, indices, .. }
@@ -991,10 +1022,10 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             | Kind::PrimitiveScalarRead { path, indices, .. }
             | Kind::StructuralCaseMembership { path, indices, .. }
             | Kind::StoreStructuralField { path, indices, .. } => {
-                remap_path_indices(path, map);
-                remap_runtime_indices(indices, map);
+                remap_arc_path_indices(path, map);
+                remap_arc_runtime_indices(indices, map);
             }
-            Kind::StructuralLeafCopy { indices, .. } => remap_runtime_indices(indices, map),
+            Kind::StructuralLeafCopy { indices, .. } => remap_arc_runtime_indices(indices, map),
             Kind::ByteSequencePredicate { operand, .. } => operand.remap_length(&mut map_fn),
             Kind::ByteSequenceEqual { left, right } => {
                 left.remap_length(&mut map_fn);
@@ -1017,7 +1048,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 ..
             } => {
                 remap_path_indices(&mut source.path, map);
-                remap_runtime_indices(indices, map);
+                remap_arc_runtime_indices(indices, map);
                 remap_val(start, map);
                 remap_val(end, map);
                 remap_val(length, map);
@@ -1033,7 +1064,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 ..
             } => {
                 remap_path_indices(&mut destination.path, map);
-                remap_runtime_indices(indices, map);
+                remap_arc_runtime_indices(indices, map);
                 remap_val(index, map);
                 remap_val(value, map);
                 remap_val(length, map);
@@ -1057,9 +1088,9 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 length,
                 ..
             } => {
-                remap_path_indices(path, map);
+                remap_arc_path_indices(path, map);
                 remap_path_indices(&mut destination.path, map);
-                remap_runtime_indices(indices, map);
+                remap_arc_runtime_indices(indices, map);
                 remap_val(index, map);
                 remap_val(value, map);
                 remap_val(length, map);
@@ -1079,7 +1110,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 ..
             } => {
                 remap_path_indices(&mut source.path, map);
-                remap_runtime_indices(indices, map);
+                remap_arc_runtime_indices(indices, map);
                 remap_val(index, map);
                 remap_val(length, map);
             }
@@ -1092,8 +1123,8 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 ..
             } => {
                 remap_path_indices(&mut source.path, map);
-                remap_path_indices(path, map);
-                remap_runtime_indices(indices, map);
+                remap_arc_path_indices(path, map);
+                remap_arc_runtime_indices(indices, map);
                 remap_val(index, map);
                 remap_val(length, map);
             }
@@ -1114,7 +1145,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 source, indices, ..
             } => {
                 remap_path_indices(&mut source.path, map);
-                remap_runtime_indices(indices, map);
+                remap_arc_runtime_indices(indices, map);
             }
             Kind::ElementViewFixedArray {
                 source,
@@ -1123,7 +1154,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 ..
             } => {
                 remap_path_indices(&mut source.path, map);
-                remap_runtime_indices(indices, map);
+                remap_arc_runtime_indices(indices, map);
                 remap_val(length, map);
             }
             Kind::EstablishReference {
@@ -1133,7 +1164,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 ..
             } => {
                 remap_path_indices(&mut source.path, map);
-                remap_runtime_indices(indices, map);
+                remap_arc_runtime_indices(indices, map);
                 if let Some(storage) = storage {
                     remap_val(&mut storage.byte_offset, map);
                     if let Some((end, _)) = &mut storage.window_end {
@@ -1148,7 +1179,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 ..
             } => {
                 remap_path_indices(&mut source.path, map);
-                remap_runtime_indices(indices, map);
+                remap_arc_runtime_indices(indices, map);
                 match region {
                     terminal_psi::ElementViewRegion::WholeCollection => {}
                     terminal_psi::ElementViewRegion::WholeRepresentation {
@@ -1214,9 +1245,11 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             }
             Kind::IeeeFloatClassify { argument, .. } => remap_val(argument, map),
             Kind::NearestIeeeFloatArithmetic { arguments, .. } => {
-                for arg in arguments {
-                    remap_val(arg, map);
-                }
+                mutate_arc_slice(arguments, |arguments| {
+                    for arg in arguments {
+                        remap_val(arg, map);
+                    }
+                });
             }
             Kind::FloatResultPolicy { policy, .. } => policy.map_operands(&mut map_fn),
             Kind::InstallStaticInterrupt { .. }

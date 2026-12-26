@@ -265,14 +265,14 @@ pub(super) fn audit_instruction_places(
             check_generic(third_operand.place, false, rejected);
         }
         Kind::EstablishRecord { fields, .. } | Kind::EstablishCase { fields, .. } => {
-            for field in fields {
+            for field in fields.iter() {
                 if let RecordFieldValue::Structural(arg) = &field.value {
                     check_generic(arg.place, false, rejected);
                 }
             }
         }
         Kind::EstablishStructuralArray { elements, .. } => {
-            for arg in elements {
+            for arg in elements.iter() {
                 check_generic(arg.place, false, rejected);
             }
         }
@@ -281,7 +281,7 @@ pub(super) fn audit_instruction_places(
         Kind::InstallStaticInterrupt {
             arguments, calls, ..
         } => {
-            for arg in arguments {
+            for arg in arguments.iter() {
                 reject_if_candidate(arg.place, rejected);
             }
             for call in calls.iter() {
@@ -741,15 +741,23 @@ pub(super) fn rewrite_instruction_places(
             rewrite_place(&mut third_operand.place, resolved);
         }
         Kind::EstablishRecord { fields, .. } | Kind::EstablishCase { fields, .. } => {
-            for field in fields {
-                if let RecordFieldValue::Structural(arg) = &mut field.value {
-                    rewrite_place(&mut arg.place, resolved);
-                }
+            if !fields.is_empty() {
+                mutate_arc_slice(fields, |fields| {
+                    for field in fields {
+                        if let RecordFieldValue::Structural(arg) = &mut field.value {
+                            rewrite_place(&mut arg.place, resolved);
+                        }
+                    }
+                });
             }
         }
         Kind::EstablishStructuralArray { elements, .. } => {
-            for arg in elements {
-                rewrite_place(&mut arg.place, resolved);
+            if !elements.is_empty() {
+                mutate_arc_slice(elements, |elements| {
+                    for arg in elements {
+                        rewrite_place(&mut arg.place, resolved);
+                    }
+                });
             }
         }
         // Places mentioned by fail-closed instructions below were rejected during
@@ -911,3 +919,13 @@ pub(super) fn rewrite_terminator_places(
 // ============================================================================
 // Part 2: Invariant Scalar Block Parameters
 // ============================================================================
+
+fn mutate_arc_slice<T: Clone>(slice: &mut std::sync::Arc<[T]>, mut update: impl FnMut(&mut [T])) {
+    if let Some(unique) = std::sync::Arc::get_mut(slice) {
+        update(unique);
+    } else {
+        let mut owned = slice.to_vec();
+        update(&mut owned);
+        *slice = owned.into();
+    }
+}

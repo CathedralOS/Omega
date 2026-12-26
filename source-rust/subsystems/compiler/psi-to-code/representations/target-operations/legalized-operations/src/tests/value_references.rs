@@ -80,7 +80,7 @@ fn lifecycle_liveness_retains_original_owner_and_projection_evidence() {
                     access: terminal_psi::StructuralAccess::SharedBorrow,
                 },
             },
-            indices: vec![crate::LegalizedRuntimeIndexOperand {
+            indices: std::sync::Arc::from([crate::LegalizedRuntimeIndexOperand {
                 operand: operation_operands::values::AbstractResult {
                     value: id(403),
                     scalar_type: scalar_type.as_checking(),
@@ -89,7 +89,7 @@ fn lifecycle_liveness_retains_original_owner_and_projection_evidence() {
                 extent: Some(4),
                 obligation: id(404),
                 accepted_fact: AcceptedObligationFactIdentity::from_bytes([3; 32]),
-            }],
+            }]),
             result: terminal_psi::StructuralOperationResult {
                 place: id(405),
                 structural_type: id(406),
@@ -118,7 +118,7 @@ fn primitive_store_plan() -> LegalizedOperationPlan {
     let row = &mut plan.scalar_functions[0].blocks[0].instructions[0];
     row.result = None;
     row.kind = LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore {
-        path: Vec::new(),
+        path: std::sync::Arc::from([]),
         byte_offset: 0,
         destination: StructuralParameterDeclaration {
             place: id(501),
@@ -136,7 +136,7 @@ fn primitive_store_plan() -> LegalizedOperationPlan {
             scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap()),
         },
         byte_size: 4,
-        indices: Vec::new(),
+        indices: std::sync::Arc::from([]),
     };
     plan
 }

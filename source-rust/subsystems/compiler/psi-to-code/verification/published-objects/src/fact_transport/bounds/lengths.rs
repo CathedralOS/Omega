@@ -621,7 +621,7 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
                 }),
                 kind: Instruction::ByteSequenceLength {
                     source: read(root.place),
-                    indices: vec![],
+                    indices: vec![].into(),
                     length_byte_offset: 8,
                 },
                 work: vec![],
@@ -665,7 +665,7 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
         };
         lowered.blocks[index].instructions[0].kind = Instruction::ElementViewLength {
             source: read(root.place),
-            indices: vec![],
+            indices: vec![].into(),
             length_byte_offset: 8,
         };
     }
@@ -858,11 +858,11 @@ fn check_shared_backedge_copy(mut module: TerminalModule, mut function: Legalize
         path: abstract_operations::StructuralCopyPath::Ordinary(vec![]),
         byte_offset: 0,
         shape: calling_conventions::ValueShape::integer(16, 8),
-        indices: vec![],
+        indices: vec![].into(),
     };
     instructions[0].kind = Instruction::ElementViewLength {
         source: temporary_read,
-        indices: vec![],
+        indices: vec![].into(),
         length_byte_offset: 8,
     };
     let mut operations = Vec::with_capacity(header.operations.len() + 1);
