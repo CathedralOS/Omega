@@ -113,38 +113,44 @@ fn elides_identity_local_copies_and_redundant_tees_while_preserving_invalid_loca
 }
 
 fn switch(keys: [i64; 3], copy: bool) -> Vec<Instruction> {
+    let mut cfg = StructuredFunctionCfg::empty_stackifier();
+    let scrutinee_ops = cfg.push_ops([LocalGet(0)]);
+    let case_items: Vec<_> = keys
+        .into_iter()
+        .enumerate()
+        .map(|(index, key)| {
+            let (dst_locals, src_locals) = if copy {
+                (cfg.push_dst_locals([(1, I32)]), cfg.push_src_locals([0]))
+            } else {
+                (SliceRange::EMPTY, SliceRange::EMPTY)
+            };
+            SwitchCase {
+                key,
+                dst_locals,
+                src_locals,
+                target: CfgLabelId(index),
+            }
+        })
+        .collect();
+    let cases = cfg.push_switch_cases(case_items);
     let mut root = StructuredNode::SwitchTable {
-        scrutinee_ops: vec![LocalGet(0)],
-        cases: keys
-            .into_iter()
-            .enumerate()
-            .map(|(index, key)| {
-                let (destinations, sources) = if copy {
-                    (vec![(1, I32)], vec![0])
-                } else {
-                    (vec![], vec![])
-                };
-                (key, destinations, sources, CfgLabelId(index))
-            })
-            .collect(),
-        default_dst: vec![],
-        default_src: vec![],
+        scrutinee_ops,
+        cases,
+        default_dst: SliceRange::EMPTY,
+        default_src: SliceRange::EMPTY,
         default_target: CfgLabelId(3),
     };
     for label in 0..4 {
+        let body = cfg.push_nodes([root]);
         root = StructuredNode::Block {
             label: CfgLabelId(label),
-            body: vec![root],
+            body,
         };
     }
+    cfg.root = root;
     let mut body = Vec::new();
     emit_structured_cfg(
-        &StructuredFunctionCfg {
-            strategy: StructuringStrategy::Stackifier,
-            root,
-            block_state_ids: Default::default(),
-            block_params: Default::default(),
-        },
+        &cfg,
         &mut |_| 2,
         &mut |operations, output| output.extend_from_slice(operations),
         &mut body,
