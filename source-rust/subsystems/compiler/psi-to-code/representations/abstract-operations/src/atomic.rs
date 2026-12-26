@@ -99,7 +99,7 @@ pub struct AbstractAtomicLocation {
 /// cycle in the current query. No alias decision is shared between accesses.
 pub struct AtomicStorageTypes<'types> {
     declarations: &'types [StructuralTypeDeclaration],
-    rows: std::cell::OnceCell<Vec<StorageType<'types>>>,
+    rows: std::cell::OnceCell<arena::FlatFnvMap<u64, StorageType<'types>>>,
     #[cfg(test)]
     classified: std::cell::Cell<usize>,
 }
@@ -134,27 +134,27 @@ impl<'types> AtomicStorageTypes<'types> {
         // Most machines never ask an atomic alias question. Index only on
         // demand and size by declaration count even for sparse identities.
         let rows = self.rows.get_or_init(|| {
-            let mut rows: Vec<_> = self
-                .declarations
-                .iter()
-                .map(|declaration| StorageType {
-                    declaration,
-                    state: std::cell::Cell::new(ScalarContainment::Unseen),
-                })
-                .collect();
-            rows.sort_unstable_by_key(|row| row.declaration.id);
-            for pair in rows.windows(2) {
-                if pair[0].declaration.id == pair[1].declaration.id {
-                    pair[0].state.set(ScalarContainment::Known(false));
-                    pair[1].state.set(ScalarContainment::Known(false));
+            let mut rows: arena::FlatFnvMap<u64, StorageType<'types>> =
+                arena::FlatFnvMap::with_capacity(self.declarations.len());
+            for declaration in self.declarations {
+                let key = declaration.id.get();
+                if let Some(existing) = rows.get_mut(key) {
+                    existing.state.set(ScalarContainment::Known(false));
+                } else {
+                    rows.insert(
+                        key,
+                        StorageType {
+                            declaration,
+                            state: std::cell::Cell::new(ScalarContainment::Unseen),
+                        },
+                    );
                 }
             }
             rows
         });
-        let Ok(position) = rows.binary_search_by_key(&root, |row| row.declaration.id) else {
+        let Some(row) = rows.get(root.get()) else {
             return false;
         };
-        let row = &rows[position];
         match row.state.get() {
             ScalarContainment::Known(answer) => return answer,
             ScalarContainment::Visiting => return false,

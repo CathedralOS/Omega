@@ -450,7 +450,7 @@
 1 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/src/identity/unit_encoding.rs
 4 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/src/lib.rs
 8 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/src/proof.rs
-10 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/src/atomic.rs
+9 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/src/atomic.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/src/calls.rs
 16 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/src/control_flow.rs
 3 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/src/lib.rs
