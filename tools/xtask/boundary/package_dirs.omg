@@ -3,7 +3,7 @@
 
 use byte_buffers.omg;
 
-public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 95u64;
+public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 94u64;
 
 public machine source_package_dir_at(
     index: u64
@@ -51,7 +51,7 @@ public machine source_package_dir_at(
         38u64 -> "source/subsystems/compiler/source-to-psi/representations/checked-program",
         39u64 -> "source/subsystems/compiler/psi-to-code",
         40u64 -> "source/subsystems/compiler/psi-to-code/representations/operation-evidence",
-        41u64 -> "source/subsystems/compiler/psi-to-code/representations/optimization-records",
+        41u64 -> "source/subsystems/compiler/psi/access/policies",
         42u64 -> "source/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission",
         43u64 -> "source/subsystems/compiler/psi-to-code/representations/machine-code/frame-admission",
         44u64 -> "source/subsystems/compiler/psi-to-code/targets/target",
@@ -104,7 +104,6 @@ public machine source_package_dir_at(
         91u64 -> "source/foundation/diagnostics",
         92u64 -> "source/foundation/arena",
         93u64 -> "source/subsystems/compiler/psi/types/descriptor-locations",
-        94u64 -> "source/subsystems/compiler/psi/access/policies",
         _ -> ""
     }
 }
@@ -155,7 +154,7 @@ public machine source_package_name_at(
         38u64 -> "checked_program",
         39u64 -> "compiler_psi_to_code",
         40u64 -> "operation_evidence",
-        41u64 -> "optimization_core",
+        41u64 -> "psi_access_policies",
         42u64 -> "native_encoding_admission",
         43u64 -> "frame_admission",
         44u64 -> "backend_target",
@@ -208,7 +207,6 @@ public machine source_package_name_at(
         91u64 -> "omega_diagnostics",
         92u64 -> "omega_arena",
         93u64 -> "psi_descriptor_locations",
-        94u64 -> "psi_access_policies",
         _ -> ""
     }
 }

@@ -253,12 +253,11 @@ machine rule_allows_second_half(
             ) || |byte_buffers|::slice_equal(package_name, "selected_aegraph_dp_extract") || |byte_buffers|::slice_equal(package_name, "allocate_ipra")
                 || |byte_buffers|::slice_equal(package_name, "frame_admission") || |byte_buffers|::slice_equal(package_name, "native_encoding_admission")
                 || |byte_buffers|::slice_equal(package_name, "backend_target_abi_driver") || |byte_buffers|::slice_equal(package_name, "backend_target_layout")
-                || |byte_buffers|::slice_equal(package_name, "native_intrinsics") || |byte_buffers|::slice_equal(package_name, "optimization_core")
-                || |byte_buffers|::slice_equal(package_name, "operation_evidence") || |byte_buffers|::slice_equal(package_name, "image_macho")
-                || |byte_buffers|::slice_equal(package_name, "image_pe") || |byte_buffers|::slice_equal(package_name, "native_image") || |byte_buffers|::slice_equal(
+                || |byte_buffers|::slice_equal(package_name, "native_intrinsics") || |byte_buffers|::slice_equal(package_name, "operation_evidence")
+                || |byte_buffers|::slice_equal(package_name, "image_macho") || |byte_buffers|::slice_equal(package_name, "image_pe") || |byte_buffers|::slice_equal(
                 package_name,
-                "native_image_elf"
-            ) || |byte_buffers|::slice_equal(package_name, "backend_wasm"),
+                "native_image"
+            ) || |byte_buffers|::slice_equal(package_name, "native_image_elf") || |byte_buffers|::slice_equal(package_name, "backend_wasm"),
         25u64 ->
             |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "system") || |byte_buffers|::slice_equal(
                 package_name,

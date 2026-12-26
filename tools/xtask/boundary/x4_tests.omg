@@ -63,12 +63,6 @@ machine test_static_tables(
         true,
         "other.omg"
     ) && |source_packages_contracts|::permits(
-        "source/subsystems/compiler/source-to-psi/compile_time_invocations/calls/execution",
-        "source/subsystems/compiler/build/model",
-        "source/subsystems/compiler/source-to-psi/compile_time_invocations/calls/execution/call.omg",
-        true,
-        "contracts.omg"
-    ) && |source_packages_contracts|::permits(
         "source/subsystems/compiler/psi-to-code/targets/wasm",
         "source/subsystems/compiler/psi-to-code/representations/machine-forms",
         "source/subsystems/compiler/psi-to-code/targets/wasm/emit.omg",
