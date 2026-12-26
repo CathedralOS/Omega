@@ -162,30 +162,33 @@ impl Arithmetic {
     }
 
     pub(super) fn emit_trapping(&self, out: &mut Vec<Instruction>) {
-        // The trapping policy also traps on MIN % -1. Wasm rem_s
-        // itself defines this case and would silently return zero.
-        if self.operator == Op::Remainder && self.signed {
+        // Unproved trapping arithmetic (`+!`, `-!`, `*!`, `/!`, `%!`): always
+        // enforce runtime overflow traps, including signed `MIN % -1` where
+        // Wasm `rem_s` would otherwise silently return zero.
+        let division = matches!(self.operator, Op::Divide | Op::Remainder);
+        if !division || self.signed {
             self.overflow(out);
             emit_trap_if_true(out);
         }
-        self.emit(Policy::Exact, out);
+        self.emit_unchecked(out);
     }
 
     pub(super) fn emit(&self, policy: Policy, out: &mut Vec<Instruction>) {
         use Instruction::*;
+        if policy == Policy::Exact {
+            // Proved exact arithmetic carries a checked obligation in an
+            // authorized Terminal Psi artifact; trust the proof and emit
+            // native-width Wasm instructions directly, matching x86_64/arm64.
+            self.emit_unchecked(out);
+            return;
+        }
         let division = matches!(self.operator, Op::Divide | Op::Remainder);
         let clamp = policy == Policy::Saturating && !division;
-        // Keep the existing checked execution of exact operations. The
-        // mathematical remainder of MIN and -1 is zero.
-        if policy == Policy::Exact && (!division || (self.signed && self.operator == Op::Divide)) {
-            self.overflow(out);
-            emit_trap_if_true(out);
-        }
         if clamp {
             self.endpoint(false, out);
         }
         let wide = !self.small || clamp || division;
-        if self.signed && self.operator == Op::Divide && policy != Policy::Exact {
+        if self.signed && self.operator == Op::Divide {
             self.divisor_pair(policy == Policy::Saturating, out);
         } else if wide {
             self.load(self.left, out);
@@ -212,5 +215,82 @@ impl Arithmetic {
         if wide && self.small {
             out.push(I32WrapI64);
         }
+    }
+
+    fn emit_unchecked(&self, out: &mut Vec<Instruction>) {
+        use Instruction::*;
+        out.extend([LocalGet(self.left), LocalGet(self.right)]);
+        out.push(match (self.small, self.operator, self.signed) {
+            (true, Op::Add, _) => I32Add,
+            (true, Op::Subtract, _) => I32Sub,
+            (true, Op::Multiply, _) => I32Mul,
+            (true, Op::Divide, true) => I32DivS,
+            (true, Op::Divide, false) => I32DivU,
+            (true, Op::Remainder, true) => I32RemS,
+            (true, Op::Remainder, false) => I32RemU,
+            (false, Op::Add, _) => I64Add,
+            (false, Op::Subtract, _) => I64Sub,
+            (false, Op::Multiply, _) => I64Mul,
+            (false, Op::Divide, true) => I64DivS,
+            (false, Op::Divide, false) => I64DivU,
+            (false, Op::Remainder, true) => I64RemS,
+            (false, Op::Remainder, false) => I64RemU,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_policy_emits_direct_native_width_ops_while_trapping_still_checks() {
+        let i32_type = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let i64_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+
+        let mut exact_mul = Vec::new();
+        Arithmetic::new(Op::Multiply, i32_type, false, 0, 1)
+            .unwrap()
+            .emit(Policy::Exact, &mut exact_mul);
+        assert_eq!(
+            exact_mul,
+            vec![
+                Instruction::LocalGet(0),
+                Instruction::LocalGet(1),
+                Instruction::I32Mul,
+            ]
+        );
+
+        let mut exact_div = Vec::new();
+        Arithmetic::new(Op::Divide, i32_type, false, 0, 1)
+            .unwrap()
+            .emit(Policy::Exact, &mut exact_div);
+        assert_eq!(
+            exact_div,
+            vec![
+                Instruction::LocalGet(0),
+                Instruction::LocalGet(1),
+                Instruction::I32DivS,
+            ]
+        );
+
+        let mut exact_mul_i64 = Vec::new();
+        Arithmetic::new(Op::Multiply, i64_type, false, 0, 1)
+            .unwrap()
+            .emit(Policy::Exact, &mut exact_mul_i64);
+        assert_eq!(
+            exact_mul_i64,
+            vec![
+                Instruction::LocalGet(0),
+                Instruction::LocalGet(1),
+                Instruction::I64Mul,
+            ]
+        );
+
+        let mut trapping_mul = Vec::new();
+        Arithmetic::new(Op::Multiply, i32_type, false, 0, 1)
+            .unwrap()
+            .emit_trapping(&mut trapping_mul);
+        assert!(trapping_mul.contains(&Instruction::Unreachable));
     }
 }

@@ -322,8 +322,15 @@ impl VerifiedPsiOptimizationInput {
             .native_execution_scope
             .as_deref()
             .map(NativeExecutionScope::selected_provider_closure);
+        let source = if self.stack_abi.is_some() {
+            // Stack targets (WebAssembly) lower `self.plan` directly after admission,
+            // so sealing native calls must borrow rather than drain its function blocks.
+            optimization_unit::OptimizationPlanSource::Borrowed(&self.plan)
+        } else {
+            optimization_unit::OptimizationPlanSource::Taking(&mut self.plan)
+        };
         optimization_unit::reconstruct_psi_optimization_unit(
-            optimization_unit::OptimizationPlanSource::Taking(&mut self.plan),
+            source,
             optimization_unit::OptimizationUnitRequest {
                 work_schedule,
                 lowering_target: target,

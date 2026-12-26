@@ -121,18 +121,16 @@ pub fn structure_cfg<Op: Clone>(
 
     // 1. Collect reachable blocks from entry_id.
     let reachable = compute_reachable(blocks, &by_id, entry_id);
-    // 2. Compute Tarjan SCCs on reachable subgraph directly into `scc_of` + `scc_sizes`.
-    let sccs = compute_tarjan_sccs(blocks, &by_id, &reachable);
-    // 3. A multi-entry SCC can use dispatch immediately. Inner loops
-    //    still need their own entry check during backedge discovery.
+    // 2-4. Discover nested single-entry loops via recursive Tarjan SCCs and emit
+    //      a loop-contiguous RPO order where every natural loop at every nesting
+    //      depth occupies a strictly contiguous interval `[header ..= end]`.
+    //      Any multi-entry SCC (top-level or nested inside an outer loop) returns
+    //      `None` and falls back to `$dispatch`.
     let mut dispatch =
         || build_dispatch_fallback(blocks, &by_id, entry_id, &reachable, alloc_local);
-    if check_any_scc_irreducible(blocks, &by_id, &reachable, &sccs) {
+    let Some(order) = compute_loop_contiguous_rpo(blocks, &by_id, entry_id, &reachable) else {
         return dispatch();
-    }
-
-    // 4. Compute natural-loop-contiguous RPO order.
-    let order = compute_loop_aware_rpo(blocks, &by_id, entry_id, &reachable, &sccs.scc_of);
+    };
     if order.is_empty() {
         return StructuredFunctionCfg {
             strategy: StructuringStrategy::Stackifier,
@@ -261,6 +259,19 @@ pub fn structure_cfg<Op: Clone>(
     drop(fwd_open);
     if !fwd_spans.is_empty() && (!loops.is_empty() || fwd_spans.len() > 1) {
         resolve_forward_span_crossings(n_order, &loops, &mut fwd_spans);
+    }
+    // A forward block `[open, close]` entering a loop span (`open < l_start <= close < l_end`)
+    // or two crossing loops cannot nest without moving a loop header; fall back to `$dispatch`.
+    let has_loop_crossing = loops.iter().any(|&(l_start, l_end)| {
+        fwd_spans.iter().any(|&(k_pos, open_pos)| {
+            let close_pos = k_pos - 1;
+            open_pos < l_start && l_start <= close_pos && close_pos < l_end
+        }) || loops
+            .iter()
+            .any(|&(o_start, o_end)| l_start < o_start && o_start <= l_end && l_end < o_end)
+    });
+    if has_loop_crossing {
+        return dispatch();
     }
 
     // 8. Build nested `StructuredNode` tree from open/close interval brackets.
@@ -608,202 +619,385 @@ fn compute_reachable<Op>(
     visited
 }
 
-struct TarjanSccs {
-    scc_of: Vec<u32>,
-    scc_sizes: Vec<u32>,
-    has_nontrivial_scc: bool,
-}
-
-fn compute_tarjan_sccs<Op>(
-    blocks: &[CfgBlock<Op>],
-    by_id: &FlatIdMap<CfgBlockId, usize>,
-    reachable: &[bool],
-) -> TarjanSccs {
-    struct Tarjan {
-        index: u32,
-        indices: Vec<u32>,
-        lowlink: Vec<u32>,
-        on_stack: Vec<bool>,
-        stack: Vec<u32>,
-        scc_of: Vec<u32>,
-        scc_sizes: Vec<u32>,
-        has_nontrivial_scc: bool,
-    }
-
-    fn strongconnect<Op>(
-        v_idx: usize,
-        blocks: &[CfgBlock<Op>],
-        by_id: &FlatIdMap<CfgBlockId, usize>,
-        reachable: &[bool],
-        st: &mut Tarjan,
-    ) {
-        let dfs_idx = st.index;
-        st.indices[v_idx] = dfs_idx;
-        st.lowlink[v_idx] = dfs_idx;
-        st.index += 1;
-        st.stack
-            .push(u32::try_from(v_idx).expect("block index fits u32"));
-        st.on_stack[v_idx] = true;
-
-        for_each_terminator_succ(&blocks[v_idx].terminator, |succ_id| {
-            let Some(&w_idx) = by_id.get(&succ_id) else {
-                return;
-            };
-            if !reachable[w_idx] {
-                return;
-            }
-            if st.indices[w_idx] == NO_INDEX {
-                strongconnect(w_idx, blocks, by_id, reachable, st);
-                if st.lowlink[w_idx] < st.lowlink[v_idx] {
-                    st.lowlink[v_idx] = st.lowlink[w_idx];
-                }
-            } else if st.on_stack[w_idx] && st.indices[w_idx] < st.lowlink[v_idx] {
-                st.lowlink[v_idx] = st.indices[w_idx];
-            }
-        });
-
-        if st.lowlink[v_idx] == st.indices[v_idx] {
-            let scc_id = u32::try_from(st.scc_sizes.len()).expect("SCC id fits u32");
-            let mut scc_size = 0u32;
-            loop {
-                let w_idx = st.stack.pop().unwrap() as usize;
-                st.on_stack[w_idx] = false;
-                st.scc_of[w_idx] = scc_id;
-                scc_size += 1;
-                if w_idx == v_idx {
-                    break;
-                }
-            }
-            if scc_size > 1 {
-                st.has_nontrivial_scc = true;
-            }
-            st.scc_sizes.push(scc_size);
-        }
-    }
-
-    let block_count = blocks.len();
-    let mut st = Tarjan {
-        index: 0,
-        indices: vec![NO_INDEX; block_count],
-        lowlink: vec![0; block_count],
-        on_stack: vec![false; block_count],
-        stack: Vec::new(),
-        scc_of: vec![0; block_count],
-        scc_sizes: Vec::new(),
-        has_nontrivial_scc: false,
-    };
-    for block_index in 0..block_count {
-        if reachable[block_index] && st.indices[block_index] == NO_INDEX {
-            strongconnect(block_index, blocks, by_id, reachable, &mut st);
-        }
-    }
-    TarjanSccs {
-        scc_of: st.scc_of,
-        scc_sizes: st.scc_sizes,
-        has_nontrivial_scc: st.has_nontrivial_scc,
-    }
-}
-
-fn check_any_scc_irreducible<Op>(
-    blocks: &[CfgBlock<Op>],
-    by_id: &FlatIdMap<CfgBlockId, usize>,
-    reachable: &[bool],
-    sccs: &TarjanSccs,
-) -> bool {
-    if !sccs.has_nontrivial_scc {
-        return false;
-    }
-    let mut first_entry_of_scc: Vec<u32> = vec![NO_INDEX; sccs.scc_sizes.len()];
-    let mut irreducible = false;
-    for (u_idx, blk) in blocks.iter().enumerate() {
-        if !reachable[u_idx] {
-            continue;
-        }
-        let u_scc = sccs.scc_of[u_idx];
-        for_each_terminator_succ(&blk.terminator, |succ| {
-            if irreducible {
-                return;
-            }
-            if let Some(&s_idx) = by_id.get(&succ) {
-                let target_scc = sccs.scc_of[s_idx];
-                if target_scc != u_scc && sccs.scc_sizes[target_scc as usize] > 1 {
-                    let s_idx_u32 = u32::try_from(s_idx).expect("block index fits u32");
-                    let prev_entry = first_entry_of_scc[target_scc as usize];
-                    if prev_entry == NO_INDEX {
-                        first_entry_of_scc[target_scc as usize] = s_idx_u32;
-                    } else if prev_entry != s_idx_u32 {
-                        irreducible = true;
-                    }
-                }
-            }
-        });
-        if irreducible {
-            return true;
-        }
-    }
-    false
-}
-
-fn compute_loop_aware_rpo<Op>(
+/// Computes a loop-contiguous RPO order via recursive Tarjan SCC decomposition.
+///
+/// For each nontrivial SCC `S`, verifies it has a single entry header from
+/// outside `S` (returning `None` if irreducible), records `S` as a loop node,
+/// and recurses on `S \ {header}` to discover arbitrarily nested inner loops.
+/// Finally emits RPO by collapsing each child loop into a single supernode
+/// inside its parent scope so every natural loop occupies a contiguous RPO
+/// interval.
+fn compute_loop_contiguous_rpo<Op>(
     blocks: &[CfgBlock<Op>],
     by_id: &FlatIdMap<CfgBlockId, usize>,
     entry_id: CfgBlockId,
     reachable: &[bool],
-    scc_of: &[u32],
-) -> Vec<CfgBlockId> {
+) -> Option<Vec<CfgBlockId>> {
     let block_count = blocks.len();
-    let mut visited = vec![false; block_count];
-    let mut postorder = Vec::with_capacity(block_count);
-
-    fn dfs<Op>(
-        u_idx: usize,
-        blocks: &[CfgBlock<Op>],
-        by_id: &FlatIdMap<CfgBlockId, usize>,
-        reachable: &[bool],
-        scc_of: &[u32],
-        visited: &mut [bool],
-        postorder: &mut Vec<CfgBlockId>,
-    ) {
-        if visited[u_idx] {
-            return;
-        }
-        visited[u_idx] = true;
-        let u_scc = scc_of[u_idx];
-        // In postorder DFS, children visited LAST end up EARLIEST in reverse postorder (RPO).
-        // Visit *exiting* successors FIRST (so they end up LATER in RPO), and *same-SCC*
-        // successors SECOND (so loop body comes BEFORE loop exits in RPO).
-        for_each_terminator_succ(&blocks[u_idx].terminator, |succ| {
-            if let Some(&s_idx) = by_id.get(&succ)
-                && reachable[s_idx]
-                && scc_of[s_idx] != u_scc
-            {
-                dfs(s_idx, blocks, by_id, reachable, scc_of, visited, postorder);
-            }
-        });
-        for_each_terminator_succ(&blocks[u_idx].terminator, |succ| {
-            if let Some(&s_idx) = by_id.get(&succ)
-                && reachable[s_idx]
-                && scc_of[s_idx] == u_scc
-            {
-                dfs(s_idx, blocks, by_id, reachable, scc_of, visited, postorder);
-            }
-        });
-        postorder.push(blocks[u_idx].id);
+    let &entry_idx = by_id.get(&entry_id)?;
+    if !reachable[entry_idx] {
+        return Some(Vec::new());
     }
 
-    if let Some(&entry_idx) = by_id.get(&entry_id) {
-        dfs(
+    // Build reverse predecessor adjacency once over all reachable blocks for O(V + E) entry checks.
+    let mut pred_counts = vec![0usize; block_count];
+    let mut raw_edges: Vec<(usize, usize)> = Vec::new();
+    for (source_index, blk) in blocks.iter().enumerate() {
+        if !reachable[source_index] {
+            continue;
+        }
+        for_each_terminator_succ(&blk.terminator, |succ| {
+            if let Some(&target_index) = by_id.get(&succ)
+                && reachable[target_index]
+            {
+                pred_counts[target_index] += 1;
+                raw_edges.push((source_index, target_index));
+            }
+        });
+    }
+    let mut pred_offsets = Vec::with_capacity(block_count + 1);
+    let mut total_preds = 0usize;
+    pred_offsets.push(0);
+    for &count in &pred_counts {
+        total_preds += count;
+        pred_offsets.push(total_preds);
+    }
+    let mut all_preds = vec![0usize; total_preds];
+    pred_counts.copy_from_slice(&pred_offsets[..block_count]);
+    for (source_index, target_index) in raw_edges {
+        let cursor = pred_counts[target_index];
+        all_preds[cursor] = source_index;
+        pred_counts[target_index] = cursor + 1;
+    }
+
+    let mut active_stamp = vec![0u32; block_count];
+    let mut scc_member_stamp = vec![0u32; block_count];
+    let mut indices = vec![NO_INDEX; block_count];
+    let mut lowlink = vec![0u32; block_count];
+    let mut on_stack = vec![false; block_count];
+    let mut tarjan_stack: Vec<u32> = Vec::with_capacity(block_count);
+    let mut loop_headers: Vec<usize> = Vec::new();
+    let mut loop_parents: Vec<u32> = Vec::new();
+    let mut loop_member_offsets: Vec<usize> = vec![0];
+    let mut loop_members: Vec<usize> = Vec::new();
+    let mut innermost_loop: Vec<u32> = vec![NO_INDEX; block_count];
+    let mut header_loop: Vec<u32> = vec![NO_INDEX; block_count];
+
+    struct DiscoveryContext<'a, Op> {
+        entry_idx: usize,
+        blocks: &'a [CfgBlock<Op>],
+        by_id: &'a FlatIdMap<CfgBlockId, usize>,
+        pred_offsets: &'a [usize],
+        all_preds: &'a [usize],
+        active_stamp: &'a mut [u32],
+        scc_member_stamp: &'a mut [u32],
+        stamp: u32,
+        indices: &'a mut [u32],
+        lowlink: &'a mut [u32],
+        on_stack: &'a mut [bool],
+        tarjan_stack: &'a mut Vec<u32>,
+        loop_headers: &'a mut Vec<usize>,
+        loop_parents: &'a mut Vec<u32>,
+        loop_member_offsets: &'a mut Vec<usize>,
+        loop_members: &'a mut Vec<usize>,
+        innermost_loop: &'a mut [u32],
+        header_loop: &'a mut [u32],
+    }
+
+    fn strongconnect<Op>(
+        vertex_index: usize,
+        region_stamp: u32,
+        context: &mut DiscoveryContext<'_, Op>,
+        next_dfs_index: &mut u32,
+        scc_offsets: &mut Vec<usize>,
+        scc_nodes: &mut Vec<usize>,
+    ) {
+        let dfs_index = *next_dfs_index;
+        *next_dfs_index += 1;
+        context.indices[vertex_index] = dfs_index;
+        context.lowlink[vertex_index] = dfs_index;
+        context
+            .tarjan_stack
+            .push(u32::try_from(vertex_index).expect("block index fits u32"));
+        context.on_stack[vertex_index] = true;
+
+        for_each_terminator_succ(&context.blocks[vertex_index].terminator, |succ_id| {
+            let Some(&target_index) = context.by_id.get(&succ_id) else {
+                return;
+            };
+            if context.active_stamp[target_index] != region_stamp {
+                return;
+            }
+            if context.indices[target_index] == NO_INDEX {
+                strongconnect(
+                    target_index,
+                    region_stamp,
+                    context,
+                    next_dfs_index,
+                    scc_offsets,
+                    scc_nodes,
+                );
+                if context.lowlink[target_index] < context.lowlink[vertex_index] {
+                    context.lowlink[vertex_index] = context.lowlink[target_index];
+                }
+            } else if context.on_stack[target_index]
+                && context.indices[target_index] < context.lowlink[vertex_index]
+            {
+                context.lowlink[vertex_index] = context.indices[target_index];
+            }
+        });
+
+        if context.lowlink[vertex_index] == context.indices[vertex_index] {
+            let start = scc_nodes.len();
+            loop {
+                let popped_index = context.tarjan_stack.pop().unwrap() as usize;
+                context.on_stack[popped_index] = false;
+                scc_nodes.push(popped_index);
+                if popped_index == vertex_index {
+                    break;
+                }
+            }
+            if scc_nodes.len() - start > 1 {
+                scc_offsets.push(scc_nodes.len());
+            } else {
+                scc_nodes.truncate(start);
+            }
+        }
+    }
+
+    fn discover_loops<Op>(
+        region: &[usize],
+        parent_loop: u32,
+        context: &mut DiscoveryContext<'_, Op>,
+    ) -> bool {
+        if region.len() < 2 {
+            return true;
+        }
+        context.stamp += 1;
+        let region_stamp = context.stamp;
+        for &vertex_index in region {
+            context.active_stamp[vertex_index] = region_stamp;
+            context.indices[vertex_index] = NO_INDEX;
+            context.on_stack[vertex_index] = false;
+        }
+        context.tarjan_stack.clear();
+        let mut next_dfs_index = 0u32;
+        let mut scc_offsets: Vec<usize> = vec![0];
+        let mut scc_nodes: Vec<usize> = Vec::new();
+
+        for &vertex_index in region {
+            if context.indices[vertex_index] == NO_INDEX {
+                strongconnect(
+                    vertex_index,
+                    region_stamp,
+                    context,
+                    &mut next_dfs_index,
+                    &mut scc_offsets,
+                    &mut scc_nodes,
+                );
+            }
+        }
+
+        for scc_window in scc_offsets.windows(2) {
+            let scc = &scc_nodes[scc_window[0]..scc_window[1]];
+            context.stamp += 1;
+            let scc_stamp = context.stamp;
+            for &vertex_index in scc {
+                context.scc_member_stamp[vertex_index] = scc_stamp;
+            }
+            let mut header: Option<usize> = None;
+            for &vertex_index in scc {
+                let pred_range =
+                    context.pred_offsets[vertex_index]..context.pred_offsets[vertex_index + 1];
+                let is_entry = vertex_index == context.entry_idx
+                    || context.all_preds[pred_range]
+                        .iter()
+                        .any(|&pred_index| context.scc_member_stamp[pred_index] != scc_stamp);
+                if is_entry {
+                    if let Some(previous_header) = header {
+                        if previous_header != vertex_index {
+                            return false;
+                        }
+                    } else {
+                        header = Some(vertex_index);
+                    }
+                }
+            }
+            let Some(header_index) = header else {
+                return false;
+            };
+            let loop_index = u32::try_from(context.loop_headers.len()).expect("loop id fits u32");
+            for &vertex_index in scc {
+                context.innermost_loop[vertex_index] = loop_index;
+            }
+            // A node can only be the header of one loop because `header_index` is excluded below.
+            context.header_loop[header_index] = loop_index;
+            context.loop_headers.push(header_index);
+            context.loop_parents.push(parent_loop);
+            context.loop_members.extend_from_slice(scc);
+            context.loop_member_offsets.push(context.loop_members.len());
+
+            let inner_region: Vec<usize> = scc
+                .iter()
+                .copied()
+                .filter(|&vertex_index| vertex_index != header_index)
+                .collect();
+            if !discover_loops(&inner_region, loop_index, context) {
+                return false;
+            }
+        }
+        true
+    }
+
+    let reachable_nodes: Vec<usize> = (0..block_count).filter(|&idx| reachable[idx]).collect();
+    {
+        let mut discovery = DiscoveryContext {
             entry_idx,
             blocks,
             by_id,
-            reachable,
-            scc_of,
-            &mut visited,
-            &mut postorder,
-        );
+            pred_offsets: &pred_offsets,
+            all_preds: &all_preds,
+            active_stamp: &mut active_stamp,
+            scc_member_stamp: &mut scc_member_stamp,
+            stamp: 0,
+            indices: &mut indices,
+            lowlink: &mut lowlink,
+            on_stack: &mut on_stack,
+            tarjan_stack: &mut tarjan_stack,
+            loop_headers: &mut loop_headers,
+            loop_parents: &mut loop_parents,
+            loop_member_offsets: &mut loop_member_offsets,
+            loop_members: &mut loop_members,
+            innermost_loop: &mut innermost_loop,
+            header_loop: &mut header_loop,
+        };
+        if !discover_loops(&reachable_nodes, NO_INDEX, &mut discovery) {
+            return None;
+        }
     }
-    postorder.reverse();
-    postorder
+
+    struct EmitContext<'a, Op> {
+        blocks: &'a [CfgBlock<Op>],
+        by_id: &'a FlatIdMap<CfgBlockId, usize>,
+        reachable: &'a [bool],
+        loop_headers: &'a [usize],
+        loop_parents: &'a [u32],
+        loop_member_offsets: &'a [usize],
+        loop_members: &'a [usize],
+        innermost_loop: &'a [u32],
+        header_loop: &'a [u32],
+        visited_unit: &'a mut [bool],
+        order: &'a mut Vec<CfgBlockId>,
+    }
+
+    fn unit_in_scope<Op>(
+        vertex_index: usize,
+        scope_loop: u32,
+        context: &EmitContext<'_, Op>,
+    ) -> Option<usize> {
+        let mut current_loop = context.innermost_loop[vertex_index];
+        if current_loop == scope_loop {
+            return Some(vertex_index);
+        }
+        while current_loop != NO_INDEX {
+            let parent_loop = context.loop_parents[current_loop as usize];
+            if parent_loop == scope_loop {
+                return Some(context.loop_headers[current_loop as usize]);
+            }
+            current_loop = parent_loop;
+        }
+        None
+    }
+
+    fn dfs_unit<Op>(
+        unit_index: usize,
+        scope_loop: u32,
+        context: &mut EmitContext<'_, Op>,
+        unit_postorder: &mut Vec<usize>,
+    ) {
+        if context.visited_unit[unit_index] {
+            return;
+        }
+        context.visited_unit[unit_index] = true;
+        let child_loop = context.header_loop[unit_index];
+        let is_child_loop =
+            child_loop != NO_INDEX && context.loop_parents[child_loop as usize] == scope_loop;
+        if is_child_loop {
+            let start = context.loop_member_offsets[child_loop as usize];
+            let end = context.loop_member_offsets[child_loop as usize + 1];
+            for member_offset in start..end {
+                let member_index = context.loop_members[member_offset];
+                for_each_terminator_succ(&context.blocks[member_index].terminator, |succ_id| {
+                    let Some(&target_index) = context.by_id.get(&succ_id) else {
+                        return;
+                    };
+                    if !context.reachable[target_index] {
+                        return;
+                    }
+                    if let Some(target_unit) = unit_in_scope(target_index, scope_loop, context)
+                        && target_unit != unit_index
+                    {
+                        dfs_unit(target_unit, scope_loop, context, unit_postorder);
+                    }
+                });
+            }
+        } else {
+            for_each_terminator_succ(&context.blocks[unit_index].terminator, |succ_id| {
+                let Some(&target_index) = context.by_id.get(&succ_id) else {
+                    return;
+                };
+                if !context.reachable[target_index] {
+                    return;
+                }
+                if let Some(target_unit) = unit_in_scope(target_index, scope_loop, context)
+                    && target_unit != unit_index
+                {
+                    dfs_unit(target_unit, scope_loop, context, unit_postorder);
+                }
+            });
+        }
+        unit_postorder.push(unit_index);
+    }
+
+    fn emit_scope_rpo<Op>(scope_loop: u32, scope_entry: usize, context: &mut EmitContext<'_, Op>) {
+        let Some(root_unit) = unit_in_scope(scope_entry, scope_loop, context) else {
+            return;
+        };
+        let mut unit_postorder: Vec<usize> = Vec::new();
+        dfs_unit(root_unit, scope_loop, context, &mut unit_postorder);
+        // Reset visited flags for this scope's units before recursing into child loops
+        // (child loop headers are also the entry unit of their own inner scope).
+        for &unit_index in &unit_postorder {
+            context.visited_unit[unit_index] = false;
+        }
+        for &unit_index in unit_postorder.iter().rev() {
+            let child_loop = context.header_loop[unit_index];
+            if child_loop != NO_INDEX && context.loop_parents[child_loop as usize] == scope_loop {
+                let child_header = context.loop_headers[child_loop as usize];
+                emit_scope_rpo(child_loop, child_header, context);
+            } else {
+                context.order.push(context.blocks[unit_index].id);
+            }
+        }
+    }
+
+    let mut visited_unit = vec![false; block_count];
+    let mut order = Vec::with_capacity(reachable_nodes.len());
+    let mut emit_context = EmitContext {
+        blocks,
+        by_id,
+        reachable,
+        loop_headers: &loop_headers,
+        loop_parents: &loop_parents,
+        loop_member_offsets: &loop_member_offsets,
+        loop_members: &loop_members,
+        innermost_loop: &innermost_loop,
+        header_loop: &header_loop,
+        visited_unit: &mut visited_unit,
+        order: &mut order,
+    };
+    emit_scope_rpo(NO_INDEX, entry_idx, &mut emit_context);
+    Some(order)
 }
 
 struct RpoPredecessors {
@@ -1557,5 +1751,107 @@ mod tests {
         let mut chain_actual = chain_spans;
         resolve_forward_span_crossings(chain_n, &chain_loops, &mut chain_actual);
         assert_eq!(chain_actual, chain_expected);
+    }
+
+    #[test]
+    fn structure_cfg_keeps_nested_sibling_loops_in_stackifier_without_dispatch() {
+        // Outer loop `0 -> 1` containing two sequential inner loops (`2 <-> 3` and `4 <-> 5`)
+        // that share an outer-loop continuation `6 -> 1` and exit `7`.
+        let blocks: Vec<CfgBlock<Instruction>> = vec![
+            CfgBlock {
+                id: CfgBlockId(0),
+                param_locals: Vec::new(),
+                ops: Vec::new(),
+                terminator: CfgTerminator::Goto(goto_edge(1)),
+            },
+            CfgBlock {
+                id: CfgBlockId(1),
+                param_locals: Vec::new(),
+                ops: Vec::new(),
+                terminator: CfgTerminator::Branch {
+                    cond_ops: vec![Instruction::I32Const(1)],
+                    then_edge: goto_edge(2),
+                    else_edge: goto_edge(7),
+                },
+            },
+            CfgBlock {
+                id: CfgBlockId(2),
+                param_locals: Vec::new(),
+                ops: Vec::new(),
+                terminator: CfgTerminator::Branch {
+                    cond_ops: vec![Instruction::I32Const(1)],
+                    then_edge: goto_edge(3),
+                    else_edge: goto_edge(6),
+                },
+            },
+            CfgBlock {
+                id: CfgBlockId(3),
+                param_locals: Vec::new(),
+                ops: Vec::new(),
+                terminator: CfgTerminator::Branch {
+                    cond_ops: vec![Instruction::I32Const(1)],
+                    then_edge: goto_edge(4),
+                    else_edge: goto_edge(2),
+                },
+            },
+            CfgBlock {
+                id: CfgBlockId(4),
+                param_locals: Vec::new(),
+                ops: Vec::new(),
+                terminator: CfgTerminator::Branch {
+                    cond_ops: vec![Instruction::I32Const(1)],
+                    then_edge: goto_edge(5),
+                    else_edge: goto_edge(6),
+                },
+            },
+            CfgBlock {
+                id: CfgBlockId(5),
+                param_locals: Vec::new(),
+                ops: Vec::new(),
+                terminator: CfgTerminator::Branch {
+                    cond_ops: vec![Instruction::I32Const(1)],
+                    then_edge: goto_edge(4),
+                    else_edge: goto_edge(6),
+                },
+            },
+            CfgBlock {
+                id: CfgBlockId(6),
+                param_locals: Vec::new(),
+                ops: Vec::new(),
+                terminator: CfgTerminator::Goto(goto_edge(1)),
+            },
+            CfgBlock {
+                id: CfgBlockId(7),
+                param_locals: Vec::new(),
+                ops: Vec::new(),
+                terminator: CfgTerminator::Terminal(vec![Instruction::Return]),
+            },
+        ];
+
+        let mut next_local = 0u32;
+        let structured = structure_cfg(&blocks, CfgBlockId(0), &mut |_| {
+            let local = next_local;
+            next_local += 1;
+            local
+        });
+        assert_eq!(structured.strategy, StructuringStrategy::Stackifier);
+
+        let mut emitted = Vec::new();
+        emit_structured_cfg(
+            &structured,
+            &mut |_| {
+                let local = next_local;
+                next_local += 1;
+                local
+            },
+            &mut |ops, out| out.extend_from_slice(ops),
+            &mut emitted,
+        );
+        assert!(
+            !emitted
+                .iter()
+                .any(|instruction| matches!(instruction, Instruction::BrTable { .. })),
+            "reducible nested sibling loops should not fall back to br_table dispatch"
+        );
     }
 }
