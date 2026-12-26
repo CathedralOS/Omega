@@ -212,14 +212,7 @@ impl Lowering<'_> {
                 acknowledgement,
                 tail_callee: Some(member),
             });
-            if !forwarded_binders.is_empty() {
-                self.forwarded_calls
-                    .push(terminal_psi::ClosedForwardedCall {
-                        site: terminal_psi::CallSite::Edge(edge),
-                        callee: member,
-                        bindings: forwarded_binders.to_vec(),
-                    });
-            }
+            let _ = forwarded_binders;
         }
         self.terminate(Terminator::Jump {
             edge,
@@ -825,12 +818,14 @@ impl Lowering<'_> {
                             )
                         })
                         .collect::<Checked<Vec<_>>>()?;
-                    self.invariants.push(terminal_psi::ScalarBlockInvariant {
-                        machine: self.id,
-                        header: next,
-                        predicate: canonical::conjunction(predicates, self.id)?,
-                        arrivals: Vec::new(),
-                    });
+                    self.outputs
+                        .invariants
+                        .push(terminal_psi::ScalarBlockInvariant {
+                            machine: self.id,
+                            header: next,
+                            predicate: canonical::conjunction(predicates, self.id)?,
+                            arrivals: Vec::new(),
+                        });
                     self.sources.predicate_establishments.push((
                         next,
                         terminal_check_tables::program::EstablishedCondition::AssemblyBlockEntry(
@@ -2010,12 +2005,14 @@ impl Lowering<'_> {
             }
         }
         if !predicate.is_empty() || !preserves_value_scope {
-            self.invariants.push(terminal_psi::ScalarBlockInvariant {
-                machine: id,
-                header: established,
-                predicate: canonical::conjunction(predicate, id)?,
-                arrivals: Vec::new(),
-            });
+            self.outputs
+                .invariants
+                .push(terminal_psi::ScalarBlockInvariant {
+                    machine: id,
+                    header: established,
+                    predicate: canonical::conjunction(predicate, id)?,
+                    arrivals: Vec::new(),
+                });
         }
         let edge = semantic_vocabulary::EdgeId::new(self.tables.edges.len() as u64 + 1)
             .ok_or_else(|| self.internal("qualification edge identity overflow"))?;
@@ -2023,12 +2020,17 @@ impl Lowering<'_> {
         let sets_differ =
             self.qualifications
                 .scalar_sets_differ(id, scalar_type, original, qualification)?;
-        self.control_scalar_uses.push((scalar_type, original));
-        self.control_scalar_uses.push((scalar_type, qualification));
+        self.outputs
+            .control_scalar_uses
+            .push((scalar_type, original));
+        self.outputs
+            .control_scalar_uses
+            .push((scalar_type, qualification));
         // Record a membership coercion only when the declared domain set
         // actually changes.
         if sets_differ {
-            self.coercions
+            self.outputs
+                .coercions
                 .push(terminal_psi::ScalarQualificationCoercion {
                     machine: id,
                     edge,
@@ -2045,7 +2047,8 @@ impl Lowering<'_> {
         &self,
         value: ValueId,
     ) -> Checked<crate::body::Qualification> {
-        self.value_qualifications
+        self.outputs
+            .value_qualifications
             .get((value.get() - 1) as usize)
             .copied()
             .flatten()

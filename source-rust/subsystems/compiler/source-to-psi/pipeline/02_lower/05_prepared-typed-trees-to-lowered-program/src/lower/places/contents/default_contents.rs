@@ -420,10 +420,9 @@ impl Lowering<'_> {
                 }
                 if has_root_edges {
                     let demanded = self
-                        .demanded_contents
+                        .demanded_places
                         .get((exact.get() - 1) as usize)
-                        .copied()
-                        .flatten();
+                        .and_then(|row| row.content);
                     let target_start = place_alias_targets.len();
                     let edge_count = root_edge_range.len();
                     let incremental_parent = match origin {
@@ -651,21 +650,22 @@ impl Lowering<'_> {
             // an `initial_content` from an ancestor clause; forward newly demanded
             // scalar leaves across aliases too using the precomputed mapped targets.
             if !aliases.is_empty() {
-                if propagated_demands.len() < self.demanded_contents.len() {
-                    propagated_demands.resize(self.demanded_contents.len(), None);
+                if propagated_demands.len() < self.demanded_places.len() {
+                    propagated_demands.resize(self.demanded_places.len(), None);
                 }
                 // Check newly appended demand slots plus any earlier slots that
                 // gained a demand since the last round.
-                let scan_end = self.demanded_contents.len();
+                let scan_end = self.demanded_places.len();
                 for slot in 0..scan_end {
-                    if let Some(scalar_type) = self.demanded_contents[slot]
+                    if let Some(scalar_type) = self.demanded_places[slot].content
                         && propagated_demands[slot] != Some(scalar_type)
                     {
                         pending_demand_slots.push(slot);
                     }
                 }
                 while let Some(slot) = pending_demand_slots.pop() {
-                    let Some(scalar_type) = self.demanded_contents.get(slot).copied().flatten()
+                    let Some(scalar_type) =
+                        self.demanded_places.get(slot).and_then(|row| row.content)
                     else {
                         continue;
                     };
@@ -687,7 +687,10 @@ impl Lowering<'_> {
                                 continue;
                             };
                             let mapped_slot = (mapped.get() - 1) as usize;
-                            if self.demanded_contents.get(mapped_slot).copied().flatten()
+                            if self
+                                .demanded_places
+                                .get(mapped_slot)
+                                .and_then(|row| row.content)
                                 != Some(scalar_type)
                             {
                                 self.initial_content(mapped, scalar_type)?;
@@ -726,7 +729,10 @@ impl Lowering<'_> {
                                     mapped = self.project(mapped, segment)?;
                                 }
                                 let mapped_slot = (mapped.get() - 1) as usize;
-                                if self.demanded_contents.get(mapped_slot).copied().flatten()
+                                if self
+                                    .demanded_places
+                                    .get(mapped_slot)
+                                    .and_then(|row| row.content)
                                     != Some(scalar_type)
                                 {
                                     self.initial_content(mapped, scalar_type)?;
@@ -765,7 +771,7 @@ impl Lowering<'_> {
     /// Demand each element path read beneath one structural formal beneath
     /// every other formal of the same type.
     fn name_elements_beneath_formals(&mut self) -> Checked<()> {
-        if !self.demanded_contents.iter().any(Option::is_some) {
+        if !self.demanded_places.iter().any(|row| row.content.is_some()) {
             return Ok(());
         }
         let mut formals: Vec<(StructuralTypeId, PlaceId)> = self
@@ -787,8 +793,8 @@ impl Lowering<'_> {
             formals.sort_unstable();
         }
         let mut elements = ElementDemands::default();
-        for slot in 0..self.demanded_contents.len() {
-            let Some(scalar_type) = self.demanded_contents[slot] else {
+        for slot in 0..self.demanded_places.len() {
+            let Some(scalar_type) = self.demanded_places[slot].content else {
                 continue;
             };
             let leaf = ExactPlaceId::new(slot as u64 + 1)

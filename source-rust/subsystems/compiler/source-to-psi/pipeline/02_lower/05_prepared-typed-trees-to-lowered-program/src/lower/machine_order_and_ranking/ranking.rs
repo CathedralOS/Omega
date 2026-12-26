@@ -26,16 +26,16 @@ enum Input {
 
 impl Lowering<'_> {
     pub(in crate::lower) fn inherit_ranking(&mut self, block: BlockId) {
-        let inserted = self.block_ranks.push(self.active_rank.clone());
+        let inserted = self.block_ranks.push(self.active_rank);
         debug_assert_eq!(block, inserted);
     }
 
     pub(in crate::lower) fn enter_ranking(&mut self, block: BlockId) {
-        self.active_rank = self.block_ranks.get(block).cloned().flatten();
+        self.active_rank = self.block_ranks.get(block).copied().flatten();
     }
 
     pub(in crate::lower) fn begin_ranking(&mut self, member: MachineId) -> Checked<()> {
-        self.member_rank_bounds.clear();
+        self.member_rank_bounds = crate::lower::RankSlice::EMPTY;
         let signature = self.member_signature(member)?;
         let Some(ranking) = &signature.ranking else {
             return Ok(());
@@ -56,17 +56,19 @@ impl Lowering<'_> {
             .collect::<Vec<_>>();
         let values = self.observe_ranks(&ranking.measures, &inputs)?;
         if !ranking.fixed_bounds.is_empty() {
-            self.member_rank_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
+            let bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
+            self.member_rank_bounds = self.push_ranks(&bounds);
         }
+        let rank_slice = self.push_ranks(&values);
         let block = self.current()?;
         let missing = self.internal("ranked block has no construction row");
-        *self.block_ranks.get_mut(block).ok_or(missing)? = Some(values.clone());
-        self.active_rank = Some(values);
+        *self.block_ranks.get_mut(block).ok_or(missing)? = Some(rank_slice);
+        self.active_rank = Some(rank_slice);
         if let Some(range) = &ranking.range {
-            let Some([measure]) = self.active_rank.as_deref() else {
+            let Some(&[measure]) = self.active_rank.map(|slice| self.rank_slice(slice)) else {
                 return Err(self.internal("a scalar rank range needs exactly one measure"));
             };
-            self.establish_rank_range(*measure, range, &inputs)?;
+            self.establish_rank_range(measure, range, &inputs)?;
         }
         Ok(())
     }
@@ -110,15 +112,17 @@ impl Lowering<'_> {
         } else {
             Proposition::LessThan(measure.clone(), ceiling)
         };
-        self.invariants.push(terminal_psi::ScalarBlockInvariant {
-            machine: self.id,
-            header: established,
-            predicate: crate::canonical::conjunction(
-                vec![Proposition::LessOrEqual(floor, measure), below_ceiling],
-                self.id,
-            )?,
-            arrivals: Vec::new(),
-        });
+        self.outputs
+            .invariants
+            .push(terminal_psi::ScalarBlockInvariant {
+                machine: self.id,
+                header: established,
+                predicate: crate::canonical::conjunction(
+                    vec![Proposition::LessOrEqual(floor, measure), below_ceiling],
+                    self.id,
+                )?,
+                arrivals: Vec::new(),
+            });
         self.jump_with_structural(
             established,
             vec![lower, rank.value, upper],
@@ -144,7 +148,7 @@ impl Lowering<'_> {
         let inputs = self.rank_inputs(&signature, scalars, structural)?;
         let values = self.observe_ranks(&ranking.measures, &inputs)?;
         if recursive_transfer {
-            if self.member_rank_bounds.len() != ranking.fixed_bounds.len() {
+            if self.member_rank_bounds.len as usize != ranking.fixed_bounds.len() {
                 return Err(crate::reject(
                     self.id,
                     source,
@@ -152,14 +156,21 @@ impl Lowering<'_> {
                 ));
             }
             if !ranking.fixed_bounds.is_empty() {
-                let before_bounds = self.member_rank_bounds.clone();
+                let before_bounds = self.member_rank_bounds;
                 let after_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
-                for (before, after) in before_bounds.into_iter().zip(after_bounds) {
+                for (index, after) in after_bounds.into_iter().enumerate() {
+                    let before = self.rank_slice(before_bounds)[index];
                     self.establish_fixed_rank_bound(before, after, source)?;
                 }
             }
         }
-        self.successor_ranks.push((self.current()?, member, values));
+        let ranks = self.push_ranks(&values);
+        let current = self.current()?;
+        self.rank_transfers.push(crate::lower::RankTransfer {
+            source: current,
+            target: crate::lower::RankTransferTarget::Member(member),
+            ranks,
+        });
         Ok(())
     }
 
@@ -179,19 +190,20 @@ impl Lowering<'_> {
         let Some(ranking) = &signature.ranking else {
             return Err(self.internal("non-tail recursive callee has no ranking witness"));
         };
-        let Some(before) = self.active_rank.clone() else {
+        let Some(before_slice) = self.active_rank else {
             return Err(self.internal("non-tail recursive caller has no ranking observation"));
         };
         let inputs = self.rank_inputs(&signature, scalars, structural)?;
         let after = self.observe_ranks(&ranking.measures, &inputs)?;
-        if before.len() != after.len() || before.is_empty() {
+        let count = before_slice.len as usize;
+        if count != after.len() || count == 0 {
             return Err(crate::reject(
                 self.id,
                 source,
                 "non-tail recursive call changes rank arity",
             ));
         }
-        if self.member_rank_bounds.len() != ranking.fixed_bounds.len() {
+        if self.member_rank_bounds.len as usize != ranking.fixed_bounds.len() {
             return Err(crate::reject(
                 self.id,
                 source,
@@ -199,9 +211,10 @@ impl Lowering<'_> {
             ));
         }
         if !ranking.fixed_bounds.is_empty() {
-            let before_bounds = self.member_rank_bounds.clone();
+            let before_bounds = self.member_rank_bounds;
             let after_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
-            for (before_bound, after_bound) in before_bounds.into_iter().zip(after_bounds) {
+            for (index, after_bound) in after_bounds.into_iter().enumerate() {
+                let before_bound = self.rank_slice(before_bounds)[index];
                 self.establish_fixed_rank_bound(before_bound, after_bound, source)?;
             }
         }
@@ -210,11 +223,11 @@ impl Lowering<'_> {
             established,
             terminal_check_tables::program::EstablishedCondition::RankDecrease,
         ));
-        let count = before.len();
         let mut before_terms = Vec::with_capacity(count);
         let mut after_terms = Vec::with_capacity(count);
         let mut args = Vec::with_capacity(count * 2);
-        for (index, (left, right)) in before.iter().zip(&after).enumerate() {
+        for (index, right) in after.iter().enumerate() {
+            let left = self.rank_slice(before_slice)[index];
             if left.integer_type != right.integer_type {
                 return Err(crate::reject(
                     self.id,
@@ -269,12 +282,14 @@ impl Lowering<'_> {
                 ]),
             ]);
         }
-        self.invariants.push(terminal_psi::ScalarBlockInvariant {
-            machine: self.id,
-            header: established,
-            predicate,
-            arrivals: Vec::new(),
-        });
+        self.outputs
+            .invariants
+            .push(terminal_psi::ScalarBlockInvariant {
+                machine: self.id,
+                header: established,
+                predicate,
+                arrivals: Vec::new(),
+            });
         self.jump_with_structural(established, args, Vec::new(), source)?;
         self.enter(established);
         Ok(())
@@ -315,12 +330,14 @@ impl Lowering<'_> {
             established,
             terminal_check_tables::program::EstablishedCondition::FixedRankBound,
         ));
-        self.invariants.push(terminal_psi::ScalarBlockInvariant {
-            machine: self.id,
-            header: established,
-            predicate,
-            arrivals: Vec::new(),
-        });
+        self.outputs
+            .invariants
+            .push(terminal_psi::ScalarBlockInvariant {
+                machine: self.id,
+                header: established,
+                predicate,
+                arrivals: Vec::new(),
+            });
         self.jump_with_structural(
             established,
             vec![before.value, after.value],
@@ -743,8 +760,9 @@ impl Lowering<'_> {
         block: BlockId,
         rank: TerminalIntegerRankValue,
     ) -> Checked<()> {
+        let slice = self.push_ranks(&[rank]);
         let missing = self.internal("ranked assembly block has no construction row");
-        *self.block_ranks.get_mut(block).ok_or(missing)? = Some(vec![rank]);
+        *self.block_ranks.get_mut(block).ok_or(missing)? = Some(slice);
         Ok(())
     }
 
@@ -757,8 +775,12 @@ impl Lowering<'_> {
         rank: TerminalIntegerRankValue,
     ) -> Checked<()> {
         let source = self.current()?;
-        self.assembly_rank_transfers
-            .push((source, target, vec![rank]));
+        let ranks = self.push_ranks(&[rank]);
+        self.rank_transfers.push(crate::lower::RankTransfer {
+            source,
+            target: crate::lower::RankTransferTarget::AssemblyBlock(target),
+            ranks,
+        });
         Ok(())
     }
 
@@ -791,17 +813,20 @@ impl Lowering<'_> {
         if heads.len() > 1 && !heads.is_sorted_by_key(|(block, _)| *block) {
             heads.sort_unstable_by_key(|(block, _)| *block);
         }
-        let mut transfers = (0..self.successor_ranks.len()).collect::<Vec<_>>();
-        if transfers.len() > 1
-            && !transfers.is_sorted_by_key(|index| {
-                let (source, member, _) = &self.successor_ranks[*index];
-                (*source, *member)
+        let mut transfers = self
+            .rank_transfers
+            .iter()
+            .filter_map(|transfer| match transfer.target {
+                crate::lower::RankTransferTarget::Member(member) => {
+                    Some((transfer.source, member, transfer.ranks))
+                }
+                crate::lower::RankTransferTarget::AssemblyBlock(_) => None,
             })
+            .collect::<Vec<_>>();
+        if transfers.len() > 1
+            && !transfers.is_sorted_by_key(|&(source, member, _)| (source, member))
         {
-            transfers.sort_unstable_by_key(|index| {
-                let (source, member, _) = &self.successor_ranks[*index];
-                (*source, *member)
-            });
+            transfers.sort_unstable_by_key(|&(source, member, _)| (source, member));
         }
         let mut cycles = Vec::with_capacity(components.len());
         for members in components {
@@ -811,33 +836,36 @@ impl Lowering<'_> {
                 edges: Vec::new(),
             };
             for block in &members {
-                let rank = self
-                    .block_ranks
-                    .get(*block)
-                    .and_then(Option::as_ref)
-                    .ok_or_else(|| {
-                        let mut refusal =
-                            self.internal("a cyclic block has no ranking observation");
-                        refusal.site = terminal_check_tables::RefusalSite::Machine(
-                            self.id,
-                            Construct::Block(*block),
-                        );
-                        let head = heads
-                            .binary_search_by_key(block, |(block, _)| *block)
-                            .ok()
-                            .map(|position| heads[position].1);
-                        refusal.detail = format!(
-                            "{} (machine {:?}, block {:?}, head {:?}, source {:?})",
-                            refusal.detail,
-                            self.id,
-                            block,
-                            head,
-                            self.sources.blocks.get(*block),
-                        )
-                        .into_boxed_str();
-                        refusal
-                    })?;
-                let values = cycle.observations.insert_many(rank.iter().copied());
+                let rank_slice =
+                    self.block_ranks
+                        .get(*block)
+                        .copied()
+                        .flatten()
+                        .ok_or_else(|| {
+                            let mut refusal =
+                                self.internal("a cyclic block has no ranking observation");
+                            refusal.site = terminal_check_tables::RefusalSite::Machine(
+                                self.id,
+                                Construct::Block(*block),
+                            );
+                            let head = heads
+                                .binary_search_by_key(block, |(block, _)| *block)
+                                .ok()
+                                .map(|position| heads[position].1);
+                            refusal.detail = format!(
+                                "{} (machine {:?}, block {:?}, head {:?}, source {:?})",
+                                refusal.detail,
+                                self.id,
+                                block,
+                                head,
+                                self.sources.blocks.get(*block),
+                            )
+                            .into_boxed_str();
+                            refusal
+                        })?;
+                let values = cycle
+                    .observations
+                    .insert_many(self.rank_slice(rank_slice).iter().copied());
                 cycle.ranks.push(TerminalBlockNaturalRank {
                     block: *block,
                     values,
@@ -849,11 +877,13 @@ impl Lowering<'_> {
                     .get(usize::try_from(member.get() - 1).unwrap_or(usize::MAX))
                     .filter(|block| block.id == *member)
                     .ok_or_else(|| self.internal("cyclic member has no completed block"))?;
-                let source_rank = self
+                let source_slice = self
                     .block_ranks
                     .get(block.id)
-                    .and_then(Option::as_ref)
+                    .copied()
+                    .flatten()
                     .ok_or_else(|| self.internal("cyclic source has no rank"))?;
+                let source_rank = self.rank_slice(source_slice);
                 for (edge, target) in block
                     .terminator
                     .successor_edges()
@@ -866,29 +896,24 @@ impl Lowering<'_> {
                         .and_then(|head| {
                             let key = (block.id, heads[head].1);
                             transfers
-                                .binary_search_by_key(&key, |index| {
-                                    let (source, member, _) = &self.successor_ranks[*index];
-                                    (*source, *member)
-                                })
+                                .binary_search_by_key(&key, |&(source, member, _)| (source, member))
                                 .ok()
-                                .map(|position| &self.successor_ranks[transfers[position]])
+                                .map(|position| transfers[position].2)
                         });
-                    let target_rank = self
+                    let target_slice = self
                         .block_ranks
                         .get(target)
-                        .and_then(Option::as_ref)
+                        .copied()
+                        .flatten()
                         .ok_or_else(|| self.internal("cyclic target has no rank"))?;
-                    let assembly = if self.assembly_rank_transfers.is_empty() {
-                        None
-                    } else {
-                        self.assembly_rank_transfers
-                            .iter()
-                            .find(|(source, to, _)| *source == block.id && *to == target)
-                            .map(|(_, _, values)| values)
-                    };
-                    let successor = assembly
-                        .or(transferred.map(|(_, _, values)| values))
-                        .unwrap_or(target_rank);
+                    let assembly = self.rank_transfers.iter().find_map(|transfer| {
+                        (transfer.source == block.id
+                            && transfer.target
+                                == crate::lower::RankTransferTarget::AssemblyBlock(target))
+                        .then_some(transfer.ranks)
+                    });
+                    let successor =
+                        self.rank_slice(assembly.or(transferred).unwrap_or(target_slice));
                     // A helper's inferred observation and its recursive actual
                     // may compute the same subtraction in distinct operations.
                     // Those edges preserve rank; different SSA identities alone

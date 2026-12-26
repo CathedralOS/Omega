@@ -620,12 +620,14 @@ impl Lowering<'_> {
                 &entry_slots,
                 block.source,
             )?;
-            self.invariants.push(terminal_psi::ScalarBlockInvariant {
-                machine: self.id,
-                header: block_id,
-                predicate,
-                arrivals: Vec::new(),
-            });
+            self.outputs
+                .invariants
+                .push(terminal_psi::ScalarBlockInvariant {
+                    machine: self.id,
+                    header: block_id,
+                    predicate,
+                    arrivals: Vec::new(),
+                });
             self.sources.predicate_establishments.push((
                 block_id,
                 terminal_check_tables::program::EstablishedCondition::AssemblyBlockEntry(
@@ -726,12 +728,14 @@ impl Lowering<'_> {
                         &self.slots,
                         block.source,
                     )?;
-                    self.invariants.push(terminal_psi::ScalarBlockInvariant {
-                        machine: self.id,
-                        header: ensures_block,
-                        predicate,
-                        arrivals: Vec::new(),
-                    });
+                    self.outputs
+                        .invariants
+                        .push(terminal_psi::ScalarBlockInvariant {
+                            machine: self.id,
+                            header: ensures_block,
+                            predicate,
+                            arrivals: Vec::new(),
+                        });
                     self.sources.predicate_establishments.push((
                         ensures_block,
                         terminal_check_tables::program::EstablishedCondition::AssemblyBlockEntry(

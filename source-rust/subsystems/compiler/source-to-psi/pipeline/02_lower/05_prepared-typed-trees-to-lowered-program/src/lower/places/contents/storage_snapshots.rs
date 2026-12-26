@@ -7,8 +7,8 @@ impl Lowering<'_> {
         &mut self,
         machine: &TerminalMachine,
     ) -> Checked<()> {
-        let has_contents = self.demanded_contents.iter().any(Option::is_some);
-        let has_cases = self.demanded_cases.iter().any(Option::is_some);
+        let has_contents = self.demanded_places.iter().any(|row| row.content.is_some());
+        let has_cases = self.demanded_places.iter().any(|row| row.case.is_some());
         if !has_contents && !has_cases {
             return Ok(());
         }
@@ -198,8 +198,8 @@ impl Lowering<'_> {
         };
         let _ = &mut overwrite_ranges;
         if has_contents {
-            for slot in 0..self.demanded_contents.len() {
-                let Some(scalar_type) = self.demanded_contents[slot] else {
+            for slot in 0..self.demanded_places.len() {
+                let Some(scalar_type) = self.demanded_places[slot].content else {
                     continue;
                 };
                 let leaf = ExactPlaceId::new(slot as u64 + 1)
@@ -250,8 +250,8 @@ impl Lowering<'_> {
         // A sum's case is named at the same boundaries as a leaf's contents,
         // one Boolean per declared case, in place, boundary and case order.
         if has_cases {
-            for slot in 0..self.demanded_cases.len() {
-                let Some(sum_type) = self.demanded_cases[slot] else {
+            for slot in 0..self.demanded_places.len() {
+                let Some(sum_type) = self.demanded_places[slot].case else {
                     continue;
                 };
                 let sum = ExactPlaceId::new(slot as u64 + 1)

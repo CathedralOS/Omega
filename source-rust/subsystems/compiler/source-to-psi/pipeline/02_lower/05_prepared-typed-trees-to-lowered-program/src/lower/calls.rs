@@ -1317,7 +1317,7 @@ impl<'a> Lowering<'a> {
             &structural_arguments,
         )?;
         if !static_reach_arguments.is_empty() {
-            self.static_reach_applications.push(
+            self.outputs.static_reach_applications.push(
                 terminal_psi::static_reach::StaticReachApplication {
                     caller: self.id,
                     site: InvocationSite::InvokeNoNormal(edge),
@@ -1326,14 +1326,7 @@ impl<'a> Lowering<'a> {
                 },
             );
         }
-        if !forwarded_binders.is_empty() {
-            self.forwarded_calls
-                .push(terminal_psi::ClosedForwardedCall {
-                    site: terminal_psi::CallSite::Edge(edge),
-                    callee: machine,
-                    bindings: forwarded_binders.to_vec(),
-                });
-        }
+        let _ = forwarded_binders;
         self.terminate(Terminator::InvokeNoNormal {
             edge,
             static_reach_binding,
@@ -1573,32 +1566,34 @@ impl<'a> Lowering<'a> {
             return Err(self.internal("call lost its complete ordered theorem supplies"));
         }
         for (position, proof) in proof_arguments.iter().enumerate() {
-            self.theorem_citations.push(terminal_psi::TheoremCitation {
-                machine: self.id,
-                site: InvocationSite::Operation(operation),
-                proof_position: self.position(position)?,
-                source: proof.source,
-                derivations: Vec::new(),
-                instantiation: proof
-                    .instantiation
-                    .iter()
-                    .map(|source| terminal_psi::TheoremInstantiation {
-                        source: *source,
-                        derivations: Vec::new(),
-                    })
-                    .collect(),
-            });
+            self.outputs
+                .theorem_citations
+                .push(terminal_psi::TheoremCitation {
+                    machine: self.id,
+                    site: InvocationSite::Operation(operation),
+                    proof_position: self.position(position)?,
+                    source: proof.source,
+                    derivations: Vec::new(),
+                    instantiation: proof
+                        .instantiation
+                        .iter()
+                        .map(|source| terminal_psi::TheoremInstantiation {
+                            source: *source,
+                            derivations: Vec::new(),
+                        })
+                        .collect(),
+                });
         }
 
         if let Some(designated) = designated {
-            self.designated.push((operation, designated));
+            self.outputs.designated.push((operation, designated));
         }
         if let CallTarget::Boundary {
             installed_interrupt: Some(site),
             ..
         } = callee
         {
-            self.installed_interrupts.push((operation, *site));
+            self.outputs.installed_interrupts.push((operation, *site));
         }
         let requirements = self.invocation(
             InvocationSite::Operation(operation),
@@ -1789,7 +1784,7 @@ impl<'a> Lowering<'a> {
                     self.internal("a static callback application has no exact machine call")
                 );
             };
-            self.static_reach_applications.push(
+            self.outputs.static_reach_applications.push(
                 terminal_psi::static_reach::StaticReachApplication {
                     caller: self.id,
                     site: InvocationSite::Operation(operation),
@@ -1798,16 +1793,8 @@ impl<'a> Lowering<'a> {
                 },
             );
         }
-        if !forwarded_binders.is_empty() {
-            let EvaluatedCallTarget::Machine(callee) = target else {
-                return Err(self.internal("a forwarded callback call has no exact machine callee"));
-            };
-            self.forwarded_calls
-                .push(terminal_psi::ClosedForwardedCall {
-                    site: terminal_psi::CallSite::Operation(operation),
-                    callee,
-                    bindings: forwarded_binders.to_vec(),
-                });
+        if !forwarded_binders.is_empty() && !matches!(target, EvaluatedCallTarget::Machine(_)) {
+            return Err(self.internal("a forwarded callback call has no exact machine callee"));
         }
         self.returned_loans(&arguments.loans, operation)?;
         if empty_operation_result {

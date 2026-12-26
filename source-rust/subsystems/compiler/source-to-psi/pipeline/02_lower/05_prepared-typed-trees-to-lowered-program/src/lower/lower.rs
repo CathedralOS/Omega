@@ -103,12 +103,8 @@ use crate::body::{Body, Signature, Signatures, Statement, ValueType};
 use crate::canonical;
 use crate::{MachineSources, SourceOrigin, Unpositioned, Unserved, refuse, reject};
 
-#[derive(Debug)]
-pub(crate) struct Lowered {
-    pub machine: TerminalMachine,
-    pub packages: terminal_psi::TerminalPackageCatalog,
-    pub tables: MachineTables,
-    pub sources: MachineSources,
+#[derive(Debug, Default)]
+pub(crate) struct LoweredOutputs {
     pub designated: Vec<(OperationId, crate::DesignatedOperands)>,
     pub installed_interrupts: Vec<(OperationId, usize)>,
     pub theorem_applications: Vec<terminal_psi::TheoremApplication>,
@@ -116,10 +112,49 @@ pub(crate) struct Lowered {
     pub static_reach_applications: Vec<terminal_psi::static_reach::StaticReachApplication>,
     /// Block invariants for loop heads with `requires` clauses, in head order.
     pub invariants: Vec<ScalarBlockInvariant>,
+    /// Declared qualifications per created value (`None` for synthetic proof values).
     pub value_qualifications: Vec<Option<crate::body::Qualification>>,
     pub coercions: Vec<terminal_psi::ScalarQualificationCoercion>,
     pub structural_changes: Vec<terminal_psi::StructuralQualificationChange>,
     pub control_scalar_uses: Vec<(ScalarType, crate::body::Qualification)>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Lowered {
+    pub machine: TerminalMachine,
+    pub packages: terminal_psi::TerminalPackageCatalog,
+    pub tables: MachineTables,
+    pub sources: MachineSources,
+    pub outputs: LoweredOutputs,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::lower) struct DemandedPlace {
+    pub content: Option<ScalarType>,
+    pub case: Option<StructuralTypeId>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::lower) struct RankSlice {
+    pub start: u32,
+    pub len: u32,
+}
+
+impl RankSlice {
+    pub const EMPTY: Self = Self { start: 0, len: 0 };
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::lower) enum RankTransferTarget {
+    Member(MachineId),
+    AssemblyBlock(BlockId),
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::lower) struct RankTransfer {
+    pub source: BlockId,
+    pub target: RankTransferTarget,
+    pub ranks: RankSlice,
 }
 
 /// One cycle member lowered as a loop head, with its block and parameters.
@@ -187,7 +222,7 @@ pub(crate) fn machine_with_read_only_qualifications(
     )?;
     lowering.tables.realized_guarantees = realized_guarantees.to_vec();
     lowering.frame_types = Some(frame_types);
-    lowering.non_tail_component = non_tail_component.to_vec();
+    lowering.non_tail_component = non_tail_component;
     // Bodyless requirements keep only their signature and drop the entry block.
     if requirement {
         lowering.blocks = IdTable::default();
@@ -456,21 +491,15 @@ impl<'a> Lowering<'a> {
             callables,
             boundaries,
             roots: IdTable::default(),
-            demanded_contents: Vec::new(),
-            demanded_cases: Vec::new(),
+            demanded_places: Vec::new(),
             path: Vec::new(),
             tables: MachineTables::default(),
             pending_collection_contracts: Vec::new(),
             writes: Vec::new(),
             sources: MachineSources::default(),
-            designated: Vec::new(),
-            installed_interrupts: Vec::new(),
-            static_reach_applications: Vec::new(),
-            forwarded_calls: Vec::new(),
+            outputs: LoweredOutputs::default(),
             packages: Default::default(),
             package_uses: Default::default(),
-            theorem_applications: Vec::new(),
-            theorem_citations: Vec::new(),
             call_formations: Vec::new(),
             blocks: IdTable::default(),
             operation_locations: IdTable::default(),
@@ -489,25 +518,20 @@ impl<'a> Lowering<'a> {
             slot_homes: &[],
             join_reads: None,
             qualifications,
-            value_qualifications: Vec::new(),
-            coercions: Vec::new(),
-            structural_changes: Vec::new(),
-            control_scalar_uses: Vec::new(),
             published: Vec::new(),
             heads: Vec::new(),
-            invariants: Vec::new(),
             machine_structural_parameters: Vec::new(),
             borrowed_roots: Vec::new(),
             assembly_target_requirement: RegisterTargetApplicability::Any,
             assembly_hardware_entry: None,
             owns_body: true,
             fallthrough: None,
+            rank_values: Vec::new(),
             block_ranks: IdTable::default(),
             active_rank: None,
-            member_rank_bounds: Vec::new(),
-            successor_ranks: Vec::new(),
-            assembly_rank_transfers: Vec::new(),
-            non_tail_component: Vec::new(),
+            member_rank_bounds: RankSlice::EMPTY,
+            rank_transfers: Vec::new(),
+            non_tail_component: &[],
         }
     }
 }
@@ -859,17 +883,10 @@ struct Lowering<'a> {
     callables: &'a crate::callables::CallableNamespace,
     boundaries: &'a crate::declare::boundaries::BoundaryNamespace,
     qualifications: &'a crate::qualifications::Qualifications,
-    /// Declared qualifications per created value (`None` for synthetic proof values).
-    value_qualifications: Vec<Option<crate::body::Qualification>>,
-    coercions: Vec<terminal_psi::ScalarQualificationCoercion>,
-    structural_changes: Vec<terminal_psi::StructuralQualificationChange>,
-    control_scalar_uses: Vec<(ScalarType, crate::body::Qualification)>,
     /// Root structural places allocated in this machine, indexed by `PlaceId`.
     roots: IdTable<PlaceId, (StructuralPlaceKind, StructuralTypeId)>,
-    /// Scalar leaves read by operations or clauses, used to name entry/exit snapshots.
-    demanded_contents: Vec<Option<ScalarType>>,
-    /// Sum places whose tags are read at boundaries; lowering names one Boolean per case.
-    demanded_cases: Vec<Option<StructuralTypeId>>,
+    /// Scalar leaves and sum tags read by operations or clauses, indexed by `ExactPlaceId`.
+    demanded_places: Vec<DemandedPlace>,
     /// Branch facts (`cond == bool`) on the path to `current`, in program
     /// order. Case dispatch choices live in `selected`, not here.
     path: Vec<Proposition>,
@@ -878,14 +895,9 @@ struct Lowering<'a> {
     /// Lowering-only log of storage writes in program order.
     writes: Vec<places::WriteRow>,
     sources: MachineSources,
-    designated: Vec<(OperationId, crate::DesignatedOperands)>,
-    installed_interrupts: Vec<(OperationId, usize)>,
+    outputs: LoweredOutputs,
     packages: terminal_psi::TerminalPackageCatalog,
     package_uses: packages::PackageUses,
-    theorem_applications: Vec<terminal_psi::TheoremApplication>,
-    theorem_citations: Vec<terminal_psi::TheoremCitation>,
-    static_reach_applications: Vec<terminal_psi::static_reach::StaticReachApplication>,
-    forwarded_calls: Vec<terminal_psi::ClosedForwardedCall>,
     call_formations: Vec<terminal_psi::CallFormation>,
     blocks: IdTable<BlockId, Draft>,
     /// Block and index of each emitted operation for O(1) lookup.
@@ -916,7 +928,6 @@ struct Lowering<'a> {
     published: Vec<ObligationId>,
     /// Loop heads for this machine's call cycle (empty if acyclic).
     heads: Vec<Head>,
-    invariants: Vec<ScalarBlockInvariant>,
     /// Machine structural parameters, retained for store restriction queries.
     machine_structural_parameters: Vec<StructuralParameterDeclaration>,
     /// Sorted borrowed parameter roots; borrows beneath them reborrow the
@@ -928,24 +939,16 @@ struct Lowering<'a> {
     assembly_hardware_entry: Option<terminal_psi::AssemblyHardwareEntry>,
     /// Empty fallthrough block after a guarded arm, used to record unguarded branches.
     fallthrough: Option<crate::Branch>,
+    /// Append-only pool of observed rank tuples indexed by `RankSlice`.
+    rank_values: Vec<terminal_psi::TerminalIntegerRankValue>,
     /// Ranking measures captured per block; tail jumps measure successor values separately.
-    block_ranks: IdTable<BlockId, Option<Vec<terminal_psi::TerminalIntegerRankValue>>>,
-    active_rank: Option<Vec<terminal_psi::TerminalIntegerRankValue>>,
-    member_rank_bounds: Vec<terminal_psi::TerminalIntegerRankValue>,
-    successor_ranks: Vec<(
-        BlockId,
-        MachineId,
-        Vec<terminal_psi::TerminalIntegerRankValue>,
-    )>,
-    /// Each edge into a ranked `asm machine` block, from its source block to
-    /// its target, with the register value it passes as the target's rank.
-    assembly_rank_transfers: Vec<(
-        BlockId,
-        BlockId,
-        Vec<terminal_psi::TerminalIntegerRankValue>,
-    )>,
+    block_ranks: IdTable<BlockId, Option<RankSlice>>,
+    active_rank: Option<RankSlice>,
+    member_rank_bounds: RankSlice,
+    /// Tail-jump and assembly-block rank transfers referencing `rank_values`.
+    rank_transfers: Vec<RankTransfer>,
     /// Non-tail ranked cycle members during compile-time evaluation (empty otherwise).
-    non_tail_component: Vec<MachineId>,
+    non_tail_component: &'a [MachineId],
 }
 
 /// Outcome of lowering an expression: a value, or the non-returning site that ended control.
@@ -1026,16 +1029,35 @@ impl<'a> Lowering<'a> {
         Some(self.borrowed_roots[index].1)
     }
 
+    pub(in crate::lower) fn push_ranks(
+        &mut self,
+        values: &[terminal_psi::TerminalIntegerRankValue],
+    ) -> RankSlice {
+        let start = u32::try_from(self.rank_values.len()).expect("rank pool exceeds u32");
+        let len = u32::try_from(values.len()).expect("rank tuple exceeds u32");
+        self.rank_values.extend_from_slice(values);
+        RankSlice { start, len }
+    }
+
+    pub(in crate::lower) fn rank_slice(
+        &self,
+        slice: RankSlice,
+    ) -> &[terminal_psi::TerminalIntegerRankValue] {
+        let start = slice.start as usize;
+        &self.rank_values[start..start + slice.len as usize]
+    }
+
     fn qualify(
         &mut self,
         value: ValueId,
         qualification: crate::body::Qualification,
     ) -> Checked<()> {
-        self.value_qualifications
+        self.outputs
+            .value_qualifications
             .resize(self.tables.values.len(), None);
         let slot = usize::try_from(value.get() - 1)
             .ok()
-            .and_then(|index| self.value_qualifications.get_mut(index))
+            .and_then(|index| self.outputs.value_qualifications.get_mut(index))
             .ok_or_else(|| terminal_check_tables::Refusal {
                 reason: RefusalReason::ForeignIdentity,
                 site: terminal_check_tables::RefusalSite::Machine(self.id, Construct::Machine),
@@ -1241,7 +1263,7 @@ impl<'a> Lowering<'a> {
                         id,
                     )?);
                 }
-                self.invariants.push(ScalarBlockInvariant {
+                self.outputs.invariants.push(ScalarBlockInvariant {
                     machine: id,
                     header: block,
                     predicate: canonical::conjunction(clauses, id)?,
@@ -1619,6 +1641,7 @@ impl<'a> Lowering<'a> {
             }
             if !equalities.is_empty() {
                 if let Some(row) = self
+                    .outputs
                     .invariants
                     .iter_mut()
                     .find(|row| row.header == head.block)
@@ -1626,7 +1649,7 @@ impl<'a> Lowering<'a> {
                     equalities.push(std::mem::replace(&mut row.predicate, Proposition::Truth));
                     row.predicate = canonical::conjunction(equalities, self.id)?;
                 } else {
-                    self.invariants.push(ScalarBlockInvariant {
+                    self.outputs.invariants.push(ScalarBlockInvariant {
                         machine: self.id,
                         header: head.block,
                         predicate: canonical::conjunction(equalities, self.id)?,
@@ -1654,6 +1677,7 @@ impl<'a> Lowering<'a> {
                     .any(|(arg_edge, _)| arg_edge == edge);
                 let has_invariant = !is_dispatch
                     && self
+                        .outputs
                         .invariants
                         .iter()
                         .any(|invariant| invariant.header == target);
@@ -1679,7 +1703,7 @@ impl<'a> Lowering<'a> {
                 source,
             );
             // Attach arrival checks to declared head invariants (joins have no invariant row).
-            for invariant in &mut self.invariants {
+            for invariant in &mut self.outputs.invariants {
                 if invariant.header == target {
                     invariant
                         .arrivals
@@ -1723,7 +1747,7 @@ impl<'a> Lowering<'a> {
         let mut proof =
             contract_header(contract, self.signature, formals, result, ensures, &outcome);
         self.qualify_contract(&mut proof)?;
-        Ok((proof, self.value_qualifications))
+        Ok((proof, self.outputs.value_qualifications))
     }
 
     fn finish(
@@ -1834,17 +1858,8 @@ impl<'a> Lowering<'a> {
             machine,
             tables: self.tables,
             sources: self.sources,
-            designated: self.designated,
-            installed_interrupts: self.installed_interrupts,
-            theorem_applications: self.theorem_applications,
-            theorem_citations: self.theorem_citations,
-            static_reach_applications: self.static_reach_applications,
             packages: self.packages,
-            invariants: self.invariants,
-            value_qualifications: self.value_qualifications,
-            coercions: self.coercions,
-            structural_changes: self.structural_changes,
-            control_scalar_uses: self.control_scalar_uses,
+            outputs: self.outputs,
         })
     }
 }
@@ -1888,10 +1903,11 @@ pub(crate) fn apply_machine_qualifications(
     qualifications: &mut crate::qualifications::Qualifications,
 ) -> Checked<()> {
     let id = lowered.machine.id;
-    for (scalar_type, qualification) in lowered.control_scalar_uses.drain(..) {
+    for (scalar_type, qualification) in lowered.outputs.control_scalar_uses.drain(..) {
         qualifications.scalar(id, scalar_type, qualification)?;
     }
     if lowered
+        .outputs
         .value_qualifications
         .iter()
         .any(|entry| entry.is_some_and(|qualification| !qualification.is_none()))
@@ -1899,7 +1915,7 @@ pub(crate) fn apply_machine_qualifications(
         qualify_contract_declarations(
             qualifications,
             id,
-            &lowered.value_qualifications,
+            &lowered.outputs.value_qualifications,
             &mut lowered.machine.contract,
         )?;
         for block in &mut lowered.machine.blocks {
@@ -1911,7 +1927,7 @@ pub(crate) fn apply_machine_qualifications(
                 qualify_declaration_value(
                     qualifications,
                     id,
-                    &lowered.value_qualifications,
+                    &lowered.outputs.value_qualifications,
                     value,
                 )?;
             }
@@ -1920,7 +1936,7 @@ pub(crate) fn apply_machine_qualifications(
                     qualify_declaration_value(
                         qualifications,
                         id,
-                        &lowered.value_qualifications,
+                        &lowered.outputs.value_qualifications,
                         value,
                     )?;
                 }
@@ -1931,10 +1947,10 @@ pub(crate) fn apply_machine_qualifications(
     qualifications
         .catalog
         .coercions
-        .append(&mut lowered.coercions);
+        .append(&mut lowered.outputs.coercions);
     qualifications
         .structural_changes
-        .append(&mut lowered.structural_changes);
+        .append(&mut lowered.outputs.structural_changes);
     qualifications.complete(&lowered.machine, coercions_start)?;
     Ok(())
 }

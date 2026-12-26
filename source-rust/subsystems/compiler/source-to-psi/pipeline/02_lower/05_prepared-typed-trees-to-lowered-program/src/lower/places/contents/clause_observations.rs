@@ -544,7 +544,7 @@ impl Lowering<'_> {
             .contract
             .requires
             .iter()
-            .chain(self.invariants.iter().map(|row| &row.predicate))
+            .chain(self.outputs.invariants.iter().map(|row| &row.predicate))
         {
             clause.visit_scalar_terms(|term| {
                 let ScalarTerm::StructuralRead {
