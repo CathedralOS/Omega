@@ -241,12 +241,11 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
     Ok(())
 }
 
-/// Reusable O(1) epoch-stamped lookup table mapping `VirtualRegisterId` to the
-/// first matching assignment index across all functions in `lower_functions`.
+/// Reusable O(1) generation-stamped lookup table mapping `VirtualRegisterId` to
+/// the first matching assignment index across all functions in `lower_functions`.
 #[derive(Default)]
 struct HomeLookupScratch {
-    slots: Vec<(u32, u32)>, // (epoch, assignment_index)
-    epoch: u32,
+    slots: selected_instructions::scratch::StampMap<u32>,
 }
 
 impl HomeLookupScratch {
@@ -254,57 +253,34 @@ impl HomeLookupScratch {
         &mut self,
         homes: &'homes FunctionRegisterHomes,
     ) -> PreparedHomes<'homes, '_> {
-        let sorted_storage;
-        let (assignments, max_id) = if homes
+        let assignments = if homes
             .assignments
             .is_sorted_by_key(|home| home.virtual_register)
         {
-            let max_id = homes
-                .assignments
-                .last()
-                .map_or(0, |home| home.virtual_register.0 as usize);
-            (PreparedAssignments::Borrowed(&homes.assignments), max_id)
+            PreparedAssignments::Borrowed(&homes.assignments)
         } else {
             let mut sorted = homes.assignments.iter().collect::<Vec<_>>();
             sorted.sort_by_key(|home| home.virtual_register);
-            let max_id = sorted
-                .last()
-                .map_or(0, |home| home.virtual_register.0 as usize);
-            sorted_storage = sorted;
-            (PreparedAssignments::Sorted(sorted_storage), max_id)
+            PreparedAssignments::Sorted(sorted)
         };
-        let len = homes.assignments.len();
-        let dense_limit = len.saturating_mul(4).saturating_add(256);
-        let dense_slots = if len > 0 && max_id <= dense_limit {
-            if self.epoch == u32::MAX {
-                self.slots.fill((0, 0));
-                self.epoch = 1;
-            } else {
-                self.epoch += 1;
-            }
-            let epoch = self.epoch;
-            if self.slots.len() <= max_id {
-                self.slots.resize(max_id + 1, (0, 0));
-            }
+        let dense_slots = if !homes.assignments.is_empty() {
+            self.slots.clear();
+            self.slots.prepare_len(homes.assignments.len());
             match &assignments {
                 PreparedAssignments::Borrowed(slice) => {
                     for (home_index, home) in slice.iter().enumerate() {
-                        let slot = &mut self.slots[home.virtual_register.0 as usize];
-                        if slot.0 != epoch {
-                            *slot = (epoch, home_index as u32);
-                        }
+                        self.slots
+                            .get_or_insert_with(home.virtual_register.0, || home_index as u32);
                     }
                 }
                 PreparedAssignments::Sorted(vec) => {
                     for (home_index, home) in vec.iter().enumerate() {
-                        let slot = &mut self.slots[home.virtual_register.0 as usize];
-                        if slot.0 != epoch {
-                            *slot = (epoch, home_index as u32);
-                        }
+                        self.slots
+                            .get_or_insert_with(home.virtual_register.0, || home_index as u32);
                     }
                 }
             }
-            Some((self.slots.as_slice(), epoch))
+            Some(&self.slots)
         } else {
             None
         };
@@ -321,10 +297,10 @@ enum PreparedAssignments<'homes> {
 }
 
 // Stable-sorted view over a function's home assignments paired with an optional
-// epoch-stamped O(1) dense index so lookups avoid `partition_point` on sparse gaps.
+// generation-stamped O(1) index so lookups avoid `partition_point` on sparse gaps.
 struct PreparedHomes<'homes, 'scratch> {
     assignments: PreparedAssignments<'homes>,
-    dense_slots: Option<(&'scratch [(u32, u32)], u32)>,
+    dense_slots: Option<&'scratch selected_instructions::scratch::StampMap<u32>>,
 }
 
 impl<'homes, 'scratch> PreparedHomes<'homes, 'scratch> {
@@ -338,13 +314,8 @@ impl<'homes, 'scratch> PreparedHomes<'homes, 'scratch> {
 
     #[inline]
     fn get(&self, register: VirtualRegisterId) -> Option<&'homes VirtualRegisterHome> {
-        let dense = register.0 as usize;
-        if let Some((slots, epoch)) = self.dense_slots {
-            let &(slot_epoch, home_index) = slots.get(dense)?;
-            if slot_epoch != epoch {
-                return None;
-            }
-            let home_index = home_index as usize;
+        if let Some(slots) = self.dense_slots {
+            let home_index = *slots.get(register.0)? as usize;
             return match &self.assignments {
                 PreparedAssignments::Borrowed(slice) => slice.get(home_index),
                 PreparedAssignments::Sorted(vec) => vec.get(home_index).copied(),
@@ -408,7 +379,6 @@ impl UnitListUnions {
 /// Tables one lowering reuses across functions.
 #[derive(Default)]
 struct LoweringScratch {
-    candidates: Vec<FormCandidate>,
     home_lookup: HomeLookupScratch,
     unions: UnitListUnions,
 }
@@ -457,6 +427,7 @@ fn lower_functions(
         MachineRowsBuilder::with_capacity(selected.functions.len(), block_count, instruction_count);
     let mut runs = Vec::with_capacity(selected.functions.len());
     let mut scratch = LoweringScratch::default();
+    let mut candidates = Vec::new();
     for (function_index, function) in selected.functions.iter().enumerate() {
         let home_function = homes
             .functions
@@ -476,12 +447,13 @@ fn lower_functions(
             &view_info,
             rules,
             &mut rows,
+            &mut candidates,
             &mut scratch,
         )
         .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
         runs.push(
             rules
-                .run_with_candidates(function_index, function, &mut rows, &scratch.candidates)
+                .run_with_candidates(function_index, function, &mut rows, &candidates)
                 .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?,
         );
     }
@@ -500,10 +472,10 @@ fn lower_function(
     view_info: &[ViewInfo],
     rules: &DeclaredFormRules,
     rows: &mut MachineRowsBuilder,
+    candidates: &mut Vec<FormCandidate>,
     scratch: &mut LoweringScratch,
 ) -> Result<(), PostAllocationMachineError> {
     let LoweringScratch {
-        candidates,
         home_lookup,
         unions,
     } = scratch;
