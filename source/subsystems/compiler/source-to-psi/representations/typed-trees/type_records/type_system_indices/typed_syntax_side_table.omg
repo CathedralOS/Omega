@@ -6598,6 +6598,12 @@ public machine is_ok(
     typed.refusal.kind == TYPE_REFUSAL_NONE
 }
 
+public machine type_pool_capacity(
+    pool: @TypePool
+) -> u64 {
+    pool.kind.length
+}
+
 public machine record_refusal(
     typed: @mutable TypedSyntaxSideTable,
     kind: u8,
