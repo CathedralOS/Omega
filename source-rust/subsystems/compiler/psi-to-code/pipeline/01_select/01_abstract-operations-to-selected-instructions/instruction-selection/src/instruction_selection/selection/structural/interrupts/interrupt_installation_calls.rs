@@ -81,13 +81,15 @@ pub(crate) fn emit(
         function,
         source,
         call,
-        owner,
-        key,
-        constraint,
-        environment,
-        builder.call_key_index,
-        builder.call_tables,
-        true,
+        crate::instruction_selection::selection::scalar_call_abi::ResolvedCallValidation {
+            owner,
+            key,
+            row: constraint,
+            environment,
+            key_index: builder.call_key_index,
+            call_tables: builder.call_tables,
+            key_already_verified: true,
+        },
     )?;
     let invocation = Invocation { row, call };
     let mut operands = crate::instruction_selection::selection::construction::scalar_graph::call_arguments::marshal(

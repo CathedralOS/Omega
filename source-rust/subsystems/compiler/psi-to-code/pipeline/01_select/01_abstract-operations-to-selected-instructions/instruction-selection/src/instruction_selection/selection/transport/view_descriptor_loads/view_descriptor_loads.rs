@@ -402,24 +402,26 @@ fn cleanup_inner(
         blocks.clear();
         blocks.resize(function.blocks.len(), PureCseBlockSlot::default());
         let available_words = &mut scratch.available_words;
+        let reuse_context = DescriptorReuseContext {
+            function,
+            inst_accesses: &indexes.inst_accesses,
+            usage: &indexes.usage,
+            base_view: &base_view,
+            view_places,
+            mutability: &mutability,
+            foreign_call_ops,
+            is_hoisted_vreg,
+        };
         if let Some(entry_idx) = cfg.entry_idx {
             available_words.clear();
             reuse_in_dom_tree(
                 entry_idx,
-                function,
-                &indexes.inst_accesses,
-                &indexes.usage,
-                &base_view,
-                view_places,
+                reuse_context,
                 cfg,
-                &mutability,
-                foreign_call_ops,
-                is_hoisted_vreg,
                 available_words,
                 0,
                 blocks,
-                vregs,
-                &mut any_substituted,
+                (vregs, &mut any_substituted),
             );
         }
         for (block_idx, slot) in blocks.iter().enumerate() {
@@ -429,14 +431,7 @@ fn cleanup_inner(
             available_words.clear();
             reuse_in_block(
                 block_idx,
-                function,
-                &indexes.inst_accesses,
-                &indexes.usage,
-                &base_view,
-                view_places,
-                &mutability,
-                foreign_call_ops,
-                is_hoisted_vreg,
+                reuse_context,
                 available_words,
                 0,
                 vregs,
@@ -607,15 +602,16 @@ fn cleanup_inner(
     ) {
         any_changed = true;
     }
-    if reuse_pure_expressions_with_scratch(
+    if scratch.pure_cse.reuse_pure_expressions(
         function,
         callee_saved_fp_regs,
-        &mut shared_cfg,
-        reusable_cfg,
-        cfg_scratch,
+        PureCseCfg {
+            shared_cfg: &mut shared_cfg,
+            reusable_cfg,
+            cfg_scratch,
+        },
         &mut index_pool,
         foreign_call_ops,
-        &mut scratch.pure_cse,
     ) {
         any_changed = true;
     }
@@ -2146,16 +2142,16 @@ mod dominators_and_mutability;
 mod euler_dominator_tests;
 mod pure_cse;
 
-#[cfg(test)]
-use dominators_and_mutability::{compute_dominator_euler_tour, expand_aliased_written_places};
 use dominators_and_mutability::{
-    hoist_entry_parameter_descriptor_loads, is_internal_omega_call,
+    DescriptorReuseContext, hoist_entry_parameter_descriptor_loads, is_internal_omega_call,
     is_plain_store_with_explicit_writes, reuse_in_block, reuse_in_dom_tree,
 };
+#[cfg(test)]
+use dominators_and_mutability::{compute_dominator_euler_tour, expand_aliased_written_places};
 use pure_cse::{
-    PureExpr, integer_value_u64_bits, is_cse_call_barrier, is_exact_arithmetic_instruction,
-    preserves_exact_arithmetic_provenance, resolve_substitution,
-    reuse_pure_expressions_with_scratch, same_register_class_and_type,
+    PureCseCfg, PureExpr, integer_value_u64_bits, is_cse_call_barrier,
+    is_exact_arithmetic_instruction, preserves_exact_arithmetic_provenance, resolve_substitution,
+    same_register_class_and_type,
 };
 
 #[cfg(test)]

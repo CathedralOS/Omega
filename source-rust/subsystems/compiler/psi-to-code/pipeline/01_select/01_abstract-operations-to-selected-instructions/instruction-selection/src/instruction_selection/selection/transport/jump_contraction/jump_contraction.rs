@@ -634,16 +634,20 @@ fn contract_inner(
                                 ) {
                                     if can_fold_target(
                                         function,
-                                        first_block,
-                                        next,
-                                        a_jump,
-                                        a_succ,
-                                        None,
-                                        &copy_spec,
-                                        slots,
-                                        block_slot_count,
-                                        &block_access_owner,
-                                        &block_param_vregs,
+                                        FoldTarget {
+                                            first_block,
+                                            second_block: next,
+                                            jump_to_b: a_jump,
+                                            edge_to_b: a_succ,
+                                            via_edge: None,
+                                        },
+                                        ContractionViews {
+                                            copy_spec: &copy_spec,
+                                            slots,
+                                            block_slot_count,
+                                            block_access_owner: &block_access_owner,
+                                            block_param_vregs: &block_param_vregs,
+                                        },
                                         &mut bound_param_scratch,
                                     ) {
                                         action = Some(Action::FoldDirect {
@@ -702,16 +706,20 @@ fn contract_inner(
                                             )
                                             && can_fold_target(
                                                 function,
-                                                first_block,
-                                                second_block,
-                                                e_jump,
-                                                e_succ,
-                                                Some((next, a_jump, a_succ)),
-                                                &copy_spec,
-                                                slots,
-                                                block_slot_count,
-                                                &block_access_owner,
-                                                &block_param_vregs,
+                                                FoldTarget {
+                                                    first_block,
+                                                    second_block,
+                                                    jump_to_b: e_jump,
+                                                    edge_to_b: e_succ,
+                                                    via_edge: Some((next, a_jump, a_succ)),
+                                                },
+                                                ContractionViews {
+                                                    copy_spec: &copy_spec,
+                                                    slots,
+                                                    block_slot_count,
+                                                    block_access_owner: &block_access_owner,
+                                                    block_param_vregs: &block_param_vregs,
+                                                },
                                                 &mut bound_param_scratch,
                                             )
                                         {
@@ -1338,25 +1346,48 @@ fn block_has_terminator_settlement(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct FoldTarget<'a> {
+    first_block: &'a selected_instructions::SelectedBlock,
+    second_block: &'a selected_instructions::SelectedBlock,
+    jump_to_b: &'a SelectedInstruction,
+    edge_to_b: &'a selected_instructions::SelectedSuccessor,
+    via_edge: Option<(
+        &'a selected_instructions::SelectedBlock,
+        &'a SelectedInstruction,
+        &'a selected_instructions::SelectedSuccessor,
+    )>,
+}
+
+#[derive(Clone, Copy)]
+struct ContractionViews<'a> {
+    copy_spec: &'a CopySpec,
+    slots: &'a [ContractionBlockSlot],
+    block_slot_count: usize,
+    block_access_owner: &'a [Option<BlockId>],
+    block_param_vregs: &'a [VirtualRegisterId],
+}
+
 fn can_fold_target(
     function: &SelectedFunction,
-    first_block: &selected_instructions::SelectedBlock,
-    second_block: &selected_instructions::SelectedBlock,
-    jump_to_b: &SelectedInstruction,
-    edge_to_b: &selected_instructions::SelectedSuccessor,
-    via_edge: Option<(
-        &selected_instructions::SelectedBlock,
-        &SelectedInstruction,
-        &selected_instructions::SelectedSuccessor,
-    )>,
-    copy_spec: &CopySpec,
-    slots: &[ContractionBlockSlot],
-    block_slot_count: usize,
-    block_access_owner: &[Option<BlockId>],
-    block_param_vregs: &[VirtualRegisterId],
+    target: FoldTarget<'_>,
+    views: ContractionViews<'_>,
     bound_params: &mut Vec<VirtualRegisterId>,
 ) -> bool {
+    let FoldTarget {
+        first_block,
+        second_block,
+        jump_to_b,
+        edge_to_b,
+        via_edge,
+    } = target;
+    let ContractionViews {
+        copy_spec,
+        slots,
+        block_slot_count,
+        block_access_owner,
+        block_param_vregs,
+    } = views;
     if matches!(
         second_block.terminator,
         SelectedTerminator::OperationTrap { .. }

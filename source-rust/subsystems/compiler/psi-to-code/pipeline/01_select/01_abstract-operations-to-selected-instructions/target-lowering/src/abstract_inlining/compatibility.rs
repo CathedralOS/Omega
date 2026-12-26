@@ -442,27 +442,56 @@ pub(super) fn collect_feature_probe_branch_blocks(caller: &AbstractFunction) -> 
     any_guarded.then_some(guarded)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct InlineSearchContext<'a> {
+    pub(super) read_slots: &'a [Option<AbstractFunction>],
+    pub(super) caller_idx: usize,
+    pub(super) machine_index: &'a DenseIdMap<MachineId, usize>,
+    pub(super) is_cyclic: &'a [bool],
+    pub(super) call_site_counts: &'a [usize],
+    pub(super) callee_facts: &'a [CalleeInlineFacts],
+    pub(super) excluded_machines: &'a DenseIdMap<MachineId, ()>,
+    pub(super) lowering_facts: &'a AdmittedLoweringFacts,
+    pub(super) slice_borrows: &'a DenseIdMap<BoundaryMachineId, StructuralAccess>,
+    pub(super) structural_types: &'a [StructuralTypeDeclaration],
+    pub(super) layouts: &'a StructuralLayoutResolver<'a>,
+    pub(super) mode: InlineMode,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CallerScanState {
+    pub(super) caller_ops: usize,
+    pub(super) caller_local_bytes: u64,
+    pub(super) start_block: usize,
+    pub(super) start_op: usize,
+}
+
 pub(super) fn find_next_inline_site(
     caller: &AbstractFunction,
-    read_slots: &[Option<AbstractFunction>],
-    caller_idx: usize,
-    machine_index: &DenseIdMap<MachineId, usize>,
-    is_cyclic: &[bool],
-    call_site_counts: &[usize],
-    callee_facts: &[CalleeInlineFacts],
-    excluded_machines: &DenseIdMap<MachineId, ()>,
-    lowering_facts: &AdmittedLoweringFacts,
-    slice_borrows: &DenseIdMap<BoundaryMachineId, StructuralAccess>,
-    structural_types: &[StructuralTypeDeclaration],
-    layouts: &StructuralLayoutResolver<'_>,
-    mode: InlineMode,
-    caller_ops: usize,
-    caller_local_bytes: u64,
-    start_block: usize,
-    start_op: usize,
+    context: InlineSearchContext<'_>,
+    scan: CallerScanState,
     caller_roots: &mut Option<DenseIdMap<PlaceId, StructuralWindowRoot>>,
 ) -> Option<(usize, usize, usize)> {
+    let InlineSearchContext {
+        read_slots,
+        caller_idx,
+        machine_index,
+        is_cyclic,
+        call_site_counts,
+        callee_facts,
+        excluded_machines,
+        lowering_facts,
+        slice_borrows,
+        structural_types,
+        layouts,
+        mode,
+    } = context;
+    let CallerScanState {
+        caller_ops,
+        caller_local_bytes,
+        start_block,
+        start_op,
+    } = scan;
     let feature_probe_arms = collect_feature_probe_branch_blocks(caller);
     for (block_idx, block) in caller.blocks.iter().enumerate().skip(start_block) {
         if feature_probe_arms

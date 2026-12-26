@@ -477,19 +477,32 @@ pub(crate) fn empty_aggregate_placement(placement: &calling_conventions::ValuePl
         && placement.locations.is_empty()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(crate) struct ResolvedCallValidation<'a> {
+    pub(crate) owner: target_vocabulary::CallSiteOwner,
+    pub(crate) key: RegisterConstraintKey,
+    pub(crate) row: &'a RegisterInstructionConstraint,
+    pub(crate) environment: &'a ValidatedTargetRegisterEnvironment,
+    pub(crate) key_index: &'a key_index::CallKeyIndex,
+    pub(crate) call_tables: &'a function_tables::FunctionCallTables,
+    pub(crate) key_already_verified: bool,
+}
+
 pub(crate) fn validate_with_resolved_key(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     call: &LegalizedScalarCall,
-    owner: target_vocabulary::CallSiteOwner,
-    key: RegisterConstraintKey,
-    row: &RegisterInstructionConstraint,
-    environment: &ValidatedTargetRegisterEnvironment,
-    key_index: &key_index::CallKeyIndex,
-    call_tables: &function_tables::FunctionCallTables,
-    key_already_verified: bool,
+    validation: ResolvedCallValidation<'_>,
 ) -> Result<(), SelectedInstructionError> {
+    let ResolvedCallValidation {
+        owner,
+        key,
+        row,
+        environment,
+        key_index,
+        call_tables,
+        key_already_verified,
+    } = validation;
     let invalid = || SelectedInstructionError::unsupported_shape(function);
     let installation_role = if let target_vocabulary::CallSiteOwner::Installation {
         operation,
