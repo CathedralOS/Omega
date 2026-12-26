@@ -56,31 +56,54 @@ fn trace_spans(fragment: &FunctionFragment, stage: &str) {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct LivenessBlock {
+    live_in: u32,
+    live_out: u32,
+    exit_live: u32,
+    transfer_pass: u32,
+    transfer_gen: u32,
+    succ_start: u32,
+    succ_end: u32,
+    pred_start: u32,
+    pred_end: u32,
+    row_transfer_start: u32,
+    row_transfer_end: u32,
+    succ_seen_stamp: u32,
+    in_worklist: bool,
+}
+
 #[derive(Default)]
 struct LivenessScratch {
-    id_to_idx: Vec<(SelectedBlockId, u32)>,
-    succ_offsets: Vec<u32>,
-    succ_targets: Vec<u32>,
-    succ_seen_stamp: Vec<u32>,
-    exit_live: Vec<u32>,
-    block_transfer: Vec<(u32, u32)>,
-    pred_offsets: Vec<u32>,
-    pred_targets: Vec<u32>,
-    pred_cursors: Vec<u32>,
-    worklist: Vec<u32>,
-    in_worklist: Vec<bool>,
-    live_in: Vec<u32>,
-    live_out: Vec<u32>,
-    row_transfers: Vec<(u32, u32)>,
-    row_transfer_offsets: Vec<u32>,
+    blocks: Vec<LivenessBlock>,
     has_row_transfers: bool,
+}
+
+impl LivenessScratch {
+    #[inline]
+    fn clear_blocks(&mut self) {
+        self.blocks.clear();
+        self.has_row_transfers = false;
+    }
+
+    #[inline]
+    fn reset_blocks_all_live(&mut self, n: usize, mask: u32) {
+        self.blocks.clear();
+        self.blocks.resize(
+            n,
+            LivenessBlock {
+                live_in: mask,
+                live_out: mask,
+                ..LivenessBlock::default()
+            },
+        );
+        self.has_row_transfers = false;
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct PostAllocScratch {
     foreign_sites: ForeignSiteSet,
-    live_after_row: Vec<u32>,
-    aarch64_words: Vec<Option<u32>>,
     forward_reload: spill_reload::ForwardReloadScratch,
     liveness: LivenessScratch,
     sched: scheduler::SchedulerScratch,
@@ -241,19 +264,25 @@ pub(crate) fn optimize_function_fragment_with_scratch(
             entry_avx_proven,
         );
     }
+    let mut row_transfers: Vec<(u32, u32)> = Vec::new();
     scratch.liveness.has_row_transfers = false;
     if architecture == Architecture::X86_64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
-        compute_x86_64_live_in_out_into(fragment, contracts, ipra_enabled, &mut scratch.liveness);
+        compute_x86_64_live_in_out_into(
+            fragment,
+            contracts,
+            ipra_enabled,
+            &mut scratch.liveness,
+            &mut row_transfers,
+        );
     } else if architecture != Architecture::Aarch64 {
-        scratch.liveness.live_in.clear();
-        scratch.liveness.live_out.clear();
+        scratch.liveness.clear_blocks();
     }
     let mut rebuilt_escape = None;
     if architecture == Architecture::X86_64
         && !preserve_unwritten_volatiles
         && (2..=512).contains(&fragment.blocks.len())
-        && scratch.liveness.live_in.len() == fragment.blocks.len()
+        && scratch.liveness.blocks.len() == fragment.blocks.len()
         && spill_reload::has_any_cycle(
             fragment.blocks.len(),
             &successors,
@@ -269,10 +298,16 @@ pub(crate) fn optimize_function_fragment_with_scratch(
         } else {
             &escape
         };
+        let live_in: Vec<u32> = scratch
+            .liveness
+            .blocks
+            .iter()
+            .map(|block| block.live_in)
+            .collect();
         if spill_reload::promote_loop_invariant_reloads_with_escape(
             fragment,
             &successors,
-            &scratch.liveness.live_in,
+            &live_in,
             escape_ref,
         ) {
             changed = true;
@@ -282,6 +317,7 @@ pub(crate) fn optimize_function_fragment_with_scratch(
                 contracts,
                 ipra_enabled,
                 &mut scratch.liveness,
+                &mut row_transfers,
             );
         }
     }
@@ -300,23 +336,29 @@ pub(crate) fn optimize_function_fragment_with_scratch(
             return_live,
             ipra_enabled,
             &mut scratch.liveness,
+            &mut row_transfers,
         );
         return_live
     } else {
         AARCH64_ALL_GPRS
     };
+    let mut live_after_row: Vec<u32> = Vec::new();
+    let mut aarch64_words: Vec<Option<u32>> = Vec::new();
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
-        let block_live_out = scratch.liveness.live_out.get(block_idx).copied().unwrap_or(
+        let block_liveness = scratch.liveness.blocks.get(block_idx);
+        let block_live_out = block_liveness.map(|b| b.live_out).unwrap_or(
             if architecture == Architecture::Aarch64 {
                 u32::MAX
             } else {
                 0xffff | LIVE_FLAGS_BIT
             },
         );
-        let row_transfers = if scratch.liveness.has_row_transfers {
-            let start = scratch.liveness.row_transfer_offsets[block_idx] as usize;
-            let end = scratch.liveness.row_transfer_offsets[block_idx + 1] as usize;
-            Some(&scratch.liveness.row_transfers[start..end])
+        let block_row_transfers = if scratch.liveness.has_row_transfers {
+            block_liveness.map(|b| {
+                let start = b.row_transfer_start as usize;
+                let end = b.row_transfer_end as usize;
+                &row_transfers[start..end]
+            })
         } else {
             None
         };
@@ -329,10 +371,10 @@ pub(crate) fn optimize_function_fragment_with_scratch(
             deployment,
             &mut scratch.foreign_sites,
             single_block,
-            &mut scratch.live_after_row,
-            &mut scratch.aarch64_words,
+            &mut live_after_row,
+            &mut aarch64_words,
             &mut scratch.sched,
-            row_transfers,
+            block_row_transfers,
         );
     }
     changed |= elide_fallthrough_jumps(fragment);
@@ -591,12 +633,10 @@ fn compute_aarch64_live_in_out_into(
     return_live_out: u32,
     ipra_enabled: bool,
     scratch: &mut LivenessScratch,
+    row_transfers: &mut Vec<(u32, u32)>,
 ) {
-    scratch.live_in.clear();
-    scratch.live_out.clear();
-    scratch.row_transfers.clear();
-    scratch.row_transfer_offsets.clear();
-    scratch.has_row_transfers = false;
+    scratch.clear_blocks();
+    row_transfers.clear();
     let n = fragment.blocks.len();
     if n == 0 {
         return;
@@ -656,26 +696,31 @@ fn compute_aarch64_live_in_out_into(
             if !terminated {
                 exit_mask = AARCH64_LIVE_ALL_MASK;
             }
-            scratch.live_in.push(AARCH64_LIVE_ALL_MASK);
-            scratch.live_out.push(exit_mask);
+            scratch.blocks.push(LivenessBlock {
+                live_in: AARCH64_LIVE_ALL_MASK,
+                live_out: exit_mask,
+                ..LivenessBlock::default()
+            });
             return;
         }
     }
     if n >= u32::MAX as usize {
-        scratch.live_in.resize(n, AARCH64_LIVE_ALL_MASK);
-        scratch.live_out.resize(n, AARCH64_LIVE_ALL_MASK);
+        scratch.reset_blocks_all_live(n, AARCH64_LIVE_ALL_MASK);
         return;
     }
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-    scratch.id_to_idx.clear();
-    if !blocks_sorted {
-        scratch.id_to_idx.reserve(n);
-        for (idx, block) in fragment.blocks.iter().enumerate() {
-            scratch.id_to_idx.push((block.block, idx as u32));
-        }
-        scratch.id_to_idx.sort_unstable_by_key(|&(id, _)| id);
-    }
-    let id_to_idx = &scratch.id_to_idx;
+    let id_to_idx: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
+        Vec::new()
+    } else {
+        let mut entries: Vec<(SelectedBlockId, u32)> = fragment
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(idx, block)| (block.block, idx as u32))
+            .collect();
+        entries.sort_unstable_by_key(|&(id, _)| id);
+        entries
+    };
     let index_of = |id: SelectedBlockId| -> Option<u32> {
         if blocks_sorted {
             let direct = id.0 as usize;
@@ -699,19 +744,17 @@ fn compute_aarch64_live_in_out_into(
         }
     };
 
-    scratch.succ_offsets.clear();
-    scratch.succ_targets.clear();
-    scratch.succ_seen_stamp.clear();
-    scratch.succ_seen_stamp.resize(n, 0);
+    scratch.blocks.resize(n, LivenessBlock::default());
+    let mut succ_targets: Vec<u32> = Vec::new();
     let mut succ_stamp: u32 = 0;
-    scratch.exit_live.clear();
-    scratch.exit_live.resize(n, 0);
-    scratch.block_transfer.clear();
-    scratch.row_transfer_offsets.push(0);
-    scratch.succ_offsets.push(0);
     let mut transfers_ok = true;
     for (src, block) in fragment.blocks.iter().enumerate() {
         succ_stamp += 1;
+        let Ok(edge_start) = u32::try_from(succ_targets.len()) else {
+            scratch.reset_blocks_all_live(n, AARCH64_LIVE_ALL_MASK);
+            return;
+        };
+        let mut exit_live = 0u32;
         let mut terminated = false;
         for row in &block.instructions {
             if let Some(branch) = row.branch.as_deref() {
@@ -719,33 +762,33 @@ fn compute_aarch64_live_in_out_into(
                     FunctionFragmentBranchEvidence::Jump(jump) => {
                         if let Some(dst) = index_of(jump.target_block) {
                             let dst_idx = dst as usize;
-                            if scratch.succ_seen_stamp[dst_idx] != succ_stamp {
-                                scratch.succ_seen_stamp[dst_idx] = succ_stamp;
-                                scratch.succ_targets.push(dst);
+                            if scratch.blocks[dst_idx].succ_seen_stamp != succ_stamp {
+                                scratch.blocks[dst_idx].succ_seen_stamp = succ_stamp;
+                                succ_targets.push(dst);
                             }
                         } else {
-                            scratch.exit_live[src] = AARCH64_LIVE_ALL_MASK;
+                            exit_live = AARCH64_LIVE_ALL_MASK;
                         }
                         terminated = true;
                     }
                     FunctionFragmentBranchEvidence::Conditional(cond) => {
                         if let Some(taken) = index_of(cond.when_taken_block) {
                             let taken_idx = taken as usize;
-                            if scratch.succ_seen_stamp[taken_idx] != succ_stamp {
-                                scratch.succ_seen_stamp[taken_idx] = succ_stamp;
-                                scratch.succ_targets.push(taken);
+                            if scratch.blocks[taken_idx].succ_seen_stamp != succ_stamp {
+                                scratch.blocks[taken_idx].succ_seen_stamp = succ_stamp;
+                                succ_targets.push(taken);
                             }
                         } else {
-                            scratch.exit_live[src] = AARCH64_LIVE_ALL_MASK;
+                            exit_live = AARCH64_LIVE_ALL_MASK;
                         }
                         if let Some(fallthrough) = index_of(cond.when_fallthrough_block) {
                             let fallthrough_idx = fallthrough as usize;
-                            if scratch.succ_seen_stamp[fallthrough_idx] != succ_stamp {
-                                scratch.succ_seen_stamp[fallthrough_idx] = succ_stamp;
-                                scratch.succ_targets.push(fallthrough);
+                            if scratch.blocks[fallthrough_idx].succ_seen_stamp != succ_stamp {
+                                scratch.blocks[fallthrough_idx].succ_seen_stamp = succ_stamp;
+                                succ_targets.push(fallthrough);
                             }
                         } else {
-                            scratch.exit_live[src] = AARCH64_LIVE_ALL_MASK;
+                            exit_live = AARCH64_LIVE_ALL_MASK;
                         }
                         terminated = true;
                     }
@@ -755,7 +798,7 @@ fn compute_aarch64_live_in_out_into(
                 row.control,
                 FunctionFragmentControlProvenance::Return { .. }
             ) {
-                scratch.exit_live[src] |= return_live_out;
+                exit_live |= return_live_out;
                 terminated = true;
             } else if matches!(
                 row.control,
@@ -770,34 +813,30 @@ fn compute_aarch64_live_in_out_into(
                         ..
                     }
             ) {
-                scratch.exit_live[src] |= AARCH64_ALL_GPRS;
+                exit_live |= AARCH64_ALL_GPRS;
                 terminated = true;
             }
         }
         if !terminated {
             if src + 1 < n {
-                if scratch.succ_seen_stamp[src + 1] != succ_stamp {
-                    scratch.succ_seen_stamp[src + 1] = succ_stamp;
-                    scratch.succ_targets.push((src + 1) as u32);
+                if scratch.blocks[src + 1].succ_seen_stamp != succ_stamp {
+                    scratch.blocks[src + 1].succ_seen_stamp = succ_stamp;
+                    succ_targets.push((src + 1) as u32);
                 }
             } else {
-                scratch.exit_live[src] = AARCH64_LIVE_ALL_MASK;
+                exit_live = AARCH64_LIVE_ALL_MASK;
             }
         }
-        let Ok(edge_end) = u32::try_from(scratch.succ_targets.len()) else {
-            scratch.live_in.resize(n, AARCH64_LIVE_ALL_MASK);
-            scratch.live_out.resize(n, AARCH64_LIVE_ALL_MASK);
+        let Ok(edge_end) = u32::try_from(succ_targets.len()) else {
+            scratch.reset_blocks_all_live(n, AARCH64_LIVE_ALL_MASK);
             return;
         };
-        scratch.succ_offsets.push(edge_end);
 
         let mut pass = u32::MAX;
         let mut gen_mask = 0u32;
-        let block_row_start = scratch.row_transfers.len();
+        let block_row_start = row_transfers.len();
         if transfers_ok {
-            scratch
-                .row_transfers
-                .resize(block_row_start + block.instructions.len(), (u32::MAX, 0));
+            row_transfers.resize(block_row_start + block.instructions.len(), (u32::MAX, 0));
         }
         for (rev_offset, row) in block.instructions.iter().rev().enumerate() {
             let (keep, use_mask) =
@@ -806,21 +845,34 @@ fn compute_aarch64_live_in_out_into(
             gen_mask = (gen_mask & keep) | use_mask;
             if transfers_ok {
                 let dst = block_row_start + (block.instructions.len() - 1 - rev_offset);
-                scratch.row_transfers[dst] = (keep, use_mask);
+                row_transfers[dst] = (keep, use_mask);
             }
         }
+        let mut row_transfer_start = 0u32;
+        let mut row_transfer_end = 0u32;
         if transfers_ok {
-            if let Ok(end) = u32::try_from(scratch.row_transfers.len()) {
-                scratch.row_transfer_offsets.push(end);
+            if let (Ok(start), Ok(end)) = (
+                u32::try_from(block_row_start),
+                u32::try_from(row_transfers.len()),
+            ) {
+                row_transfer_start = start;
+                row_transfer_end = end;
             } else {
                 transfers_ok = false;
             }
         }
-        scratch.block_transfer.push((pass, gen_mask));
+        let entry = &mut scratch.blocks[src];
+        entry.exit_live = exit_live;
+        entry.succ_start = edge_start;
+        entry.succ_end = edge_end;
+        entry.transfer_pass = pass;
+        entry.transfer_gen = gen_mask;
+        entry.row_transfer_start = row_transfer_start;
+        entry.row_transfer_end = row_transfer_end;
     }
     scratch.has_row_transfers = transfers_ok;
 
-    solve_x86_64_liveness_worklist_into(n, scratch);
+    solve_liveness_worklist_into(&succ_targets, &mut scratch.blocks);
 }
 
 /// Backward dataflow analysis computing conservative live-out bitmasks (`u32`)
@@ -832,12 +884,10 @@ fn compute_x86_64_live_in_out_into(
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     ipra_enabled: bool,
     scratch: &mut LivenessScratch,
+    row_transfers: &mut Vec<(u32, u32)>,
 ) {
-    scratch.live_in.clear();
-    scratch.live_out.clear();
-    scratch.row_transfers.clear();
-    scratch.row_transfer_offsets.clear();
-    scratch.has_row_transfers = false;
+    scratch.clear_blocks();
+    row_transfers.clear();
     let n = fragment.blocks.len();
     if n == 0 {
         return;
@@ -892,26 +942,31 @@ fn compute_x86_64_live_in_out_into(
             if !terminated {
                 exit_mask = LIVE_ALL_MASK;
             }
-            scratch.live_in.push(LIVE_ALL_MASK);
-            scratch.live_out.push(exit_mask);
+            scratch.blocks.push(LivenessBlock {
+                live_in: LIVE_ALL_MASK,
+                live_out: exit_mask,
+                ..LivenessBlock::default()
+            });
             return;
         }
     }
     if n >= u32::MAX as usize {
-        scratch.live_in.resize(n, LIVE_ALL_MASK);
-        scratch.live_out.resize(n, LIVE_ALL_MASK);
+        scratch.reset_blocks_all_live(n, LIVE_ALL_MASK);
         return;
     }
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-    scratch.id_to_idx.clear();
-    if !blocks_sorted {
-        scratch.id_to_idx.reserve(n);
-        for (idx, block) in fragment.blocks.iter().enumerate() {
-            scratch.id_to_idx.push((block.block, idx as u32));
-        }
-        scratch.id_to_idx.sort_unstable_by_key(|&(id, _)| id);
-    }
-    let id_to_idx = &scratch.id_to_idx;
+    let id_to_idx: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
+        Vec::new()
+    } else {
+        let mut entries: Vec<(SelectedBlockId, u32)> = fragment
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(idx, block)| (block.block, idx as u32))
+            .collect();
+        entries.sort_unstable_by_key(|&(id, _)| id);
+        entries
+    };
     let index_of = |id: SelectedBlockId| -> Option<u32> {
         if blocks_sorted {
             let direct = id.0 as usize;
@@ -938,19 +993,17 @@ fn compute_x86_64_live_in_out_into(
     // Flat CSR successor storage avoids N per-block Vec allocations, and
     // per-block affine `(pass, gen)` summaries decode each instruction once
     // instead of once per fixpoint iteration or again inside `optimize_block`.
-    scratch.succ_offsets.clear();
-    scratch.succ_targets.clear();
-    scratch.succ_seen_stamp.clear();
-    scratch.succ_seen_stamp.resize(n, 0);
+    scratch.blocks.resize(n, LivenessBlock::default());
+    let mut succ_targets: Vec<u32> = Vec::new();
     let mut succ_stamp: u32 = 0;
-    scratch.exit_live.clear();
-    scratch.exit_live.resize(n, 0);
-    scratch.block_transfer.clear();
-    scratch.row_transfer_offsets.push(0);
-    scratch.succ_offsets.push(0);
     let mut transfers_ok = true;
     for (src, block) in fragment.blocks.iter().enumerate() {
         succ_stamp += 1;
+        let Ok(edge_start) = u32::try_from(succ_targets.len()) else {
+            scratch.reset_blocks_all_live(n, LIVE_ALL_MASK);
+            return;
+        };
+        let mut exit_live = 0u32;
         let mut terminated = false;
         for row in &block.instructions {
             if let Some(branch) = row.branch.as_deref() {
@@ -958,33 +1011,33 @@ fn compute_x86_64_live_in_out_into(
                     FunctionFragmentBranchEvidence::Jump(jump) => {
                         if let Some(dst) = index_of(jump.target_block) {
                             let dst_idx = dst as usize;
-                            if scratch.succ_seen_stamp[dst_idx] != succ_stamp {
-                                scratch.succ_seen_stamp[dst_idx] = succ_stamp;
-                                scratch.succ_targets.push(dst);
+                            if scratch.blocks[dst_idx].succ_seen_stamp != succ_stamp {
+                                scratch.blocks[dst_idx].succ_seen_stamp = succ_stamp;
+                                succ_targets.push(dst);
                             }
                         } else {
-                            scratch.exit_live[src] = LIVE_ALL_MASK;
+                            exit_live = LIVE_ALL_MASK;
                         }
                         terminated = true;
                     }
                     FunctionFragmentBranchEvidence::Conditional(cond) => {
                         if let Some(t) = index_of(cond.when_taken_block) {
                             let t_idx = t as usize;
-                            if scratch.succ_seen_stamp[t_idx] != succ_stamp {
-                                scratch.succ_seen_stamp[t_idx] = succ_stamp;
-                                scratch.succ_targets.push(t);
+                            if scratch.blocks[t_idx].succ_seen_stamp != succ_stamp {
+                                scratch.blocks[t_idx].succ_seen_stamp = succ_stamp;
+                                succ_targets.push(t);
                             }
                         } else {
-                            scratch.exit_live[src] = LIVE_ALL_MASK;
+                            exit_live = LIVE_ALL_MASK;
                         }
                         if let Some(f) = index_of(cond.when_fallthrough_block) {
                             let f_idx = f as usize;
-                            if scratch.succ_seen_stamp[f_idx] != succ_stamp {
-                                scratch.succ_seen_stamp[f_idx] = succ_stamp;
-                                scratch.succ_targets.push(f);
+                            if scratch.blocks[f_idx].succ_seen_stamp != succ_stamp {
+                                scratch.blocks[f_idx].succ_seen_stamp = succ_stamp;
+                                succ_targets.push(f);
                             }
                         } else {
-                            scratch.exit_live[src] = LIVE_ALL_MASK;
+                            exit_live = LIVE_ALL_MASK;
                         }
                         terminated = true;
                     }
@@ -994,8 +1047,7 @@ fn compute_x86_64_live_in_out_into(
                 row.control,
                 FunctionFragmentControlProvenance::Return { .. }
             ) {
-                scratch.exit_live[src] |=
-                    (1u32 << 0) | (1u32 << 2) | X86_64_CALLEE_SAVED_UNION_AND_RSP;
+                exit_live |= (1u32 << 0) | (1u32 << 2) | X86_64_CALLEE_SAVED_UNION_AND_RSP;
                 terminated = true;
             } else if matches!(
                 row.control,
@@ -1003,7 +1055,7 @@ fn compute_x86_64_live_in_out_into(
                     | FunctionFragmentControlProvenance::OperationTrap { .. }
                     | FunctionFragmentControlProvenance::Crash { .. }
             ) {
-                scratch.exit_live[src] |= X86_64_CALLEE_SAVED_UNION_AND_RSP;
+                exit_live |= X86_64_CALLEE_SAVED_UNION_AND_RSP;
                 terminated = true;
             } else if matches!(
                 row.control,
@@ -1015,34 +1067,30 @@ fn compute_x86_64_live_in_out_into(
                         ..
                     }
             ) {
-                scratch.exit_live[src] |= 0xffff;
+                exit_live |= 0xffff;
                 terminated = true;
             }
         }
         if !terminated {
             if src + 1 < n {
-                if scratch.succ_seen_stamp[src + 1] != succ_stamp {
-                    scratch.succ_seen_stamp[src + 1] = succ_stamp;
-                    scratch.succ_targets.push((src + 1) as u32);
+                if scratch.blocks[src + 1].succ_seen_stamp != succ_stamp {
+                    scratch.blocks[src + 1].succ_seen_stamp = succ_stamp;
+                    succ_targets.push((src + 1) as u32);
                 }
             } else {
-                scratch.exit_live[src] = LIVE_ALL_MASK;
+                exit_live = LIVE_ALL_MASK;
             }
         }
-        let Ok(edge_end) = u32::try_from(scratch.succ_targets.len()) else {
-            scratch.live_in.resize(n, LIVE_ALL_MASK);
-            scratch.live_out.resize(n, LIVE_ALL_MASK);
+        let Ok(edge_end) = u32::try_from(succ_targets.len()) else {
+            scratch.reset_blocks_all_live(n, LIVE_ALL_MASK);
             return;
         };
-        scratch.succ_offsets.push(edge_end);
 
         let mut pass = u32::MAX;
         let mut gen_mask = 0u32;
-        let block_row_start = scratch.row_transfers.len();
+        let block_row_start = row_transfers.len();
         if transfers_ok {
-            scratch
-                .row_transfers
-                .resize(block_row_start + block.instructions.len(), (u32::MAX, 0));
+            row_transfers.resize(block_row_start + block.instructions.len(), (u32::MAX, 0));
         }
         for (rev_offset, row) in block.instructions.iter().rev().enumerate() {
             let (keep, use_mask) = x86_64_row_liveness_transfer(row, contracts, ipra_enabled);
@@ -1065,21 +1113,34 @@ fn compute_x86_64_live_in_out_into(
                     (keep, use_mask)
                 };
                 let dst = block_row_start + (block.instructions.len() - 1 - rev_offset);
-                scratch.row_transfers[dst] = row_pair;
+                row_transfers[dst] = row_pair;
             }
         }
+        let mut row_transfer_start = 0u32;
+        let mut row_transfer_end = 0u32;
         if transfers_ok {
-            if let Ok(end) = u32::try_from(scratch.row_transfers.len()) {
-                scratch.row_transfer_offsets.push(end);
+            if let (Ok(start), Ok(end)) = (
+                u32::try_from(block_row_start),
+                u32::try_from(row_transfers.len()),
+            ) {
+                row_transfer_start = start;
+                row_transfer_end = end;
             } else {
                 transfers_ok = false;
             }
         }
-        scratch.block_transfer.push((pass, gen_mask));
+        let entry = &mut scratch.blocks[src];
+        entry.exit_live = exit_live;
+        entry.succ_start = edge_start;
+        entry.succ_end = edge_end;
+        entry.transfer_pass = pass;
+        entry.transfer_gen = gen_mask;
+        entry.row_transfer_start = row_transfer_start;
+        entry.row_transfer_end = row_transfer_end;
     }
     scratch.has_row_transfers = transfers_ok;
 
-    solve_x86_64_liveness_worklist_into(n, scratch);
+    solve_liveness_worklist_into(&succ_targets, &mut scratch.blocks);
 }
 
 #[cfg(test)]
@@ -1090,76 +1151,80 @@ fn solve_x86_64_liveness_worklist(
     exit_live: &[u32],
     block_transfer: &[(u32, u32)],
 ) -> (Vec<u32>, Vec<u32>) {
-    let mut scratch = LivenessScratch {
-        succ_offsets: succ_offsets.to_vec(),
-        succ_targets: succ_targets.to_vec(),
-        exit_live: exit_live.to_vec(),
-        block_transfer: block_transfer.to_vec(),
-        ..LivenessScratch::default()
-    };
-    solve_x86_64_liveness_worklist_into(n, &mut scratch);
-    (scratch.live_in, scratch.live_out)
+    let mut blocks: Vec<LivenessBlock> = (0..n)
+        .map(|b| LivenessBlock {
+            exit_live: exit_live[b],
+            transfer_pass: block_transfer[b].0,
+            transfer_gen: block_transfer[b].1,
+            succ_start: succ_offsets[b],
+            succ_end: succ_offsets[b + 1],
+            ..LivenessBlock::default()
+        })
+        .collect();
+    solve_liveness_worklist_into(succ_targets, &mut blocks);
+    let live_in = blocks.iter().map(|b| b.live_in).collect();
+    let live_out = blocks.iter().map(|b| b.live_out).collect();
+    (live_in, live_out)
 }
 
-fn solve_x86_64_liveness_worklist_into(n: usize, scratch: &mut LivenessScratch) {
+fn solve_liveness_worklist_into(succ_targets: &[u32], blocks: &mut [LivenessBlock]) {
+    let n = blocks.len();
     if n == 0 {
         return;
     }
-    scratch.pred_offsets.clear();
-    scratch.pred_offsets.resize(n + 1, 0);
-    for &dst in &scratch.succ_targets {
-        scratch.pred_offsets[dst as usize + 1] += 1;
+    for block in blocks.iter_mut() {
+        block.pred_start = 0;
+        block.pred_end = 0;
     }
-    for block_index in 0..n {
-        scratch.pred_offsets[block_index + 1] += scratch.pred_offsets[block_index];
+    for &dst in succ_targets {
+        blocks[dst as usize].pred_end += 1;
     }
-    scratch.pred_targets.clear();
-    scratch.pred_targets.resize(scratch.succ_targets.len(), 0);
-    scratch.pred_cursors.clear();
-    scratch
-        .pred_cursors
-        .extend_from_slice(&scratch.pred_offsets[..n]);
+    let mut total = 0u32;
+    for block in blocks.iter_mut() {
+        let count = block.pred_end;
+        block.pred_start = total;
+        block.pred_end = total;
+        total += count;
+    }
+    let mut pred_targets = vec![0u32; total as usize];
     for src in 0..n {
         let src_u32 = src as u32;
-        let start = scratch.succ_offsets[src] as usize;
-        let end = scratch.succ_offsets[src + 1] as usize;
-        for &dst in &scratch.succ_targets[start..end] {
+        let start = blocks[src].succ_start as usize;
+        let end = blocks[src].succ_end as usize;
+        for &dst in &succ_targets[start..end] {
             let dst_idx = dst as usize;
-            let slot = scratch.pred_cursors[dst_idx] as usize;
-            scratch.pred_targets[slot] = src_u32;
-            scratch.pred_cursors[dst_idx] += 1;
+            let slot = blocks[dst_idx].pred_end as usize;
+            pred_targets[slot] = src_u32;
+            blocks[dst_idx].pred_end += 1;
         }
     }
 
-    scratch.live_in.clear();
-    scratch.live_in.resize(n, 0);
-    scratch.live_out.clear();
-    scratch.live_out.resize(n, 0);
-    scratch.worklist.clear();
-    scratch.worklist.extend(0..n as u32);
-    scratch.in_worklist.clear();
-    scratch.in_worklist.resize(n, true);
-    while let Some(b_u32) = scratch.worklist.pop() {
+    for block in blocks.iter_mut() {
+        block.live_in = 0;
+        block.live_out = 0;
+        block.in_worklist = true;
+    }
+    let mut worklist: Vec<u32> = (0..n as u32).collect();
+    while let Some(b_u32) = worklist.pop() {
         let b = b_u32 as usize;
-        scratch.in_worklist[b] = false;
-        let mut out = scratch.exit_live[b];
-        let succ_start = scratch.succ_offsets[b] as usize;
-        let succ_end = scratch.succ_offsets[b + 1] as usize;
-        for &s in &scratch.succ_targets[succ_start..succ_end] {
-            out |= scratch.live_in[s as usize];
+        blocks[b].in_worklist = false;
+        let mut out = blocks[b].exit_live;
+        let succ_start = blocks[b].succ_start as usize;
+        let succ_end = blocks[b].succ_end as usize;
+        for &s in &succ_targets[succ_start..succ_end] {
+            out |= blocks[s as usize].live_in;
         }
-        scratch.live_out[b] = out;
-        let (pass, gen_mask) = scratch.block_transfer[b];
-        let live = (out & pass) | gen_mask;
-        if live != scratch.live_in[b] {
-            scratch.live_in[b] = live;
-            let pred_start = scratch.pred_offsets[b] as usize;
-            let pred_end = scratch.pred_offsets[b + 1] as usize;
-            for &pred_u32 in &scratch.pred_targets[pred_start..pred_end] {
+        blocks[b].live_out = out;
+        let live = (out & blocks[b].transfer_pass) | blocks[b].transfer_gen;
+        if live != blocks[b].live_in {
+            blocks[b].live_in = live;
+            let pred_start = blocks[b].pred_start as usize;
+            let pred_end = blocks[b].pred_end as usize;
+            for &pred_u32 in &pred_targets[pred_start..pred_end] {
                 let pred = pred_u32 as usize;
-                if !scratch.in_worklist[pred] {
-                    scratch.in_worklist[pred] = true;
-                    scratch.worklist.push(pred_u32);
+                if !blocks[pred].in_worklist {
+                    blocks[pred].in_worklist = true;
+                    worklist.push(pred_u32);
                 }
             }
         }
@@ -1401,19 +1466,28 @@ fn shorten_x86_64_conditional_branches(
     changed
 }
 
+const FOREIGN_SITE_HAS_OPS: u8 = 1 << 0;
+const FOREIGN_SITE_HAS_EDGES: u8 = 1 << 1;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ForeignSiteKey {
+    Operation(semantic_vocabulary::OperationId),
+    Edge(semantic_vocabulary::EdgeId),
+}
+
 // Tracks Psi operations and edges owned by normalized foreign calls in the
 // current block so scheduling and peepholes never split a foreign call's
 // stack-argument setup from the call site.
 #[derive(Default)]
 pub(super) struct ForeignSiteSet {
-    operations: Vec<semantic_vocabulary::OperationId>, // Sorted, deduplicated for binary search.
-    edges: Vec<semantic_vocabulary::EdgeId>,           // Sorted, deduplicated for binary search.
+    sites: Vec<ForeignSiteKey>, // Sorted, deduplicated for binary search.
+    present_flags: u8,
 }
 
 impl ForeignSiteSet {
     pub(super) fn populate_from_rows(&mut self, rows: &[FunctionFragmentInstructionSpan]) {
-        self.operations.clear();
-        self.edges.clear();
+        self.sites.clear();
+        self.present_flags = 0;
         for row in rows {
             if let FunctionFragmentControlProvenance::NormalizedForeignCall {
                 invocation_site,
@@ -1422,49 +1496,45 @@ impl ForeignSiteSet {
             {
                 match invocation_site {
                     semantic_vocabulary::InvocationSite::Operation(operation) => {
-                        self.operations.push(operation);
+                        self.sites.push(ForeignSiteKey::Operation(operation));
+                        self.present_flags |= FOREIGN_SITE_HAS_OPS;
                     }
                     semantic_vocabulary::InvocationSite::ExternalCompletion(edge)
                     | semantic_vocabulary::InvocationSite::InvokeNoNormal(edge)
                     | semantic_vocabulary::InvocationSite::Cleanup { edge, .. } => {
-                        self.edges.push(edge);
+                        self.sites.push(ForeignSiteKey::Edge(edge));
+                        self.present_flags |= FOREIGN_SITE_HAS_EDGES;
                     }
                 }
             }
         }
-        if self.operations.len() > 1 {
-            if !self.operations.is_sorted() {
-                self.operations.sort_unstable();
+        if self.sites.len() > 1 {
+            if !self.sites.is_sorted() {
+                self.sites.sort_unstable();
             }
-            self.operations.dedup();
-        }
-        if self.edges.len() > 1 {
-            if !self.edges.is_sorted() {
-                self.edges.sort_unstable();
-            }
-            self.edges.dedup();
+            self.sites.dedup();
         }
     }
 
     #[inline]
     pub(super) fn is_empty(&self) -> bool {
-        self.operations.is_empty() && self.edges.is_empty()
+        self.sites.is_empty()
     }
 
     #[inline]
     pub(super) fn matches_row(&self, row: &FunctionFragmentInstructionSpan) -> bool {
-        (!self.operations.is_empty()
-            && row
-                .provenance
-                .operations
-                .iter()
-                .any(|operation| self.operations.binary_search(operation).is_ok()))
-            || (!self.edges.is_empty()
-                && row
-                    .provenance
-                    .edges
-                    .iter()
-                    .any(|edge| self.edges.binary_search(edge).is_ok()))
+        ((self.present_flags & FOREIGN_SITE_HAS_OPS) != 0
+            && row.provenance.operations.iter().any(|&operation| {
+                self.sites
+                    .binary_search(&ForeignSiteKey::Operation(operation))
+                    .is_ok()
+            }))
+            || ((self.present_flags & FOREIGN_SITE_HAS_EDGES) != 0
+                && row.provenance.edges.iter().any(|&edge| {
+                    self.sites
+                        .binary_search(&ForeignSiteKey::Edge(edge))
+                        .is_ok()
+                }))
     }
 }
 
@@ -2008,12 +2078,19 @@ mod worklist_liveness_tests {
             }],
         };
         let mut scratch = LivenessScratch::default();
+        let mut all_row_transfers: Vec<(u32, u32)> = Vec::new();
         let escape = StackEscapeInfo::build(&frag, Architecture::Aarch64, None);
-        compute_aarch64_live_in_out_into(&frag, 1u32 << 0, false, &mut scratch);
+        compute_aarch64_live_in_out_into(
+            &frag,
+            1u32 << 0,
+            false,
+            &mut scratch,
+            &mut all_row_transfers,
+        );
         assert!(optimize_block(
             &mut frag.blocks[0].instructions,
             Architecture::Aarch64,
-            scratch.live_out[0],
+            scratch.blocks[0].live_out,
             1u32 << 0,
             &escape,
             X86FeatureSet::EMPTY,
@@ -2097,16 +2174,22 @@ mod worklist_liveness_tests {
                 },
             ],
         };
-        compute_aarch64_live_in_out_into(&cbz_frag, 1u32 << 0, false, &mut scratch);
+        compute_aarch64_live_in_out_into(
+            &cbz_frag,
+            1u32 << 0,
+            false,
+            &mut scratch,
+            &mut all_row_transfers,
+        );
         let row_transfers = {
-            let start = scratch.row_transfer_offsets[0] as usize;
-            let end = scratch.row_transfer_offsets[1] as usize;
-            scratch.row_transfers[start..end].to_vec()
+            let start = scratch.blocks[0].row_transfer_start as usize;
+            let end = scratch.blocks[0].row_transfer_end as usize;
+            all_row_transfers[start..end].to_vec()
         };
         assert!(!optimize_block(
             &mut cbz_frag.blocks[0].instructions,
             Architecture::Aarch64,
-            scratch.live_out[0],
+            scratch.blocks[0].live_out,
             AARCH64_ALL_GPRS,
             &escape,
             X86FeatureSet::EMPTY,

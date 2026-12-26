@@ -4144,24 +4144,31 @@ fn x86_64_backward_liveness_preserves_win64_rsi_and_rdi_restores() {
             ],
         };
         let mut scratch = super::LivenessScratch::default();
-        super::compute_x86_64_live_in_out_into(&fragment, None, false, &mut scratch);
+        let mut row_transfers = Vec::new();
+        super::compute_x86_64_live_in_out_into(
+            &fragment,
+            None,
+            false,
+            &mut scratch,
+            &mut row_transfers,
+        );
         assert_ne!(
-            scratch.exit_live[1] & (1u32 << 6),
+            scratch.blocks[1].exit_live & (1u32 << 6),
             0,
             "exit_live must keep Win64 callee-saved %rsi live"
         );
         assert_ne!(
-            scratch.exit_live[1] & (1u32 << 7),
+            scratch.blocks[1].exit_live & (1u32 << 7),
             0,
             "exit_live must keep Win64 callee-saved %rdi live"
         );
         assert_ne!(
-            scratch.live_out[0] & (1u32 << 6),
+            scratch.blocks[0].live_out & (1u32 << 6),
             0,
             "predecessor live_out must keep Win64 callee-saved %rsi live"
         );
         assert_ne!(
-            scratch.live_out[0] & (1u32 << 7),
+            scratch.blocks[0].live_out & (1u32 << 7),
             0,
             "predecessor live_out must keep Win64 callee-saved %rdi live"
         );
