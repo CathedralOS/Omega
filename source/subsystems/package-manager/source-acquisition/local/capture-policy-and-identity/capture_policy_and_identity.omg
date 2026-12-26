@@ -34,3 +34,12 @@ public machine capture_policy_sort_tree_inventory(
 ) -> bool8 {
     |inv|::sort(entries, paths)
 }
+
+public machine capture_policy_hash_file_batch(
+    pool: @[u8],
+    starts: @[u64],
+    lengths: @[u64],
+    digests: @mutable [[u8; 32]]
+) -> bool8 {
+    |tree|::hash_file_batch(pool, starts, lengths, digests)
+}

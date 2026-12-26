@@ -1,28 +1,147 @@
 // Canonical source identity from source-acquisition/tree/identity.rs.
 // Feed exactly count entries, including directories, in sorted canonical
 // relative path byte order. Capture owns path validation and byte limits.
+// Coalesce entry headers and small files into aligned 8 KiB BLAKE3 groups
+// so small `< 8 KiB` files hit 8-lane AVX2 / 4-lane NEON SIMD instead of
+// scalar single-chunk compression while preserving bit-exact stream output.
 
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/cryptography/blake3.omg;
+use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
 use local_capture_policy_and_identity.omg as lc;
 
+const TREE_STAGE_BYTES: u64 = 8192u64;
+
 public data TreeIdentity {
     encoder: |dde|::DomainDigestEncoder;
+    stage: [u8; 8192];
+    stage_len: u64;
+}
+
+machine stage_bytes(
+    state: @mutable TreeIdentity,
+    bytes: @[u8]
+) {
+    transition bytes.length == 0u64 {
+        true -> {},
+        false -> {
+            transition state.stage_len < TREE_STAGE_BYTES && bytes.length <= TREE_STAGE_BYTES - state.stage_len {
+                true -> {
+                    _ = |slice_ops|::copy_bytes_range(bytes, @mutable state.stage[..], 0u64, state.stage_len, bytes.length);
+                    state.stage_len = state.stage_len + bytes.length;
+                },
+                false -> feed(state, bytes, 0u64)
+            }
+        }
+    }
+
+    machine feed(
+        state: @mutable TreeIdentity,
+        bytes: @[u8],
+        pos: u64
+    )
+        requires pos <= bytes.length
+        terminates by bytes.length - pos {
+        transition pos < bytes.length {
+            false -> {},
+            true -> {
+                match state.stage_len == TREE_STAGE_BYTES {
+                    true -> {
+                        |blake3|::update_nonfinal_group(@mutable state.encoder.hasher, @state.stage[..TREE_STAGE_BYTES]);
+                        state.stage_len = 0u64;
+                    },
+                    false -> {}
+                };
+                let rem: u64 = bytes.length - pos;
+                transition state.stage_len == 0u64 && rem > TREE_STAGE_BYTES {
+                    true -> {
+                        let span_len: u64 = ((rem - 1u64) / TREE_STAGE_BYTES) *| TREE_STAGE_BYTES;
+                        transition span_len > 0u64 && span_len < rem {
+                            true -> {
+                                |blake3|::update_nonfinal_group(@mutable state.encoder.hasher, @bytes[pos..pos + span_len]);
+                                feed(state, bytes, pos + span_len)
+                            },
+                            false -> {
+                                |blake3|::update_nonfinal_group(@mutable state.encoder.hasher, @bytes[pos..pos + TREE_STAGE_BYTES]);
+                                feed(state, bytes, pos + TREE_STAGE_BYTES)
+                            }
+                        }
+                    },
+                    false -> {
+                        let used: u64 = match
+                        state.stage_len <= TREE_STAGE_BYTES {
+                            true -> state.stage_len, false -> TREE_STAGE_BYTES
+                        }
+                        ;
+                        let avail: u64 = TREE_STAGE_BYTES - used;
+                        let take: u64 = match rem <= avail {
+                            true -> rem,
+                            false -> avail
+                        };
+                        transition take > 0u64 && take <= rem && take <= avail {
+                            true -> {
+                                _ = |slice_ops|::copy_bytes_range(bytes, @mutable state.stage[..], pos, used, take);
+                                state.stage_len = used + take;
+                                feed(state, bytes, pos + take)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine stage_u64(
+    state: @mutable TreeIdentity,
+    value: u64
+) {
+    let enc_bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    stage_bytes(state, @enc_bytes[..]);
+}
+
+machine stage_u16(
+    state: @mutable TreeIdentity,
+    value: u16
+) {
+    let enc_bytes: [u8; 2] = |cb|::u16_to_le_bytes(value);
+    stage_bytes(state, @enc_bytes[..]);
+}
+
+machine stage_bool(
+    state: @mutable TreeIdentity,
+    value: bool8
+) {
+    let byte: [u8; 1] = [match value { true -> 1u8, false -> 0u8 }];
+    stage_bytes(state, @byte[..]);
+}
+
+machine stage_len_bytes(
+    state: @mutable TreeIdentity,
+    bytes: @[u8]
+) {
+    stage_u64(state, bytes.length);
+    stage_bytes(state, bytes);
 }
 
 public machine begin(
     state: @mutable TreeIdentity,
     count: u64
 ) {
-    |dde|::dde_init(@mutable state.encoder, "omega-source-tree-v4\0");
-    |dde|::dde_u64(@mutable state.encoder, count);
+    |blake3|::reset(@mutable state.encoder.hasher);
+    state.stage_len = 0u64;
+    stage_bytes(state, "omega-source-tree-v4\0");
+    stage_u64(state, count);
 }
 
 machine add_path(
     state: @mutable TreeIdentity,
     path: @[u8]
 ) {
-    |dde|::dde_raw(@mutable state.encoder, "entry");
-    |dde|::dde_bytes(@mutable state.encoder, path);
+    stage_bytes(state, "entry");
+    stage_len_bytes(state, path);
 }
 
 public machine add_directory(
@@ -30,8 +149,8 @@ public machine add_directory(
     path: @[u8]
 ) {
     add_path(state, path);
-    |dde|::dde_raw(@mutable state.encoder, "directory");
-    |dde|::dde_u16(@mutable state.encoder, |lc|::CANONICAL_DIRECTORY_MODE as u16);
+    stage_bytes(state, "directory");
+    stage_u16(state, |lc|::CANONICAL_DIRECTORY_MODE as u16);
 }
 
 // File length is framed once. Capture must supply exactly length bytes
@@ -43,16 +162,16 @@ public machine begin_file(
     length: u64
 ) {
     add_path(state, path);
-    |dde|::dde_raw(@mutable state.encoder, "file");
-    |dde|::dde_bool(@mutable state.encoder, executable);
-    |dde|::dde_len(@mutable state.encoder, length);
+    stage_bytes(state, "file");
+    stage_bool(state, executable);
+    stage_u64(state, length);
 }
 
 public machine file_chunk(
     state: @mutable TreeIdentity,
     bytes: @[u8]
 ) {
-    |dde|::dde_raw(@mutable state.encoder, bytes);
+    stage_bytes(state, bytes);
 }
 
 public machine add_file(
@@ -71,12 +190,28 @@ public machine add_symlink(
     target: @[u8]
 ) {
     add_path(state, path);
-    |dde|::dde_raw(@mutable state.encoder, "symlink");
-    |dde|::dde_bytes(@mutable state.encoder, target);
+    stage_bytes(state, "symlink");
+    stage_len_bytes(state, target);
 }
 
 public machine finish(
     state: @TreeIdentity
 ) -> [u8; 32] {
-    |dde|::dde_finish(@state.encoder)
+    let tail_len: u64 = match
+    state.stage_len <= TREE_STAGE_BYTES {
+        true -> state.stage_len, false -> TREE_STAGE_BYTES
+    }
+    ;
+    |blake3|::finalize_with_tail(@state.encoder.hasher, @state.stage[..tail_len])
+}
+
+// Batch-hash independent acquired files (including `< 8 KiB` files) using
+// 8-lane AVX2 / 4-lane NEON SIMD BLAKE3. Fails closed on out-of-bounds spans.
+public machine hash_file_batch(
+    pool: @[u8],
+    starts: @[u64],
+    lengths: @[u64],
+    digests: @mutable [[u8; 32]]
+) -> bool8 {
+    |blake3|::hash_batch(pool, starts, lengths, digests)
 }

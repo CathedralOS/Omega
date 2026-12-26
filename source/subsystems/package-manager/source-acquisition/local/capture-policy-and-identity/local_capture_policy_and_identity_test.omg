@@ -199,6 +199,120 @@ public machine test_package_digest_vectors()
     }
 }
 
+// Verify multi-file 8-lane AVX2 / 4-lane NEON batched BLAKE3 hashing across
+// mixed small (`< 8 KiB`) and multi-chunk files, partial tails (1, 3, 4, 7,
+// 8, 13, 17 files), and fail-closed bounds checks.
+public machine test_blake3_hash_batch_and_tree_staging()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap {
+    mutable pool: [u8; 20000];
+    fill_pattern(@mutable pool[..], 0u64);
+    let lengths_all: [u64; 17] = [
+        0u64, 1u64, 63u64, 64u64, 65u64, 512u64, 1023u64, 1024u64, 1025u64, 2048u64, 2049u64, 3333u64, 4096u64, 5555u64, 8192u64, 9999u64, 16384u64
+    ];
+    let starts_all: [u64; 17] = [
+        0u64, 1u64, 7u64, 13u64, 29u64, 100u64, 200u64, 300u64, 400u64, 500u64, 600u64, 700u64, 800u64, 900u64, 1000u64, 1100u64, 1200u64
+    ];
+    verify_batch_prefix(@pool[..], @starts_all[..], @lengths_all[..], 1u64);
+    verify_batch_prefix(@pool[..], @starts_all[..], @lengths_all[..], 3u64);
+    verify_batch_prefix(@pool[..], @starts_all[..], @lengths_all[..], 4u64);
+    verify_batch_prefix(@pool[..], @starts_all[..], @lengths_all[..], 7u64);
+    verify_batch_prefix(@pool[..], @starts_all[..], @lengths_all[..], 8u64);
+    verify_batch_prefix(@pool[..], @starts_all[..], @lengths_all[..], 13u64);
+    verify_batch_prefix(@pool[..], @starts_all[..], @lengths_all[..], 17u64);
+
+    // Fail-closed bounds & mismatched slice lengths.
+    mutable bad_digests: [[u8; 32]; 2];
+    let bad_starts: [u64; 2] = [0u64, 19990u64];
+    let bad_lens: [u64; 2] = [10u64, 20u64];
+    assert_true(!|tree|::hash_file_batch(@pool[..], @bad_starts[..], @bad_lens[..], @mutable bad_digests[..]));
+    assert_true(!|tree|::hash_file_batch(@pool[..], @starts_all[..2], @lengths_all[..1], @mutable bad_digests[..]));
+
+    // Verify TreeIdentity 8 KiB group staging across 24 small `< 8 KiB` files
+    // totaling > 22 KiB matches unbuffered DomainDigestEncoder byte-for-byte.
+    mutable staged: |tree|::TreeIdentity;
+    mutable direct: |dde|::DomainDigestEncoder;
+    |tree|::begin(@mutable staged, 24u64);
+    |dde|::dde_init(@mutable direct, "omega-source-tree-v4\0");
+    |dde|::dde_u64(@mutable direct, 24u64);
+    feed_small_files(@pool[..], @mutable staged, @mutable direct, 0u64);
+    let staged_digest: [u8; 32] = |tree|::finish(@staged);
+    let direct_digest: [u8; 32] = |dde|::dde_finish(@direct);
+    assert_true(|slices|::bytes_equal(@staged_digest[..], @direct_digest[..]));
+
+    machine verify_batch_prefix(
+        pool: @[u8],
+        starts: @[u64],
+        lengths: @[u64],
+        count: u64
+    )
+        requires count <= starts.length && count <= lengths.length && count <= 17u64
+        crashes? Trap {
+        mutable digests: [[u8; 32]; 17];
+        assert_true(|ep|::capture_policy_hash_file_batch(pool, @starts[..count], @lengths[..count], @mutable digests[..count]));
+        check_each(pool, starts, lengths, @digests[..count], 0u64);
+    }
+
+    machine check_each(
+        pool: @[u8],
+        starts: @[u64],
+        lengths: @[u64],
+        digests: @[[u8; 32]],
+        index: u64
+    )
+        requires index <= digests.length && digests.length <= starts.length && digests.length <= lengths.length
+        terminates by digests.length - index
+        crashes? Trap {
+        transition index < digests.length {
+            false -> {},
+            true -> {
+                let s: u64 = starts[index];
+                let l: u64 = lengths[index];
+                let end_pos: u64 = s +| l;
+                transition s <= end_pos && end_pos <= pool.length && end_pos - s == l {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        let expected: [u8; 32] = |blake3|::hash_slice(@pool[s..end_pos]);
+                        assert_true(|slices|::bytes_equal(@digests[index][..], @expected[..]));
+                        check_each(pool, starts, lengths, digests, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine feed_small_files(
+        pool: @[u8],
+        staged: @mutable |tree|::TreeIdentity,
+        direct: @mutable |dde|::DomainDigestEncoder,
+        index: u64
+    )
+        requires index <= 24u64 && pool.length >= 20000u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
+            false -> {},
+            true -> {
+                let len: u64 = 300u64 + (index * 53u64);
+                let off: u64 = index * 19u64;
+                mutable name: [u8; 8] = "file_00x";
+                name[5] = 48u8 + ((index / 10u64) as u8);
+                name[6] = 48u8 + ((index % 10u64) as u8);
+                let body: @[u8] = @pool[off..off + len];
+                |tree|::add_file(staged, @name[..], (index & 1u64) != 0u64, body);
+                |dde|::dde_raw(direct, "entry");
+                |dde|::dde_bytes(direct, @name[..]);
+                |dde|::dde_raw(direct, "file");
+                |dde|::dde_bool(direct, (index & 1u64) != 0u64);
+                |dde|::dde_len(direct, len);
+                |dde|::dde_raw(direct, body);
+                feed_small_files(pool, staged, direct, index + 1u64)
+            }
+        }
+    }
+}
+
 machine empty_frozen_entry(
 ) -> |lc|::FrozenEntry {
     |lc|::FrozenEntry {
