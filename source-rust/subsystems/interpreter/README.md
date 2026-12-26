@@ -658,9 +658,19 @@ stay live without making partly moved ancestors whole again.
 Structural copies and constructor staging iterate
 [structural storage](memory/records_and_arrays/structural_storage/structural_storage.rs)
 ranges sorted by carrier ID before path and field to avoid scanning unrelated
-carriers while still verifying full paths. Each transaction stages shared
-storage families before pruning either side so overlapping copies/moves keep
-their snapshot without granting access to borrowed cells. At settled block
-boundaries, scalar-only roots with no live handles may be reclaimed; live and
-suspended frames, captured references, non-scalar storage, loans, views, byte
-bindings, and cleanup transactions keep roots alive.
+carriers while still verifying full paths. Overlapping copies and
+moves stage shared storage before pruning either side so they keep their
+snapshot without granting access to borrowed cells.
+
+A complete affine value can move directly into a vacant local of the same
+plain type. The compiled move keeps the local's paid binding and whole
+ownership entry, transfers the backing identity, and consumes the source.
+Partial constructors and projected stores need the general store rules.
+If another binding or loan might observe either identity, the interpreter
+falls back before mutating either operand.
+
+[Storage lifetimes](memory/records_and_arrays/structural_storage/retirement.rs)
+follow owners and projected loans across calls, cleanup and block transfers.
+A transfer installs incoming bindings before releasing outgoing ones. Rows
+are released when the final owner and loan end, including temporaries
+consumed within a single block.
