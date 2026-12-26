@@ -204,16 +204,20 @@ fn encode_functions(
                         &machine_instruction,
                         slot_table,
                     )?;
-                    local_rows.push(row_encoding::encode_row_with_control_forms(
-                        target,
-                        operation,
-                        &machine_instruction,
-                        physical,
-                        &function.normalized_foreign_calls,
-                        address,
-                        local_encoded,
-                        control_forms,
-                        x86_64_scratch,
+                    local_rows.push(row_encoding::encode_row(
+                        &row_encoding::RowEncodingInputs {
+                            target,
+                            selected: operation,
+                            machine: &machine_instruction,
+                            physical,
+                            foreign_calls: &function.normalized_foreign_calls,
+                            address,
+                        },
+                        &mut row_encoding::RowEncodingScratch {
+                            encoded: local_encoded,
+                            control_forms,
+                            x86_64_scratch,
+                        },
                     )?);
                 }
             }

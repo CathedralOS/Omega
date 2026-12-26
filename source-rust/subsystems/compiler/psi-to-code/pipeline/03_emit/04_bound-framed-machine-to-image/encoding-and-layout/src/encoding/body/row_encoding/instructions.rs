@@ -4,18 +4,23 @@
 
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_address_routed(
-    target: NativeTarget,
-    instruction: SelectedInstructionId,
-    kind: SelectedInstructionKind,
-    alternative: MachineAlternativeKey,
-    machine: &PostAllocationMachineInstruction,
-    physical: &ValidatedPhysicalRegisterModel,
+    inputs: &RowEncodingInputs<'_, '_>,
     address: ResolvedPhysicalAddress,
-    store: &mut SelectedFormEncodedRowStore,
-    x86_64_scratch: &mut isa_x86_64::X86_64SelectedFormScratch,
+    scratch: &mut RowEncodingScratch<'_>,
 ) -> Result<EncodedRowOutcome, Error> {
+    let RowEncodingInputs {
+        target,
+        selected,
+        machine,
+        physical,
+        ..
+    } = *inputs;
+    let instruction = selected.id;
+    let kind = selected.kind;
+    let alternative = machine.alternative.key;
+    let store = &mut *scratch.encoded;
+    let x86_64_scratch = &mut *scratch.x86_64_scratch;
     let views = operand_views(machine);
     let views = views.as_slice();
     use post_allocation_machine::instructions::AddressForm;
@@ -126,18 +131,23 @@ pub(super) fn encode_address_routed(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_scalar(
-    target: NativeTarget,
-    instruction: SelectedInstructionId,
-    kind: SelectedInstructionKind,
+    inputs: &RowEncodingInputs<'_, '_>,
     channel: HostedChannel,
-    alternative: MachineAlternativeKey,
-    machine: &PostAllocationMachineInstruction,
-    physical: &ValidatedPhysicalRegisterModel,
-    store: &mut SelectedFormEncodedRowStore,
-    x86_64_scratch: &mut isa_x86_64::X86_64SelectedFormScratch,
+    scratch: &mut RowEncodingScratch<'_>,
 ) -> Result<EncodedRowOutcome, Error> {
+    let RowEncodingInputs {
+        target,
+        selected,
+        machine,
+        physical,
+        ..
+    } = *inputs;
+    let instruction = selected.id;
+    let kind = selected.kind;
+    let alternative = machine.alternative.key;
+    let store = &mut *scratch.encoded;
+    let x86_64_scratch = &mut *scratch.x86_64_scratch;
     let views = operand_views(machine);
     let views = views.as_slice();
     let mismatch_err = Error::ImplicitFootprintMismatch(instruction);
