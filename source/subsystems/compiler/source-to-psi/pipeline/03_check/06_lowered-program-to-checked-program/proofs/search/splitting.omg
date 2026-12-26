@@ -67,6 +67,23 @@ machine decompose(
                         },
                         ..
                     },
+                node.kind == |tables|::PROP_CONJUNCTION ->
+                    Advance {
+                        descend: true,
+                        child: |graph|::Frame {
+                            goal: node.left.subject,
+                            extra: |graph|::INVALID,
+                            cases: cases,
+                            ..
+                        },
+                        continuation: |graph|::Frame {
+                            goal: node.right.subject,
+                            extra: |graph|::INVALID,
+                            cases: cases,
+                            continuation: BOTH
+                        },
+                        ..
+                    },
                 branch < rows.length && cases >= 2u64 -> {
                     let split: |graph|::Node = rows[branch].node;
                     Advance {
@@ -86,7 +103,7 @@ machine decompose(
                         ..
                     }
                 },
-                node.kind == |tables|::PROP_CONJUNCTION || node.kind == |tables|::PROP_DISJUNCTION ->
+                node.kind == |tables|::PROP_DISJUNCTION ->
                     Advance {
                         descend: true,
                         child: |graph|::Frame {
@@ -99,10 +116,7 @@ machine decompose(
                             goal: node.right.subject,
                             extra: |graph|::INVALID,
                             cases: cases,
-                            continuation: match node.kind == |tables|::PROP_CONJUNCTION {
-                                true -> BOTH,
-                                false -> EITHER
-                            }
+                            continuation: EITHER
                         },
                         ..
                     },
