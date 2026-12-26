@@ -461,12 +461,12 @@ public machine test_packed_grows_past_forty_files_dynamically()
     }
 }
 
-// Repeated imports share a loaded file but each ordinal needs a binding.
+// Distinct aliases share one loaded file but each ordinal needs a binding.
 // The malformed dependency is reached only after all edges have been queued.
 public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
     satisfies ParseSourceBatchTests::run
     crashes? Trap {
-    mutable bytes: [u8; 2340];
+    mutable bytes: [u8; 3600];
     fill_imports(@mutable bytes[..], 180);
     mutable files: [|multi|::MultiFileEntry; 2] = [
         |multi|::MultiFileEntry { source_len: bytes.length, .. },
@@ -491,7 +491,7 @@ public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
                 @mutable output[..]
             );
             check(large.status == |multi|::MULTI_FILE_ERR_PARSE && workspace.queue.catalog.length == 2 && workspace.queue.bindings.length == 180);
-            files[0].source_len = 13;
+            files[0].source_len = 20;
             let small: |multi|::MultiFileCompileResult = |multi|::compile_multi_file(
                 @bytes[..],
                 @files[..],
@@ -511,12 +511,16 @@ public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
         remaining: u64
     )
         crashes? Trap
-        requires remaining <= 180
+        requires remaining <= 180 && bytes.length == 3600
         terminates by remaining {
         transition remaining == 0 {
             true -> {},
             false -> {
-                check(|slice|::copy_bytes_range("use leaf.omg;", bytes, 0, (remaining - 1) * 13, 13));
+                let ordinal: u64 = remaining - 1;
+                let start: u64 = ordinal * 20;
+                check(|slice|::copy_bytes_range("use leaf.omg as aaa;", bytes, 0, start, 20));
+                bytes[start + 17] = (97u64 + (ordinal / 26) % 26) as u8;
+                bytes[start + 18] = (97u64 + ordinal % 26) as u8;
                 fill_imports(bytes, remaining - 1)
             }
         }
