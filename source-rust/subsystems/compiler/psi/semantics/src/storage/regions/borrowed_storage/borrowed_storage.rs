@@ -1495,8 +1495,7 @@ const EMPTY_ALIAS_SLOT: u32 = u32::MAX;
 /// states in `resolve`, avoiding O(N^2) sorted-vector shifts on deep alias DAGs.
 #[derive(Default)]
 struct ExpandedAliases {
-    entries: Vec<(PlaceId, Projection)>,
-    hashes: Vec<u64>,
+    entries: Vec<(u64, PlaceId, Projection)>,
     slots: Vec<u32>,
 }
 
@@ -1525,7 +1524,7 @@ impl ExpandedAliases {
 
     fn rebuild_slots(&mut self, capacity: usize) {
         let mut slots = vec![EMPTY_ALIAS_SLOT; capacity];
-        for (entry_index, &hash) in self.hashes.iter().enumerate() {
+        for (entry_index, &(hash, _, _)) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, hash, entry_index);
         }
         self.slots = slots;
@@ -1533,18 +1532,19 @@ impl ExpandedAliases {
 
     fn insert(&mut self, place: PlaceId, projection: &Projection) -> bool {
         if self.slots.is_empty() {
-            if self.entries.iter().any(|(existing_place, existing_proj)| {
-                *existing_place == place && existing_proj == projection
-            }) {
+            if self
+                .entries
+                .iter()
+                .any(|(_, existing_place, existing_proj)| {
+                    *existing_place == place && existing_proj == projection
+                })
+            {
                 return false;
             }
-            self.entries.push((place, projection.clone()));
+            self.entries.push((0, place, projection.clone()));
             if self.entries.len() > ALIAS_EXPAND_INLINE_THRESHOLD {
-                self.hashes.clear();
-                self.hashes.reserve(self.entries.len());
-                for (existing_place, existing_proj) in &self.entries {
-                    self.hashes
-                        .push(Self::key_hash(*existing_place, existing_proj));
+                for (hash, existing_place, existing_proj) in &mut self.entries {
+                    *hash = Self::key_hash(*existing_place, existing_proj);
                 }
                 let capacity = self
                     .entries
@@ -1565,17 +1565,14 @@ impl ExpandedAliases {
                 break;
             }
             let entry_index = slot_value as usize;
-            if self.hashes[entry_index] == hash
-                && self.entries[entry_index].0 == place
-                && self.entries[entry_index].1 == *projection
-            {
+            let (existing_hash, existing_place, existing_proj) = &self.entries[entry_index];
+            if *existing_hash == hash && *existing_place == place && existing_proj == projection {
                 return false;
             }
             slot_index = (slot_index + 1) & mask;
         }
         let entry_index = self.entries.len();
-        self.entries.push((place, projection.clone()));
-        self.hashes.push(hash);
+        self.entries.push((hash, place, projection.clone()));
         if self.entries.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
             let capacity = self.slots.len().saturating_mul(2);
             self.rebuild_slots(capacity);

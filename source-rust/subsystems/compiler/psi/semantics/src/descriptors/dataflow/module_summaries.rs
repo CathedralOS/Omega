@@ -52,21 +52,45 @@ use terminal_psi::{StructuralTypeDeclaration, TerminalModule};
 const RETAINED_STATE_POSITIONS_BUDGET: usize = 2_097_152;
 const RETAINED_STATE_MACHINE_LIMIT: usize = 65_536;
 
+#[derive(Default)]
+struct MachineSummarySlot {
+    published: OnceLock<PublishedSummary>,
+    validated_graph: OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>,
+    precise_write_frame: OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>,
+    prepared_flow: OnceLock<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>,
+    // 0 = unknown, 1 = transitively typed-memory safe, 2 = reaches untyped/unknown/unresolved write.
+    typed_storage_status: std::sync::atomic::AtomicU8,
+    // 0 = unknown, 1 = transitively clean for empty_interface_summary, 2 = invalidates/fails.
+    empty_interface_body_status: std::sync::atomic::AtomicU8,
+}
+
 struct SummaryTables {
-    published: Vec<OnceLock<PublishedSummary>>,
-    validated_graphs: Vec<OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>>,
-    precise_write_frames: Vec<OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>>,
-    prepared_flows: Vec<OnceLock<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>>,
+    slots: Vec<MachineSummarySlot>,
     retained_states: Vec<OnceLock<(usize, Arc<super::engine::PreparedStates>)>>,
     remaining_state_positions: std::sync::atomic::AtomicUsize,
-    // 0 = unknown, 1 = transitively typed-memory safe, 2 = reaches untyped/unknown/unresolved write.
-    typed_storage_status: Vec<std::sync::atomic::AtomicU8>,
-    // 0 = unknown, 1 = transitively clean for empty_interface_summary, 2 = invalidates/fails.
-    empty_interface_body_status: Vec<std::sync::atomic::AtomicU8>,
+}
+
+impl SummaryTables {
+    fn new(machine_count: usize, retain_states: bool, budget: usize) -> Self {
+        let mut slots = Vec::with_capacity(machine_count);
+        slots.resize_with(machine_count, MachineSummarySlot::default);
+        let retained_states = if retain_states {
+            let mut states = Vec::with_capacity(machine_count);
+            states.resize_with(machine_count, OnceLock::new);
+            states
+        } else {
+            Vec::new()
+        };
+        Self {
+            slots,
+            retained_states,
+            remaining_state_positions: std::sync::atomic::AtomicUsize::new(budget),
+        }
+    }
 }
 
 pub(crate) struct ReusableSummaries {
-    machines: Vec<MachineId>, // Sorted unique machine IDs; index is the dense rank into all parallel `OnceLock` tables below.
+    machines: Vec<MachineId>, // Sorted unique machine IDs; index is the dense rank into `tables`.
     dynamic: Vec<MachineId>, // Sorted machine IDs containing dynamic calls; excluded from cross-closure sharing.
     tables: SummaryTables,
 }
@@ -79,7 +103,7 @@ impl ReusableSummaries {
             return None;
         }
         let rank = machine_rank(&self.machines, machine)?;
-        self.tables.published.get(rank)?.get().cloned()
+        self.tables.slots.get(rank)?.published.get().cloned()
     }
 }
 
@@ -164,28 +188,13 @@ impl<'m> ModuleSummaries<'m> {
             machines.sort_unstable();
             machines.dedup();
         }
-        let published = machines.iter().map(|_| OnceLock::new()).collect();
-        let validated_graphs = machines.iter().map(|_| OnceLock::new()).collect();
-        let precise_write_frames = machines.iter().map(|_| OnceLock::new()).collect();
-        let prepared_flows = machines.iter().map(|_| OnceLock::new()).collect();
-        let typed_storage_status = (0..machines.len())
-            .map(|_| std::sync::atomic::AtomicU8::new(0))
-            .collect();
-        let empty_interface_body_status = (0..machines.len())
-            .map(|_| std::sync::atomic::AtomicU8::new(0))
-            .collect();
-        let retained_states = if machines.len() <= RETAINED_STATE_MACHINE_LIMIT {
-            machines.iter().map(|_| OnceLock::new()).collect()
+        let retain_states = machines.len() <= RETAINED_STATE_MACHINE_LIMIT;
+        let budget = if retain_states {
+            RETAINED_STATE_POSITIONS_BUDGET
         } else {
-            Vec::new()
+            0
         };
-        let remaining_state_positions = std::sync::atomic::AtomicUsize::new(
-            if machines.len() <= RETAINED_STATE_MACHINE_LIMIT {
-                RETAINED_STATE_POSITIONS_BUDGET
-            } else {
-                0
-            },
-        );
+        let tables = SummaryTables::new(machines.len(), retain_states, budget);
         Self {
             slot_kind: DescriptorSlotKind::BorrowedStorage,
             types,
@@ -194,16 +203,7 @@ impl<'m> ModuleSummaries<'m> {
             returned_views: false,
             machines,
             dynamic,
-            tables: SummaryTables {
-                published,
-                validated_graphs,
-                precise_write_frames,
-                prepared_flows,
-                retained_states,
-                remaining_state_positions,
-                typed_storage_status,
-                empty_interface_body_status,
-            },
+            tables,
         }
     }
 
@@ -236,17 +236,7 @@ impl<'m> ModuleSummaries<'m> {
             machines.sort_unstable();
             machines.dedup();
         }
-        let published = machines.iter().map(|_| OnceLock::new()).collect();
-        let validated_graphs = machines.iter().map(|_| OnceLock::new()).collect();
-        let precise_write_frames = machines.iter().map(|_| OnceLock::new()).collect();
-        let prepared_flows = machines.iter().map(|_| OnceLock::new()).collect();
-        let retained_states = machines.iter().map(|_| OnceLock::new()).collect();
-        let typed_storage_status = (0..machines.len())
-            .map(|_| std::sync::atomic::AtomicU8::new(0))
-            .collect();
-        let empty_interface_body_status = (0..machines.len())
-            .map(|_| std::sync::atomic::AtomicU8::new(0))
-            .collect();
+        let tables = SummaryTables::new(machines.len(), true, usize::MAX);
         Self {
             slot_kind: DescriptorSlotKind::BorrowedStorage,
             types,
@@ -255,16 +245,7 @@ impl<'m> ModuleSummaries<'m> {
             returned_views: true,
             machines,
             dynamic: Vec::new(),
-            tables: SummaryTables {
-                published,
-                validated_graphs,
-                precise_write_frames,
-                prepared_flows,
-                retained_states,
-                remaining_state_positions: std::sync::atomic::AtomicUsize::new(usize::MAX),
-                typed_storage_status,
-                empty_interface_body_status,
-            },
+            tables,
         }
     }
 
@@ -296,11 +277,9 @@ impl<'m> ModuleSummaries<'m> {
         direct_callees: impl Fn(MachineId) -> Option<&'r [MachineId]>,
     ) -> ModuleSummaries<'static> {
         if !local_only_slots.is_empty() || !summary_changed_slots.is_empty() {
-            for slot in &mut carried.tables.typed_storage_status {
-                *slot.get_mut() = 0;
-            }
-            for slot in &mut carried.tables.empty_interface_body_status {
-                *slot.get_mut() = 0;
+            for slot in &mut carried.tables.slots {
+                *slot.typed_storage_status.get_mut() = 0;
+                *slot.empty_interface_body_status.get_mut() = 0;
             }
             let machine_count = carried.machines.len();
             let mut invalidated = vec![false; machine_count];
@@ -328,11 +307,11 @@ impl<'m> ModuleSummaries<'m> {
             }
             if any_summary_invalidated {
                 let mut reverse_edges: Vec<(u32, u32)> = Vec::new();
-                for (caller_rank, slot) in carried.tables.published.iter().enumerate() {
+                for (caller_rank, slot) in carried.tables.slots.iter().enumerate() {
                     if invalidated[caller_rank] {
                         continue;
                     }
-                    if let Some(entry) = slot.get() {
+                    if let Some(entry) = slot.published.get() {
                         for &callee in entry.callees.iter() {
                             if let Some(callee_rank) = machine_rank(&carried.machines, callee) {
                                 reverse_edges.push((callee_rank as u32, caller_rank as u32));
@@ -378,14 +357,12 @@ impl<'m> ModuleSummaries<'m> {
                     }
                 }
                 {
-                    for (rank, slot) in carried.tables.published.iter_mut().enumerate() {
+                    for (rank, slot) in carried.tables.slots.iter_mut().enumerate() {
                         if invalidated[rank] {
-                            *slot = OnceLock::new();
+                            slot.published = OnceLock::new();
                         }
-                    }
-                    for (rank, slot) in carried.tables.validated_graphs.iter_mut().enumerate() {
                         if is_self_invalidated(rank) {
-                            *slot = OnceLock::new();
+                            slot.validated_graph = OnceLock::new();
                         }
                     }
                     // Precise write frames and prepared flows depend transitively on
@@ -393,11 +370,9 @@ impl<'m> ModuleSummaries<'m> {
                     // the direct reverse-call closure from warm row callees for
                     // summary-changed slots; local-only slots invalidate only themselves.
                     if !carried.dynamic.is_empty() {
-                        for slot in &mut carried.tables.precise_write_frames {
-                            *slot = OnceLock::new();
-                        }
-                        for slot in &mut carried.tables.prepared_flows {
-                            *slot = OnceLock::new();
+                        for slot in &mut carried.tables.slots {
+                            slot.precise_write_frame = OnceLock::new();
+                            slot.prepared_flow = OnceLock::new();
                         }
                     } else {
                         let mut flow_invalidated = invalidated;
@@ -428,16 +403,10 @@ impl<'m> ModuleSummaries<'m> {
                                 flow_invalidated.fill(true);
                             }
                         }
-                        for (rank, slot) in
-                            carried.tables.precise_write_frames.iter_mut().enumerate()
-                        {
+                        for (rank, slot) in carried.tables.slots.iter_mut().enumerate() {
                             if flow_invalidated[rank] || local_invalidated[rank] {
-                                *slot = OnceLock::new();
-                            }
-                        }
-                        for (rank, slot) in carried.tables.prepared_flows.iter_mut().enumerate() {
-                            if flow_invalidated[rank] || local_invalidated[rank] {
-                                *slot = OnceLock::new();
+                                slot.precise_write_frame = OnceLock::new();
+                                slot.prepared_flow = OnceLock::new();
                             }
                         }
                     }
@@ -503,7 +472,7 @@ impl<'m> ModuleSummaries<'m> {
     }
 
     pub(crate) fn get(&self, machine: MachineId) -> Option<&PublishedSummary> {
-        self.tables.published.get(self.rank(machine)?)?.get()
+        self.tables.slots.get(self.rank(machine)?)?.published.get()
     }
 
     /// Every analysis that publishes a machine computes the same entry, so
@@ -511,9 +480,9 @@ impl<'m> ModuleSummaries<'m> {
     pub(crate) fn publish(&self, machine: MachineId, entry: PublishedSummary) {
         if let Some(slot) = self
             .rank(machine)
-            .and_then(|rank| self.tables.published.get(rank))
+            .and_then(|rank| self.tables.slots.get(rank))
         {
-            let _ = slot.set(entry);
+            let _ = slot.published.set(entry);
         }
     }
 
@@ -531,8 +500,9 @@ impl<'m> ModuleSummaries<'m> {
         machine: MachineId,
     ) -> Option<Arc<Option<Vec<StorageWriteTarget>>>> {
         self.tables
-            .precise_write_frames
+            .slots
             .get(self.rank(machine)?)?
+            .precise_write_frame
             .get()
             .cloned()
     }
@@ -544,9 +514,9 @@ impl<'m> ModuleSummaries<'m> {
     ) {
         if let Some(slot) = self
             .rank(machine)
-            .and_then(|rank| self.tables.precise_write_frames.get(rank))
+            .and_then(|rank| self.tables.slots.get(rank))
         {
-            let _ = slot.set(writes);
+            let _ = slot.precise_write_frame.set(writes);
         }
     }
 
@@ -562,7 +532,10 @@ impl<'m> ModuleSummaries<'m> {
             return None;
         }
         let rank = self.rank(machine)?;
-        match self.tables.typed_storage_status[rank].load(std::sync::atomic::Ordering::Relaxed) {
+        match self.tables.slots[rank]
+            .typed_storage_status
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
             1 => Some(true),
             2 => Some(false),
             _ => None,
@@ -575,7 +548,8 @@ impl<'m> ModuleSummaries<'m> {
         }
         if let Some(rank) = self.rank(machine) {
             let encoded = if typed_ok { 1 } else { 2 };
-            self.tables.typed_storage_status[rank]
+            self.tables.slots[rank]
+                .typed_storage_status
                 .store(encoded, std::sync::atomic::Ordering::Relaxed);
         }
     }
@@ -588,7 +562,8 @@ impl<'m> ModuleSummaries<'m> {
             return None;
         }
         let rank = self.rank(machine)?;
-        match self.tables.empty_interface_body_status[rank]
+        match self.tables.slots[rank]
+            .empty_interface_body_status
             .load(std::sync::atomic::Ordering::Relaxed)
         {
             1 => Some(true),
@@ -603,7 +578,8 @@ impl<'m> ModuleSummaries<'m> {
         }
         if let Some(rank) = self.rank(machine) {
             let encoded = if clean { 1 } else { 2 };
-            self.tables.empty_interface_body_status[rank]
+            self.tables.slots[rank]
+                .empty_interface_body_status
                 .store(encoded, std::sync::atomic::Ordering::Relaxed);
         }
     }
@@ -672,8 +648,9 @@ impl<'m> ModuleSummaries<'m> {
     ) -> Option<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>> {
         self.family?;
         self.tables
-            .prepared_flows
+            .slots
             .get(self.rank(machine)?)?
+            .prepared_flow
             .get()
             .cloned()
     }
@@ -688,9 +665,9 @@ impl<'m> ModuleSummaries<'m> {
         }
         if let Some(slot) = self
             .rank(machine)
-            .and_then(|rank| self.tables.prepared_flows.get(rank))
+            .and_then(|rank| self.tables.slots.get(rank))
         {
-            let _ = slot.set(flow);
+            let _ = slot.prepared_flow.set(flow);
         }
     }
 
@@ -701,9 +678,12 @@ impl<'m> ModuleSummaries<'m> {
     ) -> Option<Arc<super::case_flow::ValidatedGraph>> {
         let slot = self
             .rank(machine)
-            .and_then(|rank| self.tables.validated_graphs.get(rank));
+            .and_then(|rank| self.tables.slots.get(rank));
         match slot {
-            Some(cell) => cell.get_or_init(|| compute().map(Arc::new)).clone(),
+            Some(cell) => cell
+                .validated_graph
+                .get_or_init(|| compute().map(Arc::new))
+                .clone(),
             None => compute().map(Arc::new),
         }
     }
