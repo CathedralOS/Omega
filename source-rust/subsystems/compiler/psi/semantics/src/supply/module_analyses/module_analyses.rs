@@ -715,10 +715,10 @@ enum ViewRows<'a> {
 pub(crate) struct HybridWriteFrameRows<'a> {
     family: &'a DescriptorRowFamily,
     machine_slots: &'a MachineSlots,
-    members: Vec<usize>,
-    overrides: Vec<DescriptorMachine>,
-    slot_to_override: Vec<u32>,
-    affected_by_override: Vec<bool>,
+    members: Arc<[usize]>,
+    overrides: Arc<[DescriptorMachine]>,
+    slot_to_override: Arc<[u32]>,
+    affected_by_override: Arc<[bool]>,
 }
 
 impl<'a> HybridWriteFrameRows<'a> {
@@ -746,7 +746,7 @@ impl<'a> HybridWriteFrameRows<'a> {
         DescriptorRows::Shared {
             family: self.family,
             machine_slots: self.machine_slots,
-            members: self.members.clone(),
+            members: self.members.to_vec(),
         }
     }
 }
@@ -2159,10 +2159,10 @@ impl<'m> ModuleAnalyses<'m> {
         Ok(HybridWriteFrameRows {
             family,
             machine_slots: &self.machine_slots,
-            members,
-            overrides,
-            slot_to_override,
-            affected_by_override,
+            members: Arc::from(members),
+            overrides: Arc::from(overrides),
+            slot_to_override: Arc::from(slot_to_override),
+            affected_by_override: Arc::from(affected_by_override),
         })
     }
 

@@ -861,41 +861,43 @@ impl<'a> Analysis<'a> {
                 return Err(Error::malformed("successor edge has two binding rosters"));
             }
         }
-        enum InlineRosters<'r> {
-            Zero,
-            One([(EdgeId, &'r [TerminalAffineCleanupAction]); 1]),
-            Two([(EdgeId, &'r [TerminalAffineCleanupAction]); 2]),
-            Many(Vec<(EdgeId, &'r [TerminalAffineCleanupAction])>),
-        }
-        impl<'r> InlineRosters<'r> {
-            fn as_slice(&self) -> &[(EdgeId, &'r [TerminalAffineCleanupAction])] {
-                match self {
-                    Self::Zero => &[],
-                    Self::One(pair) => pair.as_slice(),
-                    Self::Two(pair) => pair.as_slice(),
-                    Self::Many(list) => list.as_slice(),
+        let mut roster_iter = block.terminator.cleanup_rosters();
+        let mut inline_rosters: [Option<(EdgeId, &[TerminalAffineCleanupAction])>; 2] =
+            [None, None];
+        let mut inline_len = 0usize;
+        let mut many_rosters = Vec::new();
+        if let Some(first) = roster_iter.next() {
+            if let Some(second) = roster_iter.next() {
+                if let Some(third) = roster_iter.next() {
+                    many_rosters.push(first);
+                    many_rosters.push(second);
+                    many_rosters.push(third);
+                    many_rosters.extend(roster_iter);
+                } else {
+                    inline_rosters[0] = Some(first);
+                    inline_rosters[1] = Some(second);
+                    inline_len = 2;
                 }
+            } else {
+                inline_rosters[0] = Some(first);
+                inline_len = 1;
             }
         }
-        let mut roster_iter = block.terminator.cleanup_rosters();
-        let rosters = match (roster_iter.next(), roster_iter.next()) {
-            (None, _) => InlineRosters::Zero,
-            (Some(first), None) => InlineRosters::One([first]),
-            (Some(first), Some(second)) => match roster_iter.next() {
-                None => InlineRosters::Two([first, second]),
-                Some(third) => {
-                    let mut list = vec![first, second, third];
-                    list.extend(roster_iter);
-                    InlineRosters::Many(list)
-                }
-            },
+        let roster_count = if many_rosters.is_empty() {
+            inline_len
+        } else {
+            many_rosters.len()
         };
-        let rosters = rosters.as_slice();
         arrivals.clear();
-        if arrivals.capacity() < rosters.len() {
-            arrivals.reserve(rosters.len() - arrivals.len());
+        if arrivals.capacity() < roster_count {
+            arrivals.reserve(roster_count - arrivals.len());
         }
-        for (ordinal, (edge, supplied)) in rosters.iter().copied().enumerate() {
+        for ordinal in 0..roster_count {
+            let (edge, supplied) = if many_rosters.is_empty() {
+                inline_rosters[ordinal].expect("inline cleanup roster within inline_len")
+            } else {
+                many_rosters[ordinal]
+            };
             let mut residual_budget = if bound_output {
                 supplied
                     .iter()
@@ -910,7 +912,7 @@ impl<'a> Analysis<'a> {
             } else {
                 usize::MAX
             };
-            let mut outgoing = if ordinal + 1 == rosters.len() {
+            let mut outgoing = if ordinal + 1 == roster_count {
                 std::mem::take(&mut state)
             } else {
                 state.clone()
