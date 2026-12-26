@@ -25,9 +25,23 @@ public machine parse_selected(
 ) -> BatchResult
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    let explicit: bool8 = selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len == files.length && files.length <= selection.flags.length;
+    parse_selected_slices(files, bytes, selection.kind, @selection.flags[..], selection.flag_len, first_page, pages)
+}
+
+public machine parse_selected_slices(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    kind: u8,
+    flags: @[bool8],
+    flag_len: u64,
+    first_page: u32,
+    pages: @mutable ParsedSource
+) -> BatchResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let explicit: bool8 = kind == |sources|::SEL_EXPLICIT && flag_len == files.length && files.length <= flags.length;
     transition {
-        !explicit && selection.kind != |sources|::SEL_ALL -> BatchResult::InvalidSource,
+        !explicit && kind != |sources|::SEL_ALL -> BatchResult::InvalidSource,
         first_page == 0u32 -> BatchResult::PageCapacity,
         !explicit && !|paging|::page_directory_fits(first_page as u64, files.length) -> BatchResult::PageCapacity,
         _ -> {
@@ -46,7 +60,9 @@ public machine parse_selected(
                             let result: BatchResult = scan(
                                 files,
                                 bytes,
-                                selection,
+                                kind,
+                                flags,
+                                flag_len,
                                 first_page,
                                 pages,
                                 @mutable scratch,
@@ -68,7 +84,9 @@ public machine parse_selected(
     machine scan(
         files: @[|custody|::SourceFile],
         bytes: @[u8],
-        selection: @|sources|::SourceSelection,
+        kind: u8,
+        flags: @[bool8],
+        flag_len: u64,
         first: u32,
         pages: @mutable ParsedSource,
         scratch: @mutable |syntax|::ParsedText,
@@ -84,8 +102,8 @@ public machine parse_selected(
         transition {
             index == files.length -> prior,
             index > 4294967295u64 || files[index].source_id.index != index -> BatchResult::InvalidSource,
-            !|sources|::source_selection_includes(selection, index as u32) ->
-                scan(files, bytes, selection, first, pages, scratch, parse_scratch, index + 1, used, prior),
+            !|sources|::source_selection_includes_slice(kind, flags, flag_len, index as u32) ->
+                scan(files, bytes, kind, flags, flag_len, first, pages, scratch, parse_scratch, index + 1, used, prior),
             used >= |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
             _ -> {
                 let file: |custody|::SourceFile = files[index];
@@ -115,7 +133,7 @@ public machine parse_selected(
                                     result in |syntax|::ParseResult::Complete -> BatchResult::Complete { count: used + 1 },
                                     _ -> failure
                                 };
-                                scan(files, bytes, selection, first, pages, scratch, parse_scratch, index + 1, used + 1, next)
+                                scan(files, bytes, kind, flags, flag_len, first, pages, scratch, parse_scratch, index + 1, used + 1, next)
                             }
                         }
                     }
