@@ -35,10 +35,9 @@ impl ClaimsState {
             windows: Vec::new(),
         })
     }
-    pub(in crate::storage::plain_affine) fn live(&self) -> impl Iterator<Item = &ClaimLocation> {
-        self.live_locations().map(Arc::as_ref)
-    }
-    pub(super) fn live_locations(&self) -> impl Iterator<Item = &Arc<ClaimLocation>> {
+    pub(in crate::storage::plain_affine) fn live(
+        &self,
+    ) -> impl Iterator<Item = &Arc<ClaimLocation>> {
         let slice = if self.place_claims.is_empty() {
             &[][..]
         } else {

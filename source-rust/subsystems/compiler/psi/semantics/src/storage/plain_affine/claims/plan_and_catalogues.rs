@@ -29,8 +29,7 @@ impl ClaimsPlan {
     }
     pub(super) fn record_frontier(&mut self, site: InvocationSite, state: &ClaimsState) {
         let offset = self.frontier_locations.len();
-        self.frontier_locations
-            .extend(state.live_locations().cloned());
+        self.frontier_locations.extend(state.live().cloned());
         let start = u32::try_from(offset).expect("claim frontier location pool exceeds u32");
         let len = u32::try_from(self.frontier_locations.len() - offset)
             .expect("claim frontier slice exceeds u32");
