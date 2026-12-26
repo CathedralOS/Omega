@@ -659,6 +659,42 @@ machine mutate_byte_at(
     }
 }
 
+machine check_service_partition(
+    original: @[u8],
+    limits: |scw|::WireLimits,
+    rows: @[u8],
+    expected: u64,
+    deferred: u64
+)
+    crashes? Trap {
+    let old: @[u8] = "service \"svc.alpha\"\nservice \"svc.beta\"";
+    let at: u64 = find_pattern(original, old);
+    transition old.length <= original.length - at {
+        false -> { crash Trap; },
+        true -> {
+            mutable changed: [u8; 4096];
+            let length: u64 = splice_replace_bytes(original, at, at + old.length, rows, @mutable changed[..]);
+            let wire: @[u8] = @changed[..length];
+            mutable pkgs: [|scw|::WirePackageEntry; 4] = zero_value::<[|scw|::WirePackageEntry; 4]>();
+            mutable auth: [|scw|::WireAuthoredUse; 4] = zero_value::<[|scw|::WireAuthoredUse; 4]>();
+            mutable svcs: [|scw|::WireSpan; 4] = zero_value::<[|scw|::WireSpan; 4]>();
+            mutable edges: [|scw|::WireEdgeEntry; 4] = zero_value::<[|scw|::WireEdgeEntry; 4]>();
+            mutable pool: [u8; 2048];
+            let recovered: |scw|::SourceClosureRecoveryResult = |scw|::recover_and_verify_source_closure_v8(
+                wire, limits, @mutable pkgs[..], @mutable auth[..], @mutable svcs[..], @mutable edges[..], @mutable pool[..]
+            );
+            assert_true(recovered.status == expected);
+            match expected == |scw|::SCW_OK {
+                false -> {},
+                true -> {
+                    assert_true(auth[0].service_count == 2 && auth[0].deferred_service_count == deferred);
+                    check_reencode_matches(wire, @recovered.header, @pkgs[..], @auth[..], @svcs[..], @edges[..], @pool[..recovered.pool_used]);
+                }
+            }
+        }
+    }
+}
+
 public machine test_source_closure_v8_wire_encode_recover_and_verify()
     satisfies SubjectTextFramingTests::run
     crashes? Trap {
@@ -741,11 +777,13 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
         |scw|::WireAuthoredUse {
             request: git_dep_req,
             service_offset: 0u64,
+            deferred_service_count: 0u64,
             service_count: 2u64
         },
         |scw|::WireAuthoredUse {
             request: bundled_dep_req,
             service_offset: 2u64,
+            deferred_service_count: 0u64,
             service_count: 0u64
         }
     ];
@@ -854,6 +892,14 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
                 @rec_edges[..],
                 @rec_pool[0u64..record.pool_used]
             );
+
+            let original: @[u8] = @wire_buf[..enc.written];
+            check_service_partition(original, limits, "service \"svc.beta\"\ndeferred-service \"svc.alpha\"", |scw|::SCW_OK, 1);
+            check_service_partition(original, limits, "deferred-service \"svc.alpha\"\ndeferred-service \"svc.beta\"", |scw|::SCW_OK, 2);
+            check_service_partition(original, limits, "deferred-service \"svc.alpha\"\nservice \"svc.beta\"", |scw|::SCW_ERR_INVALID_FRAMING, 0);
+            check_service_partition(original, limits, "deferred-service \"svc.beta\"\ndeferred-service \"svc.alpha\"", |scw|::SCW_ERR_SERVICE_ORDER, 0);
+            check_service_partition(original, limits, "deferred-service \"svc.beta\"\ndeferred-service \"svc.beta\"", |scw|::SCW_ERR_SERVICE_ORDER, 0);
+            check_service_partition(original, limits, "service \"svc.alpha\"\ndeferred-service \"\"", |scw|::SCW_ERR_SERVICE_ORDER, 0);
 
             // Negative 1: record byte limit exceeded -> SCW_ERR_RECORD_LIMIT.
             let tight_limits: |scw|::WireLimits = |scw|::WireLimits {
@@ -1204,6 +1250,7 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
             purpose: |scw|::PURPOSE_BUILD,
             request: cat_req,
             service_offset: 0u64,
+            deferred_service_count: 0u64,
             service_count: 2u64,
             provider_header: prov_hdr_linux,
             provider_package_offset: 1u64,
@@ -1221,6 +1268,7 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
             purpose: |scw|::PURPOSE_PRODUCT,
             request: cat_req,
             service_offset: 0u64,
+            deferred_service_count: 0u64,
             service_count: 1u64,
             provider_header: prov_hdr_linux,
             provider_package_offset: 1u64,
@@ -1240,6 +1288,7 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
             purpose: |scw|::PURPOSE_BUILD,
             request: cat_req,
             service_offset: 0u64,
+            deferred_service_count: 0u64,
             service_count: 2u64,
             provider_header: prov_hdr_win,
             provider_package_offset: 1u64,
@@ -1257,6 +1306,7 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
             purpose: |scw|::PURPOSE_PRODUCT,
             request: cat_req,
             service_offset: 0u64,
+            deferred_service_count: 0u64,
             service_count: 1u64,
             provider_header: prov_hdr_win,
             provider_package_offset: 1u64,
@@ -1533,7 +1583,7 @@ public machine test_source_closure_v8_atomicity_precedence_and_provider_counts()
         service_count: 0u64,
         edge_count: 0u64
     };
-    let catalogs: [|scw|::WireCatalogDependency; 1] = [|scw|::WireCatalogDependency { observer_kind: |scw|::CATALOG_OBSERVER_MEMBER, observer_source: app_src, observer_nav_kind: |scw|::NAV_ROOT, observer_nav_member: empty, has_preparation: false, preparation_stage: 0u64, preparation_successor: empty, ordinal: 0u64, purpose: |scw|::PURPOSE_BUILD, request: cat_req, service_offset: 0u64, service_count: 2u64, provider_header: prov_hdr, provider_package_offset: 1u64, provider_edge_offset: 0u64 }];
+    let catalogs: [|scw|::WireCatalogDependency; 1] = [|scw|::WireCatalogDependency { observer_kind: |scw|::CATALOG_OBSERVER_MEMBER, observer_source: app_src, observer_nav_kind: |scw|::NAV_ROOT, observer_nav_member: empty, has_preparation: false, preparation_stage: 0u64, preparation_successor: empty, ordinal: 0u64, purpose: |scw|::PURPOSE_BUILD, request: cat_req, service_offset: 0u64, deferred_service_count: 1u64, service_count: 2u64, provider_header: prov_hdr, provider_package_offset: 1u64, provider_edge_offset: 0u64 }];
     let top_root: |scw|::WireRootSelection = |scw|::WireRootSelection {
         role: |scw|::ROLE_APPLICATION,
         request_kind: |scw|::ROOT_REQ_BUNDLED,
@@ -1730,7 +1780,7 @@ public machine test_source_closure_v8_atomicity_precedence_and_provider_counts()
                 @mutable rec_pool[..]
             );
             assert_true(rec_ok.status == |scw|::SCW_OK && rec_ok.total_services == 2u64);
-            assert_true(rec_cats[0u64].service_count == 2u64);
+            assert_true(rec_cats[0u64].service_count == 2u64 && rec_cats[0u64].deferred_service_count == 1u64);
             assert_true(rec_cats[0u64].provider_header.authored_count == 0u64);
             assert_true(rec_cats[0u64].provider_header.service_count == 0u64);
 
