@@ -7,30 +7,40 @@ use crate::storage::element_views::immutable_sequence::ImmutableSequence;
 use build_model::accounting::EvaluationInvocationAccount;
 use semantic_vocabulary::StructuralTypeId;
 use std::ops::Range;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 const PAGE: usize = 64;
 
-type Page = ImmutableSequence<OnceLock<TerminalStructuralValue>>;
+// Group sparse pages so a collector can skip a whole untouched block
+// without scanning every page in a large view.
+const BLOCK: usize = PAGE * PAGE;
+type Slots<T> = ImmutableSequence<OnceLock<T>>;
+type Page = Slots<TerminalStructuralValue>;
 
 struct Sequence {
     base: u64,
     stride: u64,
     element: StructuralTypeId,
     length: usize,
-    pages: ImmutableSequence<OnceLock<Page>>,
-    // Shared by every window. The collector only needs to visit the span
-    // that could contain published elements, even for a very large slice.
-    first: AtomicUsize,
-    end: AtomicUsize,
+    blocks: Slots<Slots<Page>>,
 }
 
 fn slots<T>(
     length: usize,
     account: Option<&EvaluationInvocationAccount>,
-) -> Result<ImmutableSequence<OnceLock<T>>, TerminalInterpretError> {
+) -> Result<Slots<T>, TerminalInterpretError> {
     ImmutableSequence::collect(length, (0..length).map(|_| Ok(OnceLock::new())), account)
+}
+
+fn prepare_slots<'a, T>(
+    slot: &'a OnceLock<Slots<T>>,
+    length: usize,
+    account: Option<&EvaluationInvocationAccount>,
+) -> Result<&'a Slots<T>, TerminalInterpretError> {
+    if slot.get().is_none() {
+        slot.set(slots(length, account)?).map_err(|_| malformed())?;
+    }
+    slot.get().ok_or(malformed())
 }
 
 #[derive(Clone)]
@@ -44,15 +54,13 @@ impl PlainElementSequence {
         length: usize,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<Self, TerminalInterpretError> {
-        let pages = slots(length.div_ceil(PAGE), account)?;
+        let blocks = slots(length.div_ceil(BLOCK), account)?;
         Ok(Self(Arc::new(Sequence {
             base,
             stride,
             element,
             length,
-            pages,
-            first: AtomicUsize::new(length),
-            end: AtomicUsize::new(0),
+            blocks,
         })))
     }
 
@@ -65,8 +73,10 @@ impl PlainElementSequence {
 
     pub(crate) fn element(&self, position: usize) -> Option<&TerminalStructuralValue> {
         self.0
-            .pages
-            .element(position / PAGE)?
+            .blocks
+            .element(position / BLOCK)?
+            .get()?
+            .element(position % BLOCK / PAGE)?
             .get()?
             .element(position % PAGE)?
             .get()
@@ -91,26 +101,25 @@ impl PlainElementSequence {
                     .ok_or(malformed())?,
             )
             .ok_or(malformed())?;
-        let page = &self.0.pages.as_slice()[position / PAGE];
-        if page.get().is_none() {
-            let length = PAGE.min(self.len() - position / PAGE * PAGE);
-            page.set(slots(length, account)?).map_err(|_| malformed())?;
-        }
-        let slot = &page.get().ok_or(malformed())?.as_slice()[position % PAGE];
-        if slot.get().is_none() {
-            // Widen before publishing. A failed decode can leave an empty
-            // slot in the span, which the iterator already skips.
-            self.0.first.fetch_min(position, Ordering::Relaxed);
-            self.0.end.fetch_max(position + 1, Ordering::Relaxed);
-        }
-        Ok((address, self.0.element, slot))
+        let block = prepare_slots(
+            &self.0.blocks.as_slice()[position / BLOCK],
+            (self.len() - position / BLOCK * BLOCK)
+                .min(BLOCK)
+                .div_ceil(PAGE),
+            account,
+        )?;
+        let page = prepare_slots(
+            &block.as_slice()[position % BLOCK / PAGE],
+            (self.len() - position / PAGE * PAGE).min(PAGE),
+            account,
+        )?;
+        Ok((address, self.0.element, &page.as_slice()[position % PAGE]))
     }
 
     pub(crate) fn iter_range(&self, range: Range<usize>) -> PlainElementIter<'_> {
         PlainElementIter {
             sequence: self,
-            positions: range.start.max(self.0.first.load(Ordering::Relaxed))
-                ..range.end.min(self.0.end.load(Ordering::Relaxed)),
+            positions: range.start..range.end.min(self.len()),
         }
     }
 }
@@ -125,12 +134,16 @@ impl<'a> Iterator for PlainElementIter<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         while let Some(position) = self.positions.next() {
-            if let Some(page) = self.sequence.0.pages.as_slice()[position / PAGE].get() {
+            let Some(block) = self.sequence.0.blocks.as_slice()[position / BLOCK].get() else {
+                self.positions.start = (position / BLOCK + 1).saturating_mul(BLOCK);
+                continue;
+            };
+            if let Some(page) = block.as_slice()[position % BLOCK / PAGE].get() {
                 if let Some(value) = page.as_slice()[position % PAGE].get() {
                     return Some((position, value));
                 }
             } else {
-                self.positions.start = (position / PAGE + 1) * PAGE;
+                self.positions.start = (position / PAGE + 1).saturating_mul(PAGE);
             }
         }
         None
@@ -144,25 +157,24 @@ mod tests {
     #[test]
     fn windows_share_only_touched_pages_and_preserve_sparse_positions() {
         let ty = StructuralTypeId::new(1).unwrap();
-        let sequence = PlainElementSequence::new(1024, 8, ty, 49_152, None).unwrap();
+        let sequence = PlainElementSequence::new(1024, 8, ty, 49_159, None).unwrap();
         let window = sequence.clone();
         assert!(window.iter_range(0..usize::MAX).next().is_none());
-        for position in [74, 5, 49_151] {
+        for position in [74, 5, 49_158] {
             let (address, element, slot) = sequence.prepare(position, None).unwrap();
             assert_eq!((address, element), (1024 + 8 * position as u64, ty));
             slot.set(TerminalStructuralValue::minted(address, ty, Vec::new()))
                 .unwrap();
             assert_eq!(window.element(position).unwrap().opaque_identity, address);
-            if position == 74 {
-                assert_eq!(window.iter_range(0..usize::MAX).positions, 74..75);
-            }
         }
         assert_eq!(
             sequence
                 .0
-                .pages
+                .blocks
                 .as_slice()
                 .iter()
+                .filter_map(OnceLock::get)
+                .flat_map(|block| block.as_slice())
                 .filter(|page| page.get().is_some())
                 .count(),
             3
@@ -173,7 +185,7 @@ mod tests {
                 .iter_range(0..usize::MAX)
                 .map(|(i, _)| i)
                 .collect::<Vec<_>>(),
-            [5, 74, 49_151]
+            [5, 74, 49_158]
         );
         assert_eq!(
             window
