@@ -17,9 +17,7 @@ pub(super) use packed_and_tbl::{
 };
 #[cfg(test)]
 pub(super) use split_store_forward::forward_split_store32_to_load64;
-pub(super) use split_store_forward::{
-    SplitStoreScratch, forward_split_store32_to_load64_with_scratch,
-};
+pub(super) use split_store_forward::{SplitStoreScratch, SplitStoreTarget};
 pub(super) use widths_and_rotates::{
     eliminate_redundant_extensions, fold_known_widths, fuse_rotate_right_in_place,
 };

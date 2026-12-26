@@ -802,9 +802,9 @@ use block_promotion::{
 #[cfg(test)]
 use block_promotion::{promote_avx_byte_loops, promote_bmi2_shifts};
 use movemask::fuse_movemask_bitwise_ops;
-#[cfg(test)]
-use vzeroupper::insert_late_vzeroupper;
 use vzeroupper::insert_module_late_vzeroupper;
+#[cfg(test)]
+use vzeroupper::{VZeroUpperTarget, insert_late_vzeroupper};
 #[allow(unused_imports)]
 pub(crate) use ymm_flow::{
     UpperYmmState, VZeroUpperVerificationError, verify_path_sensitive_vzeroupper,

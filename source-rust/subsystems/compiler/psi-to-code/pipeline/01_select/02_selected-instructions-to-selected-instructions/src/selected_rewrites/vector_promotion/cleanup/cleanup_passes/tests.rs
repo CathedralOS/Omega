@@ -716,17 +716,20 @@ fn forward_split_store32_to_load64_enforces_x86_flags_constraint_and_obligation_
 
     // 1. Dead flags: forwards cleanly and uses keys.copy_i64 for ZeroExtendU32
     //    (matching `keys.for_semantic(MachineSemanticKind::ZeroExtendU32)`).
+    let target = SplitStoreTarget {
+        environment: &env,
+        keys: &keys,
+        packed_keys: &packed_keys,
+        vec128_class: vec128,
+        gpr64_class: gpr,
+    };
     let mut func_ok = build_fn(false, false);
     let mut next_inst = 20;
     let mut next_vreg = 20;
     let mut deleted = Vec::new();
     let forwarded = forward_split_store32_to_load64(
         &mut func_ok,
-        &env,
-        &keys,
-        &packed_keys,
-        vec128,
-        gpr,
+        target,
         |_| false,
         &mut next_inst,
         &mut next_vreg,
@@ -776,11 +779,7 @@ fn forward_split_store32_to_load64_enforces_x86_flags_constraint_and_obligation_
     let mut deleted = Vec::new();
     let forwarded = forward_split_store32_to_load64(
         &mut func_flags,
-        &env,
-        &keys,
-        &packed_keys,
-        vec128,
-        gpr,
+        target,
         |_| false,
         &mut next_inst,
         &mut next_vreg,
@@ -804,11 +803,7 @@ fn forward_split_store32_to_load64_enforces_x86_flags_constraint_and_obligation_
     let mut deleted = Vec::new();
     let forwarded = forward_split_store32_to_load64(
         &mut func_obligation,
-        &env,
-        &keys,
-        &packed_keys,
-        vec128,
-        gpr,
+        target,
         |_| false,
         &mut next_inst,
         &mut next_vreg,
@@ -2770,17 +2765,20 @@ fn forward_split_store32_to_load64_forwards_edge_only_escaped_and_across_jump_ed
     };
 
     // 1. Same-block forwarding on an edge_only_escaped slot succeeds but does NOT return it for DSE.
+    let target = SplitStoreTarget {
+        environment: &env,
+        keys: &keys,
+        packed_keys: &packed_keys,
+        vec128_class: vec128,
+        gpr64_class: gpr,
+    };
     let mut func_same = make_func(false, false);
     let mut next_inst = 100;
     let mut next_vreg = 100;
     let mut deleted = Vec::new();
     let dse_slots = forward_split_store32_to_load64(
         &mut func_same,
-        &env,
-        &keys,
-        &packed_keys,
-        vec128,
-        gpr,
+        target,
         |_| false,
         &mut next_inst,
         &mut next_vreg,
@@ -2803,11 +2801,7 @@ fn forward_split_store32_to_load64_forwards_edge_only_escaped_and_across_jump_ed
     let mut deleted_clob = Vec::new();
     let _ = forward_split_store32_to_load64(
         &mut func_clob,
-        &env,
-        &keys,
-        &packed_keys,
-        vec128,
-        gpr,
+        target,
         |_| false,
         &mut next_inst,
         &mut next_vreg,
@@ -2823,11 +2817,7 @@ fn forward_split_store32_to_load64_forwards_edge_only_escaped_and_across_jump_ed
     let mut deleted_edge = Vec::new();
     let dse_edge = forward_split_store32_to_load64(
         &mut func_edge,
-        &env,
-        &keys,
-        &packed_keys,
-        vec128,
-        gpr,
+        target,
         |_| false,
         &mut next_inst,
         &mut next_vreg,
@@ -3011,14 +3001,17 @@ fn forward_local_store32_and_packed_stores_to_scalar_loads_on_aarch64() {
             provenance: SelectedInstructionProvenance::default(),
         },
     );
+    let target = SplitStoreTarget {
+        environment: &env,
+        keys: &keys,
+        packed_keys: &packed_keys,
+        vec128_class: vec128,
+        gpr64_class: gpr,
+    };
     let (mut next_i, mut next_v) = (10u32, 10u32);
     let fwd = forward_split_store32_to_load64(
         &mut f_s32,
-        &env,
-        &keys,
-        &packed_keys,
-        vec128,
-        gpr,
+        target,
         |_| false,
         &mut next_i,
         &mut next_v,
@@ -3066,11 +3059,7 @@ fn forward_local_store32_and_packed_stores_to_scalar_loads_on_aarch64() {
     );
     let fwd64 = forward_split_store32_to_load64(
         &mut f_p64,
-        &env,
-        &keys,
-        &packed_keys,
-        vec128,
-        gpr,
+        target,
         |_| false,
         &mut next_i,
         &mut next_v,
@@ -3118,11 +3107,7 @@ fn forward_local_store32_and_packed_stores_to_scalar_loads_on_aarch64() {
     );
     let fwd32 = forward_split_store32_to_load64(
         &mut f_p32,
-        &env,
-        &keys,
-        &packed_keys,
-        vec128,
-        gpr,
+        target,
         |_| false,
         &mut next_i,
         &mut next_v,

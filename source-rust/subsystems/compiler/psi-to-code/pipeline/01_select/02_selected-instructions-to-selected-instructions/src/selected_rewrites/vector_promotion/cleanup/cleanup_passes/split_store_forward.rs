@@ -24,1438 +24,1470 @@ pub(in crate::selected_rewrites::vector_promotion) struct SplitStoreScratch {
     obligation_read_insts: StampSet,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::selected_rewrites::vector_promotion) struct SplitStoreTarget<'a> {
+    pub(in crate::selected_rewrites::vector_promotion) environment:
+        &'a ValidatedTargetRegisterEnvironment,
+    pub(in crate::selected_rewrites::vector_promotion) keys: &'a SelectedConstraintKeys,
+    pub(in crate::selected_rewrites::vector_promotion) packed_keys: &'a PackedRegKeys,
+    pub(in crate::selected_rewrites::vector_promotion) vec128_class: RegisterClassId,
+    pub(in crate::selected_rewrites::vector_promotion) gpr64_class: RegisterClassId,
+}
+
 #[cfg(test)]
 pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_load64(
     function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
-    packed_keys: &PackedRegKeys,
-    vec128_class: RegisterClassId,
-    gpr64_class: RegisterClassId,
+    target: SplitStoreTarget<'_>,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     next_inst_id: &mut u32,
     next_vreg_id: &mut u32,
     on_delete_mem: impl FnMut(SelectedInstructionId),
 ) -> Vec<LocalStorageSlotId> {
-    let mut scratch = SplitStoreScratch::default();
-    forward_split_store32_to_load64_with_scratch(
+    SplitStoreScratch::default().forward_split_store32_to_load64(
         function,
-        environment,
-        keys,
-        packed_keys,
-        vec128_class,
-        gpr64_class,
+        target,
         is_multi_def,
         next_inst_id,
         next_vreg_id,
-        &mut scratch,
         on_delete_mem,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_load64_with_scratch(
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
-    packed_keys: &PackedRegKeys,
-    vec128_class: RegisterClassId,
-    gpr64_class: RegisterClassId,
-    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-    next_inst_id: &mut u32,
-    next_vreg_id: &mut u32,
-    scratch: &mut SplitStoreScratch,
-    mut on_delete_mem: impl FnMut(SelectedInstructionId),
-) -> Vec<LocalStorageSlotId> {
-    let mut forwarded_slots: Vec<LocalStorageSlotId> = Vec::new();
-    if function.local_storage_slots.is_empty() {
-        return forwarded_slots;
-    }
-    let Some(copy_row) = environment.constraint(keys.copy_i64) else {
-        return forwarded_slots;
-    };
-    let Some(ext_row) = environment.constraint(keys.extend_integer_word) else {
-        return forwarded_slots;
-    };
-    let Some(or_row) = environment.constraint(keys.subtract_i64) else {
-        return forwarded_slots;
-    };
-    let mat_row = environment.constraint(keys.materialize_i64).filter(|row| {
-        row.operands.len() == 1
-            && row.implicit_uses.is_empty()
-            && row.operands[0].fixed_view.is_none()
-            && row.operands[0].tied_to.is_none()
-            && row.operands[0].class == gpr64_class
-    });
-    let is_untied = |row: &RegisterInstructionConstraint, expected: usize| {
-        row.operands.len() == expected
-            && row.implicit_uses.is_empty()
-            && row
-                .operands
-                .iter()
-                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
-    };
-    let gpr_combine_ok = is_untied(copy_row, 2)
-        && is_untied(ext_row, 2)
-        && is_untied(or_row, 3)
-        && copy_row.operands.iter().all(|o| o.class == gpr64_class)
-        && ext_row.operands.iter().all(|o| o.class == gpr64_class)
-        && or_row.operands.iter().all(|o| o.class == gpr64_class);
-    let vec_to_gpr64 = (|| {
-        let candidates = [
-            (keys.packed_to_gpr64, SelectedInstructionKind::PackedToGpr64),
-            (keys.float64_to_bits, SelectedInstructionKind::Float64ToBits),
-        ];
-        for (opt_key, kind) in candidates {
-            if let Some(key) = opt_key
-                && let Some(row) = environment.constraint(key)
-                && is_untied(row, 2)
-                && row.operands[0].class == vec128_class
-                && row.operands[1].class == gpr64_class
-            {
-                return Some((kind, key, row));
+impl SplitStoreScratch {
+    pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_load64(
+        &mut self,
+        function: &mut SelectedFunction,
+        target: SplitStoreTarget<'_>,
+        is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+        next_inst_id: &mut u32,
+        next_vreg_id: &mut u32,
+        mut on_delete_mem: impl FnMut(SelectedInstructionId),
+    ) -> Vec<LocalStorageSlotId> {
+        let scratch = self;
+        let SplitStoreTarget {
+            environment,
+            keys,
+            packed_keys,
+            vec128_class,
+            gpr64_class,
+        } = target;
+        let mut forwarded_slots: Vec<LocalStorageSlotId> = Vec::new();
+        if function.local_storage_slots.is_empty() {
+            return forwarded_slots;
+        }
+        let Some(copy_row) = environment.constraint(keys.copy_i64) else {
+            return forwarded_slots;
+        };
+        let Some(ext_row) = environment.constraint(keys.extend_integer_word) else {
+            return forwarded_slots;
+        };
+        let Some(or_row) = environment.constraint(keys.subtract_i64) else {
+            return forwarded_slots;
+        };
+        let mat_row = environment.constraint(keys.materialize_i64).filter(|row| {
+            row.operands.len() == 1
+                && row.implicit_uses.is_empty()
+                && row.operands[0].fixed_view.is_none()
+                && row.operands[0].tied_to.is_none()
+                && row.operands[0].class == gpr64_class
+        });
+        let is_untied = |row: &RegisterInstructionConstraint, expected: usize| {
+            row.operands.len() == expected
+                && row.implicit_uses.is_empty()
+                && row
+                    .operands
+                    .iter()
+                    .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+        };
+        let gpr_combine_ok = is_untied(copy_row, 2)
+            && is_untied(ext_row, 2)
+            && is_untied(or_row, 3)
+            && copy_row.operands.iter().all(|o| o.class == gpr64_class)
+            && ext_row.operands.iter().all(|o| o.class == gpr64_class)
+            && or_row.operands.iter().all(|o| o.class == gpr64_class);
+        let vec_to_gpr64 = (|| {
+            let candidates = [
+                (keys.packed_to_gpr64, SelectedInstructionKind::PackedToGpr64),
+                (keys.float64_to_bits, SelectedInstructionKind::Float64ToBits),
+            ];
+            for (opt_key, kind) in candidates {
+                if let Some(key) = opt_key
+                    && let Some(row) = environment.constraint(key)
+                    && is_untied(row, 2)
+                    && row.operands[0].class == vec128_class
+                    && row.operands[1].class == gpr64_class
+                {
+                    return Some((kind, key, row));
+                }
             }
-        }
-        None
-    })();
-    let vec_to_gpr32 = (|| {
-        let f2b_key = keys.float32_to_bits?;
-        let f2b_row = environment.constraint(f2b_key)?;
-        if !is_untied(f2b_row, 2)
-            || f2b_row.operands[0].class != vec128_class
-            || f2b_row.operands[1].class != gpr64_class
+            None
+        })();
+        let vec_to_gpr32 = (|| {
+            let f2b_key = keys.float32_to_bits?;
+            let f2b_row = environment.constraint(f2b_key)?;
+            if !is_untied(f2b_row, 2)
+                || f2b_row.operands[0].class != vec128_class
+                || f2b_row.operands[1].class != gpr64_class
+            {
+                return None;
+            }
+            Some((f2b_key, f2b_row))
+        })();
+        let vec_hi_to_gpr64 = (|| {
+            let hi_key = keys.packed_high_to_gpr64?;
+            let hi_row = environment.constraint(hi_key)?;
+            if !is_untied(hi_row, 2)
+                || hi_row.operands[0].class != vec128_class
+                || hi_row.operands[1].class != gpr64_class
+            {
+                return None;
+            }
+            Some((hi_key, hi_row))
+        })();
+        let xmm_combine = (|| {
+            let shuf_row = environment.constraint(packed_keys.shuffle_reg)?;
+            let (f2b_kind, f2b_key, f2b_row) = vec_to_gpr64?;
+            if !is_untied(shuf_row, 3) {
+                return None;
+            }
+            if !shuf_row.operands.iter().all(|o| o.class == vec128_class) {
+                return None;
+            }
+            Some((
+                packed_keys.shuffle_reg,
+                shuf_row,
+                f2b_kind,
+                f2b_key,
+                f2b_row,
+            ))
+        })();
+        let vec_copy128 = (|| {
+            let copy_key =
+                keys.for_semantic(selected_instructions::MachineSemanticKind::PackedCopy128Reg)?;
+            let copy_row = environment.constraint(copy_key)?;
+            if !is_untied(copy_row, 2)
+                || copy_row.operands[0].class != vec128_class
+                || copy_row.operands[1].class != vec128_class
+            {
+                return None;
+            }
+            Some((copy_key, copy_row))
+        })();
+        if !gpr_combine_ok
+            && xmm_combine.is_none()
+            && vec_to_gpr64.is_none()
+            && vec_to_gpr32.is_none()
+            && vec_hi_to_gpr64.is_none()
+            && vec_copy128.is_none()
         {
-            return None;
+            return forwarded_slots;
         }
-        Some((f2b_key, f2b_row))
-    })();
-    let vec_hi_to_gpr64 = (|| {
-        let hi_key = keys.packed_high_to_gpr64?;
-        let hi_row = environment.constraint(hi_key)?;
-        if !is_untied(hi_row, 2)
-            || hi_row.operands[0].class != vec128_class
-            || hi_row.operands[1].class != gpr64_class
-        {
-            return None;
-        }
-        Some((hi_key, hi_row))
-    })();
-    let xmm_combine = (|| {
-        let shuf_row = environment.constraint(packed_keys.shuffle_reg)?;
-        let (f2b_kind, f2b_key, f2b_row) = vec_to_gpr64?;
-        if !is_untied(shuf_row, 3) {
-            return None;
-        }
-        if !shuf_row.operands.iter().all(|o| o.class == vec128_class) {
-            return None;
-        }
-        Some((
-            packed_keys.shuffle_reg,
-            shuf_row,
-            f2b_kind,
-            f2b_key,
-            f2b_row,
-        ))
-    })();
-    let vec_copy128 = (|| {
-        let copy_key =
-            keys.for_semantic(selected_instructions::MachineSemanticKind::PackedCopy128Reg)?;
-        let copy_row = environment.constraint(copy_key)?;
-        if !is_untied(copy_row, 2)
-            || copy_row.operands[0].class != vec128_class
-            || copy_row.operands[1].class != vec128_class
-        {
-            return None;
-        }
-        Some((copy_key, copy_row))
-    })();
-    if !gpr_combine_ok
-        && xmm_combine.is_none()
-        && vec_to_gpr64.is_none()
-        && vec_to_gpr32.is_none()
-        && vec_hi_to_gpr64.is_none()
-        && vec_copy128.is_none()
-    {
-        return forwarded_slots;
-    }
-    let mut has_store32 = false;
-    let mut has_forward_load = false;
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            if matches!(
-                inst.kind,
-                SelectedInstructionKind::Store { byte_size: 4, .. }
-                    | SelectedInstructionKind::Store32Frame { .. }
-                    | SelectedInstructionKind::PackedStore32 { .. }
-                    | SelectedInstructionKind::PackedStore64 { .. }
-                    | SelectedInstructionKind::PackedStore128 { .. }
-                    | SelectedInstructionKind::PackedStore128Frame { .. }
-            ) {
-                has_store32 = true;
-            } else if matches!(
-                inst.kind,
-                SelectedInstructionKind::Load64 { .. }
-                    | SelectedInstructionKind::Load64Frame { .. }
-                    | SelectedInstructionKind::Load32 { .. }
-                    | SelectedInstructionKind::Load32Frame { .. }
-                    | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
-            ) {
-                has_forward_load = true;
+        let mut has_store32 = false;
+        let mut has_forward_load = false;
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Store { byte_size: 4, .. }
+                        | SelectedInstructionKind::Store32Frame { .. }
+                        | SelectedInstructionKind::PackedStore32 { .. }
+                        | SelectedInstructionKind::PackedStore64 { .. }
+                        | SelectedInstructionKind::PackedStore128 { .. }
+                        | SelectedInstructionKind::PackedStore128Frame { .. }
+                ) {
+                    has_store32 = true;
+                } else if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Load64 { .. }
+                        | SelectedInstructionKind::Load64Frame { .. }
+                        | SelectedInstructionKind::Load32 { .. }
+                        | SelectedInstructionKind::Load32Frame { .. }
+                        | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                ) {
+                    has_forward_load = true;
+                }
+                if has_store32 && has_forward_load {
+                    break;
+                }
             }
             if has_store32 && has_forward_load {
                 break;
             }
         }
-        if has_store32 && has_forward_load {
-            break;
+        if !has_store32 || !has_forward_load {
+            return forwarded_slots;
         }
-    }
-    if !has_store32 || !has_forward_load {
-        return forwarded_slots;
-    }
 
-    // Track local frame pointers (`FrameAddress { slot: Local(s), byte_offset }`,
-    // propagated through `CopyI64` and `AddressOffset`).
-    let frame_ptr = &mut scratch.frame_ptr;
-    frame_ptr.clear();
-    let mut frame_ptr_count = 0usize;
-    for _ in 0..4 {
-        let prev_len = frame_ptr_count;
+        // Track local frame pointers (`FrameAddress { slot: Local(s), byte_offset }`,
+        // propagated through `CopyI64` and `AddressOffset`).
+        let frame_ptr = &mut scratch.frame_ptr;
+        frame_ptr.clear();
+        let mut frame_ptr_count = 0usize;
+        for _ in 0..4 {
+            let prev_len = frame_ptr_count;
+            for block in &function.blocks {
+                for inst in &block.instructions {
+                    #[allow(clippy::wildcard_enum_match_arm)]
+                    // Only tracks frame pointer provenance through FrameAddress, CopyI64, and AddressOffset.
+                    match inst.kind {
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset,
+                        } if !inst.operands.is_empty() => {
+                            let dst = inst.operands[0].virtual_register;
+                            if !is_multi_def(dst) {
+                                if !frame_ptr.contains_key(dst.0) {
+                                    frame_ptr_count += 1;
+                                }
+                                frame_ptr.insert(dst.0, (slot, byte_offset));
+                            }
+                        }
+                        SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                            let dst = inst.operands[1].virtual_register;
+                            if !is_multi_def(dst)
+                                && let Some(&orig) =
+                                    frame_ptr.get(inst.operands[0].virtual_register.0)
+                            {
+                                if !frame_ptr.contains_key(dst.0) {
+                                    frame_ptr_count += 1;
+                                }
+                                frame_ptr.insert(dst.0, orig);
+                            }
+                        }
+                        SelectedInstructionKind::AddressOffset { byte_offset }
+                            if inst.operands.len() == 2 =>
+                        {
+                            let dst = inst.operands[1].virtual_register;
+                            if !is_multi_def(dst)
+                                && let Some(&(slot, off)) =
+                                    frame_ptr.get(inst.operands[0].virtual_register.0)
+                                && let Some(sum) = off.checked_add(byte_offset)
+                            {
+                                if !frame_ptr.contains_key(dst.0) {
+                                    frame_ptr_count += 1;
+                                }
+                                frame_ptr.insert(dst.0, (slot, sum));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if frame_ptr_count == prev_len {
+                break;
+            }
+        }
+        if frame_ptr_count == 0 {
+            return forwarded_slots;
+        }
+
+        // Determine which local slots never escape (never passed to calls, never
+        // returned, never stored into memory, never used in successor edges, and
+        // never derived into an untracked register).
+        let mut escaped_local: Vec<LocalStorageSlotId> = Vec::new();
+        let mut edge_only_escaped: Vec<LocalStorageSlotId> = Vec::new();
+        let mut mark_escaped = |slot: LocalStorageSlotId| {
+            if !escaped_local.contains(&slot) {
+                escaped_local.push(slot);
+            }
+        };
+        let mut mark_edge_escaped = |slot: LocalStorageSlotId| {
+            if !edge_only_escaped.contains(&slot) {
+                edge_only_escaped.push(slot);
+            }
+        };
         for block in &function.blocks {
             for inst in &block.instructions {
-                #[allow(clippy::wildcard_enum_match_arm)]
-                // Only tracks frame pointer provenance through FrameAddress, CopyI64, and AddressOffset.
-                match inst.kind {
-                    SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot),
-                        byte_offset,
-                    } if !inst.operands.is_empty() => {
-                        let dst = inst.operands[0].virtual_register;
-                        if !is_multi_def(dst) {
-                            if !frame_ptr.contains_key(dst.0) {
-                                frame_ptr_count += 1;
-                            }
-                            frame_ptr.insert(dst.0, (slot, byte_offset));
-                        }
+                if let SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                } = inst.kind
+                    && (inst.operands.is_empty()
+                        || !frame_ptr.contains_key(inst.operands[0].virtual_register.0))
+                {
+                    mark_escaped(slot);
+                } else if let Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
+                    slot,
+                    ..
+                }) = inst.kind.slot_ref()
+                {
+                    mark_escaped(slot);
+                }
+                for (pos, op) in inst.operands.iter().enumerate() {
+                    if matches!(op.access, RegisterOperandAccess::Def) {
+                        continue;
                     }
-                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def(dst)
-                            && let Some(&orig) = frame_ptr.get(inst.operands[0].virtual_register.0)
-                        {
-                            if !frame_ptr.contains_key(dst.0) {
-                                frame_ptr_count += 1;
-                            }
-                            frame_ptr.insert(dst.0, orig);
-                        }
+                    let Some(&(slot, _)) = frame_ptr.get(op.virtual_register.0) else {
+                        continue;
+                    };
+                    let safe_propagated_ptr = pos == 0
+                        && matches!(
+                            inst.kind,
+                            SelectedInstructionKind::CopyI64
+                                | SelectedInstructionKind::AddressOffset { .. }
+                        )
+                        && inst.operands.len() == 2
+                        && frame_ptr.contains_key(inst.operands[1].virtual_register.0);
+                    let safe_use = safe_propagated_ptr
+                        || (pos == 0
+                            && (matches!(
+                                inst.kind,
+                                SelectedInstructionKind::CopyBytes
+                                    | SelectedInstructionKind::ZeroBytes
+                            ) || pointer_access(&inst.kind).is_some()));
+                    let safe_copy_src =
+                        pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes);
+                    if !safe_use && !safe_copy_src {
+                        mark_escaped(slot);
                     }
-                    SelectedInstructionKind::AddressOffset { byte_offset }
-                        if inst.operands.len() == 2 =>
+                }
+            }
+            let term = terminator_instruction(&block.terminator);
+            if let Some(slot) = term.kind.local_slot() {
+                mark_edge_escaped(slot);
+            }
+            for op in &term.operands {
+                if let Some(&(slot, _)) = frame_ptr.get(op.virtual_register.0) {
+                    mark_edge_escaped(slot);
+                }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                successor_registers(succ, |role, r| {
+                    if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
+                        && let Some(&(slot, _)) = frame_ptr.get(r.0)
                     {
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def(dst)
-                            && let Some(&(slot, off)) =
-                                frame_ptr.get(inst.operands[0].virtual_register.0)
-                            && let Some(sum) = off.checked_add(byte_offset)
-                        {
-                            if !frame_ptr.contains_key(dst.0) {
-                                frame_ptr_count += 1;
-                            }
-                            frame_ptr.insert(dst.0, (slot, sum));
+                        mark_edge_escaped(slot);
+                    }
+                });
+                if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
+                    // EdgeTransfer blocks have already materialized their structural_bindings
+                    // and structural_case loads as explicit instructions in the block body.
+                    continue;
+                }
+                for sb in &succ.structural_bindings {
+                    match sb.transport {
+                        selected_instructions::SelectedStructuralTransport::Address {
+                            base: selected_instructions::SelectedAddressBase::Local(slot),
+                            ..
                         }
+                        | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                            base: selected_instructions::SelectedAddressBase::Local(slot),
+                            ..
+                        } => {
+                            mark_edge_escaped(slot);
+                        }
+                        selected_instructions::SelectedStructuralTransport::Address { .. }
+                        | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::WholeValue {
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::Unused => {}
+                    }
+                }
+                if let Some(case) = &succ.structural_case
+                    && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
+                        case.source
+                {
+                    mark_edge_escaped(slot);
+                }
+            }
+        }
+
+        let u64_ty = ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"),
+        );
+        let mut added_vregs: Vec<VirtualRegister> = Vec::new();
+        let ranges_overlap = |a: u32, alen: u32, b: u32, blen: u32| -> bool {
+            let a_end = u64::from(a) + u64::from(alen);
+            let b_end = u64::from(b) + u64::from(blen);
+            u64::from(a) < b_end && u64::from(b) < a_end
+        };
+
+        let flag_units = environment
+            .constraint(keys.compare_i64)
+            .map(|row| row.implicit_defs.as_slice())
+            .unwrap_or(&[]);
+        let flags_live_on_entry =
+            super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units);
+        let obligation_read_insts = &mut scratch.obligation_read_insts;
+        obligation_read_insts.clear();
+        for access in &function.memory_accesses {
+            if super::licm::is_obligation_read_role(&access.role) {
+                obligation_read_insts.insert(access.instruction.0);
+            }
+        }
+        let replacement_units_dead_after =
+            |remaining: &[SelectedInstruction],
+             terminator: &SelectedTerminator,
+             original: &SelectedInstruction,
+             replacement_rows: &[&RegisterInstructionConstraint]| {
+                for row in replacement_rows {
+                    for unit in row.implicit_defs.iter().chain(row.clobbers.iter()) {
+                        if original.implicit_defs.contains(unit) || original.clobbers.contains(unit)
+                        {
+                            continue;
+                        }
+                        let mut killed = false;
+                        for after in remaining
+                            .iter()
+                            .chain(std::iter::once(terminator_instruction(terminator)))
+                        {
+                            if after.implicit_uses.contains(unit) {
+                                return false;
+                            }
+                            if after.implicit_defs.contains(unit) || after.clobbers.contains(unit) {
+                                killed = true;
+                                break;
+                            }
+                        }
+                        if !killed
+                            && !(flag_units.contains(unit)
+                                && super::strength_reduce::flags_dead_into_successors(
+                                    terminator,
+                                    &flags_live_on_entry,
+                                ))
+                        {
+                            return false;
+                        }
+                    }
+                }
+                true
+            };
+
+        let is_aarch64 = environment.target().architecture == target::Architecture::Aarch64;
+        let mut zero_gpr_vregs = StampSet::new();
+        let mut zero_vec_vregs = StampSet::new();
+        let mut zero_high64_vec_vregs = StampSet::new();
+        let mut has_zero_init = false;
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full SelectedInstructionKind ISA catalog"
+                )]
+                match inst.kind {
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
+                    } if inst.operands.len() == 1
+                        && !is_multi_def(inst.operands[0].virtual_register) =>
+                    {
+                        zero_gpr_vregs.insert(inst.operands[0].virtual_register.0);
+                        has_zero_init = true;
+                    }
+                    SelectedInstructionKind::PackedMaterializeZero
+                        if inst.operands.len() == 1
+                            && !is_multi_def(inst.operands[0].virtual_register) =>
+                    {
+                        let dst = inst.operands[0].virtual_register;
+                        zero_vec_vregs.insert(dst.0);
+                        zero_high64_vec_vregs.insert(dst.0);
+                        has_zero_init = true;
+                    }
+                    SelectedInstructionKind::PackedFromGpr64ZeroExtend
+                    | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                    | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                        if inst.operands.len() == 2
+                            && !is_multi_def(inst.operands[1].virtual_register) =>
+                    {
+                        zero_high64_vec_vregs.insert(inst.operands[1].virtual_register.0);
+                    }
+                    SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+                    | SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
+                    | SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
+                        if inst.operands.len() == 3
+                            && !is_multi_def(inst.operands[2].virtual_register) =>
+                    {
+                        zero_high64_vec_vregs.insert(inst.operands[2].virtual_register.0);
+                    }
+                    SelectedInstructionKind::PackedBroadcastGpr {
+                        half_width: true, ..
+                    } if is_aarch64
+                        && inst.operands.len() == 2
+                        && !is_multi_def(inst.operands[1].virtual_register) =>
+                    {
+                        // AArch64 `dup.{8b,4h,2s}` (Q=0) clears bits 64..127.
+                        zero_high64_vec_vregs.insert(inst.operands[1].virtual_register.0);
                     }
                     _ => {}
                 }
             }
         }
-        if frame_ptr_count == prev_len {
-            break;
+        #[derive(Clone, Copy)]
+        enum StoredVec64 {
+            Low(VirtualRegisterId),
+            High(VirtualRegisterId),
         }
-    }
-    if frame_ptr_count == 0 {
-        return forwarded_slots;
-    }
-
-    // Determine which local slots never escape (never passed to calls, never
-    // returned, never stored into memory, never used in successor edges, and
-    // never derived into an untracked register).
-    let mut escaped_local: Vec<LocalStorageSlotId> = Vec::new();
-    let mut edge_only_escaped: Vec<LocalStorageSlotId> = Vec::new();
-    let mut mark_escaped = |slot: LocalStorageSlotId| {
-        if !escaped_local.contains(&slot) {
-            escaped_local.push(slot);
-        }
-    };
-    let mut mark_edge_escaped = |slot: LocalStorageSlotId| {
-        if !edge_only_escaped.contains(&slot) {
-            edge_only_escaped.push(slot);
-        }
-    };
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            if let SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                ..
-            } = inst.kind
-                && (inst.operands.is_empty()
-                    || !frame_ptr.contains_key(inst.operands[0].virtual_register.0))
-            {
-                mark_escaped(slot);
-            } else if let Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
-                slot,
-                ..
-            }) = inst.kind.slot_ref()
-            {
-                mark_escaped(slot);
-            }
-            for (pos, op) in inst.operands.iter().enumerate() {
-                if matches!(op.access, RegisterOperandAccess::Def) {
-                    continue;
-                }
-                let Some(&(slot, _)) = frame_ptr.get(op.virtual_register.0) else {
-                    continue;
-                };
-                let safe_propagated_ptr = pos == 0
-                    && matches!(
-                        inst.kind,
-                        SelectedInstructionKind::CopyI64
-                            | SelectedInstructionKind::AddressOffset { .. }
-                    )
-                    && inst.operands.len() == 2
-                    && frame_ptr.contains_key(inst.operands[1].virtual_register.0);
-                let safe_use = safe_propagated_ptr
-                    || (pos == 0
-                        && (matches!(
-                            inst.kind,
-                            SelectedInstructionKind::CopyBytes | SelectedInstructionKind::ZeroBytes
-                        ) || pointer_access(&inst.kind).is_some()));
-                let safe_copy_src =
-                    pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes);
-                if !safe_use && !safe_copy_src {
-                    mark_escaped(slot);
-                }
-            }
-        }
-        let term = terminator_instruction(&block.terminator);
-        if let Some(slot) = term.kind.local_slot() {
-            mark_edge_escaped(slot);
-        }
-        for op in &term.operands {
-            if let Some(&(slot, _)) = frame_ptr.get(op.virtual_register.0) {
-                mark_edge_escaped(slot);
-            }
-        }
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, r| {
-                if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
-                    && let Some(&(slot, _)) = frame_ptr.get(r.0)
-                {
-                    mark_edge_escaped(slot);
-                }
-            });
-            if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
-                // EdgeTransfer blocks have already materialized their structural_bindings
-                // and structural_case loads as explicit instructions in the block body.
-                continue;
-            }
-            for sb in &succ.structural_bindings {
-                match sb.transport {
-                    selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Local(slot),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Local(slot),
-                        ..
-                    } => {
-                        mark_edge_escaped(slot);
-                    }
-                    selected_instructions::SelectedStructuralTransport::Address { .. }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::WholeValue { .. }
-                    | selected_instructions::SelectedStructuralTransport::Unused => {}
-                }
-            }
-            if let Some(case) = &succ.structural_case
-                && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
-                    case.source
-            {
-                mark_edge_escaped(slot);
-            }
-        }
-    }
-
-    let u64_ty =
-        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"));
-    let mut added_vregs: Vec<VirtualRegister> = Vec::new();
-    let ranges_overlap = |a: u32, alen: u32, b: u32, blen: u32| -> bool {
-        let a_end = u64::from(a) + u64::from(alen);
-        let b_end = u64::from(b) + u64::from(blen);
-        u64::from(a) < b_end && u64::from(b) < a_end
-    };
-
-    let flag_units = environment
-        .constraint(keys.compare_i64)
-        .map(|row| row.implicit_defs.as_slice())
-        .unwrap_or(&[]);
-    let flags_live_on_entry =
-        super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units);
-    let obligation_read_insts = &mut scratch.obligation_read_insts;
-    obligation_read_insts.clear();
-    for access in &function.memory_accesses {
-        if super::licm::is_obligation_read_role(&access.role) {
-            obligation_read_insts.insert(access.instruction.0);
-        }
-    }
-    let replacement_units_dead_after =
-        |remaining: &[SelectedInstruction],
-         terminator: &SelectedTerminator,
-         original: &SelectedInstruction,
-         replacement_rows: &[&RegisterInstructionConstraint]| {
-            for row in replacement_rows {
-                for unit in row.implicit_defs.iter().chain(row.clobbers.iter()) {
-                    if original.implicit_defs.contains(unit) || original.clobbers.contains(unit) {
-                        continue;
-                    }
-                    let mut killed = false;
-                    for after in remaining
-                        .iter()
-                        .chain(std::iter::once(terminator_instruction(terminator)))
-                    {
-                        if after.implicit_uses.contains(unit) {
-                            return false;
-                        }
-                        if after.implicit_defs.contains(unit) || after.clobbers.contains(unit) {
-                            killed = true;
-                            break;
-                        }
-                    }
-                    if !killed
-                        && !(flag_units.contains(unit)
-                            && super::strength_reduce::flags_dead_into_successors(
-                                terminator,
-                                &flags_live_on_entry,
-                            ))
-                    {
-                        return false;
-                    }
-                }
-            }
-            true
-        };
-
-    let is_aarch64 = environment.target().architecture == target::Architecture::Aarch64;
-    let mut zero_gpr_vregs = StampSet::new();
-    let mut zero_vec_vregs = StampSet::new();
-    let mut zero_high64_vec_vregs = StampSet::new();
-    let mut has_zero_init = false;
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full SelectedInstructionKind ISA catalog"
-            )]
-            match inst.kind {
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
-                } if inst.operands.len() == 1
-                    && !is_multi_def(inst.operands[0].virtual_register) =>
-                {
-                    zero_gpr_vregs.insert(inst.operands[0].virtual_register.0);
-                    has_zero_init = true;
-                }
-                SelectedInstructionKind::PackedMaterializeZero
-                    if inst.operands.len() == 1
-                        && !is_multi_def(inst.operands[0].virtual_register) =>
-                {
-                    let dst = inst.operands[0].virtual_register;
-                    zero_vec_vregs.insert(dst.0);
-                    zero_high64_vec_vregs.insert(dst.0);
-                    has_zero_init = true;
-                }
-                SelectedInstructionKind::PackedFromGpr64ZeroExtend
-                | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
-                | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
-                    if inst.operands.len() == 2
-                        && !is_multi_def(inst.operands[1].virtual_register) =>
-                {
-                    zero_high64_vec_vregs.insert(inst.operands[1].virtual_register.0);
-                }
-                SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
-                | SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
-                | SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
-                    if inst.operands.len() == 3
-                        && !is_multi_def(inst.operands[2].virtual_register) =>
-                {
-                    zero_high64_vec_vregs.insert(inst.operands[2].virtual_register.0);
-                }
-                SelectedInstructionKind::PackedBroadcastGpr {
-                    half_width: true, ..
-                } if is_aarch64
-                    && inst.operands.len() == 2
-                    && !is_multi_def(inst.operands[1].virtual_register) =>
-                {
-                    // AArch64 `dup.{8b,4h,2s}` (Q=0) clears bits 64..127.
-                    zero_high64_vec_vregs.insert(inst.operands[1].virtual_register.0);
-                }
-                _ => {}
-            }
-        }
-    }
-    #[derive(Clone, Copy)]
-    enum StoredVec64 {
-        Low(VirtualRegisterId),
-        High(VirtualRegisterId),
-    }
-    let (has_settlements, settled_blocks) = collect_settled_blocks(function);
-    let block_count = function.blocks.len();
-    let has_any_jump = block_count > 1
-        && function
-            .blocks
-            .iter()
-            .any(|block| matches!(block.terminator, SelectedTerminator::Jump { .. }));
-    let mut pred_count: Vec<usize> = if has_any_jump {
-        vec![0; block_count]
-    } else {
-        Vec::new()
-    };
-    let mut single_pred_jump: Vec<Option<usize>> = if has_any_jump {
-        vec![None; block_count]
-    } else {
-        Vec::new()
-    };
-    let mut has_any_single_pred_jump = false;
-    let mut block_idx_by_id: StampMap<usize> = StampMap::new();
-    if has_any_jump {
-        for (idx, block) in function.blocks.iter().enumerate() {
-            block_idx_by_id.insert(block.id.0, idx);
-        }
-        for block in &function.blocks {
-            for succ in terminator_successors(&block.terminator) {
-                if let Some(&target_idx) = block_idx_by_id.get(succ.block.0) {
-                    pred_count[target_idx] += 1;
-                }
-            }
-        }
-        for (pred_idx, block) in function.blocks.iter().enumerate() {
-            if let SelectedTerminator::Jump {
-                instruction: jump_inst,
-                successor,
-            } = &block.terminator
-                && !jump_inst.kind.is_call_or_barrier()
-                && let Some(&target_idx) = block_idx_by_id.get(successor.block.0)
-                && target_idx != 0
-                && target_idx != pred_idx
-                && pred_count[target_idx] == 1
-            {
-                single_pred_jump[target_idx] = Some(pred_idx);
-                has_any_single_pred_jump = true;
-            }
-        }
-    }
-    let mut visit_order: Vec<usize> = Vec::with_capacity(block_count);
-    if has_any_single_pred_jump && block_count > 0 {
-        let mut visited: Vec<bool> = vec![false; block_count];
-        let mut queue: Vec<usize> = Vec::with_capacity(block_count);
-        visited[0] = true;
-        queue.push(0);
-        let mut head = 0usize;
-        while head < queue.len() {
-            let cur = queue[head];
-            head += 1;
-            visit_order.push(cur);
-            for succ in terminator_successors(&function.blocks[cur].terminator) {
-                if let Some(&next) = block_idx_by_id.get(succ.block.0)
-                    && !visited[next]
-                {
-                    visited[next] = true;
-                    queue.push(next);
-                }
-            }
-        }
-        for (idx, &was_visited) in visited.iter().enumerate() {
-            if !was_visited {
-                visit_order.push(idx);
-            }
-        }
-    } else {
-        visit_order.extend(0..block_count);
-    }
-    let mut exit_stores32: Vec<Vec<((LocalStorageSlotId, u32), SplitStore32Val)>> =
-        if has_any_single_pred_jump {
-            vec![Vec::new(); block_count]
+        let (has_settlements, settled_blocks) = collect_settled_blocks(function);
+        let block_count = function.blocks.len();
+        let has_any_jump = block_count > 1
+            && function
+                .blocks
+                .iter()
+                .any(|block| matches!(block.terminator, SelectedTerminator::Jump { .. }));
+        let mut pred_count: Vec<usize> = if has_any_jump {
+            vec![0; block_count]
         } else {
             Vec::new()
         };
-    let mut is_jump_target_with_single_pred: Vec<bool> = if has_any_single_pred_jump {
-        vec![false; block_count]
-    } else {
-        Vec::new()
-    };
-    if has_any_single_pred_jump {
-        for (target_idx, pred_opt) in single_pred_jump.iter().enumerate() {
-            if pred_opt.is_some() {
-                is_jump_target_with_single_pred[target_idx] = true;
+        let mut single_pred_jump: Vec<Option<usize>> = if has_any_jump {
+            vec![None; block_count]
+        } else {
+            Vec::new()
+        };
+        let mut has_any_single_pred_jump = false;
+        let mut block_idx_by_id: StampMap<usize> = StampMap::new();
+        if has_any_jump {
+            for (idx, block) in function.blocks.iter().enumerate() {
+                block_idx_by_id.insert(block.id.0, idx);
             }
-        }
-    }
-    let mut stores32: FlatMap<(LocalStorageSlotId, u32), SplitStore32Val> = FlatMap::new();
-    let mut stores64_vec: FlatMap<(LocalStorageSlotId, u32), StoredVec64> = FlatMap::new();
-    let mut edge_defs: StampSet = StampSet::new();
-    for block_idx in visit_order {
-        if has_settlements && settled_blocks.contains(function.blocks[block_idx].id.0) {
-            continue;
-        }
-        stores32.clear();
-        stores64_vec.clear();
-        if has_any_single_pred_jump && let Some(pred_idx) = single_pred_jump[block_idx] {
-            let carried = std::mem::take(&mut exit_stores32[pred_idx]);
-            if !carried.is_empty() {
-                edge_defs.clear();
-                let mut has_edge_defs = false;
-                if let SelectedTerminator::Jump { successor, .. } =
-                    &function.blocks[pred_idx].terminator
-                {
-                    successor_registers(successor, |role, r| {
-                        if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
-                            edge_defs.insert(r.0);
-                            has_edge_defs = true;
-                        }
-                    });
-                }
-                for (key, val) in carried {
-                    let keep = match val {
-                        SplitStore32Val::Zero => true,
-                        SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
-                            !is_multi_def(r) && !(has_edge_defs && edge_defs.contains(r.0))
-                        }
-                    };
-                    if keep {
-                        stores32.insert(key, val);
+            for block in &function.blocks {
+                for succ in terminator_successors(&block.terminator) {
+                    if let Some(&target_idx) = block_idx_by_id.get(succ.block.0) {
+                        pred_count[target_idx] += 1;
                     }
                 }
             }
+            for (pred_idx, block) in function.blocks.iter().enumerate() {
+                if let SelectedTerminator::Jump {
+                    instruction: jump_inst,
+                    successor,
+                } = &block.terminator
+                    && !jump_inst.kind.is_call_or_barrier()
+                    && let Some(&target_idx) = block_idx_by_id.get(successor.block.0)
+                    && target_idx != 0
+                    && target_idx != pred_idx
+                    && pred_count[target_idx] == 1
+                {
+                    single_pred_jump[target_idx] = Some(pred_idx);
+                    has_any_single_pred_jump = true;
+                }
+            }
         }
-        let block = &mut function.blocks[block_idx];
-        let mut out: Vec<SelectedInstruction> = Vec::with_capacity(block.instructions.len());
-
-        let mut iter = std::mem::take(&mut block.instructions).into_iter();
-        while let Some(inst) = iter.next() {
-            // 0. Forward `Store { byte_size: 4 }` / `Store32Frame` directly into
-            //    a matching same-block `Load32` / `Load32Frame` on a non-escaping
-            //    local slot (eliminating 4-byte stack STLF stalls such as
-            //    `PackedReduceIntReg` -> `Store32` -> `Load32`).
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full SelectedInstructionKind ISA catalog"
-            )]
-            let load32_target = match inst.kind {
-                SelectedInstructionKind::Load32 { byte_offset }
-                    if inst.operands.len() == 2
-                        && inst.operands[0].fixed_view.is_none()
-                        && inst.operands[0].tied_to.is_none()
-                        && inst.operands[1].fixed_view.is_none()
-                        && inst.operands[1].tied_to.is_none()
-                        && inst.operands[1].class == gpr64_class
-                        && !inst.operands[1].early_clobber =>
-                {
-                    frame_ptr.get(inst.operands[0].virtual_register.0).and_then(
-                        |&(slot, base_off)| {
-                            Some((
-                                slot,
-                                base_off.checked_add(byte_offset)?,
-                                inst.operands[1].virtual_register,
-                            ))
-                        },
-                    )
+        let mut visit_order: Vec<usize> = Vec::with_capacity(block_count);
+        if has_any_single_pred_jump && block_count > 0 {
+            let mut visited: Vec<bool> = vec![false; block_count];
+            let mut queue: Vec<usize> = Vec::with_capacity(block_count);
+            visited[0] = true;
+            queue.push(0);
+            let mut head = 0usize;
+            while head < queue.len() {
+                let cur = queue[head];
+                head += 1;
+                visit_order.push(cur);
+                for succ in terminator_successors(&function.blocks[cur].terminator) {
+                    if let Some(&next) = block_idx_by_id.get(succ.block.0)
+                        && !visited[next]
+                    {
+                        visited[next] = true;
+                        queue.push(next);
+                    }
                 }
-                SelectedInstructionKind::Load32Frame {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset,
-                } if inst.operands.len() == 1
-                    && inst.operands[0].fixed_view.is_none()
-                    && inst.operands[0].tied_to.is_none()
-                    && inst.operands[0].class == gpr64_class
-                    && !inst.operands[0].early_clobber =>
-                {
-                    Some((slot, byte_offset, inst.operands[0].virtual_register))
+            }
+            for (idx, &was_visited) in visited.iter().enumerate() {
+                if !was_visited {
+                    visit_order.push(idx);
                 }
-                _ => None,
+            }
+        } else {
+            visit_order.extend(0..block_count);
+        }
+        let mut exit_stores32: Vec<Vec<((LocalStorageSlotId, u32), SplitStore32Val)>> =
+            if has_any_single_pred_jump {
+                vec![Vec::new(); block_count]
+            } else {
+                Vec::new()
             };
-            if let Some((slot, off, dst)) = load32_target
-                && inst.implicit_uses.is_empty()
-                && inst.implicit_defs.is_empty()
-                && !inst.provenance.has_any_obligations()
-                && inst.provenance.edges.is_empty()
-                && !obligation_read_insts.contains(inst.id.0)
-                && !escaped_local.contains(&slot)
-                && let Some(&stored) = stores32.get(&(slot, off))
-            {
-                match stored {
-                    SplitStore32Val::Gpr(g_val)
-                        if gpr_combine_ok
-                            && replacement_units_dead_after(
-                                iter.as_slice(),
-                                &block.terminator,
-                                &inst,
-                                &[copy_row],
-                            ) =>
-                    {
-                        out.push(SelectedInstruction {
-                            id: inst.id,
-                            kind: SelectedInstructionKind::ZeroExtendU32,
-                            constraint: keys.copy_i64,
-                            operands: make_operands(copy_row, &[g_val, dst]).into(),
-                            implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
-                            clobbers: (copy_row.clobbers.as_slice()).into(),
-                            provenance: inst.provenance,
-                        });
-                        on_delete_mem(inst.id);
-                        if !forwarded_slots.contains(&slot) {
-                            forwarded_slots.push(slot);
-                        }
-                        stores32.retain(|_, v| match *v {
-                            SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
-                            SplitStore32Val::Zero => true,
-                        });
-                        continue;
-                    }
-                    SplitStore32Val::Zero
-                        if let Some(zero_row) = mat_row
-                            && replacement_units_dead_after(
-                                iter.as_slice(),
-                                &block.terminator,
-                                &inst,
-                                &[zero_row],
-                            ) =>
-                    {
-                        out.push(SelectedInstruction {
-                            id: inst.id,
-                            kind: SelectedInstructionKind::MaterializeI64 {
-                                value: IntegerValue::Unsigned(0),
-                            },
-                            constraint: keys.materialize_i64,
-                            operands: make_operands(zero_row, &[dst]).into(),
-                            implicit_uses: (zero_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (zero_row.implicit_defs.as_slice()).into(),
-                            clobbers: (zero_row.clobbers.as_slice()).into(),
-                            provenance: inst.provenance,
-                        });
-                        on_delete_mem(inst.id);
-                        if !forwarded_slots.contains(&slot) {
-                            forwarded_slots.push(slot);
-                        }
-                        stores32.retain(|_, v| match *v {
-                            SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
-                            SplitStore32Val::Zero => true,
-                        });
-                        continue;
-                    }
-                    SplitStore32Val::Xmm(x_val)
-                        if let Some((f2b_key, f2b_row)) = vec_to_gpr32
-                            && replacement_units_dead_after(
-                                iter.as_slice(),
-                                &block.terminator,
-                                &inst,
-                                &[f2b_row],
-                            ) =>
-                    {
-                        out.push(SelectedInstruction {
-                            id: inst.id,
-                            kind: SelectedInstructionKind::Float32ToBits,
-                            constraint: f2b_key,
-                            operands: make_operands(f2b_row, &[x_val, dst]).into(),
-                            implicit_uses: (f2b_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (f2b_row.implicit_defs.as_slice()).into(),
-                            clobbers: (f2b_row.clobbers.as_slice()).into(),
-                            provenance: inst.provenance,
-                        });
-                        on_delete_mem(inst.id);
-                        if !forwarded_slots.contains(&slot) {
-                            forwarded_slots.push(slot);
-                        }
-                        stores32.retain(|_, v| match *v {
-                            SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
-                            SplitStore32Val::Zero => true,
-                        });
-                        continue;
-                    }
-                    SplitStore32Val::Xmm(x_val)
-                        if gpr_combine_ok
-                            && let Some((f2b_kind, f2b_key, f2b_row)) = vec_to_gpr64
-                            && replacement_units_dead_after(
-                                iter.as_slice(),
-                                &block.terminator,
-                                &inst,
-                                &[f2b_row, copy_row],
-                            ) =>
-                    {
-                        let raw_id = SelectedInstructionId(*next_inst_id);
-                        *next_inst_id += 1;
-                        let raw_reg = VirtualRegisterId(*next_vreg_id);
-                        *next_vreg_id += 1;
-                        added_vregs.push(VirtualRegister {
-                            id: raw_reg,
-                            scalar_type: u64_ty,
-                            class: gpr64_class,
-                            origin: VirtualRegisterOrigin::InstructionScratch {
-                                instruction: raw_id,
-                                operand: 1,
-                            },
-                            definition_site: None,
-                            entry_fixed_view: None,
-                        });
-                        out.push(SelectedInstruction {
-                            id: raw_id,
-                            kind: f2b_kind,
-                            constraint: f2b_key,
-                            operands: make_operands(f2b_row, &[x_val, raw_reg]).into(),
-                            implicit_uses: (f2b_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (f2b_row.implicit_defs.as_slice()).into(),
-                            clobbers: (f2b_row.clobbers.as_slice()).into(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        });
-                        out.push(SelectedInstruction {
-                            id: inst.id,
-                            kind: SelectedInstructionKind::ZeroExtendU32,
-                            constraint: keys.copy_i64,
-                            operands: make_operands(copy_row, &[raw_reg, dst]).into(),
-                            implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
-                            clobbers: (copy_row.clobbers.as_slice()).into(),
-                            provenance: inst.provenance,
-                        });
-                        on_delete_mem(inst.id);
-                        if !forwarded_slots.contains(&slot) {
-                            forwarded_slots.push(slot);
-                        }
-                        stores32.retain(|_, v| match *v {
-                            SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
-                            SplitStore32Val::Zero => true,
-                        });
-                        continue;
-                    }
-                    SplitStore32Val::Gpr(_) | SplitStore32Val::Xmm(_) | SplitStore32Val::Zero => {}
+        let mut is_jump_target_with_single_pred: Vec<bool> = if has_any_single_pred_jump {
+            vec![false; block_count]
+        } else {
+            Vec::new()
+        };
+        if has_any_single_pred_jump {
+            for (target_idx, pred_opt) in single_pred_jump.iter().enumerate() {
+                if pred_opt.is_some() {
+                    is_jump_target_with_single_pred[target_idx] = true;
                 }
             }
-
-            // 0b. Forward `PackedStore64` / `PackedStore128` directly into
-            //     `PackedLoad64ZeroExtend` when the stored vector is already
-            //     zero-extended in bits 64..127 (for example AArch64 `dup.8b`).
-            if let SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset } = inst.kind
-                && let Some((copy_key, copy_row)) = vec_copy128
-                && inst.operands.len() == 2
-                && inst.operands[0].fixed_view.is_none()
-                && inst.operands[0].tied_to.is_none()
-                && inst.operands[1].fixed_view.is_none()
-                && inst.operands[1].tied_to.is_none()
-                && inst.operands[1].class == vec128_class
-                && !inst.operands[1].early_clobber
-                && inst.implicit_uses.is_empty()
-                && inst.implicit_defs.is_empty()
-                && !inst.provenance.has_any_obligations()
-                && inst.provenance.edges.is_empty()
-                && !obligation_read_insts.contains(inst.id.0)
-                && let Some(&(slot, base_off)) = frame_ptr.get(inst.operands[0].virtual_register.0)
-                && !escaped_local.contains(&slot)
-                && let Some(off) = base_off.checked_add(byte_offset)
-                && let Some(&StoredVec64::Low(v_src)) = stores64_vec.get(&(slot, off))
-                && zero_high64_vec_vregs.contains(v_src.0)
-                && replacement_units_dead_after(
-                    iter.as_slice(),
-                    &block.terminator,
-                    &inst,
-                    &[copy_row],
-                )
-            {
-                let dst = inst.operands[1].virtual_register;
-                out.push(SelectedInstruction {
-                    id: inst.id,
-                    kind: SelectedInstructionKind::PackedCopy128Reg,
-                    constraint: copy_key,
-                    operands: make_operands(copy_row, &[v_src, dst]).into(),
-                    implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
-                    clobbers: (copy_row.clobbers.as_slice()).into(),
-                    provenance: inst.provenance,
-                });
-                on_delete_mem(inst.id);
-                if !edge_only_escaped.contains(&slot) && !forwarded_slots.contains(&slot) {
-                    forwarded_slots.push(slot);
-                }
-                stores32.retain(|_, v| match *v {
-                    SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
-                    SplitStore32Val::Zero => true,
-                });
-                stores64_vec.retain(|_, v| match *v {
-                    StoredVec64::Low(r) | StoredVec64::High(r) => r != dst,
-                });
+        }
+        let mut stores32: FlatMap<(LocalStorageSlotId, u32), SplitStore32Val> = FlatMap::new();
+        let mut stores64_vec: FlatMap<(LocalStorageSlotId, u32), StoredVec64> = FlatMap::new();
+        let mut edge_defs: StampSet = StampSet::new();
+        for block_idx in visit_order {
+            if has_settlements && settled_blocks.contains(function.blocks[block_idx].id.0) {
                 continue;
             }
+            stores32.clear();
+            stores64_vec.clear();
+            if has_any_single_pred_jump && let Some(pred_idx) = single_pred_jump[block_idx] {
+                let carried = std::mem::take(&mut exit_stores32[pred_idx]);
+                if !carried.is_empty() {
+                    edge_defs.clear();
+                    let mut has_edge_defs = false;
+                    if let SelectedTerminator::Jump { successor, .. } =
+                        &function.blocks[pred_idx].terminator
+                    {
+                        successor_registers(successor, |role, r| {
+                            if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
+                            {
+                                edge_defs.insert(r.0);
+                                has_edge_defs = true;
+                            }
+                        });
+                    }
+                    for (key, val) in carried {
+                        let keep = match val {
+                            SplitStore32Val::Zero => true,
+                            SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
+                                !is_multi_def(r) && !(has_edge_defs && edge_defs.contains(r.0))
+                            }
+                        };
+                        if keep {
+                            stores32.insert(key, val);
+                        }
+                    }
+                }
+            }
+            let block = &mut function.blocks[block_idx];
+            let mut out: Vec<SelectedInstruction> = Vec::with_capacity(block.instructions.len());
 
-            // 1. Check `Load64 { byte_offset }` / `Load64Frame { slot, byte_offset }`
-            //    against two adjacent 32-bit halves (including zero-init halves).
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full SelectedInstructionKind ISA catalog"
-            )]
-            let load64_target = match inst.kind {
-                SelectedInstructionKind::Load64 { byte_offset }
-                    if inst.operands.len() == 2
+            let mut iter = std::mem::take(&mut block.instructions).into_iter();
+            while let Some(inst) = iter.next() {
+                // 0. Forward `Store { byte_size: 4 }` / `Store32Frame` directly into
+                //    a matching same-block `Load32` / `Load32Frame` on a non-escaping
+                //    local slot (eliminating 4-byte stack STLF stalls such as
+                //    `PackedReduceIntReg` -> `Store32` -> `Load32`).
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full SelectedInstructionKind ISA catalog"
+                )]
+                let load32_target = match inst.kind {
+                    SelectedInstructionKind::Load32 { byte_offset }
+                        if inst.operands.len() == 2
+                            && inst.operands[0].fixed_view.is_none()
+                            && inst.operands[0].tied_to.is_none()
+                            && inst.operands[1].fixed_view.is_none()
+                            && inst.operands[1].tied_to.is_none()
+                            && inst.operands[1].class == gpr64_class
+                            && !inst.operands[1].early_clobber =>
+                    {
+                        frame_ptr.get(inst.operands[0].virtual_register.0).and_then(
+                            |&(slot, base_off)| {
+                                Some((
+                                    slot,
+                                    base_off.checked_add(byte_offset)?,
+                                    inst.operands[1].virtual_register,
+                                ))
+                            },
+                        )
+                    }
+                    SelectedInstructionKind::Load32Frame {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset,
+                    } if inst.operands.len() == 1
                         && inst.operands[0].fixed_view.is_none()
                         && inst.operands[0].tied_to.is_none()
-                        && inst.operands[1].fixed_view.is_none()
-                        && inst.operands[1].tied_to.is_none()
-                        && inst.operands[1].class == gpr64_class
-                        && !inst.operands[1].early_clobber =>
+                        && inst.operands[0].class == gpr64_class
+                        && !inst.operands[0].early_clobber =>
+                    {
+                        Some((slot, byte_offset, inst.operands[0].virtual_register))
+                    }
+                    _ => None,
+                };
+                if let Some((slot, off, dst)) = load32_target
+                    && inst.implicit_uses.is_empty()
+                    && inst.implicit_defs.is_empty()
+                    && !inst.provenance.has_any_obligations()
+                    && inst.provenance.edges.is_empty()
+                    && !obligation_read_insts.contains(inst.id.0)
+                    && !escaped_local.contains(&slot)
+                    && let Some(&stored) = stores32.get(&(slot, off))
                 {
-                    frame_ptr.get(inst.operands[0].virtual_register.0).and_then(
-                        |&(slot, base_off)| {
-                            Some((
-                                slot,
-                                base_off.checked_add(byte_offset)?,
-                                inst.operands[1].virtual_register,
-                            ))
-                        },
-                    )
+                    match stored {
+                        SplitStore32Val::Gpr(g_val)
+                            if gpr_combine_ok
+                                && replacement_units_dead_after(
+                                    iter.as_slice(),
+                                    &block.terminator,
+                                    &inst,
+                                    &[copy_row],
+                                ) =>
+                        {
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::ZeroExtendU32,
+                                constraint: keys.copy_i64,
+                                operands: make_operands(copy_row, &[g_val, dst]).into(),
+                                implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+                                clobbers: (copy_row.clobbers.as_slice()).into(),
+                                provenance: inst.provenance,
+                            });
+                            on_delete_mem(inst.id);
+                            if !forwarded_slots.contains(&slot) {
+                                forwarded_slots.push(slot);
+                            }
+                            stores32.retain(|_, v| match *v {
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Zero => true,
+                            });
+                            continue;
+                        }
+                        SplitStore32Val::Zero
+                            if let Some(zero_row) = mat_row
+                                && replacement_units_dead_after(
+                                    iter.as_slice(),
+                                    &block.terminator,
+                                    &inst,
+                                    &[zero_row],
+                                ) =>
+                        {
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(0),
+                                },
+                                constraint: keys.materialize_i64,
+                                operands: make_operands(zero_row, &[dst]).into(),
+                                implicit_uses: (zero_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (zero_row.implicit_defs.as_slice()).into(),
+                                clobbers: (zero_row.clobbers.as_slice()).into(),
+                                provenance: inst.provenance,
+                            });
+                            on_delete_mem(inst.id);
+                            if !forwarded_slots.contains(&slot) {
+                                forwarded_slots.push(slot);
+                            }
+                            stores32.retain(|_, v| match *v {
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Zero => true,
+                            });
+                            continue;
+                        }
+                        SplitStore32Val::Xmm(x_val)
+                            if let Some((f2b_key, f2b_row)) = vec_to_gpr32
+                                && replacement_units_dead_after(
+                                    iter.as_slice(),
+                                    &block.terminator,
+                                    &inst,
+                                    &[f2b_row],
+                                ) =>
+                        {
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::Float32ToBits,
+                                constraint: f2b_key,
+                                operands: make_operands(f2b_row, &[x_val, dst]).into(),
+                                implicit_uses: (f2b_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (f2b_row.implicit_defs.as_slice()).into(),
+                                clobbers: (f2b_row.clobbers.as_slice()).into(),
+                                provenance: inst.provenance,
+                            });
+                            on_delete_mem(inst.id);
+                            if !forwarded_slots.contains(&slot) {
+                                forwarded_slots.push(slot);
+                            }
+                            stores32.retain(|_, v| match *v {
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Zero => true,
+                            });
+                            continue;
+                        }
+                        SplitStore32Val::Xmm(x_val)
+                            if gpr_combine_ok
+                                && let Some((f2b_kind, f2b_key, f2b_row)) = vec_to_gpr64
+                                && replacement_units_dead_after(
+                                    iter.as_slice(),
+                                    &block.terminator,
+                                    &inst,
+                                    &[f2b_row, copy_row],
+                                ) =>
+                        {
+                            let raw_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            let raw_reg = VirtualRegisterId(*next_vreg_id);
+                            *next_vreg_id += 1;
+                            added_vregs.push(VirtualRegister {
+                                id: raw_reg,
+                                scalar_type: u64_ty,
+                                class: gpr64_class,
+                                origin: VirtualRegisterOrigin::InstructionScratch {
+                                    instruction: raw_id,
+                                    operand: 1,
+                                },
+                                definition_site: None,
+                                entry_fixed_view: None,
+                            });
+                            out.push(SelectedInstruction {
+                                id: raw_id,
+                                kind: f2b_kind,
+                                constraint: f2b_key,
+                                operands: make_operands(f2b_row, &[x_val, raw_reg]).into(),
+                                implicit_uses: (f2b_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (f2b_row.implicit_defs.as_slice()).into(),
+                                clobbers: (f2b_row.clobbers.as_slice()).into(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            });
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::ZeroExtendU32,
+                                constraint: keys.copy_i64,
+                                operands: make_operands(copy_row, &[raw_reg, dst]).into(),
+                                implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+                                clobbers: (copy_row.clobbers.as_slice()).into(),
+                                provenance: inst.provenance,
+                            });
+                            on_delete_mem(inst.id);
+                            if !forwarded_slots.contains(&slot) {
+                                forwarded_slots.push(slot);
+                            }
+                            stores32.retain(|_, v| match *v {
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Zero => true,
+                            });
+                            continue;
+                        }
+                        SplitStore32Val::Gpr(_)
+                        | SplitStore32Val::Xmm(_)
+                        | SplitStore32Val::Zero => {}
+                    }
                 }
-                SelectedInstructionKind::Load64Frame {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset,
-                } if inst.operands.len() == 1
+
+                // 0b. Forward `PackedStore64` / `PackedStore128` directly into
+                //     `PackedLoad64ZeroExtend` when the stored vector is already
+                //     zero-extended in bits 64..127 (for example AArch64 `dup.8b`).
+                if let SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset } = inst.kind
+                    && let Some((copy_key, copy_row)) = vec_copy128
+                    && inst.operands.len() == 2
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[0].tied_to.is_none()
-                    && inst.operands[0].class == gpr64_class
-                    && !inst.operands[0].early_clobber =>
-                {
-                    Some((slot, byte_offset, inst.operands[0].virtual_register))
-                }
-                _ => None,
-            };
-            if let Some((slot, off, dst)) = load64_target
-                && inst.implicit_uses.is_empty()
-                && inst.implicit_defs.is_empty()
-                && !inst.provenance.has_any_obligations()
-                && inst.provenance.edges.is_empty()
-                && !obligation_read_insts.contains(inst.id.0)
-                && !escaped_local.contains(&slot)
-            {
-                // 1a. Forward `PackedStore64` / `PackedStore128` directly into `Load64`
-                //     via `Float64ToBits` (low 64b) or `PackedHighToGpr64` (high 64b).
-                if let Some(&vec_val) = stores64_vec.get(&(slot, off)) {
-                    let direct_move = match vec_val {
-                        StoredVec64::Low(v_src) => {
-                            vec_to_gpr64.map(|(kind, k, r)| (kind, k, r, v_src))
-                        }
-                        StoredVec64::High(v_src) => vec_hi_to_gpr64.map(|(k, r)| {
-                            (SelectedInstructionKind::PackedHighToGpr64, k, r, v_src)
-                        }),
-                    };
-                    if let Some((kind, move_key, move_row, v_src)) = direct_move
-                        && replacement_units_dead_after(
-                            iter.as_slice(),
-                            &block.terminator,
-                            &inst,
-                            &[move_row],
-                        )
-                    {
-                        out.push(SelectedInstruction {
-                            id: inst.id,
-                            kind,
-                            constraint: move_key,
-                            operands: make_operands(move_row, &[v_src, dst]).into(),
-                            implicit_uses: (move_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (move_row.implicit_defs.as_slice()).into(),
-                            clobbers: (move_row.clobbers.as_slice()).into(),
-                            provenance: inst.provenance,
-                        });
-                        on_delete_mem(inst.id);
-                        if !forwarded_slots.contains(&slot) {
-                            forwarded_slots.push(slot);
-                        }
-                        stores32.retain(|_, v| match *v {
-                            SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
-                            SplitStore32Val::Zero => true,
-                        });
-                        continue;
-                    }
-                }
-            }
-            if let Some((slot, off, dst)) = load64_target
-                && inst.implicit_uses.is_empty()
-                && inst.implicit_defs.is_empty()
-                && !inst.provenance.has_any_obligations()
-                && inst.provenance.edges.is_empty()
-                && !obligation_read_insts.contains(inst.id.0)
-                && !escaped_local.contains(&slot)
-                && let Some(off_hi) = off.checked_add(4)
-                && let (Some(&lo), Some(&hi)) =
-                    (stores32.get(&(slot, off)), stores32.get(&(slot, off_hi)))
-            {
-                match (lo, hi) {
-                    (SplitStore32Val::Zero, SplitStore32Val::Zero)
-                        if let Some(zero_row) = mat_row
-                            && replacement_units_dead_after(
-                                iter.as_slice(),
-                                &block.terminator,
-                                &inst,
-                                &[zero_row],
-                            ) =>
-                    {
-                        out.push(SelectedInstruction {
-                            id: inst.id,
-                            kind: SelectedInstructionKind::MaterializeI64 {
-                                value: IntegerValue::Unsigned(0),
-                            },
-                            constraint: keys.materialize_i64,
-                            operands: make_operands(zero_row, &[dst]).into(),
-                            implicit_uses: (zero_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (zero_row.implicit_defs.as_slice()).into(),
-                            clobbers: (zero_row.clobbers.as_slice()).into(),
-                            provenance: inst.provenance,
-                        });
-                        on_delete_mem(inst.id);
-                        if !edge_only_escaped.contains(&slot) && !forwarded_slots.contains(&slot) {
-                            forwarded_slots.push(slot);
-                        }
-                        stores32.retain(|_, v| match *v {
-                            SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
-                            SplitStore32Val::Zero => true,
-                        });
-                        continue;
-                    }
-                    (SplitStore32Val::Gpr(g_lo), SplitStore32Val::Zero)
-                        if gpr_combine_ok
-                            && replacement_units_dead_after(
-                                iter.as_slice(),
-                                &block.terminator,
-                                &inst,
-                                &[copy_row],
-                            ) =>
-                    {
-                        out.push(SelectedInstruction {
-                            id: inst.id,
-                            kind: SelectedInstructionKind::ZeroExtendU32,
-                            constraint: keys.copy_i64,
-                            operands: make_operands(copy_row, &[g_lo, dst]).into(),
-                            implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
-                            clobbers: (copy_row.clobbers.as_slice()).into(),
-                            provenance: inst.provenance,
-                        });
-                        on_delete_mem(inst.id);
-                        if !edge_only_escaped.contains(&slot) && !forwarded_slots.contains(&slot) {
-                            forwarded_slots.push(slot);
-                        }
-                        stores32.retain(|_, v| match *v {
-                            SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
-                            SplitStore32Val::Zero => true,
-                        });
-                        continue;
-                    }
-                    (SplitStore32Val::Zero, SplitStore32Val::Gpr(g_hi))
-                        if gpr_combine_ok
-                            && replacement_units_dead_after(
-                                iter.as_slice(),
-                                &block.terminator,
-                                &inst,
-                                &[ext_row],
-                            ) =>
-                    {
-                        out.push(SelectedInstruction {
-                            id: inst.id,
-                            kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
-                            constraint: keys.extend_integer_word,
-                            operands: make_operands(ext_row, &[g_hi, dst]).into(),
-                            implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
-                            clobbers: (ext_row.clobbers.as_slice()).into(),
-                            provenance: inst.provenance,
-                        });
-                        on_delete_mem(inst.id);
-                        if !edge_only_escaped.contains(&slot) && !forwarded_slots.contains(&slot) {
-                            forwarded_slots.push(slot);
-                        }
-                        stores32.retain(|_, v| match *v {
-                            SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
-                            SplitStore32Val::Zero => true,
-                        });
-                        continue;
-                    }
-                    (SplitStore32Val::Xmm(x_lo), SplitStore32Val::Xmm(x_hi))
-                        if let Some((shuf_key, shuf_row, f2b_kind, f2b_key, f2b_row)) =
-                            xmm_combine
-                            && replacement_units_dead_after(
-                                iter.as_slice(),
-                                &block.terminator,
-                                &inst,
-                                &[shuf_row, f2b_row],
-                            ) =>
-                    {
-                        let shuf_id = SelectedInstructionId(*next_inst_id);
-                        *next_inst_id += 1;
-                        let v_pair = VirtualRegisterId(*next_vreg_id);
-                        *next_vreg_id += 1;
-                        added_vregs.push(VirtualRegister {
-                            id: v_pair,
-                            scalar_type: packed_vector_scalar_type(),
-                            class: vec128_class,
-                            origin: VirtualRegisterOrigin::InstructionScratch {
-                                instruction: shuf_id,
-                                operand: 2,
-                            },
-                            definition_site: None,
-                            entry_fixed_view: None,
-                        });
-                        out.push(SelectedInstruction {
-                            id: shuf_id,
-                            kind: SelectedInstructionKind::PackedShuffleI16x8Reg {
-                                lanes: [0, 1, 8, 9, 2, 3, 10, 11],
-                            },
-                            constraint: shuf_key,
-                            operands: make_operands(shuf_row, &[x_lo, x_hi, v_pair]).into(),
-                            implicit_uses: (shuf_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (shuf_row.implicit_defs.as_slice()).into(),
-                            clobbers: (shuf_row.clobbers.as_slice()).into(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        });
-                        out.push(SelectedInstruction {
-                            id: inst.id,
-                            kind: f2b_kind,
-                            constraint: f2b_key,
-                            operands: make_operands(f2b_row, &[v_pair, dst]).into(),
-                            implicit_uses: (f2b_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (f2b_row.implicit_defs.as_slice()).into(),
-                            clobbers: (f2b_row.clobbers.as_slice()).into(),
-                            provenance: inst.provenance,
-                        });
-                        on_delete_mem(inst.id);
-                        if !edge_only_escaped.contains(&slot) && !forwarded_slots.contains(&slot) {
-                            forwarded_slots.push(slot);
-                        }
-                        stores32.retain(|_, v| match *v {
-                            SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
-                            SplitStore32Val::Zero => true,
-                        });
-                        continue;
-                    }
-                    (SplitStore32Val::Gpr(g_lo), SplitStore32Val::Gpr(g_hi))
-                        if gpr_combine_ok
-                            && replacement_units_dead_after(
-                                iter.as_slice(),
-                                &block.terminator,
-                                &inst,
-                                &[copy_row, ext_row, or_row],
-                            ) =>
-                    {
-                        let zext_id = SelectedInstructionId(*next_inst_id);
-                        *next_inst_id += 1;
-                        let t_lo = VirtualRegisterId(*next_vreg_id);
-                        *next_vreg_id += 1;
-                        added_vregs.push(VirtualRegister {
-                            id: t_lo,
-                            scalar_type: u64_ty,
-                            class: gpr64_class,
-                            origin: VirtualRegisterOrigin::InstructionScratch {
-                                instruction: zext_id,
-                                operand: 1,
-                            },
-                            definition_site: None,
-                            entry_fixed_view: None,
-                        });
-                        out.push(SelectedInstruction {
-                            id: zext_id,
-                            kind: SelectedInstructionKind::ZeroExtendU32,
-                            constraint: keys.copy_i64,
-                            operands: make_operands(copy_row, &[g_lo, t_lo]).into(),
-                            implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
-                            clobbers: (copy_row.clobbers.as_slice()).into(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        });
-                        let shl_id = SelectedInstructionId(*next_inst_id);
-                        *next_inst_id += 1;
-                        let t_hi = VirtualRegisterId(*next_vreg_id);
-                        *next_vreg_id += 1;
-                        added_vregs.push(VirtualRegister {
-                            id: t_hi,
-                            scalar_type: u64_ty,
-                            class: gpr64_class,
-                            origin: VirtualRegisterOrigin::InstructionScratch {
-                                instruction: shl_id,
-                                operand: 1,
-                            },
-                            definition_site: None,
-                            entry_fixed_view: None,
-                        });
-                        out.push(SelectedInstruction {
-                            id: shl_id,
-                            kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
-                            constraint: keys.extend_integer_word,
-                            operands: make_operands(ext_row, &[g_hi, t_hi]).into(),
-                            implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
-                            clobbers: (ext_row.clobbers.as_slice()).into(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        });
-                        out.push(SelectedInstruction {
-                            id: inst.id,
-                            kind: SelectedInstructionKind::BitwiseOrI64,
-                            constraint: keys.subtract_i64,
-                            operands: make_operands(or_row, &[t_lo, t_hi, dst]).into(),
-                            implicit_uses: (or_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (or_row.implicit_defs.as_slice()).into(),
-                            clobbers: (or_row.clobbers.as_slice()).into(),
-                            provenance: inst.provenance,
-                        });
-                        on_delete_mem(inst.id);
-                        if !edge_only_escaped.contains(&slot) && !forwarded_slots.contains(&slot) {
-                            forwarded_slots.push(slot);
-                        }
-                        stores32.retain(|_, v| match *v {
-                            SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
-                            SplitStore32Val::Zero => true,
-                        });
-                        continue;
-                    }
-                    (SplitStore32Val::Xmm(_), _)
-                    | (_, SplitStore32Val::Xmm(_))
-                    | (SplitStore32Val::Zero, _)
-                    | (_, SplitStore32Val::Zero)
-                    | (SplitStore32Val::Gpr(_), SplitStore32Val::Gpr(_)) => {}
-                }
-            }
-
-            // 2. Update tracked 32-bit local stores on memory writes and register defs.
-            if let Some((true, byte_offset, width)) = pointer_access(&inst.kind) {
-                if let Some(&(slot, base_off)) = inst
-                    .operands
-                    .first()
-                    .and_then(|o| frame_ptr.get(o.virtual_register.0))
-                {
-                    if let Some(off) = base_off.checked_add(byte_offset) {
-                        stores32.retain(|&(s, s_off), _| {
-                            s != slot || !ranges_overlap(s_off, 4, off, width as u32)
-                        });
-                        stores64_vec.retain(|&(s, s_off), _| {
-                            s != slot || !ranges_overlap(s_off, 8, off, width as u32)
-                        });
-                        if !escaped_local.contains(&slot)
-                            && inst.operands.len() == 2
-                            && inst.operands[0].fixed_view.is_none()
-                            && inst.operands[1].fixed_view.is_none()
-                        {
-                            let val_reg = inst.operands[1].virtual_register;
-                            if !is_multi_def(val_reg) {
-                                #[allow(clippy::wildcard_enum_match_arm)]
-                                // Only 32-bit GPR and XMM pointer stores populate stores32/stores64_vec; overlapping writes were already invalidated above.
-                                match inst.kind {
-                                    SelectedInstructionKind::Store { byte_size: 4, .. }
-                                        if inst.operands[1].class == gpr64_class =>
-                                    {
-                                        stores32.insert((slot, off), SplitStore32Val::Gpr(val_reg));
-                                    }
-                                    SelectedInstructionKind::PackedStore32 { .. }
-                                        if inst.operands[1].class == vec128_class =>
-                                    {
-                                        stores32.insert((slot, off), SplitStore32Val::Xmm(val_reg));
-                                    }
-                                    SelectedInstructionKind::PackedStore64 { .. }
-                                        if inst.operands[1].class == vec128_class =>
-                                    {
-                                        stores64_vec.insert((slot, off), StoredVec64::Low(val_reg));
-                                    }
-                                    SelectedInstructionKind::Store { byte_size: 8, .. }
-                                        if has_zero_init && zero_gpr_vregs.contains(val_reg.0) =>
-                                    {
-                                        stores32.insert((slot, off), SplitStore32Val::Zero);
-                                        if let Some(off_hi) = off.checked_add(4) {
-                                            stores32.insert((slot, off_hi), SplitStore32Val::Zero);
-                                        }
-                                    }
-                                    SelectedInstructionKind::PackedStore128 { .. } => {
-                                        if inst.operands[1].class == vec128_class {
-                                            stores64_vec
-                                                .insert((slot, off), StoredVec64::Low(val_reg));
-                                            if let Some(off_hi) = off.checked_add(8) {
-                                                stores64_vec.insert(
-                                                    (slot, off_hi),
-                                                    StoredVec64::High(val_reg),
-                                                );
-                                            }
-                                        }
-                                        if has_zero_init && zero_vec_vregs.contains(val_reg.0) {
-                                            for delta in [0u32, 4, 8, 12] {
-                                                if let Some(half_off) = off.checked_add(delta) {
-                                                    stores32.insert(
-                                                        (slot, half_off),
-                                                        SplitStore32Val::Zero,
-                                                    );
-                                                }
-                                            }
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }
-                    } else {
-                        stores32.retain(|&(s, _), _| s != slot);
-                        stores64_vec.retain(|&(s, _), _| s != slot);
-                    }
-                } else if !edge_only_escaped.is_empty() {
-                    stores32.retain(|&(s, _), _| !edge_only_escaped.contains(&s));
-                }
-            } else if let SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset,
-            } = inst.kind
-            {
-                stores32.retain(|&(s, s_off), _| {
-                    s != slot || !ranges_overlap(s_off, 4, byte_offset, 8)
-                });
-                stores64_vec.retain(|&(s, s_off), _| {
-                    s != slot || !ranges_overlap(s_off, 8, byte_offset, 8)
-                });
-                if has_zero_init
+                    && inst.operands[1].fixed_view.is_none()
+                    && inst.operands[1].tied_to.is_none()
+                    && inst.operands[1].class == vec128_class
+                    && !inst.operands[1].early_clobber
+                    && inst.implicit_uses.is_empty()
+                    && inst.implicit_defs.is_empty()
+                    && !inst.provenance.has_any_obligations()
+                    && inst.provenance.edges.is_empty()
+                    && !obligation_read_insts.contains(inst.id.0)
+                    && let Some(&(slot, base_off)) =
+                        frame_ptr.get(inst.operands[0].virtual_register.0)
                     && !escaped_local.contains(&slot)
-                    && inst.operands.len() == 1
-                    && inst.operands[0].fixed_view.is_none()
-                    && zero_gpr_vregs.contains(inst.operands[0].virtual_register.0)
+                    && let Some(off) = base_off.checked_add(byte_offset)
+                    && let Some(&StoredVec64::Low(v_src)) = stores64_vec.get(&(slot, off))
+                    && zero_high64_vec_vregs.contains(v_src.0)
+                    && replacement_units_dead_after(
+                        iter.as_slice(),
+                        &block.terminator,
+                        &inst,
+                        &[copy_row],
+                    )
                 {
-                    stores32.insert((slot, byte_offset), SplitStore32Val::Zero);
-                    if let Some(off_hi) = byte_offset.checked_add(4) {
-                        stores32.insert((slot, off_hi), SplitStore32Val::Zero);
+                    let dst = inst.operands[1].virtual_register;
+                    out.push(SelectedInstruction {
+                        id: inst.id,
+                        kind: SelectedInstructionKind::PackedCopy128Reg,
+                        constraint: copy_key,
+                        operands: make_operands(copy_row, &[v_src, dst]).into(),
+                        implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+                        clobbers: (copy_row.clobbers.as_slice()).into(),
+                        provenance: inst.provenance,
+                    });
+                    on_delete_mem(inst.id);
+                    if !edge_only_escaped.contains(&slot) && !forwarded_slots.contains(&slot) {
+                        forwarded_slots.push(slot);
                     }
-                }
-            } else if let SelectedInstructionKind::Store32Frame {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset,
-            } = inst.kind
-            {
-                stores32.retain(|&(s, s_off), _| {
-                    s != slot || !ranges_overlap(s_off, 4, byte_offset, 4)
-                });
-                stores64_vec.retain(|&(s, s_off), _| {
-                    s != slot || !ranges_overlap(s_off, 8, byte_offset, 4)
-                });
-                if !escaped_local.contains(&slot)
-                    && inst.operands.len() == 1
-                    && inst.operands[0].fixed_view.is_none()
-                    && inst.operands[0].class == gpr64_class
-                    && !is_multi_def(inst.operands[0].virtual_register)
-                {
-                    stores32.insert(
-                        (slot, byte_offset),
-                        SplitStore32Val::Gpr(inst.operands[0].virtual_register),
-                    );
-                }
-            } else if let SelectedInstructionKind::PackedStore128Frame {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset,
-            } = inst.kind
-            {
-                stores32.retain(|&(s, s_off), _| {
-                    s != slot || !ranges_overlap(s_off, 4, byte_offset, 16)
-                });
-                stores64_vec.retain(|&(s, s_off), _| {
-                    s != slot || !ranges_overlap(s_off, 8, byte_offset, 16)
-                });
-                if has_zero_init
-                    && !escaped_local.contains(&slot)
-                    && inst.operands.len() == 1
-                    && inst.operands[0].fixed_view.is_none()
-                    && zero_vec_vregs.contains(inst.operands[0].virtual_register.0)
-                {
-                    for delta in [0u32, 4, 8, 12] {
-                        if let Some(half_off) = byte_offset.checked_add(delta) {
-                            stores32.insert((slot, half_off), SplitStore32Val::Zero);
-                        }
-                    }
-                }
-                if !escaped_local.contains(&slot)
-                    && inst.operands.len() == 1
-                    && inst.operands[0].fixed_view.is_none()
-                    && inst.operands[0].class == vec128_class
-                    && !is_multi_def(inst.operands[0].virtual_register)
-                {
-                    let val_reg = inst.operands[0].virtual_register;
-                    stores64_vec.insert((slot, byte_offset), StoredVec64::Low(val_reg));
-                    if let Some(off_hi) = byte_offset.checked_add(8) {
-                        stores64_vec.insert((slot, off_hi), StoredVec64::High(val_reg));
-                    }
-                }
-            } else if let Some(FrameStorageSlotId::Local(slot)) = inst.kind.writes_frame_slot() {
-                stores32.retain(|&(s, _), _| s != slot);
-                stores64_vec.retain(|&(s, _), _| s != slot);
-            } else if matches!(
-                inst.kind,
-                SelectedInstructionKind::CopyBytes
-                    | SelectedInstructionKind::VectorCopyBytes
-                    | SelectedInstructionKind::ZeroBytes
-                    | SelectedInstructionKind::VectorZeroBytes
-            ) {
-                let dst_idx = usize::from(matches!(
-                    inst.kind,
-                    SelectedInstructionKind::CopyBytes | SelectedInstructionKind::VectorCopyBytes
-                ));
-                if let Some(&(slot, _)) = inst
-                    .operands
-                    .get(dst_idx)
-                    .and_then(|o| frame_ptr.get(o.virtual_register.0))
-                {
-                    stores32.retain(|&(s, _), _| s != slot);
-                    stores64_vec.retain(|&(s, _), _| s != slot);
-                }
-            } else if let Some(spec) = packed_op_spec(&inst.kind) {
-                if let Some(&(slot, _)) = inst
-                    .operands
-                    .get(spec.in_count)
-                    .and_then(|o| frame_ptr.get(o.virtual_register.0))
-                {
-                    stores32.retain(|&(s, _), _| s != slot);
-                    stores64_vec.retain(|&(s, _), _| s != slot);
-                }
-            } else if register_op_purity(&inst.kind).is_none()
-                && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
-            {
-                stores32.clear();
-                stores64_vec.clear();
-            }
-
-            // Invalidate any stored value whose virtual register is redefined.
-            for op in &inst.operands {
-                if matches!(
-                    op.access,
-                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) {
-                    let def_reg = op.virtual_register;
                     stores32.retain(|_, v| match *v {
-                        SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != def_reg,
+                        SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                         SplitStore32Val::Zero => true,
                     });
                     stores64_vec.retain(|_, v| match *v {
-                        StoredVec64::Low(r) | StoredVec64::High(r) => r != def_reg,
+                        StoredVec64::Low(r) | StoredVec64::High(r) => r != dst,
                     });
+                    continue;
                 }
-            }
-            out.push(inst);
-        }
 
-        block.instructions = out;
-        if has_any_single_pred_jump
-            && !stores32.is_empty()
-            && let SelectedTerminator::Jump { successor, .. } = &block.terminator
-            && let Some(&target_idx) = block_idx_by_id.get(successor.block.0)
-            && is_jump_target_with_single_pred[target_idx]
-            && single_pred_jump[target_idx] == Some(block_idx)
-        {
-            exit_stores32[block_idx] = stores32.iter().map(|(&k, &v)| (k, v)).collect();
+                // 1. Check `Load64 { byte_offset }` / `Load64Frame { slot, byte_offset }`
+                //    against two adjacent 32-bit halves (including zero-init halves).
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full SelectedInstructionKind ISA catalog"
+                )]
+                let load64_target = match inst.kind {
+                    SelectedInstructionKind::Load64 { byte_offset }
+                        if inst.operands.len() == 2
+                            && inst.operands[0].fixed_view.is_none()
+                            && inst.operands[0].tied_to.is_none()
+                            && inst.operands[1].fixed_view.is_none()
+                            && inst.operands[1].tied_to.is_none()
+                            && inst.operands[1].class == gpr64_class
+                            && !inst.operands[1].early_clobber =>
+                    {
+                        frame_ptr.get(inst.operands[0].virtual_register.0).and_then(
+                            |&(slot, base_off)| {
+                                Some((
+                                    slot,
+                                    base_off.checked_add(byte_offset)?,
+                                    inst.operands[1].virtual_register,
+                                ))
+                            },
+                        )
+                    }
+                    SelectedInstructionKind::Load64Frame {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset,
+                    } if inst.operands.len() == 1
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && inst.operands[0].class == gpr64_class
+                        && !inst.operands[0].early_clobber =>
+                    {
+                        Some((slot, byte_offset, inst.operands[0].virtual_register))
+                    }
+                    _ => None,
+                };
+                if let Some((slot, off, dst)) = load64_target
+                    && inst.implicit_uses.is_empty()
+                    && inst.implicit_defs.is_empty()
+                    && !inst.provenance.has_any_obligations()
+                    && inst.provenance.edges.is_empty()
+                    && !obligation_read_insts.contains(inst.id.0)
+                    && !escaped_local.contains(&slot)
+                {
+                    // 1a. Forward `PackedStore64` / `PackedStore128` directly into `Load64`
+                    //     via `Float64ToBits` (low 64b) or `PackedHighToGpr64` (high 64b).
+                    if let Some(&vec_val) = stores64_vec.get(&(slot, off)) {
+                        let direct_move = match vec_val {
+                            StoredVec64::Low(v_src) => {
+                                vec_to_gpr64.map(|(kind, k, r)| (kind, k, r, v_src))
+                            }
+                            StoredVec64::High(v_src) => vec_hi_to_gpr64.map(|(k, r)| {
+                                (SelectedInstructionKind::PackedHighToGpr64, k, r, v_src)
+                            }),
+                        };
+                        if let Some((kind, move_key, move_row, v_src)) = direct_move
+                            && replacement_units_dead_after(
+                                iter.as_slice(),
+                                &block.terminator,
+                                &inst,
+                                &[move_row],
+                            )
+                        {
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind,
+                                constraint: move_key,
+                                operands: make_operands(move_row, &[v_src, dst]).into(),
+                                implicit_uses: (move_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (move_row.implicit_defs.as_slice()).into(),
+                                clobbers: (move_row.clobbers.as_slice()).into(),
+                                provenance: inst.provenance,
+                            });
+                            on_delete_mem(inst.id);
+                            if !forwarded_slots.contains(&slot) {
+                                forwarded_slots.push(slot);
+                            }
+                            stores32.retain(|_, v| match *v {
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Zero => true,
+                            });
+                            continue;
+                        }
+                    }
+                }
+                if let Some((slot, off, dst)) = load64_target
+                    && inst.implicit_uses.is_empty()
+                    && inst.implicit_defs.is_empty()
+                    && !inst.provenance.has_any_obligations()
+                    && inst.provenance.edges.is_empty()
+                    && !obligation_read_insts.contains(inst.id.0)
+                    && !escaped_local.contains(&slot)
+                    && let Some(off_hi) = off.checked_add(4)
+                    && let (Some(&lo), Some(&hi)) =
+                        (stores32.get(&(slot, off)), stores32.get(&(slot, off_hi)))
+                {
+                    match (lo, hi) {
+                        (SplitStore32Val::Zero, SplitStore32Val::Zero)
+                            if let Some(zero_row) = mat_row
+                                && replacement_units_dead_after(
+                                    iter.as_slice(),
+                                    &block.terminator,
+                                    &inst,
+                                    &[zero_row],
+                                ) =>
+                        {
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(0),
+                                },
+                                constraint: keys.materialize_i64,
+                                operands: make_operands(zero_row, &[dst]).into(),
+                                implicit_uses: (zero_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (zero_row.implicit_defs.as_slice()).into(),
+                                clobbers: (zero_row.clobbers.as_slice()).into(),
+                                provenance: inst.provenance,
+                            });
+                            on_delete_mem(inst.id);
+                            if !edge_only_escaped.contains(&slot)
+                                && !forwarded_slots.contains(&slot)
+                            {
+                                forwarded_slots.push(slot);
+                            }
+                            stores32.retain(|_, v| match *v {
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Zero => true,
+                            });
+                            continue;
+                        }
+                        (SplitStore32Val::Gpr(g_lo), SplitStore32Val::Zero)
+                            if gpr_combine_ok
+                                && replacement_units_dead_after(
+                                    iter.as_slice(),
+                                    &block.terminator,
+                                    &inst,
+                                    &[copy_row],
+                                ) =>
+                        {
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::ZeroExtendU32,
+                                constraint: keys.copy_i64,
+                                operands: make_operands(copy_row, &[g_lo, dst]).into(),
+                                implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+                                clobbers: (copy_row.clobbers.as_slice()).into(),
+                                provenance: inst.provenance,
+                            });
+                            on_delete_mem(inst.id);
+                            if !edge_only_escaped.contains(&slot)
+                                && !forwarded_slots.contains(&slot)
+                            {
+                                forwarded_slots.push(slot);
+                            }
+                            stores32.retain(|_, v| match *v {
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Zero => true,
+                            });
+                            continue;
+                        }
+                        (SplitStore32Val::Zero, SplitStore32Val::Gpr(g_hi))
+                            if gpr_combine_ok
+                                && replacement_units_dead_after(
+                                    iter.as_slice(),
+                                    &block.terminator,
+                                    &inst,
+                                    &[ext_row],
+                                ) =>
+                        {
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
+                                constraint: keys.extend_integer_word,
+                                operands: make_operands(ext_row, &[g_hi, dst]).into(),
+                                implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
+                                clobbers: (ext_row.clobbers.as_slice()).into(),
+                                provenance: inst.provenance,
+                            });
+                            on_delete_mem(inst.id);
+                            if !edge_only_escaped.contains(&slot)
+                                && !forwarded_slots.contains(&slot)
+                            {
+                                forwarded_slots.push(slot);
+                            }
+                            stores32.retain(|_, v| match *v {
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Zero => true,
+                            });
+                            continue;
+                        }
+                        (SplitStore32Val::Xmm(x_lo), SplitStore32Val::Xmm(x_hi))
+                            if let Some((shuf_key, shuf_row, f2b_kind, f2b_key, f2b_row)) =
+                                xmm_combine
+                                && replacement_units_dead_after(
+                                    iter.as_slice(),
+                                    &block.terminator,
+                                    &inst,
+                                    &[shuf_row, f2b_row],
+                                ) =>
+                        {
+                            let shuf_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            let v_pair = VirtualRegisterId(*next_vreg_id);
+                            *next_vreg_id += 1;
+                            added_vregs.push(VirtualRegister {
+                                id: v_pair,
+                                scalar_type: packed_vector_scalar_type(),
+                                class: vec128_class,
+                                origin: VirtualRegisterOrigin::InstructionScratch {
+                                    instruction: shuf_id,
+                                    operand: 2,
+                                },
+                                definition_site: None,
+                                entry_fixed_view: None,
+                            });
+                            out.push(SelectedInstruction {
+                                id: shuf_id,
+                                kind: SelectedInstructionKind::PackedShuffleI16x8Reg {
+                                    lanes: [0, 1, 8, 9, 2, 3, 10, 11],
+                                },
+                                constraint: shuf_key,
+                                operands: make_operands(shuf_row, &[x_lo, x_hi, v_pair]).into(),
+                                implicit_uses: (shuf_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (shuf_row.implicit_defs.as_slice()).into(),
+                                clobbers: (shuf_row.clobbers.as_slice()).into(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            });
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: f2b_kind,
+                                constraint: f2b_key,
+                                operands: make_operands(f2b_row, &[v_pair, dst]).into(),
+                                implicit_uses: (f2b_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (f2b_row.implicit_defs.as_slice()).into(),
+                                clobbers: (f2b_row.clobbers.as_slice()).into(),
+                                provenance: inst.provenance,
+                            });
+                            on_delete_mem(inst.id);
+                            if !edge_only_escaped.contains(&slot)
+                                && !forwarded_slots.contains(&slot)
+                            {
+                                forwarded_slots.push(slot);
+                            }
+                            stores32.retain(|_, v| match *v {
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Zero => true,
+                            });
+                            continue;
+                        }
+                        (SplitStore32Val::Gpr(g_lo), SplitStore32Val::Gpr(g_hi))
+                            if gpr_combine_ok
+                                && replacement_units_dead_after(
+                                    iter.as_slice(),
+                                    &block.terminator,
+                                    &inst,
+                                    &[copy_row, ext_row, or_row],
+                                ) =>
+                        {
+                            let zext_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            let t_lo = VirtualRegisterId(*next_vreg_id);
+                            *next_vreg_id += 1;
+                            added_vregs.push(VirtualRegister {
+                                id: t_lo,
+                                scalar_type: u64_ty,
+                                class: gpr64_class,
+                                origin: VirtualRegisterOrigin::InstructionScratch {
+                                    instruction: zext_id,
+                                    operand: 1,
+                                },
+                                definition_site: None,
+                                entry_fixed_view: None,
+                            });
+                            out.push(SelectedInstruction {
+                                id: zext_id,
+                                kind: SelectedInstructionKind::ZeroExtendU32,
+                                constraint: keys.copy_i64,
+                                operands: make_operands(copy_row, &[g_lo, t_lo]).into(),
+                                implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+                                clobbers: (copy_row.clobbers.as_slice()).into(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            });
+                            let shl_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            let t_hi = VirtualRegisterId(*next_vreg_id);
+                            *next_vreg_id += 1;
+                            added_vregs.push(VirtualRegister {
+                                id: t_hi,
+                                scalar_type: u64_ty,
+                                class: gpr64_class,
+                                origin: VirtualRegisterOrigin::InstructionScratch {
+                                    instruction: shl_id,
+                                    operand: 1,
+                                },
+                                definition_site: None,
+                                entry_fixed_view: None,
+                            });
+                            out.push(SelectedInstruction {
+                                id: shl_id,
+                                kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
+                                constraint: keys.extend_integer_word,
+                                operands: make_operands(ext_row, &[g_hi, t_hi]).into(),
+                                implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
+                                clobbers: (ext_row.clobbers.as_slice()).into(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            });
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::BitwiseOrI64,
+                                constraint: keys.subtract_i64,
+                                operands: make_operands(or_row, &[t_lo, t_hi, dst]).into(),
+                                implicit_uses: (or_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (or_row.implicit_defs.as_slice()).into(),
+                                clobbers: (or_row.clobbers.as_slice()).into(),
+                                provenance: inst.provenance,
+                            });
+                            on_delete_mem(inst.id);
+                            if !edge_only_escaped.contains(&slot)
+                                && !forwarded_slots.contains(&slot)
+                            {
+                                forwarded_slots.push(slot);
+                            }
+                            stores32.retain(|_, v| match *v {
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Zero => true,
+                            });
+                            continue;
+                        }
+                        (SplitStore32Val::Xmm(_), _)
+                        | (_, SplitStore32Val::Xmm(_))
+                        | (SplitStore32Val::Zero, _)
+                        | (_, SplitStore32Val::Zero)
+                        | (SplitStore32Val::Gpr(_), SplitStore32Val::Gpr(_)) => {}
+                    }
+                }
+
+                // 2. Update tracked 32-bit local stores on memory writes and register defs.
+                if let Some((true, byte_offset, width)) = pointer_access(&inst.kind) {
+                    if let Some(&(slot, base_off)) = inst
+                        .operands
+                        .first()
+                        .and_then(|o| frame_ptr.get(o.virtual_register.0))
+                    {
+                        if let Some(off) = base_off.checked_add(byte_offset) {
+                            stores32.retain(|&(s, s_off), _| {
+                                s != slot || !ranges_overlap(s_off, 4, off, width as u32)
+                            });
+                            stores64_vec.retain(|&(s, s_off), _| {
+                                s != slot || !ranges_overlap(s_off, 8, off, width as u32)
+                            });
+                            if !escaped_local.contains(&slot)
+                                && inst.operands.len() == 2
+                                && inst.operands[0].fixed_view.is_none()
+                                && inst.operands[1].fixed_view.is_none()
+                            {
+                                let val_reg = inst.operands[1].virtual_register;
+                                if !is_multi_def(val_reg) {
+                                    #[allow(clippy::wildcard_enum_match_arm)]
+                                    // Only 32-bit GPR and XMM pointer stores populate stores32/stores64_vec; overlapping writes were already invalidated above.
+                                    match inst.kind {
+                                        SelectedInstructionKind::Store { byte_size: 4, .. }
+                                            if inst.operands[1].class == gpr64_class =>
+                                        {
+                                            stores32
+                                                .insert((slot, off), SplitStore32Val::Gpr(val_reg));
+                                        }
+                                        SelectedInstructionKind::PackedStore32 { .. }
+                                            if inst.operands[1].class == vec128_class =>
+                                        {
+                                            stores32
+                                                .insert((slot, off), SplitStore32Val::Xmm(val_reg));
+                                        }
+                                        SelectedInstructionKind::PackedStore64 { .. }
+                                            if inst.operands[1].class == vec128_class =>
+                                        {
+                                            stores64_vec
+                                                .insert((slot, off), StoredVec64::Low(val_reg));
+                                        }
+                                        SelectedInstructionKind::Store { byte_size: 8, .. }
+                                            if has_zero_init
+                                                && zero_gpr_vregs.contains(val_reg.0) =>
+                                        {
+                                            stores32.insert((slot, off), SplitStore32Val::Zero);
+                                            if let Some(off_hi) = off.checked_add(4) {
+                                                stores32
+                                                    .insert((slot, off_hi), SplitStore32Val::Zero);
+                                            }
+                                        }
+                                        SelectedInstructionKind::PackedStore128 { .. } => {
+                                            if inst.operands[1].class == vec128_class {
+                                                stores64_vec
+                                                    .insert((slot, off), StoredVec64::Low(val_reg));
+                                                if let Some(off_hi) = off.checked_add(8) {
+                                                    stores64_vec.insert(
+                                                        (slot, off_hi),
+                                                        StoredVec64::High(val_reg),
+                                                    );
+                                                }
+                                            }
+                                            if has_zero_init && zero_vec_vregs.contains(val_reg.0) {
+                                                for delta in [0u32, 4, 8, 12] {
+                                                    if let Some(half_off) = off.checked_add(delta) {
+                                                        stores32.insert(
+                                                            (slot, half_off),
+                                                            SplitStore32Val::Zero,
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        } else {
+                            stores32.retain(|&(s, _), _| s != slot);
+                            stores64_vec.retain(|&(s, _), _| s != slot);
+                        }
+                    } else if !edge_only_escaped.is_empty() {
+                        stores32.retain(|&(s, _), _| !edge_only_escaped.contains(&s));
+                    }
+                } else if let SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } = inst.kind
+                {
+                    stores32.retain(|&(s, s_off), _| {
+                        s != slot || !ranges_overlap(s_off, 4, byte_offset, 8)
+                    });
+                    stores64_vec.retain(|&(s, s_off), _| {
+                        s != slot || !ranges_overlap(s_off, 8, byte_offset, 8)
+                    });
+                    if has_zero_init
+                        && !escaped_local.contains(&slot)
+                        && inst.operands.len() == 1
+                        && inst.operands[0].fixed_view.is_none()
+                        && zero_gpr_vregs.contains(inst.operands[0].virtual_register.0)
+                    {
+                        stores32.insert((slot, byte_offset), SplitStore32Val::Zero);
+                        if let Some(off_hi) = byte_offset.checked_add(4) {
+                            stores32.insert((slot, off_hi), SplitStore32Val::Zero);
+                        }
+                    }
+                } else if let SelectedInstructionKind::Store32Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } = inst.kind
+                {
+                    stores32.retain(|&(s, s_off), _| {
+                        s != slot || !ranges_overlap(s_off, 4, byte_offset, 4)
+                    });
+                    stores64_vec.retain(|&(s, s_off), _| {
+                        s != slot || !ranges_overlap(s_off, 8, byte_offset, 4)
+                    });
+                    if !escaped_local.contains(&slot)
+                        && inst.operands.len() == 1
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[0].class == gpr64_class
+                        && !is_multi_def(inst.operands[0].virtual_register)
+                    {
+                        stores32.insert(
+                            (slot, byte_offset),
+                            SplitStore32Val::Gpr(inst.operands[0].virtual_register),
+                        );
+                    }
+                } else if let SelectedInstructionKind::PackedStore128Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } = inst.kind
+                {
+                    stores32.retain(|&(s, s_off), _| {
+                        s != slot || !ranges_overlap(s_off, 4, byte_offset, 16)
+                    });
+                    stores64_vec.retain(|&(s, s_off), _| {
+                        s != slot || !ranges_overlap(s_off, 8, byte_offset, 16)
+                    });
+                    if has_zero_init
+                        && !escaped_local.contains(&slot)
+                        && inst.operands.len() == 1
+                        && inst.operands[0].fixed_view.is_none()
+                        && zero_vec_vregs.contains(inst.operands[0].virtual_register.0)
+                    {
+                        for delta in [0u32, 4, 8, 12] {
+                            if let Some(half_off) = byte_offset.checked_add(delta) {
+                                stores32.insert((slot, half_off), SplitStore32Val::Zero);
+                            }
+                        }
+                    }
+                    if !escaped_local.contains(&slot)
+                        && inst.operands.len() == 1
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[0].class == vec128_class
+                        && !is_multi_def(inst.operands[0].virtual_register)
+                    {
+                        let val_reg = inst.operands[0].virtual_register;
+                        stores64_vec.insert((slot, byte_offset), StoredVec64::Low(val_reg));
+                        if let Some(off_hi) = byte_offset.checked_add(8) {
+                            stores64_vec.insert((slot, off_hi), StoredVec64::High(val_reg));
+                        }
+                    }
+                } else if let Some(FrameStorageSlotId::Local(slot)) = inst.kind.writes_frame_slot()
+                {
+                    stores32.retain(|&(s, _), _| s != slot);
+                    stores64_vec.retain(|&(s, _), _| s != slot);
+                } else if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::CopyBytes
+                        | SelectedInstructionKind::VectorCopyBytes
+                        | SelectedInstructionKind::ZeroBytes
+                        | SelectedInstructionKind::VectorZeroBytes
+                ) {
+                    let dst_idx = usize::from(matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyBytes
+                            | SelectedInstructionKind::VectorCopyBytes
+                    ));
+                    if let Some(&(slot, _)) = inst
+                        .operands
+                        .get(dst_idx)
+                        .and_then(|o| frame_ptr.get(o.virtual_register.0))
+                    {
+                        stores32.retain(|&(s, _), _| s != slot);
+                        stores64_vec.retain(|&(s, _), _| s != slot);
+                    }
+                } else if let Some(spec) = packed_op_spec(&inst.kind) {
+                    if let Some(&(slot, _)) = inst
+                        .operands
+                        .get(spec.in_count)
+                        .and_then(|o| frame_ptr.get(o.virtual_register.0))
+                    {
+                        stores32.retain(|&(s, _), _| s != slot);
+                        stores64_vec.retain(|&(s, _), _| s != slot);
+                    }
+                } else if register_op_purity(&inst.kind).is_none()
+                    && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
+                {
+                    stores32.clear();
+                    stores64_vec.clear();
+                }
+
+                // Invalidate any stored value whose virtual register is redefined.
+                for op in &inst.operands {
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) {
+                        let def_reg = op.virtual_register;
+                        stores32.retain(|_, v| match *v {
+                            SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != def_reg,
+                            SplitStore32Val::Zero => true,
+                        });
+                        stores64_vec.retain(|_, v| match *v {
+                            StoredVec64::Low(r) | StoredVec64::High(r) => r != def_reg,
+                        });
+                    }
+                }
+                out.push(inst);
+            }
+
+            block.instructions = out;
+            if has_any_single_pred_jump
+                && !stores32.is_empty()
+                && let SelectedTerminator::Jump { successor, .. } = &block.terminator
+                && let Some(&target_idx) = block_idx_by_id.get(successor.block.0)
+                && is_jump_target_with_single_pred[target_idx]
+                && single_pred_jump[target_idx] == Some(block_idx)
+            {
+                exit_stores32[block_idx] = stores32.iter().map(|(&k, &v)| (k, v)).collect();
+            }
         }
+        function.virtual_registers.append(&mut added_vregs);
+        forwarded_slots
     }
-    function.virtual_registers.append(&mut added_vregs);
-    forwarded_slots
 }

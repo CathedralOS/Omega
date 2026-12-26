@@ -332,13 +332,16 @@ pub(super) fn insert_module_late_vzeroupper(
         } else {
             UpperYmmState::Clean
         };
-        if insert_late_vzeroupper(
-            function,
-            entry_state,
+        let target = VZeroUpperTarget {
             vec256_class,
             vzeroupper_key,
             vzeroupper_row,
-            keys.jump,
+            jump_key: keys.jump,
+        };
+        if insert_late_vzeroupper(
+            function,
+            entry_state,
+            target,
             emit_before_return[index],
             &direct_callee_dirty,
             &call_needs_vzeroupper,
@@ -362,18 +365,28 @@ pub(super) fn insert_module_late_vzeroupper(
     functions.iter_mut().enumerate().for_each(emit);
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct VZeroUpperTarget<'a> {
+    pub(super) vec256_class: RegisterClassId,
+    pub(super) vzeroupper_key: RegisterConstraintKey,
+    pub(super) vzeroupper_row: &'a RegisterInstructionConstraint,
+    pub(super) jump_key: RegisterConstraintKey,
+}
+
 pub(super) fn insert_late_vzeroupper(
     function: &mut SelectedFunction,
     entry_state: UpperYmmState,
-    vec256_class: RegisterClassId,
-    vzeroupper_key: RegisterConstraintKey,
-    vzeroupper_row: &RegisterInstructionConstraint,
-    jump_key: RegisterConstraintKey,
+    target: VZeroUpperTarget<'_>,
     emit_before_return: bool,
     direct_callee_dirty: &impl Fn(semantic_vocabulary::MachineId) -> bool,
     call_needs_vzeroupper: &impl Fn(&SelectedInstructionKind) -> bool,
 ) -> bool {
+    let VZeroUpperTarget {
+        vec256_class,
+        vzeroupper_key,
+        vzeroupper_row,
+        jump_key,
+    } = target;
     let vec256_vregs = build_vec256_vreg_table(function, vec256_class);
     let mut next_inst_id = function
         .blocks

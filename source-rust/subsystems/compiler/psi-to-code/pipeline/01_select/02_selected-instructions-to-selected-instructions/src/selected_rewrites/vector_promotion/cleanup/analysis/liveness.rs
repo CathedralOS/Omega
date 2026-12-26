@@ -568,15 +568,18 @@ mod liveness_worklist_tests {
         };
 
         // Positive control: non-escaping slot forwards the adjacent 32-bit stores into Load64.
+        let target = SplitStoreTarget {
+            environment: &env,
+            keys: &keys,
+            packed_keys: &packed_keys,
+            vec128_class: vec_class,
+            gpr64_class: gpr_class,
+        };
         let mut non_escaping = build_func(0);
         let (mut next_i, mut next_v) = (100u32, 100u32);
         let forwarded = forward_split_store32_to_load64(
             &mut non_escaping,
-            &env,
-            &keys,
-            &packed_keys,
-            vec_class,
-            gpr_class,
+            target,
             |_| false,
             &mut next_i,
             &mut next_v,
@@ -591,11 +594,7 @@ mod liveness_worklist_tests {
             let (mut ni, mut nv) = (100u32, 100u32);
             let fwd = forward_split_store32_to_load64(
                 &mut escaping,
-                &env,
-                &keys,
-                &packed_keys,
-                vec_class,
-                gpr_class,
+                target,
                 |_| false,
                 &mut ni,
                 &mut nv,

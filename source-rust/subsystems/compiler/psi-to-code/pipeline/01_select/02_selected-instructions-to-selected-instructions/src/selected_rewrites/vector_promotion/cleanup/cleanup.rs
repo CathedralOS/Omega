@@ -19,8 +19,8 @@ pub(crate) use super::cleanup_passes::fold_constant_branches;
 #[cfg(test)]
 pub(super) use super::cleanup_passes::forward_split_store32_to_load64;
 pub(super) use super::cleanup_passes::{
-    SplitStoreScratch, elide_x86_mul_high_round_scale_clamp, eliminate_redundant_extensions,
-    forward_split_store32_to_load64_with_scratch, fuse_compare_zero_branches, fuse_packed_reg_ops,
+    SplitStoreScratch, SplitStoreTarget, elide_x86_mul_high_round_scale_clamp,
+    eliminate_redundant_extensions, fuse_compare_zero_branches, fuse_packed_reg_ops,
     fuse_rotate_right_in_place, pair_aarch64_packed_128_frame_transfers, published_byte_literal,
     split_x86_tbl_u8x16,
 };
@@ -41,9 +41,7 @@ mod dce;
 #[cfg(test)]
 pub(super) use analysis::dead_local_stores::eliminate_dead_local_stores_cfg;
 pub(super) use analysis::dead_local_stores::eliminate_entry_block_dead_zero_init;
-use analysis::dead_local_stores::{
-    DseScratch, collect_const_u64_into, eliminate_dead_local_stores_cfg_with_scratch,
-};
+use analysis::dead_local_stores::{DseFacts, DseScratch, collect_const_u64_into};
 use analysis::liveness::{
     build_predecessor_csr_into, solve_dead_store_liveness_worklist,
     solve_protected_liveness_worklist,

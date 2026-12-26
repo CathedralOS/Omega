@@ -1079,9 +1079,11 @@ fn coalesce_interleave_copy_out(
                 match_copy_out(
                     instructions,
                     instruction_index,
-                    slot,
-                    base_offset,
-                    footprint,
+                    CopyOutStaging {
+                        slot,
+                        base_offset,
+                        footprint,
+                    },
                     local_pointers,
                     &use_counts,
                     is_multi_def,
@@ -1153,21 +1155,30 @@ fn coalesce_interleave_copy_out(
     any_changed
 }
 
+#[derive(Clone, Copy)]
+struct CopyOutStaging {
+    slot: LocalStorageSlotId,
+    base_offset: u32,
+    footprint: u32,
+}
+
 /// Match the copy that follows a register-form interleave: `footprint / 16`
 /// `PackedLoad128` reads of the staging bytes, each feeding exactly one
 /// `PackedStore128` to the same destination pointer at the same relative
 /// offset (starting at 0). Only memory-free instructions may sit in between.
-#[allow(clippy::too_many_arguments)]
 fn match_copy_out(
     instructions: &[SelectedInstruction],
     interleave_index: usize,
-    slot: LocalStorageSlotId,
-    base_offset: u32,
-    footprint: u32,
+    staging: CopyOutStaging,
     local_pointers: &StampMap<LocalPointer>,
     use_counts: &StampMap<usize>,
     is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
 ) -> Option<CopyOut> {
+    let CopyOutStaging {
+        slot,
+        base_offset,
+        footprint,
+    } = staging;
     let chunk_count = usize::try_from(footprint / 16).ok()?;
     if chunk_count == 0 || chunk_count > MAX_COPY_OUT_CHUNKS {
         return None;

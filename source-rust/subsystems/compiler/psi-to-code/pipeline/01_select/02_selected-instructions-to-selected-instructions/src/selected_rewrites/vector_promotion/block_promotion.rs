@@ -839,17 +839,18 @@ pub(super) fn promote_function(
     mem_delete.clear();
 
     let mut all_non_escaping = slot_analysis.non_escaping_slots;
-    let split_forwarded_slots = cleanup::forward_split_store32_to_load64_with_scratch(
+    let split_forwarded_slots = split_store_scratch.forward_split_store32_to_load64(
         function,
-        environment,
-        keys,
-        packed_keys,
-        vec128_class,
-        gpr64_class,
+        cleanup::SplitStoreTarget {
+            environment,
+            keys,
+            packed_keys,
+            vec128_class,
+            gpr64_class,
+        },
         |v| multi_def_vregs.contains(&v),
         &mut next_inst_id,
         &mut next_vreg_id,
-        split_store_scratch,
         |id| {
             mem_delete.insert(id);
         },
@@ -1208,17 +1209,18 @@ pub(super) fn promote_function(
             );
         }
         let mut post_merge_mem_del = false;
-        let post_merge_forwarded = cleanup::forward_split_store32_to_load64_with_scratch(
+        let post_merge_forwarded = split_store_scratch.forward_split_store32_to_load64(
             function,
-            environment,
-            keys,
-            packed_keys,
-            vec128_class,
-            gpr64_class,
+            cleanup::SplitStoreTarget {
+                environment,
+                keys,
+                packed_keys,
+                vec128_class,
+                gpr64_class,
+            },
             |v| multi_def_vregs.contains(&v),
             &mut next_inst_id,
             &mut next_vreg_id,
-            split_store_scratch,
             |id| {
                 mem_delete.insert(id);
                 post_merge_mem_del = true;
