@@ -411,7 +411,7 @@ public machine propagate_vector_copy_constants(
                 has[index] = false;
                 masks[index] = 0u32;
                 in_wl[index] = false;
-                clear_blocks(cnt, has, masks, in_wl, index + 1u64);
+                clear_blocks(cnt, has, masks, in_wl, index + 1u64)
             }
         }
     }
@@ -438,7 +438,7 @@ public machine propagate_vector_copy_constants(
                     },
                     false -> {}
                 };
-                copy_state(dst, dst_base, src, src_base, reg + 1u64);
+                copy_state(dst, dst_base, src, src_base, reg + 1u64)
             }
         }
     }

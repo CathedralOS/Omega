@@ -213,7 +213,7 @@ public machine propagate_guaranteed_feature(
                 a_out[idx] = false;
                 m_hit[idx] = loc[idx];
                 guar[idx] = false;
-                init_flags(cnt, loc, reach, a_in, a_out, m_hit, guar, idx + 1u64);
+                init_flags(cnt, loc, reach, a_in, a_out, m_hit, guar, idx + 1u64)
             }
         }
     }
@@ -312,7 +312,7 @@ public machine propagate_guaranteed_feature(
                 let in_val: bool8 = idx > 0u64 && reach[idx];
                 a_in[idx] = in_val;
                 a_out[idx] = in_val || loc[idx];
-                init_avail(cnt, loc, reach, a_in, a_out, idx + 1u64);
+                init_avail(cnt, loc, reach, a_in, a_out, idx + 1u64)
             }
         }
     }
@@ -488,7 +488,7 @@ public machine propagate_guaranteed_feature(
             true -> {},
             false -> {
                 guar[idx] = loc[idx] || a_out[idx] || m_hit[idx];
-                combine_guaranteed(cnt, loc, a_out, m_hit, guar, idx + 1u64);
+                combine_guaranteed(cnt, loc, a_out, m_hit, guar, idx + 1u64)
             }
         }
     }

@@ -252,7 +252,7 @@ public machine resync_defining_insts_and_survivors(
                     sync_operand: false,
                     operand_index: 0u16
                 };
-                clear_defining(table, idx + 1u64);
+                clear_defining(table, idx + 1u64)
             }
         }
     }
@@ -267,7 +267,7 @@ public machine resync_defining_insts_and_survivors(
             true -> {},
             false -> {
                 table[idx] = false;
-                clear_surviving(table, idx + 1u64);
+                clear_surviving(table, idx + 1u64)
             }
         }
     }
@@ -303,7 +303,7 @@ public machine resync_defining_insts_and_survivors(
                     },
                     false -> {}
                 };
-                record_insts(rows, idx + 1u64, defining, surviving);
+                record_insts(rows, idx + 1u64, defining, surviving)
             }
         }
     }
@@ -325,7 +325,7 @@ public machine resync_defining_insts_and_survivors(
                     },
                     false -> {}
                 };
-                record_terminators(term_ids, idx + 1u64, surviving);
+                record_terminators(term_ids, idx + 1u64, surviving)
             }
         }
     }

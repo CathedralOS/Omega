@@ -436,7 +436,7 @@ public machine st_cells_clear(
             true -> {},
             false -> {
                 items[idx].active = false;
-                loop (items, idx + 1u64);
+                loop (items, idx + 1u64)
             }
         }
     }
@@ -464,7 +464,7 @@ public machine st_cells_forget_slot(
                     },
                     false -> {}
                 };
-                loop (items, slot, idx + 1u64);
+                loop (items, slot, idx + 1u64)
             }
         }
     }
@@ -501,7 +501,7 @@ public machine st_cells_forget_range(
                     },
                     false -> {}
                 };
-                loop (items, slot, start_b, end_b, idx + 1u64);
+                loop (items, slot, start_b, end_b, idx + 1u64)
             }
         }
     }
