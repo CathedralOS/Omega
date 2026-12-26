@@ -26,9 +26,9 @@ pub enum BinderRef {
 /// One machine's names, for diagnostics only.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MachineNames {
-    /// Flat contiguous UTF-8 byte slab holding binding names, call argument texts,
+    /// Flat contiguous UTF-8 string slab holding binding names, call argument texts,
     /// callee names, loan lender names, and arm labels for this machine.
-    pub text: Vec<u8>,
+    pub text: String,
     /// The declaration's name as authored; for a machine stage 04 generated
     /// to close a static application, its template's.
     pub machine: Box<str>,
@@ -68,7 +68,11 @@ pub struct MachineNames {
     /// requirement's formals and `requires` texts, in the canonical order of
     /// its signature, so a refused requirement can be stated over the call's
     /// actuals like an ordinary callee's.
-    pub callee_requires: Vec<(SourceSpan, Vec<Box<str>>, Vec<ClauseText>)>,
+    pub callee_requires: Vec<(
+        SourceSpan,
+        std::sync::Arc<[Box<str>]>,
+        std::sync::Arc<[ClauseText]>,
+    )>,
     /// The span of each call that lends storage, the position among the
     /// call's runtime actuals of each argument that is a loan, and the
     /// binding at the root of the lent place as authored.
@@ -106,7 +110,7 @@ pub enum Binder<'a> {
 /// over a call's actuals.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClauseText {
-    text: Vec<u8>,
+    text: String,
     pub pieces: Vec<Piece>,
     pub source: Option<SourceSpan>,
 }
@@ -121,7 +125,7 @@ pub enum Piece {
 impl ClauseText {
     pub fn literal(text: &str, source: Option<SourceSpan>) -> Self {
         let mut clause = Self {
-            text: Vec::new(),
+            text: String::new(),
             pieces: Vec::new(),
             source,
         };
@@ -138,13 +142,13 @@ impl ClauseText {
     pub fn piece_text(&self, span: NameSpan) -> &str {
         let start = span.start as usize;
         let end = start + span.len as usize;
-        std::str::from_utf8(&self.text[start..end]).expect("clause text slab contains valid UTF-8")
+        &self.text[start..end]
     }
 
     pub fn push_text(&mut self, text: &str) {
         let start = u32::try_from(self.text.len()).expect("clause text slab fits in u32");
         let len = u32::try_from(text.len()).expect("clause text piece fits in u32");
-        self.text.extend_from_slice(text.as_bytes());
+        self.text.push_str(text);
         match self.pieces.last_mut() {
             Some(Piece::Text(last)) if last.start + last.len == start => {
                 last.len = last
@@ -199,15 +203,14 @@ impl MachineNames {
         }
         let start = u32::try_from(self.text.len()).expect("machine diagnostic text fits in u32");
         let len = u32::try_from(value.len()).expect("diagnostic name fits in u32");
-        self.text.extend_from_slice(value.as_bytes());
+        self.text.push_str(value);
         NameSpan { start, len }
     }
 
     fn text_slice(&self, span: NameSpan) -> &str {
         let start = span.start as usize;
         let end = start + span.len as usize;
-        std::str::from_utf8(&self.text[start..end])
-            .expect("machine diagnostic text slab contains valid UTF-8")
+        &self.text[start..end]
     }
 
     pub fn intern_local_binder(&mut self, name: &str) -> BinderRef {
@@ -350,7 +353,7 @@ impl MachineNames {
         self.callee_requires
             .iter()
             .find(|(span, _, _)| *span == site)
-            .map(|(_, formals, requires)| (formals.as_slice(), requires.as_slice()))
+            .map(|(_, formals, requires)| (formals.as_ref(), requires.as_ref()))
     }
 
     /// The argument texts of the call at `site`.

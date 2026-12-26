@@ -61,7 +61,7 @@ pub struct CheckedProgram {
 /// Inputs produced by Stage 06 when wrapping a checker-accepted program.
 pub struct CheckedProgramJudgment {
     pub elaboration: Elaboration,
-    pub seals: Vec<ObligationEvidenceSeal>,
+    pub seals: EvidenceSealList,
     pub optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
     pub semantic_facts: Option<Arc<CheckedSemanticFacts>>,
     pub pre_encoded: Option<terminal_codec::PreEncodedTerminalModule>,
@@ -86,7 +86,7 @@ impl CheckedProgram {
         }
         Self {
             elaboration,
-            seals: EvidenceSealList::new(seals),
+            seals,
             optimization,
             semantic_facts,
             pre_encoded: std::sync::Mutex::new(pre_encoded),
@@ -274,7 +274,7 @@ pub struct CheckedPublication<Input: CompilationForPublication> {
     source: Input::Source,
     program: Arc<CheckedProgram>,
     // Checked generic templates and conformance proofs; not directly executable.
-    further_forms: Vec<Arc<Elaboration>>,
+    further_forms: Arc<[Arc<Elaboration>]>,
 }
 
 impl<Input: CompilationForPublication> CheckedPublication<Input> {
@@ -284,7 +284,7 @@ impl<Input: CompilationForPublication> CheckedPublication<Input> {
         _issuer: CheckerIssuer,
         source: Input::Source,
         program: Arc<CheckedProgram>,
-        further_forms: Vec<Arc<Elaboration>>,
+        further_forms: Arc<[Arc<Elaboration>]>,
     ) -> Self {
         Self {
             source,
@@ -296,7 +296,7 @@ impl<Input: CompilationForPublication> CheckedPublication<Input> {
     /// Unpacks the source, accepted root program, and auxiliary checked forms.
     pub fn into_source_and_program(
         self,
-    ) -> (Input::Source, Arc<CheckedProgram>, Vec<Arc<Elaboration>>) {
+    ) -> (Input::Source, Arc<CheckedProgram>, Arc<[Arc<Elaboration>]>) {
         (self.source, self.program, self.further_forms)
     }
 
@@ -306,7 +306,7 @@ impl<Input: CompilationForPublication> CheckedPublication<Input> {
 
     pub fn checked_instruction_count(&self) -> u64 {
         let mut total = self.program.elaboration.lowered_instruction_count();
-        for form in &self.further_forms {
+        for form in self.further_forms.iter() {
             total = total.saturating_add(form.lowered_instruction_count());
         }
         total
@@ -314,7 +314,7 @@ impl<Input: CompilationForPublication> CheckedPublication<Input> {
 
     pub fn obligation_count(&self) -> u64 {
         let mut total = self.program.elaboration.obligation_count();
-        for form in &self.further_forms {
+        for form in self.further_forms.iter() {
             total = total.saturating_add(form.obligation_count());
         }
         total

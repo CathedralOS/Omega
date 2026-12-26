@@ -1284,12 +1284,11 @@
 4 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/custody.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/selections.rs
 3 source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_facts.rs
-1 source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs
 4 source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts/accounting.rs
 5 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/compilation.rs
 7 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program.rs
 37 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/mathematics.rs
-16 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/names.rs
+14 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/names.rs
 53 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/program.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/bindings.rs
 32 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/contracts.rs

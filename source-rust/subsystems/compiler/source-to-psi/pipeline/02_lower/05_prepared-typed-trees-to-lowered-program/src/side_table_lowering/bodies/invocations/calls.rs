@@ -1233,7 +1233,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 self.names
                     .callee_requires
-                    .push((call_span, formals, clauses));
+                    .push((call_span, formals.into(), clauses.into()));
             }
             let name = if call.callee.is_valid() {
                 self.context

@@ -298,7 +298,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
         CHECKER,
         CheckedProgramJudgment {
             elaboration,
-            seals,
+            seals: terminal_codec::EvidenceSealList::new(seals),
             optimization: executed,
             semantic_facts: semantic_facts.map(Arc::new),
             pre_encoded: pre_encoded_output,
@@ -311,7 +311,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
             (Arc::new(part.elaboration), part.discharge)
         })
         .collect();
-    let forms = additional
+    let forms: Arc<[_]> = additional
         .iter()
         .map(|(form, _)| Arc::clone(form))
         .collect();
