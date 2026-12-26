@@ -1334,30 +1334,23 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         REFUSAL_RESOURCE_LIMIT
     ));
     // 3. Tight work_units budget (exact_work_used - 1 refused, exact_work_used admitted).
-    match exact_work_used > 0u64 {
-        true -> {
-            let tight_limits: |cm|::PsiLoadLimits = |cm|::PsiLoadLimits {
-                has_max_input_bytes: false,
-                max_input_bytes: 0u64,
-                work_units: exact_work_used - 1u64
-            };
-            require_ok(is_record_refusal(
-                mi_read_test(
-                    @bufs.artifact[0u64..art_len],
-                    tight_limits,
-                    @mutable bufs.identities[..],
-                    @mutable bufs.declaration_scratch[..],
-                    @mutable bufs.metadata,
-                    @mutable bufs.tables,
-                    @mutable bufs.slices
-                ),
-                REFUSAL_RESOURCE_LIMIT
-            ));
-        },
-        false -> {
-            crash Trap;
-        }
+    let tight_limits: |cm|::PsiLoadLimits = |cm|::PsiLoadLimits {
+        has_max_input_bytes: false,
+        max_input_bytes: 0u64,
+        work_units: exact_work_used - 1u64
     };
+    require_ok(is_record_refusal(
+        mi_read_test(
+            @bufs.artifact[0u64..art_len],
+            tight_limits,
+            @mutable bufs.identities[..],
+            @mutable bufs.declaration_scratch[..],
+            @mutable bufs.metadata,
+            @mutable bufs.tables,
+            @mutable bufs.slices
+        ),
+        REFUSAL_RESOURCE_LIMIT
+    ));
     let exact_limits: |cm|::PsiLoadLimits = |cm|::PsiLoadLimits {
         has_max_input_bytes: false,
         max_input_bytes: 0u64,

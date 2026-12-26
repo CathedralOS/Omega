@@ -921,10 +921,7 @@ public machine test_inspection_reads_independent_records(
     opt.output_semantic = identity;
     let encoded: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt);
     require_ok(encoded.len <= 111);
-    let opt_len: u64 = match encoded.len <= 111 {
-        true -> encoded.len,
-        _ -> 0
-    };
+    let opt_len: u64 = encoded.len;
     // PublishedEntryMetadata from Rust's named-machine exporter.
     let declaration: [u8; 21] = "\x01\x01\0\0\0\0\0\0\0\x04tick\0\0\0\0\0\0\0";
     mutable evidence: [u8; 48];
@@ -1013,10 +1010,7 @@ public machine test_scalar_inspection_refusals(
     opt.output_semantic = identity;
     let encoded: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt);
     require_ok(encoded.len <= 111);
-    let opt_len: u64 = match encoded.len <= 111 {
-        true -> encoded.len,
-        _ -> 0
-    };
+    let opt_len: u64 = encoded.len;
     let artifact: |env|::EnvelopeEncodeResult = |env|::envelope_encode(
         @semantic[..],
         @encoded.bytes[0..opt_len],
