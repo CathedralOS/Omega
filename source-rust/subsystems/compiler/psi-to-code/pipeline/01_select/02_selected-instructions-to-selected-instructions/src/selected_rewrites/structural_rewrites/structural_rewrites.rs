@@ -203,10 +203,13 @@ impl StructuralRewrite {
                     return Ok((Vec::new(), Vec::new(), Some(Vec::new())));
                 }
                 let changed =
-                    crate::selected_rewrites::vector_promotion::promote_and_simplify_tracking_changes(
+                    crate::selected_rewrites::vector_promotion::promote_and_simplify_functions(
                         functions,
                         environment,
-                        Some(contracts),
+                        crate::selected_rewrites::vector_promotion::PromoteAndSimplifyOptions {
+                            contracts: Some(contracts),
+                            ..Default::default()
+                        },
                     )?;
                 Ok((Vec::new(), Vec::new(), Some(changed)))
             }
@@ -352,11 +355,14 @@ pub(crate) fn run_structural_rewrites_in_place(
             == StructuralRewrite::PackedVectorPromotion
             && merged_search_policy.is_some()
         {
-            let changed = crate::selected_rewrites::vector_promotion::promote_and_simplify_tracking_changes_with_policy(
+            let changed =
+                crate::selected_rewrites::vector_promotion::promote_and_simplify_functions(
                     &mut functions,
                     environment,
-                    Some(&contracts),
-                    merged_search_policy,
+                    crate::selected_rewrites::vector_promotion::PromoteAndSimplifyOptions {
+                        contracts: Some(&contracts),
+                        search_policy: merged_search_policy,
+                    },
                 )?;
             (Vec::new(), Vec::new(), Some(changed))
         } else {

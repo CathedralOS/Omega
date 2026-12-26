@@ -125,21 +125,22 @@ fn has_feature_probe(function: &SelectedFunction) -> bool {
     })
 }
 
+#[derive(Default, Clone, Copy)]
+pub(crate) struct PromoteAndSimplifyOptions<'a> {
+    pub(crate) contracts: Option<&'a selected_instructions::SelectedProgramContracts>,
+    pub(crate) search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
+}
+
 #[cfg(test)]
 pub(crate) fn promote_and_simplify(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(), StructuralRewriteError> {
-    promote_and_simplify_with_contracts(functions, environment, None)
-}
-
-#[cfg(test)]
-pub(crate) fn promote_and_simplify_with_contracts(
-    functions: &mut [SelectedFunction],
-    environment: &ValidatedTargetRegisterEnvironment,
-    contracts: Option<&selected_instructions::SelectedProgramContracts>,
-) -> Result<(), StructuralRewriteError> {
-    let _ = promote_and_simplify_tracking_changes(functions, environment, contracts)?;
+    let _ = promote_and_simplify_functions(
+        functions,
+        environment,
+        PromoteAndSimplifyOptions::default(),
+    )?;
     Ok(())
 }
 
@@ -147,20 +148,15 @@ pub(crate) fn promote_and_simplify_with_contracts(
 /// (which would bump `Arc` strong counts and trigger CoW clones on every
 /// mutation), returning a fail-closed list of machines whose
 /// `selected_value_ranges` must be invalidated.
-pub(crate) fn promote_and_simplify_tracking_changes(
+pub(crate) fn promote_and_simplify_functions(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
-    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    options: PromoteAndSimplifyOptions<'_>,
 ) -> Result<Vec<semantic_vocabulary::MachineId>, StructuralRewriteError> {
-    promote_and_simplify_tracking_changes_with_policy(functions, environment, contracts, None)
-}
-
-pub(crate) fn promote_and_simplify_tracking_changes_with_policy(
-    functions: &mut [SelectedFunction],
-    environment: &ValidatedTargetRegisterEnvironment,
-    contracts: Option<&selected_instructions::SelectedProgramContracts>,
-    search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
-) -> Result<Vec<semantic_vocabulary::MachineId>, StructuralRewriteError> {
+    let PromoteAndSimplifyOptions {
+        contracts,
+        search_policy,
+    } = options;
     let keys = environment.selected_keys();
     let packed_keys = PackedRegKeys::from_keys(&keys, environment).ok_or(
         StructuralRewriteError::UnsupportedTarget {
@@ -378,14 +374,16 @@ fn run_baseline_dce(function: &mut SelectedFunction) {
     let empty_non_escaping = FlatSet::new();
     let empty_edge_reads = FlatMap::new();
     let post_multi_def = collect_multi_def_vregs(function);
-    cleanup::dce_and_copy_prop_with_policy(
+    cleanup::DceScratch::default().run(
         function,
-        &slot_sizes,
-        &empty_non_escaping,
-        &empty_edge_reads,
-        |register| post_multi_def.contains(&register),
-        |_| false,
-        false,
+        cleanup::DceInputs {
+            slot_sizes: &slot_sizes,
+            non_escaping_slots: &empty_non_escaping,
+            structural_edge_read_slots: &empty_edge_reads,
+            allow_store_forwarding: false,
+        },
+        &|register| post_multi_def.contains(&register),
+        &|_| false,
     );
 }
 
@@ -452,14 +450,13 @@ pub(crate) fn normalize_baseline_addressing(
             crate::aegraph::EntryRanges::for_machine(&contracts, function.machine);
         let mut changed = false;
         let multi_def = collect_multi_def_vregs(function);
-        if address_mode_fold::fold_load_store_addressing_modes_with_policy_and_scratch(
+        if address_fold_scratch.fold_load_store_addressing_modes(
             function,
             environment,
             &keys,
             gpr64_class,
-            |register| multi_def.contains(&register),
+            &|register| multi_def.contains(&register),
             allow_address_offset_fold,
-            &mut address_fold_scratch,
         ) {
             changed = true;
         }

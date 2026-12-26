@@ -230,10 +230,13 @@ fn slp_promotion_honors_selection_and_preserves_grouped_loads() {
             renumber_function(&mut function);
             let contracts =
                 native_contracts(target, function.machine).with_auto_vectorization(enabled);
-            promote_and_simplify_with_contracts(
+            promote_and_simplify_functions(
                 std::slice::from_mut(&mut function),
                 &environment,
-                Some(&contracts),
+                PromoteAndSimplifyOptions {
+                    contracts: Some(&contracts),
+                    ..Default::default()
+                },
             )
             .unwrap();
             selected_instructions::verify_selected_function_invariants(&function).unwrap();

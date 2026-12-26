@@ -795,15 +795,16 @@ pub(super) fn promote_function(
         slot_sizes.insert(slot.id, slot.byte_size as usize);
     }
     let pre_slot_analysis = analyze_non_escaping_slots(function, slot_sizes, multi_def_vregs);
-    let pre_dce_changed = cleanup::dce_and_copy_prop_with_scratch(
+    let pre_dce_changed = dce_scratch.run(
         function,
-        slot_sizes,
-        &pre_slot_analysis.non_escaping_slots,
-        &pre_slot_analysis.structural_edge_read_slots,
-        |v| multi_def_vregs.contains(&v),
-        |_| false,
-        true,
-        dce_scratch,
+        cleanup::DceInputs {
+            slot_sizes,
+            non_escaping_slots: &pre_slot_analysis.non_escaping_slots,
+            structural_edge_read_slots: &pre_slot_analysis.structural_edge_read_slots,
+            allow_store_forwarding: true,
+        },
+        &|v| multi_def_vregs.contains(&v),
+        &|_| false,
     );
 
     let slot_analysis = if pre_dce_changed {
@@ -866,15 +867,16 @@ pub(super) fn promote_function(
         dirty_for_machine = true;
         dirty_since_renumber = true;
         multi_def_dirty = true;
-        cleanup::dce_and_copy_prop_with_scratch(
+        dce_scratch.run(
             function,
-            slot_sizes,
-            &all_non_escaping,
-            &all_edge_reads,
-            |v| multi_def_vregs.contains(&v),
-            |id| folded_ext_load_ids.contains(&id),
-            true,
-            dce_scratch,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &all_non_escaping,
+                structural_edge_read_slots: &all_edge_reads,
+                allow_store_forwarding: true,
+            },
+            &|v| multi_def_vregs.contains(&v),
+            &|id| folded_ext_load_ids.contains(&id),
         );
     }
 
@@ -900,15 +902,16 @@ pub(super) fn promote_function(
         dirty_for_machine = true;
         dirty_since_renumber = true;
         multi_def_dirty = true;
-        cleanup::dce_and_copy_prop_with_scratch(
+        dce_scratch.run(
             function,
-            slot_sizes,
-            &all_non_escaping,
-            &all_edge_reads,
-            |v| multi_def_vregs.contains(&v),
-            |id| folded_ext_load_ids.contains(&id),
-            true,
-            dce_scratch,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &all_non_escaping,
+                structural_edge_read_slots: &all_edge_reads,
+                allow_store_forwarding: true,
+            },
+            &|v| multi_def_vregs.contains(&v),
+            &|id| folded_ext_load_ids.contains(&id),
         );
     }
 
@@ -928,15 +931,16 @@ pub(super) fn promote_function(
         dirty_for_machine = true;
         dirty_since_renumber = true;
         multi_def_dirty = true;
-        cleanup::dce_and_copy_prop_with_scratch(
+        dce_scratch.run(
             function,
-            slot_sizes,
-            &all_non_escaping,
-            &all_edge_reads,
-            |v| multi_def_vregs.contains(&v),
-            |id| folded_ext_load_ids.contains(&id),
-            true,
-            dce_scratch,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &all_non_escaping,
+                structural_edge_read_slots: &all_edge_reads,
+                allow_store_forwarding: true,
+            },
+            &|v| multi_def_vregs.contains(&v),
+            &|id| folded_ext_load_ids.contains(&id),
         );
     }
 
@@ -951,15 +955,16 @@ pub(super) fn promote_function(
         dirty_for_machine = true;
         dirty_since_renumber = true;
         multi_def_dirty = true;
-        cleanup::dce_and_copy_prop_with_scratch(
+        dce_scratch.run(
             function,
-            slot_sizes,
-            &all_non_escaping,
-            &all_edge_reads,
-            |v| multi_def_vregs.contains(&v),
-            |id| folded_ext_load_ids.contains(&id),
-            true,
-            dce_scratch,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &all_non_escaping,
+                structural_edge_read_slots: &all_edge_reads,
+                allow_store_forwarding: true,
+            },
+            &|v| multi_def_vregs.contains(&v),
+            &|id| folded_ext_load_ids.contains(&id),
         );
     }
 
@@ -1019,15 +1024,16 @@ pub(super) fn promote_function(
         dirty_since_renumber = true;
     }
     let mid_dce_changed = mid_rewrote
-        && cleanup::dce_and_copy_prop_with_scratch(
+        && dce_scratch.run(
             function,
-            slot_sizes,
-            &all_non_escaping,
-            &all_edge_reads,
-            |v| multi_def_vregs.contains(&v),
-            |id| folded_ext_load_ids.contains(&id),
-            true,
-            dce_scratch,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &all_non_escaping,
+                structural_edge_read_slots: &all_edge_reads,
+                allow_store_forwarding: true,
+            },
+            &|v| multi_def_vregs.contains(&v),
+            &|id| folded_ext_load_ids.contains(&id),
         );
     let movemask_fused = has_packed_op
         && fuse_movemask_bitwise_ops(
@@ -1038,15 +1044,16 @@ pub(super) fn promote_function(
             multi_def_vregs,
         );
     if movemask_fused {
-        cleanup::dce_and_copy_prop_with_scratch(
+        dce_scratch.run(
             function,
-            slot_sizes,
-            &all_non_escaping,
-            &all_edge_reads,
-            |v| multi_def_vregs.contains(&v),
-            |id| folded_ext_load_ids.contains(&id),
-            true,
-            dce_scratch,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &all_non_escaping,
+                structural_edge_read_slots: &all_edge_reads,
+                allow_store_forwarding: true,
+            },
+            &|v| multi_def_vregs.contains(&v),
+            &|id| folded_ext_load_ids.contains(&id),
         );
     }
     if mid_dce_changed || movemask_fused {
@@ -1129,15 +1136,16 @@ pub(super) fn promote_function(
             |v| multi_def_vregs.contains(&v),
             boolean_branch_scratch,
         );
-        let inner_dce1 = cleanup::dce_and_copy_prop_with_scratch(
+        let inner_dce1 = dce_scratch.run(
             function,
-            slot_sizes,
-            &all_non_escaping,
-            &all_edge_reads,
-            |v| multi_def_vregs.contains(&v),
-            |id| folded_ext_load_ids.contains(&id),
-            true,
-            dce_scratch,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &all_non_escaping,
+                structural_edge_read_slots: &all_edge_reads,
+                allow_store_forwarding: true,
+            },
+            &|v| multi_def_vregs.contains(&v),
+            &|id| folded_ext_load_ids.contains(&id),
         );
         let inner_fold2 = (inner_bool1 || inner_dce1)
             && cleanup::fold_scalar_immediates_with_scratch(
@@ -1162,15 +1170,16 @@ pub(super) fn promote_function(
             true,
         );
         let inner_dce2 = (inner_bool2 || inner_const2)
-            && cleanup::dce_and_copy_prop_with_scratch(
+            && dce_scratch.run(
                 function,
-                slot_sizes,
-                &all_non_escaping,
-                &all_edge_reads,
-                |v| multi_def_vregs.contains(&v),
-                |id| folded_ext_load_ids.contains(&id),
-                true,
-                dce_scratch,
+                cleanup::DceInputs {
+                    slot_sizes,
+                    non_escaping_slots: &all_non_escaping,
+                    structural_edge_read_slots: &all_edge_reads,
+                    allow_store_forwarding: true,
+                },
+                &|v| multi_def_vregs.contains(&v),
+                &|id| folded_ext_load_ids.contains(&id),
             );
         let blocks_before_merge = function.blocks.len();
         let threaded_inner =
@@ -1222,15 +1231,16 @@ pub(super) fn promote_function(
                 multi_def_vregs.contains(&v)
             });
         if post_merge_split || post_merge_ror {
-            cleanup::dce_and_copy_prop_with_scratch(
+            dce_scratch.run(
                 function,
-                slot_sizes,
-                &all_non_escaping,
-                &all_edge_reads,
-                |v| multi_def_vregs.contains(&v),
-                |id| folded_ext_load_ids.contains(&id),
-                true,
-                dce_scratch,
+                cleanup::DceInputs {
+                    slot_sizes,
+                    non_escaping_slots: &all_non_escaping,
+                    structural_edge_read_slots: &all_edge_reads,
+                    allow_store_forwarding: true,
+                },
+                &|v| multi_def_vregs.contains(&v),
+                &|id| folded_ext_load_ids.contains(&id),
             );
             cleanup::fold_scalar_immediates_with_scratch(
                 function,
@@ -1240,15 +1250,16 @@ pub(super) fn promote_function(
                 scalar_imm_scratch,
             );
             if post_merge_split {
-                cleanup::dce_and_copy_prop_with_scratch(
+                dce_scratch.run(
                     function,
-                    slot_sizes,
-                    &all_non_escaping,
-                    &all_edge_reads,
-                    |v| multi_def_vregs.contains(&v),
-                    |id| folded_ext_load_ids.contains(&id),
-                    true,
-                    dce_scratch,
+                    cleanup::DceInputs {
+                        slot_sizes,
+                        non_escaping_slots: &all_non_escaping,
+                        structural_edge_read_slots: &all_edge_reads,
+                        allow_store_forwarding: true,
+                    },
+                    &|v| multi_def_vregs.contains(&v),
+                    &|id| folded_ext_load_ids.contains(&id),
                 );
             }
         }
@@ -1266,15 +1277,16 @@ pub(super) fn promote_function(
         ) {
             machine_fresh = false;
             cfg_mutated = true;
-            cleanup::dce_and_copy_prop_with_scratch(
+            dce_scratch.run(
                 function,
-                slot_sizes,
-                &all_non_escaping,
-                &all_edge_reads,
-                |v| multi_def_vregs.contains(&v),
-                |id| folded_ext_load_ids.contains(&id),
-                true,
-                dce_scratch,
+                cleanup::DceInputs {
+                    slot_sizes,
+                    non_escaping_slots: &all_non_escaping,
+                    structural_edge_read_slots: &all_edge_reads,
+                    allow_store_forwarding: true,
+                },
+                &|v| multi_def_vregs.contains(&v),
+                &|id| folded_ext_load_ids.contains(&id),
             );
             crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
                 function,
@@ -1303,15 +1315,16 @@ pub(super) fn promote_function(
         multi_def_fresh = false;
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
         let post_unroll_slots = analyze_non_escaping_slots(function, slot_sizes, multi_def_vregs);
-        cleanup::dce_and_copy_prop_with_scratch(
+        dce_scratch.run(
             function,
-            slot_sizes,
-            &post_unroll_slots.non_escaping_slots,
-            &post_unroll_slots.structural_edge_read_slots,
-            |v| multi_def_vregs.contains(&v),
-            |id| folded_ext_load_ids.contains(&id),
-            true,
-            dce_scratch,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &post_unroll_slots.non_escaping_slots,
+                structural_edge_read_slots: &post_unroll_slots.structural_edge_read_slots,
+                allow_store_forwarding: true,
+            },
+            &|v| multi_def_vregs.contains(&v),
+            &|id| folded_ext_load_ids.contains(&id),
         );
         reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
@@ -1371,15 +1384,16 @@ pub(super) fn promote_function(
         multi_def_fresh = false;
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
         let post_if_slots = analyze_non_escaping_slots(function, slot_sizes, multi_def_vregs);
-        cleanup::dce_and_copy_prop_with_scratch(
+        dce_scratch.run(
             function,
-            slot_sizes,
-            &post_if_slots.non_escaping_slots,
-            &post_if_slots.structural_edge_read_slots,
-            |v| multi_def_vregs.contains(&v),
-            |id| folded_ext_load_ids.contains(&id),
-            true,
-            dce_scratch,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &post_if_slots.non_escaping_slots,
+                structural_edge_read_slots: &post_if_slots.structural_edge_read_slots,
+                allow_store_forwarding: true,
+            },
+            &|v| multi_def_vregs.contains(&v),
+            &|id| folded_ext_load_ids.contains(&id),
         );
         reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
@@ -1421,15 +1435,16 @@ pub(super) fn promote_function(
                 multi_def_vregs,
             );
             let post_licm_slots = analyze_non_escaping_slots(function, slot_sizes, multi_def_vregs);
-            cleanup::dce_and_copy_prop_with_scratch(
+            dce_scratch.run(
                 function,
-                slot_sizes,
-                &post_licm_slots.non_escaping_slots,
-                &post_licm_slots.structural_edge_read_slots,
-                |v| multi_def_vregs.contains(&v),
-                |id| folded_ext_load_ids.contains(&id),
-                true,
-                dce_scratch,
+                cleanup::DceInputs {
+                    slot_sizes,
+                    non_escaping_slots: &post_licm_slots.non_escaping_slots,
+                    structural_edge_read_slots: &post_licm_slots.structural_edge_read_slots,
+                    allow_store_forwarding: true,
+                },
+                &|v| multi_def_vregs.contains(&v),
+                &|id| folded_ext_load_ids.contains(&id),
             );
             reconcile_memory_accesses_with(function, |_| None, |_| false);
             prune_dead_metadata(function);
@@ -1444,13 +1459,13 @@ pub(super) fn promote_function(
     if !multi_def_fresh {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
-    let folded_addr = address_mode_fold::fold_load_store_addressing_modes_with_scratch(
+    let folded_addr = address_fold_scratch.fold_load_store_addressing_modes(
         function,
         environment,
         keys,
         gpr64_class,
-        |v| multi_def_vregs.contains(&v),
-        address_fold_scratch,
+        &|v| multi_def_vregs.contains(&v),
+        true,
     ) | address_cse::split_aarch64_large_address_offsets(function, environment);
     let mut post_addr_mem_remap: InstMap<Vec<(bool, SelectedInstructionId)>> = InstMap::new();
     if folded_addr {
@@ -1509,13 +1524,13 @@ pub(super) fn promote_function(
     let mut post_fold = folded_addr | folded_mem_alu | strength_reduced | cse_addr;
     let mut multi_def_post_cse = if cse_addr || strength_reduced {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
-        post_fold |= address_mode_fold::fold_load_store_addressing_modes_with_scratch(
+        post_fold |= address_fold_scratch.fold_load_store_addressing_modes(
             function,
             environment,
             keys,
             gpr64_class,
-            |v| multi_def_vregs.contains(&v),
-            address_fold_scratch,
+            &|v| multi_def_vregs.contains(&v),
+            true,
         );
         true
     } else {
@@ -1553,15 +1568,16 @@ pub(super) fn promote_function(
         }
         let empty_non_escaping = FlatSet::new();
         let empty_edge_reads = FlatMap::new();
-        cleanup::dce_and_copy_prop_with_scratch(
+        dce_scratch.run(
             function,
-            slot_sizes,
-            &empty_non_escaping,
-            &empty_edge_reads,
-            |v| multi_def_vregs.contains(&v),
-            |id| folded_ext_load_ids.contains(&id),
-            true,
-            dce_scratch,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &empty_non_escaping,
+                structural_edge_read_slots: &empty_edge_reads,
+                allow_store_forwarding: true,
+            },
+            &|v| multi_def_vregs.contains(&v),
+            &|id| folded_ext_load_ids.contains(&id),
         );
         reconcile_memory_accesses_with(
             function,
@@ -1612,15 +1628,16 @@ pub(super) fn promote_function(
                 );
                 let post_if_slots =
                     analyze_non_escaping_slots(function, slot_sizes, multi_def_vregs);
-                cleanup::dce_and_copy_prop_with_scratch(
+                dce_scratch.run(
                     function,
-                    slot_sizes,
-                    &post_if_slots.non_escaping_slots,
-                    &post_if_slots.structural_edge_read_slots,
-                    |v| multi_def_vregs.contains(&v),
-                    |id| folded_ext_load_ids.contains(&id),
-                    true,
-                    dce_scratch,
+                    cleanup::DceInputs {
+                        slot_sizes,
+                        non_escaping_slots: &post_if_slots.non_escaping_slots,
+                        structural_edge_read_slots: &post_if_slots.structural_edge_read_slots,
+                        allow_store_forwarding: true,
+                    },
+                    &|v| multi_def_vregs.contains(&v),
+                    &|id| folded_ext_load_ids.contains(&id),
                 );
                 reconcile_memory_accesses_with(function, |_| None, |_| false);
                 prune_dead_metadata(function);
@@ -1642,15 +1659,16 @@ pub(super) fn promote_function(
             );
             let empty_non_escaping = FlatSet::new();
             let empty_edge_reads = FlatMap::new();
-            cleanup::dce_and_copy_prop_with_scratch(
+            dce_scratch.run(
                 function,
-                slot_sizes,
-                &empty_non_escaping,
-                &empty_edge_reads,
-                |v| multi_def_vregs.contains(&v),
-                |id| folded_ext_load_ids.contains(&id),
-                true,
-                dce_scratch,
+                cleanup::DceInputs {
+                    slot_sizes,
+                    non_escaping_slots: &empty_non_escaping,
+                    structural_edge_read_slots: &empty_edge_reads,
+                    allow_store_forwarding: true,
+                },
+                &|v| multi_def_vregs.contains(&v),
+                &|id| folded_ext_load_ids.contains(&id),
             );
             reconcile_memory_accesses_with(function, |_| None, |_| false);
             prune_dead_metadata(function);
