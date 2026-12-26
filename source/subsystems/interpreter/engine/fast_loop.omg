@@ -1132,22 +1132,7 @@ machine exec_one_fast_op(
         false -> 2u8,
         true ->
             match fast.kind {
-                |st|::FAST_OP_INT_CONST -> {
-                    commit_unit_charge(vm);
-                    let val: |vals|::ScalarVal = |vals|::ScalarVal {
-                        tag: fast.aux_c,
-                        sign: fast.aux_d,
-                        width_bits: fast.aux_u16,
-                        lo: fast.e,
-                        hi: fast.f,
-                        qualifications: fast.d
-                    };
-                    match |st|::frame_set_scalar(vm, fast.a, val) {
-                        true -> 0u8,
-                        false -> 2u8
-                    }
-                },
-                |st|::FAST_OP_BOOL_CONST -> {
+                |st|::FAST_OP_SCALAR_CONST -> {
                     commit_unit_charge(vm);
                     let val: |vals|::ScalarVal = |vals|::ScalarVal {
                         tag: fast.aux_c,
@@ -2998,13 +2983,7 @@ machine hot_exec_field_and_place_op(
 ) -> bool8
     terminates? {
     match fast.kind {
-        |st|::FAST_OP_BOOL_CONST -> {
-            match cur.dir_epoch != 0u32 && cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.work_left >= 1u64 {
-                false -> false,
-                true -> hot_store_bool_scalar(scalars_mut, dir_mut, cur, fast.a, fast.aux_u16, fast.b, 1u64, 1u8) == 1u8
-            }
-        },
-        |st|::FAST_OP_INT_CONST -> {
+        |st|::FAST_OP_SCALAR_CONST -> {
             match cur.dir_epoch != 0u32 && cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.work_left >= 1u64 {
                 false -> false,
                 true ->

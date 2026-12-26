@@ -362,8 +362,7 @@ public data FrameDirPair [copy] {
 }
 
 public const FAST_OP_NONE: u8 = 0u8;
-public const FAST_OP_INT_CONST: u8 = 1u8;
-public const FAST_OP_BOOL_CONST: u8 = 2u8;
+public const FAST_OP_SCALAR_CONST: u8 = 1u8;
 public const FAST_OP_BOOL_NOT: u8 = 3u8;
 public const FAST_OP_BIN_SCALAR: u8 = 4u8;
 public const FAST_OP_ESTABLISH_LITERAL: u8 = 5u8;

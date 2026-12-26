@@ -777,6 +777,27 @@ machine decode_fast_direct_call(
     }
 }
 
+// All scalar constants carry their typed bits in the same slots. Operand
+// IDs are reserved for instructions that read another scalar.
+machine scalar_constant(
+    site: @|operations|::Operation,
+    value: |vals|::ScalarVal
+) -> |st|::FastOp {
+    |st|::FastOp {
+        kind: |st|::FAST_OP_SCALAR_CONST,
+        op_tag: site.tag,
+        aux_c: value.tag,
+        aux_d: value.sign,
+        aux_u16: value.width_bits,
+        site_id: site.identity,
+        a: site.scalar.identity,
+        d: value.qualifications,
+        e: value.lo,
+        f: value.hi,
+        ..
+    }
+}
+
 machine decode_fast_op(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
@@ -798,20 +819,7 @@ machine decode_fast_op(
                     let ev: |vals|::ScalarVal = |vals|::with_qualifications(|vals|::int_val_from_type(sres_ty, raw.lo, raw.hi), site.scalar.qualifications);
                     match raw.tag == |vals|::VAL_INT && ev.tag == |vals|::VAL_INT && r.offset <= site.payload_end {
                         false -> none,
-                        true ->
-                            |st|::FastOp {
-                                kind: |st|::FAST_OP_INT_CONST,
-                                op_tag: tag,
-                                aux_c: ev.tag,
-                                aux_d: ev.sign,
-                                aux_u16: ev.width_bits,
-                                site_id: site.identity,
-                                a: sres_id,
-                                d: ev.qualifications,
-                                e: ev.lo,
-                                f: ev.hi,
-                                ..
-                            }
+                        true -> scalar_constant(site, ev)
                     }
                 }
             }
@@ -821,20 +829,7 @@ machine decode_fast_op(
             let ev: |vals|::ScalarVal = |vals|::bool_val_from_type(sres_ty, flag.value);
             match flag.status == |codec|::CODEC_OK && ev.tag == |vals|::VAL_BOOL && r.offset <= site.payload_end {
                 false -> none,
-                true ->
-                    |st|::FastOp {
-                        kind: |st|::FAST_OP_BOOL_CONST,
-                        op_tag: tag,
-                        aux_c: ev.tag,
-                        aux_d: ev.sign,
-                        aux_u16: ev.width_bits,
-                        site_id: site.identity,
-                        a: sres_id,
-                        d: ev.qualifications,
-                        e: ev.lo,
-                        f: ev.hi,
-                        ..
-                    }
+                true -> scalar_constant(site, ev)
             }
         },
         tag == 9u8 && sres_id != 0u64 -> {
@@ -1660,7 +1655,7 @@ machine fast_op_reads_scalar(
     sid: u64
 ) -> bool8 {
     let k: u8 = op.kind;
-    let known_no_read: bool8 = k == |st|::FAST_OP_INT_CONST || k == |st|::FAST_OP_BOOL_CONST || k == |st|::FAST_OP_STRUCT_U64_RMW_IMM || k == |st|::FAST_OP_ESTABLISH_LITERAL
+    let known_no_read: bool8 = k == |st|::FAST_OP_SCALAR_CONST || k == |st|::FAST_OP_STRUCT_U64_RMW_IMM || k == |st|::FAST_OP_ESTABLISH_LITERAL
         || k == |st|::FAST_OP_BYTE_SEQ_LEN || k == |st|::FAST_OP_STRUCT_SCALAR_READ || k == |st|::FAST_OP_STRUCT_BYTE_VIEW_STORE || k == |st|::FAST_OP_REBIND_SIMPLE
         || k == |st|::FAST_OP_RELEASE_ROOT || k == |st|::FAST_OP_PROJ_SCALAR_READ || k == |st|::FAST_OP_LEAF_COPY_SIMPLE;
     let known_cond_read: bool8 = k == |st|::FAST_OP_BOOL_NOT || k == |st|::FAST_OP_BIN_SCALAR || k == |st|::FAST_OP_BIN_U64_IMM || k == |st|::FAST_OP_CMP_BRANCH
@@ -1847,7 +1842,7 @@ machine fuse_block_bin_imm_loop(
         true -> {},
         false -> {
             let nxt: u64 = idx + 1u64;
-            let is_u64_const: bool8 = fast_ops[idx].kind == |st|::FAST_OP_INT_CONST && fast_ops[idx].aux_c == |vals|::VAL_INT && fast_ops[idx].aux_d == |places|::INT_WIRE_UNSIGNED
+            let is_u64_const: bool8 = fast_ops[idx].kind == |st|::FAST_OP_SCALAR_CONST && fast_ops[idx].aux_c == |vals|::VAL_INT && fast_ops[idx].aux_d == |places|::INT_WIRE_UNSIGNED
                 && fast_ops[idx].aux_u16 == 64u16 && fast_ops[idx].d == 0u64;
             let is_u64_bin: bool8 = fast_ops[nxt].kind == |st|::FAST_OP_BIN_SCALAR && (fast_ops[nxt].aux_a == 1u8 || fast_ops[nxt].aux_a == 2u8);
             let cid: u64 = fast_ops[idx].a;
@@ -2165,18 +2160,8 @@ machine skip_dead_trailing_consts(
         true -> cur_end,
         false -> {
             let last_i: u64 = find_last_live_op_in_block(fast_ops, op_start, cur_end, cur_end);
-            match last_i >= op_start && last_i < cur_end && last_i + 1u64 == cur_end && last_i < fast_ops.length && (fast_ops[last_i].kind == |st|::FAST_OP_BOOL_CONST
-                    || fast_ops[last_i].kind == |st|::FAST_OP_INT_CONST) && !machine_reads_scalar_outside(
-                    blocks,
-                    fast_ops,
-                    start,
-                    count,
-                    0u64,
-                    fast_ops[last_i].a,
-                    last_i,
-                    last_i,
-                    blocks.length
-                ) {
+            match last_i >= op_start && last_i < cur_end && last_i + 1u64 == cur_end && last_i < fast_ops.length && fast_ops[last_i].kind == |st|::FAST_OP_SCALAR_CONST
+                    && !machine_reads_scalar_outside(blocks, fast_ops, start, count, 0u64, fast_ops[last_i].a, last_i, last_i, blocks.length) {
                 true -> skip_dead_trailing_consts(blocks, fast_ops, start, count, op_start, last_i, rem_budget - 1u8),
                 false -> cur_end
             }

@@ -12,6 +12,7 @@
 //     ElementViewSubslice tag 114, ElementViewFixedArray tag 144, FixedArrayLength tag 147)
 //   - `interpreter_scalar_array_init_loans` (PackedFloatUnary tag 153 F16<->F32 & Hmin/Hmax)
 
+use record_requests.omg as requests;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
@@ -6427,6 +6428,29 @@ public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
             require_ok(|meter|::meter_replenish(@mutable bufs.vm.work, 1) == |meter|::WORK_OK);
             let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.event in |eng|::RunEvent::CompleteNonUnit && bufs.vm.scalar_top == 0 && bufs.vm.frame_depth == 0);
+            require_ok(
+                match bufs.vm.entry_result {
+                    |st|::EntryResult::Scalar { value } ->
+                        value.tag == |vals|::VAL_BOOL && value.lo == 1 && value.width_bits == |places|::boolean_width(scalar_bool_type()),
+                    _ -> false
+                }
+            );
+            // The indexed loop must return the very same bits as stepping
+            // the checked operation above, including the true constant.
+            let calls: [|requests|::Site; 0] = [];
+            mutable pending: |requests|::Pending;
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 2, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(bufs.vm.all_machines_indexed);
+            let indexed: |eng|::RunEvent = |eng|::step_until_event(
+                semantic,
+                @summary,
+                @bufs.tables,
+                @bufs.catalog_bufs,
+                @mutable bufs.vm,
+                @calls[..],
+                @mutable pending
+            );
+            require_ok(indexed in |eng|::RunEvent::CompleteNonUnit && bufs.vm.work.work_remaining == 0);
             require_ok(
                 match bufs.vm.entry_result {
                     |st|::EntryResult::Scalar { value } ->
