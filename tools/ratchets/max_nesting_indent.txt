@@ -41,15 +41,10 @@
 76 source/subsystems/compiler/build/build-time/demand.omg
 68 source/subsystems/compiler/build/build-time/projection.omg
 56 source/subsystems/compiler/build/evaluation/activation/lifecycle_and_coordinator.omg
-56 source/subsystems/compiler/build/evaluation/admission/checking_and_admission.omg
-56 source/subsystems/compiler/build/evaluation/admission/provider_execution.omg
-84 source/subsystems/compiler/build/evaluation/authority/consent/requests.omg
 60 source/subsystems/compiler/build/evaluation/authority/filesystem/filesystem_authority.omg
 84 source/subsystems/compiler/build/evaluation/authority/filesystem/grants.omg
 92 source/subsystems/compiler/build/evaluation/authority/filesystem/metadata.omg
 64 source/subsystems/compiler/build/evaluation/authority/filesystem/staging.omg
-72 source/subsystems/compiler/build/evaluation/authority/program/host_binding_and_case_index.omg
-56 source/subsystems/compiler/build/evaluation/authority/program/image_and_path_guards.omg
 80 source/subsystems/compiler/build/evaluation/host/bindings/native-bindings/locator_decoder.omg
 56 source/subsystems/compiler/build/evaluation/host/bindings/native-bindings/snapshot_reader.omg
 56 source/subsystems/compiler/build/evaluation/host/bindings/product-queries/group_providers.omg
@@ -113,7 +108,6 @@
 60 source/subsystems/compiler/build/planning/registered-tests/execution_scheduling.omg
 80 source/subsystems/compiler/build/planning/registered-tests/file_observations.omg
 76 source/subsystems/compiler/build/planning/registered-tests/orchestration_contracts.omg
-60 source/subsystems/compiler/build/planning/source/source_and_successors.omg
 60 source/subsystems/compiler/build/providers/acceptance-and-validation/schema_method_validation.omg
 88 source/subsystems/compiler/build/providers/settled-roster/settled_roster.omg
 56 source/subsystems/compiler/build/providers/validation/selections.omg
