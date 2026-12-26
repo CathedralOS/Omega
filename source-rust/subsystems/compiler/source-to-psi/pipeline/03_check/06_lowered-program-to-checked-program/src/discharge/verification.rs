@@ -555,6 +555,7 @@ fn remap_proof_indices(
             root_bound,
             witness,
         } => {
+            let witness = std::sync::Arc::make_mut(witness);
             for axiom_index in &mut witness.definition_axioms {
                 map_axiom(axiom_index);
             }
@@ -581,6 +582,7 @@ fn remap_proof_indices(
             root_bound,
             witness,
         } => {
+            let witness = std::sync::Arc::make_mut(witness);
             for axiom_index in &mut witness.definition_axioms {
                 map_axiom(axiom_index);
             }

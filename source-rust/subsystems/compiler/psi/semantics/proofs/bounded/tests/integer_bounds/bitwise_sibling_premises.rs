@@ -69,7 +69,7 @@ fn proof_evidence(
         conclusion,
         rule: ProofRule::IntegerAffineBound {
             root_bound: std::sync::Arc::new(root_bound),
-            witness: Box::new(IntegerAffineWitness {
+            witness: std::sync::Arc::new(IntegerAffineWitness {
                 root: value(X),
                 target: value(Z),
                 definition_axioms: vec![1],

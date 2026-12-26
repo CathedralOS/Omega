@@ -601,7 +601,7 @@ mod flat_scope_ptr_set_tests {
         let shared_correlated = Arc::new(ProofNode {
             conclusion: correlated_conclusion.clone(),
             rule: ProofRule::IntegerCorrelatedForbiddenRoots {
-                witness: Box::new(IntegerCorrelatedForbiddenRootWitness {
+                witness: std::sync::Arc::new(IntegerCorrelatedForbiddenRootWitness {
                     dividend: CorrelatedAffineBranchWitness {
                         root: root.clone(),
                         target: dividend,

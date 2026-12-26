@@ -88,7 +88,7 @@ fn related(integer: IntegerType, nonnegative: ProofNode, positive: ProofNode) ->
                     parts.into_iter().map(std::sync::Arc::new).collect(),
                 ),
             }),
-            witness: Box::new(witness(integer)),
+            witness: std::sync::Arc::new(witness(integer)),
         },
     }
 }
@@ -424,7 +424,7 @@ fn a_missing_weaker_or_misdirected_premise_is_refused() {
             conclusion: conclusion(integer),
             rule: ProofRule::IntegerAffineBound {
                 root_bound: std::sync::Arc::new(root_bound),
-                witness: Box::new(witness(integer)),
+                witness: std::sync::Arc::new(witness(integer)),
             },
         };
         assert!(

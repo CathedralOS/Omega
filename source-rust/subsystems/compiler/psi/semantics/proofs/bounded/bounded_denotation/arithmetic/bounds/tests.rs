@@ -55,7 +55,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
                 conclusion: p_le.clone(),
                 rule: ProofRule::Assumption { index: 0 },
             }),
-            witness: Box::new(witness.clone()),
+            witness: std::sync::Arc::new(witness.clone()),
         },
     };
     let d_le = denote_bounded_proof_evidence(
@@ -89,7 +89,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
                 conclusion: p_lt.clone(),
                 rule: ProofRule::Assumption { index: 0 },
             }),
-            witness: Box::new(witness.clone()),
+            witness: std::sync::Arc::new(witness.clone()),
         },
     };
     let d_lt = denote_bounded_proof_evidence(
@@ -113,7 +113,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
                 conclusion: p_le.clone(),
                 rule: ProofRule::Assumption { index: 0 },
             }),
-            witness: Box::new(witness.clone()),
+            witness: std::sync::Arc::new(witness.clone()),
         },
     };
     assert!(
@@ -161,7 +161,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
                     conclusion: p_rem.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(witness.clone()),
+                witness: std::sync::Arc::new(witness.clone()),
             },
         };
         let d_rem = denote_bounded_proof_evidence(
@@ -249,7 +249,7 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
                     conclusion: prem_upper.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: rem.clone(),
                     target: add_target.clone(),
                     definition_axioms: vec![0],
@@ -292,7 +292,7 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
                     conclusion: prem_upper.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: rem.clone(),
                     target: add_target.clone(),
                     definition_axioms: vec![0],
@@ -320,7 +320,7 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
                     conclusion: prem_upper.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: rem.clone(),
                     target: add_target.clone(),
                     definition_axioms: vec![1],
@@ -350,7 +350,7 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
                         conclusion: prem_upper.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: rem,
                         target: add_target,
                         definition_axioms: vec![0],
@@ -405,7 +405,7 @@ fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
                     conclusion: p_pos.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: bu.clone(),
                     target: urem.clone(),
                     definition_axioms: vec![],
@@ -441,7 +441,7 @@ fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
                     conclusion: p_ge1.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: bu.clone(),
                     target: ru.clone(),
                     definition_axioms: vec![0],
@@ -491,7 +491,7 @@ fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
                     conclusion: p_signed.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: bi.clone(),
                     target: ri,
                     definition_axioms: vec![0],
@@ -546,7 +546,7 @@ fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
                         conclusion: prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: ai.clone(),
                         target: irem.clone(),
                         definition_axioms: vec![],
@@ -589,7 +589,7 @@ fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
                         conclusion: bad_prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: ai,
                         target: irem,
                         definition_axioms: vec![],
@@ -684,7 +684,7 @@ fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
                         conclusion: prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: a.clone(),
                         target: mul_target.clone(),
                         definition_axioms: vec![],
@@ -766,7 +766,7 @@ fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
                         conclusion: prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: a.clone(),
                         target: quot_target.clone(),
                         definition_axioms: vec![],
@@ -809,7 +809,7 @@ fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
                         conclusion: bad_prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: a,
                         target: quot_target,
                         definition_axioms: vec![],
@@ -903,7 +903,7 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
                     conclusion: prem_chain.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: xi.clone(),
                     target: v3i.clone(),
                     definition_axioms: vec![1, 2, 3],
@@ -943,7 +943,7 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
                     conclusion: prem_lt.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: xi.clone(),
                     target: v1i.clone(),
                     definition_axioms: vec![0],
@@ -993,7 +993,7 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
                     conclusion: prem_refl.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: xi.clone(),
                     target: v2i.clone(),
                     definition_axioms: vec![0, 1],
@@ -1034,7 +1034,7 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
                         conclusion: Proposition::Truth,
                         rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: xi.clone(),
                         target: v1i.clone(),
                         definition_axioms: vec![0],
@@ -1085,7 +1085,7 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
                         conclusion: prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: xi.clone(),
                         target: v1i.clone(),
                         definition_axioms: vec![0],
@@ -1126,7 +1126,7 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
                     conclusion: prem_u.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: xu.clone(),
                     target: v1u.clone(),
                     definition_axioms: vec![0],
@@ -1159,7 +1159,7 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
                     conclusion: Proposition::Truth,
                     rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: xu.clone(),
                     target: v1u.clone(),
                     definition_axioms: vec![0],
@@ -1191,7 +1191,7 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
                     conclusion: prem_u.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: xu,
                     target: v1u,
                     definition_axioms: vec![0],
@@ -1225,7 +1225,7 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
                         conclusion: Proposition::Truth,
                         rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: xi,
                         target: v1i,
                         definition_axioms: vec![0],
@@ -1278,7 +1278,7 @@ fn direct_saturating_add_sub_and_multiply_derive_without_rule_axioms() {
                         conclusion: prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root,
                         target,
                         definition_axioms: Vec::new(),
@@ -1438,7 +1438,7 @@ fn direct_saturating_add_sub_and_multiply_derive_without_rule_axioms() {
                         conclusion: bad_prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: ix,
                         target: i_mul,
                         definition_axioms: Vec::new(),
@@ -1491,7 +1491,7 @@ fn direct_wrapping_add_sub_and_multiply_derive_without_rule_axioms() {
                         conclusion: prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root,
                         target,
                         definition_axioms: Vec::new(),
@@ -1623,7 +1623,7 @@ fn direct_wrapping_add_sub_and_multiply_derive_without_rule_axioms() {
                         conclusion: bad_prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: ix,
                         target: i_mul,
                         definition_axioms: Vec::new(),
@@ -1676,7 +1676,7 @@ fn chain_saturating_and_wrapping_bounds_derive_without_rule_axioms() {
                     conclusion: prem,
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: root.clone(),
                     target: target.clone(),
                     definition_axioms: vec![0],
@@ -1958,7 +1958,7 @@ fn shift_bounds_derive_without_rule_axioms() {
                         conclusion: prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(witness),
+                    witness: std::sync::Arc::new(witness),
                 },
             },
             &mut Budget::default(),
@@ -2139,7 +2139,7 @@ fn shift_bounds_derive_without_rule_axioms() {
                         conclusion: bad_prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: ix,
                         target: iy,
                         definition_axioms: vec![0],
@@ -2198,7 +2198,7 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
                         conclusion: prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(witness),
+                    witness: std::sync::Arc::new(witness),
                 },
             },
             &mut Budget::default(),
@@ -2374,7 +2374,7 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
                     conclusion: Proposition::Truth,
                     rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: ix.clone(),
                     target: iy.clone(),
                     definition_axioms: vec![0],
@@ -2414,7 +2414,7 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
                         conclusion: bad_prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: ix.clone(),
                         target: iy.clone(),
                         definition_axioms: vec![0],
@@ -2447,7 +2447,7 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
                         conclusion: overflow_prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: ix,
                         target: i_wrap_div,
                         definition_axioms: Vec::new(),
@@ -2503,7 +2503,7 @@ fn direct_wrapping_wide_carriers_stay_within_default_budget() {
                         conclusion: premise.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: left_operand.clone(),
                         target: add.clone(),
                         definition_axioms: Vec::new(),
@@ -2529,7 +2529,7 @@ fn direct_wrapping_wide_carriers_stay_within_default_budget() {
                             conclusion: premise.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
-                        witness: Box::new(IntegerAffineWitness {
+                        witness: std::sync::Arc::new(IntegerAffineWitness {
                             root: left_operand,
                             target: add,
                             definition_axioms: Vec::new(),
@@ -2569,7 +2569,7 @@ fn wide_carrier_multiply_bounds_verify_with_naf_reduction() {
                         conclusion: prem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
-                    witness: Box::new(IntegerAffineWitness {
+                    witness: std::sync::Arc::new(IntegerAffineWitness {
                         root: x.clone(),
                         target,
                         definition_axioms: Vec::new(),

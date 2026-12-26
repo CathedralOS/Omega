@@ -12,7 +12,6 @@
 2 source-rust/subsystems/compiler/foundation/worker-budget/worker_budget.rs
 1 source-rust/subsystems/compiler/psi-to-code/driver/inputs/published_application.rs
 1 source-rust/subsystems/compiler/psi/machines/operations/operation_result.rs
-4 source-rust/subsystems/compiler/psi/proofs/proof_evidence.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/term/term.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/unit_tests/level_worklists.rs
 3 source-rust/subsystems/compiler/psi/types/structural/fields.rs

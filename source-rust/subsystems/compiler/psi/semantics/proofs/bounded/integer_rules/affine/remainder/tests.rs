@@ -28,7 +28,7 @@ fn proof(witness: IntegerAffineWitness, premise: Proposition) -> ProofNode {
         conclusion: Proposition::LessThan(witness.target.clone(), witness.root.clone()),
         rule: ProofRule::IntegerAffineBound {
             root_bound: std::sync::Arc::new(assumption_proof(premise, 0)),
-            witness: Box::new(witness),
+            witness: std::sync::Arc::new(witness),
         },
     }
 }

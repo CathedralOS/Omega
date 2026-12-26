@@ -932,7 +932,7 @@ impl<'a> Prover<'a> {
                     root,
                     ProofRule::ConjunctionIntroduction(parts.into_iter().map(Arc::new).collect()),
                 )),
-                witness: Box::new(witness),
+                witness: std::sync::Arc::new(witness),
             },
         ))
     }

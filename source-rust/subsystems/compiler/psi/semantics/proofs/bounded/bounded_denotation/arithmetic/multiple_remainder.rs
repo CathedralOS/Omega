@@ -2746,7 +2746,7 @@ mod tests {
                     conclusion: disj.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: rem_p.clone(),
                     target: rem_p.clone(),
                     definition_axioms: vec![0],
@@ -2793,7 +2793,7 @@ mod tests {
                     conclusion: Proposition::Truth,
                     rule: ProofRule::Primitive(crate::PrimitiveJudgment::Truth),
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: rem_p_2.clone(),
                     target: rem_p_2,
                     definition_axioms: vec![0],

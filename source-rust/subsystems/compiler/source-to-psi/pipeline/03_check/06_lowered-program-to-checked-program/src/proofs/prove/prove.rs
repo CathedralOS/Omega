@@ -738,7 +738,7 @@ impl MathematicalOrderTranslation {
             self.translated_conclusion,
             ProofRule::IntegerMathOrderTranslation {
                 relation: Arc::new(relation),
-                addend: Box::new(self.addend),
+                addend: std::sync::Arc::new(self.addend),
             },
         );
         let after_left = node(
@@ -1575,7 +1575,7 @@ fn translate(proof: ProofNode, addend: IntegerMathTerm) -> Option<ProofNode> {
         conclusion,
         ProofRule::IntegerMathOrderTranslation {
             relation: Arc::new(proof),
-            addend: Box::new(addend),
+            addend: std::sync::Arc::new(addend),
         },
     ))
 }

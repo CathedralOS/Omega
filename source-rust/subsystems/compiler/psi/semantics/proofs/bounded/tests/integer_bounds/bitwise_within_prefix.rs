@@ -104,7 +104,7 @@ fn bounded(
                     parts.into_iter().map(std::sync::Arc::new).collect(),
                 ),
             }),
-            witness: Box::new(witness(integer)),
+            witness: std::sync::Arc::new(witness(integer)),
         },
     }
 }
@@ -351,7 +351,7 @@ fn one_bound_alone_still_takes_the_one_endpoint_step() {
         conclusion: at_most(integer, RESULT, 63),
         rule: ProofRule::IntegerAffineBound {
             root_bound: std::sync::Arc::new(assumption(facts[0].clone(), 0)),
-            witness: Box::new(witness(integer)),
+            witness: std::sync::Arc::new(witness(integer)),
         },
     };
     let accepted =
@@ -448,7 +448,7 @@ fn the_operation_itself_can_be_the_target_with_no_definition() {
                                 parts.into_iter().map(std::sync::Arc::new).collect(),
                             ),
                         }),
-                        witness: Box::new(direct(target.clone())),
+                        witness: std::sync::Arc::new(direct(target.clone())),
                     },
                 };
                 let accepted =

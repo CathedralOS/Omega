@@ -55,7 +55,7 @@ impl<'a> Prover<'a> {
                             goal,
                             ProofRule::IntegerAffineBound {
                                 root_bound: Arc::new(relation),
-                                witness: Box::new(witness),
+                                witness: std::sync::Arc::new(witness),
                             },
                         ));
                     }
@@ -291,7 +291,7 @@ impl<'a> Prover<'a> {
                     conclusion,
                     ProofRule::IntegerMathOrderTranslation {
                         relation: Arc::new(inner_bound),
-                        addend: addend.clone(),
+                        addend: Arc::new((**addend).clone()),
                     },
                 ),
                 direction,
@@ -900,7 +900,7 @@ impl<'a> Prover<'a> {
                                 conclusion,
                                 ProofRule::IntegerAffineBound {
                                     root_bound: Arc::new(premise),
-                                    witness: Box::new(witness.clone()),
+                                    witness: std::sync::Arc::new(witness.clone()),
                                 },
                             );
                             let candidate = node(

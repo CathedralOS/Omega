@@ -948,7 +948,7 @@ fn integer_affine_bound_checks_root_proof_normalization_and_exact_custody() {
             conclusion,
             rule: ProofRule::IntegerAffineBound {
                 root_bound: std::sync::Arc::new(assumption_proof(root_bound.clone(), 0)),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: root.clone(),
                     target: target.clone(),
                     literal_axioms,
@@ -1010,7 +1010,7 @@ fn integer_affine_bound_checks_root_proof_normalization_and_exact_custody() {
             root_bound: std::sync::Arc::new(
                 proof_node!(Proposition::Truth => ProofRule::Primitive(PrimitiveJudgment::Truth)),
             ),
-            witness: Box::new(IntegerAffineWitness {
+            witness: std::sync::Arc::new(IntegerAffineWitness {
                 root,
                 target,
                 definition_axioms: vec![1],
@@ -1061,7 +1061,7 @@ fn integer_cast_bound_checks_complete_definition_word_and_exact_custody() {
         conclusion,
         rule: ProofRule::IntegerCastBound {
             root_bound: std::sync::Arc::new(assumption_proof(root_bound.clone(), 0)),
-            witness: Box::new(IntegerCastChainWitness {
+            witness: std::sync::Arc::new(IntegerCastChainWitness {
                 root: root.clone(),
                 target: target.clone(),
                 definition_axioms,
@@ -1375,7 +1375,7 @@ fn correlated_division_fixture() -> (
     let proof = ProofNode {
         conclusion: goal,
         rule: ProofRule::IntegerCorrelatedForbiddenRoots {
-            witness: Box::new(IntegerCorrelatedForbiddenRootWitness {
+            witness: std::sync::Arc::new(IntegerCorrelatedForbiddenRootWitness {
                 dividend: CorrelatedAffineBranchWitness {
                     root: root.clone(),
                     target: dividend,

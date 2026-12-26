@@ -1412,7 +1412,7 @@ mod tier_tests {
                     conclusion: prem.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(crate::IntegerAffineWitness {
+                witness: std::sync::Arc::new(crate::IntegerAffineWitness {
                     root: left_term.clone(),
                     target: mul_target.clone(),
                     definition_axioms: vec![],
@@ -1455,7 +1455,7 @@ mod tier_tests {
                     conclusion: prem.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                witness: Box::new(crate::IntegerAffineWitness {
+                witness: std::sync::Arc::new(crate::IntegerAffineWitness {
                     root: left_term,
                     target: mul_target,
                     definition_axioms: vec![],

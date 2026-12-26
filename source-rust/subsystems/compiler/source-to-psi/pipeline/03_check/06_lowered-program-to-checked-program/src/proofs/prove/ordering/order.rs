@@ -1209,7 +1209,7 @@ impl<'a> Prover<'a> {
                     goal.clone(),
                     ProofRule::IntegerCastBound {
                         root_bound: Arc::new(premise),
-                        witness: Box::new(witness),
+                        witness: std::sync::Arc::new(witness),
                     },
                 ));
             }

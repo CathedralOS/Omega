@@ -1275,7 +1275,7 @@ mod tests {
                         }),
                     ]),
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: input_term.clone(),
                     target: result_term.clone(),
                     definition_axioms: vec![0],
@@ -1321,7 +1321,7 @@ mod tests {
                         }),
                     ]),
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: input_term.clone(),
                     target: result_term.clone(),
                     definition_axioms: vec![0],
@@ -1384,7 +1384,7 @@ mod tests {
                         }),
                     ]),
                 }),
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: input_term,
                     target: target_or,
                     definition_axioms: vec![],

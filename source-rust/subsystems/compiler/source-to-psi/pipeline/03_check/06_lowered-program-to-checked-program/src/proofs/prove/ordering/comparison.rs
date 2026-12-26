@@ -1204,7 +1204,7 @@ impl<'a> Prover<'a> {
             Proposition::IntegerMathLessOrEqual(translated_left.clone(), translated_right.clone()),
             ProofRule::IntegerMathOrderTranslation {
                 relation: Arc::new(math_nonneg),
-                addend: Box::new(smaller_math.clone()),
+                addend: std::sync::Arc::new(smaller_math.clone()),
             },
         );
         let left_eq = self.closed(sorted_math_equal(translated_left, smaller_math.clone()))?;

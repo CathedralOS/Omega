@@ -415,7 +415,9 @@ fn complete_proof_evidence_rules_and_witness_fields_round_trip() {
         ProofRule::IntegerOrderDiscreteness { relation: child() },
         ProofRule::IntegerMathOrderTranslation {
             relation: child(),
-            addend: Box::new(semantic_vocabulary::IntegerMathTerm::embed(scalar.clone()).unwrap()),
+            addend: std::sync::Arc::new(
+                semantic_vocabulary::IntegerMathTerm::embed(scalar.clone()).unwrap(),
+            ),
         },
         ProofRule::IntegerOrderAntisymmetry {
             forward: child(),
@@ -449,7 +451,7 @@ fn complete_proof_evidence_rules_and_witness_fields_round_trip() {
         },
         ProofRule::IntegerAffineBound {
             root_bound: child(),
-            witness: Box::new(IntegerAffineWitness {
+            witness: std::sync::Arc::new(IntegerAffineWitness {
                 root: scalar.clone(),
                 target: scalar.clone(),
                 definition_axioms: vec![1, 3],
@@ -468,14 +470,14 @@ fn complete_proof_evidence_rules_and_witness_fields_round_trip() {
         },
         ProofRule::IntegerCastBound {
             root_bound: child(),
-            witness: Box::new(IntegerCastChainWitness {
+            witness: std::sync::Arc::new(IntegerCastChainWitness {
                 root: scalar.clone(),
                 target: scalar.clone(),
                 definition_axioms: vec![2, 6],
             }),
         },
         ProofRule::IntegerCorrelatedForbiddenRoots {
-            witness: Box::new(IntegerCorrelatedForbiddenRootWitness {
+            witness: std::sync::Arc::new(IntegerCorrelatedForbiddenRootWitness {
                 dividend: branch(),
                 divisor: branch(),
                 definition_axiom_count: 12,
