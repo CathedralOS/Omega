@@ -1099,11 +1099,20 @@ machine resolve_captured_entry(
         let needed: u64 = written +| roots.import_count;
         transition {
             roots.import_count > roots.imports.length -> ImportBindResult::Unmatched { import_ordinal: 0 },
-            needed > |rside|::MAX_FILE_ALIASES || !|dyn|::ensure_len_zeroed_in_place::<|selected|::SourceImportBinding>(imports, needed) || written > imports.length -> {
+            needed > |rside|::MAX_FILE_ALIASES || !|dyn|::ensure_len_zeroed_in_place::<|selected|::SourceImportBinding>(imports, needed) -> {
                 |rside|::record_capacity(resolved, |rside|::CapacityTable::SourceImports, written, needed, 0, 0, 0, 0);
                 ImportBindResult::Capacity
             },
-            _ -> bind_page_imports(source, file, roots, bytes, additional, |dyn|::as_mut_slice::<|selected|::SourceImportBinding>(imports), 0, written)
+            _ -> {
+                transition written <= imports.length {
+                    true ->
+                        bind_page_imports(source, file, roots, bytes, additional, |dyn|::as_mut_slice::<|selected|::SourceImportBinding>(imports), 0, written),
+                    false -> {
+                        |rside|::record_capacity(resolved, |rside|::CapacityTable::SourceImports, imports.length, needed, 0, 0, 0, 0);
+                        ImportBindResult::Capacity
+                    }
+                }
+            }
         }
     }
 
@@ -2454,8 +2463,26 @@ machine resolve_exact(
             true -> ModuleResult::InvalidPage { index: bindings.length },
             false -> {
                 mark_targets(@page_slots[..], imports, targets, 0);
-                allocate_scopes(bytes, additional, selection, @targets[..], bindings, resolved, 0);
-                let named: ModuleResult = bind_namespaces(bytes, additional, @page_slots[..], selection, bindings, resolved, 0);
+                allocate_scopes(
+                    bytes,
+                    additional,
+                    selection.shared_count,
+                    selection.private_count,
+                    selection.implementations,
+                    @targets[..],
+                    bindings,
+                    resolved,
+                    0
+                );
+                let named: ModuleResult = bind_namespaces(
+                    bytes,
+                    additional,
+                    @page_slots[..],
+                    @selection.namespaces[..selection.namespace_count],
+                    bindings,
+                    resolved,
+                    0
+                );
                 transition named in ModuleResult::Complete {
                     false -> named,
                     true ->
@@ -2633,7 +2660,9 @@ machine resolve_exact(
     machine allocate_scopes(
         bytes: @[u8],
         pages: |packed|::View,
-        selection: |selected|::RootView,
+        roots: u64,
+        private_count: u64,
+        implementations: @[bool8],
         targets: @[bool8],
         bindings: @mutable [ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
@@ -2644,9 +2673,8 @@ machine resolve_exact(
         transition index < bindings.length {
             false -> {},
             true -> {
-                let roots: u64 = selection.shared_count;
-                let private_limit: u64 = roots +| selection.private_count;
-                let implementation: bool8 = index < selection.implementations.length && selection.implementations[index];
+                let private_limit: u64 = roots +| private_count;
+                let implementation: bool8 = index < implementations.length && implementations[index];
                 let referenced: bool8 = index >= roots && (implementation || index < targets.length && targets[index]);
                 let owner: u32 = match {
                     index < roots -> |rside|::ROOT_SYMBOL,
@@ -2693,7 +2721,7 @@ machine resolve_exact(
                     },
                     false -> {}
                 };
-                allocate_scopes(bytes, pages, selection, targets, bindings, resolved, index + 1)
+                allocate_scopes(bytes, pages, roots, private_count, implementations, targets, bindings, resolved, index + 1)
             }
         }
     }
@@ -2717,17 +2745,17 @@ machine resolve_exact(
         bytes: @[u8],
         pages: |packed|::View,
         slots: @[PageSlot],
-        selection: |selected|::RootView,
+        namespaces: @[|selected|::SourceNamespace],
         bindings: @mutable [ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         index: u64
     ) -> ModuleResult
-        requires index <= selection.namespace_count && selection.namespace_count <= selection.namespaces.length
-        terminates by selection.namespace_count - index {
-        transition index < selection.namespace_count {
+        requires index <= namespaces.length
+        terminates by namespaces.length - index {
+        transition index < namespaces.length {
             false -> ModuleResult::Complete,
             true -> {
-                let row: |selected|::SourceNamespace = selection.namespaces[index];
+                let row: |selected|::SourceNamespace = namespaces[index];
                 let at: u64 = locate(slots, bindings.length, row.source_id);
                 transition {
                     at >= bindings.length || bindings[at].module_scope != |rside|::SYMBOL_NONE -> ModuleResult::InvalidPage { index: at },
@@ -2759,7 +2787,7 @@ machine resolve_exact(
                                     },
                                     false -> {}
                                 };
-                                bind_namespaces(bytes, pages, slots, selection, bindings, resolved, index + 1)
+                                bind_namespaces(bytes, pages, slots, namespaces, bindings, resolved, index + 1)
                             }
                         }
                     }
