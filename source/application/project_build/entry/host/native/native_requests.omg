@@ -1,5 +1,6 @@
 // build/evaluation/host/bindings/native_bindings/locator.rs. The checked
 // site supplies the type and widths. Only the waiting VM supplies a value.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use host/native/native_function_fields.omg as functions;
 use {checked_program_to_psi}/production/native_selections.omg as native;
@@ -42,8 +43,9 @@ public machine commit(
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     owner: |tickets|::Owner,
-    rows: @mutable [Locator],
+    rows: @mutable |db|::DynamicBuffer<Locator>,
     pool: @mutable |imports|::Pool,
+    pool_bytes: @mutable |db|::DynamicBuffer<u8>,
     published: Published,
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
@@ -60,7 +62,7 @@ public machine commit(
     let home: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
     let site: |tickets|::Site = published.site;
     transition {
-        at >= rows.length || !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> |tickets|::Result::Refused,
+        !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> |tickets|::Result::Refused,
         call.site.machine_id != site.machine_id || call.site.operation_id != site.operation_id || call.site.boundary_id != site.boundary_id ->
             |tickets|::Result::Refused,
         call.aggregate || call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_type != 0 || call.result_scalar != 0 || call.result_place != 0 ->
@@ -71,9 +73,9 @@ public machine commit(
         home.kind != |storage|::PLACE_HOME || home.access != |tags|::ACCESS_OWNED || home.path.len != 0 -> |tickets|::Result::Refused,
         home.root_id == 0 || home.root_id == call.receiver_root || home.root_id > vm.next_root_id -> |tickets|::Result::Refused,
         published.storage == 0 || home.type_id != published.storage -> |tickets|::Result::Refused,
-        start > pool.bytes.length -> |tickets|::Result::Refused,
+        start > pool_bytes.length -> |tickets|::Result::Refused,
         _ -> {
-            let value: Locator = read(semantic, identities, records, vm, home, published.locator, @mutable pool.bytes[..], start);
+            let value: Locator = read(semantic, identities, records, vm, home, published.locator, pool_bytes, start);
             let kind: u8 = match value {
                 Locator::Import { .. } -> |vocabulary|::EXT_BIND_FOREIGN,
                 Locator::Export { .. } -> |vocabulary|::EXT_BIND_FOREIGN_EXPORT,
@@ -81,20 +83,29 @@ public machine commit(
                 _ -> 0
             };
             let next: u64 = end_offset(value, start);
+            let needed_rows: u64 = at +| 1u64;
             transition {
-                value in Locator::Invalid || next < start || next > pool.bytes.length -> |tickets|::Result::Refused,
+                value in Locator::Invalid || next < start || next > pool_bytes.length -> |tickets|::Result::Refused,
+                needed_rows <= at -> |tickets|::Result::Refused,
+                rows.length < needed_rows && !|db|::resize_fill_in_place::<Locator>(rows, needed_rows, Locator::Invalid) -> |tickets|::Result::Refused,
                 _ -> {
                     let args: |tickets|::Arguments = |tickets|::Arguments::Native {
                         ticket: |storage|::tmp_scalar_at(vm, 0).val.lo,
                         code: |storage|::tmp_scalar_at(vm, 1).val.lo,
                         kind: kind,
-                        locator_id: at + 1
+                        locator_id: needed_rows
                     };
                     transition |tickets|::dispatch(host, buffers, owner, site, args) {
                         |tickets|::Result::Unit -> {
-                            rows[at] = value;
-                            pool.used = next;
-                            |tickets|::Result::Unit
+                            let rows_mut: @mutable [Locator] = |db|::as_mut_slice::<Locator>(rows);
+                            transition at < rows_mut.length {
+                                false -> |tickets|::Result::Refused,
+                                true -> {
+                                    rows_mut[at] = value;
+                                    pool.used = next;
+                                    |tickets|::Result::Unit
+                                }
+                            }
                         },
                         _ -> |tickets|::Result::Refused
                     }
@@ -123,20 +134,29 @@ machine read(
     vm: @|storage|::InterpreterState,
     home: |storage|::PlaceBinding,
     published: |native|::Locator,
-    bytes: @mutable [u8],
+    pool_bytes: @mutable |db|::DynamicBuffer<u8>,
     start: u64
-) -> Locator {
+) -> Locator
+    reaches |os_vm|::OsPageMemory {
     transition published {
         |native|::Locator::Import { object_length, symbol_length, version_length } -> {
             let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: object_length, w1: symbol_length, w2: version_length };
             let budget: |snapshot|::BudgetResult = |snapshot|::compute_widths_budget(widths.w0, widths.w1, widths.w2);
+            let end: u64 = start +| budget.total_bytes;
             transition {
-                budget.status != |snapshot|::SNAP_OK || start > bytes.length || budget.total_bytes > bytes.length - start -> Locator::Invalid,
+                budget.status != |snapshot|::SNAP_OK || end < start || end - start != budget.total_bytes -> Locator::Invalid,
+                pool_bytes.length < end && !|db|::resize_zeroed_in_place::<u8>(pool_bytes, end) -> Locator::Invalid,
                 _ -> {
-                    let value: |decoder|::DecodedImportLocator = read_import(semantic, identities, records, vm, home, widths, bytes, start);
-                    transition value.status == |decoder|::LOC_OK {
-                        true -> Locator::Import { value: value },
-                        false -> Locator::Invalid
+                    let bytes_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(pool_bytes);
+                    transition start > bytes_mut.length || budget.total_bytes > bytes_mut.length - start {
+                        true -> Locator::Invalid,
+                        false -> {
+                            let value: |decoder|::DecodedImportLocator = read_import(semantic, identities, records, vm, home, widths, bytes_mut, start);
+                            transition value.status == |decoder|::LOC_OK {
+                                true -> Locator::Import { value: value },
+                                false -> Locator::Invalid
+                            }
+                        }
                     }
                 }
             }
@@ -144,19 +164,36 @@ machine read(
         |native|::Locator::Export { symbol_length, version_length, section_length } -> {
             let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: symbol_length, w1: version_length, w2: section_length };
             let budget: |snapshot|::BudgetResult = |snapshot|::compute_widths_budget(widths.w0, widths.w1, widths.w2);
+            let end: u64 = start +| budget.total_bytes;
             transition {
-                budget.status != |snapshot|::SNAP_OK || start > bytes.length || budget.total_bytes > bytes.length - start -> Locator::Invalid,
+                budget.status != |snapshot|::SNAP_OK || end < start || end - start != budget.total_bytes -> Locator::Invalid,
+                pool_bytes.length < end && !|db|::resize_zeroed_in_place::<u8>(pool_bytes, end) -> Locator::Invalid,
                 _ -> {
-                    let value: |decoder|::DecodedExportLocator = |imports|::read_export(semantic, identities, records, vm, home, widths, bytes, start);
-                    transition value.status == |decoder|::LOC_OK {
-                        true -> Locator::Export { value: value, end: start +| budget.total_bytes },
-                        false -> Locator::Invalid
+                    let bytes_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(pool_bytes);
+                    transition start > bytes_mut.length || budget.total_bytes > bytes_mut.length - start {
+                        true -> Locator::Invalid,
+                        false -> {
+                            let value: |decoder|::DecodedExportLocator = |imports|::read_export(
+                                semantic,
+                                identities,
+                                records,
+                                vm,
+                                home,
+                                widths,
+                                bytes_mut,
+                                start
+                            );
+                            transition value.status == |decoder|::LOC_OK {
+                                true -> Locator::Export { value: value, end: start +| budget.total_bytes },
+                                false -> Locator::Invalid
+                            }
+                        }
                     }
                 }
             }
         },
         |native|::Locator::FunctionField ->
-            match |functions|::read(semantic, identities, records, vm, home, bytes, start) {
+            match |functions|::read(semantic, identities, records, vm, home, pool_bytes, start) {
                 |functions|::Result::Read { value, end } -> Locator::FunctionField { value: value, end: end },
                 _ -> Locator::Invalid
             },

@@ -38,6 +38,7 @@ public data Result [copy] {
 // Source retention cannot mark a registration prepared or admit a library.
 public machine retain(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     identity: u64,
     structural_type: u64,
     root: @[u8],
@@ -65,7 +66,7 @@ public machine retain(
                 true -> root.length,
                 false -> root.length + 1
             };
-            let resolved: |paths|::Resolution = |paths|::resolve(host, identity, structural_type, base_dir, @mutable path[start..]);
+            let resolved: |paths|::Resolution = |paths|::resolve(host, host_bufs, identity, structural_type, base_dir, @mutable path[start..]);
             transition resolved {
                 |paths|::Resolution::Selected { slot, alias, length } -> {
                     transition {
@@ -112,6 +113,7 @@ machine invalidate(
 // workspace request fails. The selected root is absolute in path[..end].
 public machine retain_external(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     identity: u64,
     structural_type: u64,
     requester: @[u8],
@@ -128,7 +130,7 @@ public machine retain_external(
     crashes? Abort {
     invalidate(inputs);
     mutable candidate: [u8; 4096];
-    let selected: |paths|::Resolution = |paths|::external_candidate(host, identity, structural_type, requester, @mutable candidate[..]);
+    let selected: |paths|::Resolution = |paths|::external_candidate(host, host_bufs, identity, structural_type, requester, @mutable candidate[..]);
     transition selected {
         |paths|::Resolution::Selected { slot, alias, length } -> {
             transition {

@@ -4,6 +4,7 @@ use {compiler_facade}/source/source_imports.omg as import_paths;
 use {compiler_facade_build_entry}/build_entry.omg as admission;
 use {build_entry}/product/service_declarations.omg;
 use {build_entry}/host/dependencies/package_closure.omg as packages;
+use {build_inputs}/dependency_graph.omg as graph;
 use {build_entry}/host/bundled/bundled_entry.omg as entered;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {build_entry}/build_entry.omg as entry;
@@ -420,6 +421,7 @@ public machine seed(
     primary: u64,
     extras: @ExtraMembers,
     workspace: @mutable Workspace,
+    packages_bufs: @mutable |packages|::ClosureBuffers,
     product_pool: @mutable [u8]
 ) -> Seed {
     seed_with_supply(
@@ -433,11 +435,81 @@ public machine seed(
         primary,
         ExtraSupply::Present { extras: extras },
         workspace,
+        packages_bufs,
         product_pool
     )
 }
 
 public machine seed_with_supply<'extras>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    origin: Origin,
+    include_entries: bool8,
+    captured_files: @[|custody|::SourceFile],
+    captured_bytes: @[u8],
+    primary: u64,
+    extras_supply: ExtraSupply<'extras>,
+    workspace: @mutable Workspace,
+    packages_bufs: @mutable |packages|::ClosureBuffers,
+    product_pool: @mutable [u8]
+) -> Seed {
+    let product: bool8 = !(origin in Origin::Build);
+    workspace.child = false;
+    reset_reservations(@mutable workspace.successors.reservations, true);
+    workspace.successors.captured.used = 0;
+    workspace.original.length = 0;
+    workspace.successor_name = |custody|::TextSpan { .. };
+    workspace.source_length = 0;
+    workspace.captured.product = product;
+    workspace.retained = 0;
+    |authored|::reset(@mutable workspace.requests);
+    |prelude|::reset_prepared_sources(@mutable workspace.prepared);
+    workspace.files[0] = |custody|::SourceFile { .. };
+    transition {
+        source.length == 0 || source.length > product_pool.length -> Seed::Invalid,
+        product && !|local_sources|::begin(logical_path, @mutable workspace.requests) -> Seed::Invalid,
+        !product && !scan_literals(source, parsed, 1, @mutable workspace.successors.reservations, 0) -> Seed::Capacity,
+        include_entries && (primary >= captured_files.length || !reserve_files(captured_files, captured_bytes, primary, @mutable workspace.requests, @mutable workspace.prepared.roots.implementations[..], 0)) ->
+            Seed::Invalid,
+        has_packages(origin) && !|service_declarations|::reserve(@mutable workspace.packages, packages_bufs, @mutable workspace.requests) -> Seed::Invalid,
+        _ -> {
+            let extras_failed: bool8 = match extras_supply {
+                ExtraSupply::None -> false,
+                ExtraSupply::Present { extras } ->
+                    extras.rows.length != 0 && !reserve_extra_members(
+                        has_packages(origin),
+                        |db|::as_slice::<ExtraMember>(@extras.rows),
+                        |db|::as_slice::<u8>(@extras.text),
+                        @mutable workspace.requests,
+                        @mutable workspace.prepared.roots.implementations[..],
+                        0
+                    )
+            };
+            transition extras_failed {
+                true -> Seed::Invalid,
+                false -> {
+                    // Build can select a service or provider even when Product code never names it.
+                    let private_count: u64 = workspace.requests.local_count;
+                    transition !page_imports(source, parsed, 0, 1, origin, @workspace.packages, packages_bufs, @mutable workspace.requests, 0) {
+                        true -> Seed::Invalid,
+                        false -> {
+                            copy_into(product_pool, source, 0);
+                            workspace.source_length = source.length;
+                            workspace.captured.used = match product || workspace.requests.local_count == 0 {
+                                true -> source.length,
+                                false -> |prelude|::seed_prelude(@mutable workspace.files[..], product_pool, source.length)
+                            };
+                            Seed::Ready { private_count: private_count }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine seed_with_supply_unbound<'extras>(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
     logical_path: @[u8],
@@ -463,18 +535,18 @@ public machine seed_with_supply<'extras>(
     |prelude|::reset_prepared_sources(@mutable workspace.prepared);
     workspace.files[0] = |custody|::SourceFile { .. };
     transition {
+        has_packages(origin) -> Seed::Invalid,
         source.length == 0 || source.length > product_pool.length -> Seed::Invalid,
         product && !|local_sources|::begin(logical_path, @mutable workspace.requests) -> Seed::Invalid,
         !product && !scan_literals(source, parsed, 1, @mutable workspace.successors.reservations, 0) -> Seed::Capacity,
         include_entries && (primary >= captured_files.length || !reserve_files(captured_files, captured_bytes, primary, @mutable workspace.requests, @mutable workspace.prepared.roots.implementations[..], 0)) ->
             Seed::Invalid,
-        has_packages(origin) && !|service_declarations|::reserve(@mutable workspace.packages, @mutable workspace.requests) -> Seed::Invalid,
         _ -> {
             let extras_failed: bool8 = match extras_supply {
                 ExtraSupply::None -> false,
                 ExtraSupply::Present { extras } ->
                     extras.rows.length != 0 && !reserve_extra_members(
-                        has_packages(origin),
+                        false,
                         |db|::as_slice::<ExtraMember>(@extras.rows),
                         |db|::as_slice::<u8>(@extras.text),
                         @mutable workspace.requests,
@@ -485,9 +557,8 @@ public machine seed_with_supply<'extras>(
             transition extras_failed {
                 true -> Seed::Invalid,
                 false -> {
-                    // Build can select a service or provider even when Product code never names it.
                     let private_count: u64 = workspace.requests.local_count;
-                    transition !page_imports(source, parsed, 0, 1, origin, @workspace.packages, @mutable workspace.requests, 0) {
+                    transition !page_imports_unbound(source, parsed, 0, 1, origin, @mutable workspace.requests, 0) {
                         true -> Seed::Invalid,
                         false -> {
                             copy_into(product_pool, source, 0);
@@ -503,34 +574,34 @@ public machine seed_with_supply<'extras>(
             }
         }
     }
+}
 
-    machine reserve_extra_members(
-        allow_dependencies: bool8,
-        rows: @[ExtraMember],
-        text: @[u8],
-        files: @mutable |authored|::EntryImports,
-        implementations: @mutable [bool8],
-        index: u64
-    ) -> bool8
-        requires index <= rows.length
-        terminates by rows.length - index {
-        transition {
-            index == rows.length -> true,
-            _ -> {
-                let row: ExtraMember = rows[index];
-                let start: u64 = row.stem.start;
-                let byte_length: u64 = row.stem.len;
-                let end: u64 = start +| byte_length;
-                transition {
-                    (row.owner != 0 && !allow_dependencies) || byte_length == 0 || start > end || end > text.length -> false,
-                    _ -> {
-                        let slot: u64 = |authored|::enqueue_member(@text[start..end], row.owner, files);
-                        transition slot < files.local_count && slot < files.local_paths.length && slot < implementations.length {
-                            false -> false,
-                            true -> {
-                                implementations[slot] = true;
-                                reserve_extra_members(allow_dependencies, rows, text, files, implementations, index + 1)
-                            }
+machine reserve_extra_members(
+    allow_dependencies: bool8,
+    rows: @[ExtraMember],
+    text: @[u8],
+    files: @mutable |authored|::EntryImports,
+    implementations: @mutable [bool8],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition {
+        index == rows.length -> true,
+        _ -> {
+            let row: ExtraMember = rows[index];
+            let start: u64 = row.stem.start;
+            let byte_length: u64 = row.stem.len;
+            let end: u64 = start +| byte_length;
+            transition {
+                (row.owner != 0 && !allow_dependencies) || byte_length == 0 || start > end || end > text.length -> false,
+                _ -> {
+                    let slot: u64 = |authored|::enqueue_member(@text[start..end], row.owner, files);
+                    transition slot < files.local_count && slot < files.local_paths.length && slot < implementations.length {
+                        false -> false,
+                        true -> {
+                            implementations[slot] = true;
+                            reserve_extra_members(allow_dependencies, rows, text, files, implementations, index + 1)
                         }
                     }
                 }
@@ -552,6 +623,7 @@ public machine retain_snapshot(
     inventory: @[|member|::Entry],
     extras: @ExtraMembers,
     workspace: @mutable Workspace,
+    packages_bufs: @mutable |packages|::ClosureBuffers,
     additional: @mutable |packed|::Block,
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @mutable [u8],
@@ -560,9 +632,22 @@ public machine retain_snapshot(
     terminates?
     crashes? Trap {
     transition {
-        !(origin in Origin::Bound) || (has_packages(origin) && !|packages|::readable(@workspace.packages)) -> |batch|::BatchResult::InvalidSource,
+        !(origin in Origin::Bound) || (has_packages(origin) && !|packages|::readable(@workspace.packages, packages_bufs)) -> |batch|::BatchResult::InvalidSource,
         _ -> {
-            transition seed(source, parsed, logical_path, origin, true, captured_files, captured_bytes, primary, extras, workspace, @mutable product_pool[..]) {
+            transition seed(
+                    source,
+                    parsed,
+                    logical_path,
+                    origin,
+                    true,
+                    captured_files,
+                    captured_bytes,
+                    primary,
+                    extras,
+                    workspace,
+                    packages_bufs,
+                    @mutable product_pool[..]
+                ) {
                 Seed::Invalid -> |batch|::BatchResult::InvalidSource,
                 Seed::Capacity -> |batch|::BatchResult::PageCapacity,
                 Seed::Ready { private_count } -> {
@@ -570,8 +655,9 @@ public machine retain_snapshot(
                         true -> Retained::Request,
                         false -> Retained::Bundled
                     };
-                    let result: |batch|::BatchResult = discover_retained(
+                    let result: |batch|::BatchResult = discover_retained_with_packages(
                         workspace,
+                        packages_bufs,
                         additional,
                         scratch,
                         product_pool,
@@ -585,7 +671,17 @@ public machine retain_snapshot(
                     );
                     match result {
                         |batch|::BatchResult::Complete { .. } ->
-                            prepare_product(origin, logical_path, private_count, workspace, additional, scratch, product_pool, result),
+                            prepare_product_with_packages(
+                                origin,
+                                logical_path,
+                                private_count,
+                                workspace,
+                                packages_bufs,
+                                additional,
+                                scratch,
+                                product_pool,
+                                result
+                            ),
                         _ -> result
                     }
                 }
@@ -601,8 +697,10 @@ public machine capture_services(
     inputs_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     graph: @mutable |packages|::Closure,
+    packages_bufs: @mutable |packages|::ClosureBuffers,
     first: u64
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let length: u64 = inputs.source_length;
     let count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
@@ -610,7 +708,15 @@ public machine capture_services(
         first == graph.ceilings.count -> true,
         length == 0 || length > inputs_pool.length || inputs.files[0].source.start != 0 || inputs.files[0].source.len != length -> false,
         count > roots.imports.length || used > roots.members.length -> false,
-        _ -> |service_declarations|::capture(@inputs_pool[..length], @roots.imports[..count], @roots.members[..used], @mutable graph.ceilings, first)
+        _ ->
+            |service_declarations|::capture(
+                @inputs_pool[..length],
+                @roots.imports[..count],
+                @roots.members[..used],
+                @mutable graph.ceilings,
+                @mutable packages_bufs.ceilings,
+                first
+            )
     }
 }
 
@@ -673,6 +779,44 @@ public machine admit_pages(
             transition {
                 !(parsed in |batch|::BatchResult::Complete) -> parsed,
                 start > end || !scan_pages(origin, workspace, additional, scratch, product_pool, start, end) -> |batch|::BatchResult::InvalidSource,
+                _ -> parsed
+            }
+        }
+    }
+}
+
+public machine admit_pages_with_packages(
+    origin: Origin,
+    workspace: @mutable Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @[u8],
+    cursor: u64,
+    limit: u64,
+    first: u64,
+    end: u64
+) -> |batch|::BatchResult
+    requires cursor <= limit
+    crashes? Trap {
+    transition {
+        limit > workspace.captured.files.length -> |batch|::BatchResult::PageCapacity,
+        workspace.captured.product && !|prelude|::install_product_locals(@workspace.captured.files[..limit], @mutable workspace.files[..], cursor) ->
+            |batch|::BatchResult::InvalidSource,
+        !workspace.captured.product && !|prelude|::install_locals(@workspace.captured.files[..limit], @mutable workspace.files[..], cursor) ->
+            |batch|::BatchResult::InvalidSource,
+        _ -> {
+            let used: u64 = workspace.captured.used;
+            let parsed: |batch|::BatchResult = parse_range(workspace, additional, scratch, product_pool, first, end, used);
+            let base: u64 = match workspace.captured.product {
+                true -> 1,
+                false -> |prelude|::LOCAL_BASE
+            };
+            let start: u64 = base +| cursor;
+            transition {
+                !(parsed in |batch|::BatchResult::Complete) -> parsed,
+                start > end || !scan_pages_with_packages(origin, workspace, packages_bufs, additional, scratch, product_pool, start, end) ->
+                    |batch|::BatchResult::InvalidSource,
                 _ -> parsed
             }
         }
@@ -1184,7 +1328,7 @@ machine parse_retained(
             let result: |syntax|::ParseResult = |syntax|::parse_scalar_text(@product_pool[..length], parsed);
             transition {
                 !(result in |syntax|::ParseResult::Complete) -> |batch|::BatchResult::Refused { source_id: 0, error: result },
-                !page_imports(@product_pool[..length], parsed, 0, 1, Origin::Build, @workspace.packages, @mutable workspace.requests, 0) ->
+                !page_imports_unbound(@product_pool[..length], parsed, 0, 1, Origin::Build, @mutable workspace.requests, 0) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
                     workspace.captured.used = match workspace.requests.local_count == 0 {
@@ -1226,13 +1370,81 @@ machine discover_retained(
         Discovery::Read { limit, first, end } -> {
             transition {
                 cursor > limit || limit != workspace.requests.local_count -> |batch|::BatchResult::InvalidSource,
-                !load_retained(@workspace.requests, @workspace.successors, @successor_pool[..], @workspace.packages, origin, bytes, entries, inventory, @mutable product_pool[..], @mutable workspace.captured, cursor) ->
+                !load_retained_unbound(@workspace.requests, @workspace.successors, @successor_pool[..], origin, bytes, entries, @mutable product_pool[..], @mutable workspace.captured, cursor) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let parsed: |batch|::BatchResult = admit_pages(stage, workspace, additional, scratch, @product_pool[..], cursor, limit, first, end);
                     transition parsed {
                         |batch|::BatchResult::Complete { .. } ->
                             discover_retained(workspace, additional, scratch, product_pool, successor_pool, origin, bytes, entries, inventory, stage, limit),
+                        _ -> parsed
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine discover_retained_with_packages(
+    workspace: @mutable Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8],
+    successor_pool: @[u8],
+    origin: Retained,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    inventory: @[|member|::Entry],
+    stage: Origin,
+    cursor: u64
+) -> |batch|::BatchResult
+    terminates?
+    crashes? Trap {
+    transition next_pages(workspace, cursor) {
+        Discovery::Stopped { result } -> {
+            match result {
+                |batch|::BatchResult::Complete { count } -> {
+                    workspace.retained = count;
+                },
+                _ -> {}
+            };
+            result
+        },
+        Discovery::Read { limit, first, end } -> {
+            transition {
+                cursor > limit || limit != workspace.requests.local_count -> |batch|::BatchResult::InvalidSource,
+                !load_retained(@workspace.requests, @workspace.successors, @successor_pool[..], @workspace.packages, packages_bufs, origin, bytes, entries, inventory, @mutable product_pool[..], @mutable workspace.captured, cursor) ->
+                    |batch|::BatchResult::InvalidSource,
+                _ -> {
+                    let parsed: |batch|::BatchResult = admit_pages_with_packages(
+                        stage,
+                        workspace,
+                        packages_bufs,
+                        additional,
+                        scratch,
+                        @product_pool[..],
+                        cursor,
+                        limit,
+                        first,
+                        end
+                    );
+                    transition parsed {
+                        |batch|::BatchResult::Complete { .. } ->
+                            discover_retained_with_packages(
+                                workspace,
+                                packages_bufs,
+                                additional,
+                                scratch,
+                                product_pool,
+                                successor_pool,
+                                origin,
+                                bytes,
+                                entries,
+                                inventory,
+                                stage,
+                                limit
+                            ),
                         _ -> parsed
                     }
                 }
@@ -1321,7 +1533,7 @@ machine parse_retained_with_prelude(
             let result: |syntax|::ParseResult = |syntax|::parse_scalar_text(@product_pool[..length], parsed);
             transition {
                 !(result in |syntax|::ParseResult::Complete) -> |batch|::BatchResult::Refused { source_id: 0, error: result },
-                !page_imports(@product_pool[..length], parsed, 0, 1, Origin::Build, @workspace.packages, @mutable workspace.requests, 0) ->
+                !page_imports_unbound(@product_pool[..length], parsed, 0, 1, Origin::Build, @mutable workspace.requests, 0) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
                     workspace.captured.used = match workspace.requests.local_count == 0 {
@@ -1378,7 +1590,7 @@ machine discover_retained_with_prelude(
         Discovery::Read { limit, first, end } -> {
             transition {
                 cursor > limit || limit != workspace.requests.local_count -> |batch|::BatchResult::InvalidSource,
-                !load_retained(@workspace.requests, @workspace.successors, @successor_pool[..], @workspace.packages, origin, bytes, entries, inventory, @mutable product_pool[..], @mutable workspace.captured, cursor) ->
+                !load_retained_unbound(@workspace.requests, @workspace.successors, @successor_pool[..], origin, bytes, entries, @mutable product_pool[..], @mutable workspace.captured, cursor) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let parsed: |batch|::BatchResult = admit_pages_with_prelude(
@@ -1432,11 +1644,50 @@ machine store_member(
     }
 }
 
+machine load_retained_unbound(
+    requests: @|authored|::EntryImports,
+    frozen: @Successors,
+    successor_pool: @[u8],
+    origin: Retained,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    pool: @mutable [u8],
+    captured: @mutable |local|::Captured,
+    slot: u64
+) -> bool8
+    requires slot <= requests.local_count
+    terminates by requests.local_count - slot {
+    transition {
+        slot == requests.local_count -> true,
+        slot >= requests.local_paths.length || slot >= requests.owners.length || slot >= captured.files.length -> false,
+        _ -> {
+            let span: |custody|::TextSpan = requests.local_paths[slot];
+            transition {
+                requests.used > requests.paths.length || span.start > requests.used || span.len > requests.used - span.start -> false,
+                _ -> {
+                    let path: @[u8] = @requests.paths[span.start..span.start + span.len];
+                    let owner: u64 = requests.owners[slot];
+                    let stored: bool8 = match origin {
+                        Retained::Local -> owner == 0 && store_captured(frozen, successor_pool, path, pool, captured, slot),
+                        Retained::Bundled -> owner == 0 && store_member(bytes, entries, path, pool, captured, slot),
+                        Retained::Request -> false
+                    };
+                    transition stored {
+                        false -> false,
+                        true -> load_retained_unbound(requests, frozen, successor_pool, origin, bytes, entries, pool, captured, slot + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine load_retained(
     requests: @|authored|::EntryImports,
     frozen: @Successors,
     successor_pool: @[u8],
     graph: @|packages|::Closure,
+    packages_bufs: @|packages|::ClosureBuffers,
     origin: Retained,
     bytes: @[u8],
     entries: @[|member|::Entry],
@@ -1464,7 +1715,7 @@ public machine load_retained(
                             match owner == 0 {
                                 true -> store_member(bytes, entries, path, pool, captured, slot),
                                 false ->
-                                    match |packages|::location(graph, owner).root {
+                                    match |packages|::location(graph, packages_bufs, owner).root {
                                         |packages|::Root::Snapshot { first, end } ->
                                             first < end && end <= inventory.length && store_member(bytes, @inventory[first..end], path, pool, captured, slot),
                                         _ -> false
@@ -1475,14 +1726,41 @@ public machine load_retained(
                         false -> false,
                         true -> {
                             transition origin in Retained::Request {
-                                false -> load_retained(requests, frozen, successor_pool, graph, origin, bytes, entries, inventory, pool, captured, slot + 1),
+                                false ->
+                                    load_retained(
+                                        requests,
+                                        frozen,
+                                        successor_pool,
+                                        graph,
+                                        packages_bufs,
+                                        origin,
+                                        bytes,
+                                        entries,
+                                        inventory,
+                                        pool,
+                                        captured,
+                                        slot + 1
+                                    ),
                                 true -> {
-                                    transition owner <= graph.packages.length {
+                                    transition owner <= |packages|::packages_slice(packages_bufs).length {
                                         false -> false,
                                         true -> {
                                             captured.files[slot].has_package_identity = true;
-                                            captured.files[slot].package_identity = |packages|::identity(graph, owner);
-                                            load_retained(requests, frozen, successor_pool, graph, origin, bytes, entries, inventory, pool, captured, slot + 1)
+                                            captured.files[slot].package_identity = |packages|::identity(graph, packages_bufs, owner);
+                                            load_retained(
+                                                requests,
+                                                frozen,
+                                                successor_pool,
+                                                graph,
+                                                packages_bufs,
+                                                origin,
+                                                bytes,
+                                                entries,
+                                                inventory,
+                                                pool,
+                                                captured,
+                                                slot + 1
+                                            )
                                         }
                                     }
                                 }
@@ -1527,7 +1805,7 @@ machine scan_pages_loop(
             let start: u64 = body.start;
             transition {
                 start > product_pool.length || body.len > product_pool.length - start -> false,
-                !page_imports(@product_pool[start..start + body.len], restored, index, (index + 1) as u32, origin, @workspace.packages, @mutable workspace.requests, 0) ->
+                !page_imports_unbound(@product_pool[start..start + body.len], restored, index, (index + 1) as u32, origin, @mutable workspace.requests, 0) ->
                     false,
                 !workspace.captured.product && !workspace.child && workspace.successor_name.len == 0 && !scan_literals(@product_pool[start..start + body.len], restored, (index + 1) as u32, @mutable workspace.successors.reservations, 0) ->
                     false,
@@ -1537,13 +1815,56 @@ machine scan_pages_loop(
     }
 }
 
-public machine page_imports(
+public machine scan_pages_with_packages(
+    origin: Origin,
+    workspace: @mutable Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
+    page_additional: @|packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @[u8],
+    index: u64,
+    end: u64
+) -> bool8
+    requires index <= end {
+    scan_pages_loop_with_packages(origin, workspace, packages_bufs, @product_pool[..], page_additional, @mutable scratch.parsed, index, end)
+}
+
+machine scan_pages_loop_with_packages(
+    origin: Origin,
+    workspace: @mutable Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
+    product_pool: @[u8],
+    additional: @|packed|::Block,
+    restored: @mutable |syntax|::ParsedText,
+    index: u64,
+    end: u64
+) -> bool8
+    requires index <= end
+    terminates by end - index {
+    transition {
+        index == end -> true,
+        index == 0 || index >= end || index >= workspace.files.length || !|packed|::read(|packed|::view(additional), index - 1, restored) -> false,
+        _ -> {
+            let body: |custody|::TextSpan = workspace.files[index].source;
+            let start: u64 = body.start;
+            transition {
+                start > product_pool.length || body.len > product_pool.length - start -> false,
+                !page_imports(@product_pool[start..start + body.len], restored, index, (index + 1) as u32, origin, @workspace.packages, packages_bufs, @mutable workspace.requests, 0) ->
+                    false,
+                !workspace.captured.product && !workspace.child && workspace.successor_name.len == 0 && !scan_literals(@product_pool[start..start + body.len], restored, (index + 1) as u32, @mutable workspace.successors.reservations, 0) ->
+                    false,
+                _ -> scan_pages_loop_with_packages(origin, workspace, packages_bufs, product_pool, additional, restored, index + 1, end)
+            }
+        }
+    }
+}
+
+public machine page_imports_unbound(
     source: @[u8],
     page: @|source_declarations|::Page,
     source_id: u64,
     generation: u32,
     origin: Origin,
-    graph: @|packages|::Closure,
     imports: @mutable |authored|::EntryImports,
     index: u64
 ) -> bool8
@@ -1557,7 +1878,71 @@ public machine page_imports(
         |source_declarations|::Import::Skip -> {
             transition index < |authored|::IMPORT_CAPACITY {
                 false -> false,
-                true -> page_imports(source, page, source_id, generation, origin, graph, imports, index + 1)
+                true -> page_imports_unbound(source, page, source_id, generation, origin, imports, index + 1)
+            }
+        },
+        |source_declarations|::Import::Request { begin, end } -> {
+            transition {
+                index >= |authored|::IMPORT_CAPACITY || index >= roots.imports.length || begin >= end || end > roots.members.length -> false,
+                _ -> {
+                    let selected: bool8 = match {
+                        !product ->
+                            |authored|::request(
+                                source,
+                                source_id,
+                                generation,
+                                |import_paths|::root(roots.imports[index]),
+                                @roots.members[begin..end],
+                                index,
+                                imports
+                            ),
+                        has_packages(origin) -> false,
+                        _ ->
+                            |local_sources|::request(
+                                source,
+                                source_id,
+                                generation,
+                                |import_paths|::root(roots.imports[index]),
+                                @roots.members[begin..end],
+                                index,
+                                imports
+                            )
+                    };
+                    transition selected {
+                        false -> false,
+                        true -> page_imports_unbound(source, page, source_id, generation, origin, imports, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine page_imports(
+    source: @[u8],
+    page: @|source_declarations|::Page,
+    source_id: u64,
+    generation: u32,
+    origin: Origin,
+    graph: @|packages|::Closure,
+    packages_bufs: @|packages|::ClosureBuffers,
+    imports: @mutable |authored|::EntryImports,
+    index: u64
+) -> bool8
+    requires index <= |authored|::IMPORT_CAPACITY
+    terminates by |authored|::IMPORT_CAPACITY - index {
+    let product: bool8 = !(origin in Origin::Build);
+    let roots: @|parser|::ParsedRootItems = @page.roots;
+    let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
+    let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(packages_bufs);
+    let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
+    transition |source_declarations|::page_import(page, source_id, generation, index, product, imports.capture_only) {
+        |source_declarations|::Import::End -> true,
+        |source_declarations|::Import::Invalid -> false,
+        |source_declarations|::Import::Skip -> {
+            transition index < |authored|::IMPORT_CAPACITY {
+                false -> false,
+                true -> page_imports(source, page, source_id, generation, origin, graph, packages_bufs, imports, index + 1)
             }
         },
         |source_declarations|::Import::Request { begin, end } -> {
@@ -1576,8 +1961,8 @@ public machine page_imports(
                                 imports
                             ),
                         has_packages(origin) ->
-                            |packages|::readable(graph) && graph.count <= graph.packages.length && graph.length <= graph.edges.length && graph.used <= graph.aliases.length
-                                && |authored|::select_import(
+                            |packages|::readable(graph, packages_bufs) && graph.count <= pkg_slice.length && graph.length <= edges_slice.length
+                                && graph.used <= aliases_slice.length && |authored|::select_import(
                                 source,
                                 source_id,
                                 generation,
@@ -1586,9 +1971,9 @@ public machine page_imports(
                                 index,
                                 imports,
                                 |authored|::Scope::Product { root: graph.root },
-                                @graph.packages[..graph.count],
-                                @graph.edges[..graph.length],
-                                @graph.aliases[..graph.used]
+                                @pkg_slice[..graph.count],
+                                @edges_slice[..graph.length],
+                                @aliases_slice[..graph.used]
                             ),
                         _ ->
                             |local_sources|::request(
@@ -1603,7 +1988,7 @@ public machine page_imports(
                     };
                     transition selected {
                         false -> false,
-                        true -> page_imports(source, page, source_id, generation, origin, graph, imports, index + 1)
+                        true -> page_imports(source, page, source_id, generation, origin, graph, packages_bufs, imports, index + 1)
                     }
                 }
             }
@@ -1762,7 +2147,7 @@ public machine parse_supplied(
                 let size: u64 = file.source.len;
                 transition {
                     limit > product_pool.length || start > limit || size > limit - start -> false,
-                    !page_imports(@product_pool[start..start + size], restored, id, (id + 1) as u32, Origin::Build, @workspace.packages, imports, 0) -> false,
+                    !page_imports_unbound(@product_pool[start..start + size], restored, id, (id + 1) as u32, Origin::Build, imports, 0) -> false,
                     _ -> collect(workspace, product_pool, additional, restored, imports, limit, id + 1, end)
                 }
             }
@@ -1819,6 +2204,60 @@ public machine prepare_product(
     complete: |batch|::BatchResult
 ) -> |batch|::BatchResult
     crashes? Trap {
+    mutable empty_packages: [|graph|::PackageKeyDigest; 1];
+    transition has_packages(origin) {
+        true -> |batch|::BatchResult::InvalidSource,
+        false ->
+            prepare_product_with_packages_slice(
+                origin,
+                logical_path,
+                private_count,
+                workspace,
+                @empty_packages[..0],
+                false,
+                additional,
+                scratch,
+                product_pool,
+                complete
+            )
+    }
+}
+
+public machine prepare_product_with_packages(
+    origin: Origin,
+    logical_path: @[u8],
+    private_count: u64,
+    workspace: @mutable Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8],
+    complete: |batch|::BatchResult
+) -> |batch|::BatchResult
+    crashes? Trap {
+    let graph: @|packages|::Closure = @workspace.packages;
+    let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
+    let pkgs_ok: bool8 = |packages|::readable(graph, packages_bufs) && graph.count <= pkg_slice.length;
+    let pkgs_view: @[|graph|::PackageKeyDigest] = match pkgs_ok {
+        true -> @pkg_slice[..graph.count],
+        false -> @pkg_slice[..0]
+    };
+    prepare_product_with_packages_slice(origin, logical_path, private_count, workspace, pkgs_view, pkgs_ok, additional, scratch, product_pool, complete)
+}
+
+machine prepare_product_with_packages_slice(
+    origin: Origin,
+    logical_path: @[u8],
+    private_count: u64,
+    workspace: @mutable Workspace,
+    pkg_view: @[|graph|::PackageKeyDigest],
+    pkgs_ok: bool8,
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8],
+    complete: |batch|::BatchResult
+) -> |batch|::BatchResult
+    crashes? Trap {
     let count: u64 = workspace.retained;
     let offset: u64 = workspace.captured.used;
     transition {
@@ -1844,7 +2283,6 @@ public machine prepare_product(
             // Authored entry modules require signatures even without an
             // import from the selected machine's file, so preserve
             // `workspace.prepared.roots.implementations` in place.
-            let graph: @|packages|::Closure = @workspace.packages;
             let assembled: bool8 = match {
                 count == 1 && origin in Origin::Bound && !has_packages(origin) ->
                     |local_sources|::assemble_member_preserving_implementations(
@@ -1857,9 +2295,9 @@ public machine prepare_product(
                 author.has_package_identity ->
                     match has_packages(origin) {
                         true ->
-                            |packages|::readable(graph) && graph.count <= graph.packages.length && |local_sources|::assemble_product_preserving_implementations(
+                            pkgs_ok && |local_sources|::assemble_product_preserving_implementations(
                                 author.package_identity,
-                                @graph.packages[..graph.count],
+                                pkg_view,
                                 private_count,
                                 @workspace.requests,
                                 @mutable workspace.files[..],
@@ -1871,7 +2309,7 @@ public machine prepare_product(
                         false ->
                             |local_sources|::assemble_product_preserving_implementations(
                                 author.package_identity,
-                                @graph.packages[..0],
+                                @pkg_view[..0],
                                 private_count,
                                 @workspace.requests,
                                 @mutable workspace.files[..],

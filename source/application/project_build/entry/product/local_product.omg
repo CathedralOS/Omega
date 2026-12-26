@@ -1,10 +1,10 @@
-use {syntax_trees_text}/types/types.omg as syntax_types;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 // Resolve all executed paths before narrowing the Product to one target.
 // The interpreter never supplies a file, a symbol or a machine index.
 use {wire}/codec_bytes.omg as wire;
 use activation/returned_plan.omg as returned;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_planning_product}/checked_product.omg as checked;
@@ -53,22 +53,59 @@ public data Selection [copy] {
 // needed for checking an entry, without keeping parser pages alive.
 public const ENTRY_CAPACITY: u64 = |bindings|::MAX_ROOT_BINDINGS;
 
-public data Parameters {
+public data Parameters [copy] {
+    offset: u64;
     count: u64;
-    restricted: [bool8; |syntax_types|::TYPE_NODE_CAPACITY];
+}
+
+public data ParameterPool [linear] {
+    restricted: |db|::DynamicBuffer<bool8>;
+}
+
+public data ParameterPoolOutcome {
+    case Ok(pool: ParameterPool);
+    case Failed;
+}
+
+public machine allocate_parameter_pool(
+) -> ParameterPoolOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<bool8>(0u64) {
+        |db|::CreateOutcome::<bool8>::Failed -> ParameterPoolOutcome::Failed,
+        |db|::CreateOutcome::<bool8>::Ok { buffer as restricted } -> ParameterPoolOutcome::Ok { pool: ParameterPool { restricted: move restricted } }
+    }
+}
+
+public machine release_parameter_pool(
+    pool: ParameterPool
+)
+    reaches |vm|::OsPageMemory {
+    let { restricted } = move pool;
+    |db|::release::<bool8>(move restricted);
 }
 
 public machine capture_modes(
     items: @[|machines|::StateParameterNode],
+    pool: @mutable ParameterPool,
     output: @mutable Parameters
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let start: u64 = |db|::len::<bool8>(@pool.restricted);
+    let end: u64 = start +| items.length;
+    output.offset = start;
     output.count = 0;
     transition {
-        items.length > output.restricted.length -> false,
+        end < start || end - start != items.length || !|db|::ensure_len_zeroed_in_place::<bool8>(@mutable pool.restricted, end) -> false,
         _ -> {
-            modes(items, @mutable output.restricted[..items.length], 0);
-            output.count = items.length;
-            true
+            let dest: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable pool.restricted);
+            transition end > dest.length {
+                true -> false,
+                false -> {
+                    modes(items, @mutable dest[start..end], 0);
+                    output.count = items.length;
+                    true
+                }
+            }
         }
     }
 }
@@ -96,10 +133,12 @@ public machine select(
     pages: @[|imported|::Page],
     product: @|symbols|::ResolvedSyntaxSideTable,
     parameters: @[Parameters],
+    parameter_pool: @ParameterPool,
     typed: @|types|::TypedSyntaxSideTable,
     target: u8,
     planned_index: u64
-) -> Selection {
+) -> Selection
+    reaches |vm|::OsPageMemory {
     mutable missing: |imported|::MissingMember;
     mutable admitted: |bindings|::AdmittedRootBindingTable;
     let status: u8 = |imported|::collect_local(roots, build_file, source, pages, product, @mutable missing, @mutable admitted);
@@ -110,7 +149,7 @@ public machine select(
         status != |bindings|::ROOT_BIND_OK || admitted.count != roots.count || admitted.count > admitted.rows.length -> Selection::Refused,
         !slot.exists || slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY -> Selection::Refused,
         slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 -> Selection::Refused,
-        _ -> check_bindings(roots, product, parameters, typed, @admitted.rows[..admitted.count], slot, planned_index, 0)
+        _ -> check_bindings(roots, product, parameters, parameter_pool, typed, @admitted.rows[..admitted.count], slot, planned_index, 0)
     }
 }
 
@@ -183,14 +222,17 @@ data ParameterMode [copy] {
 machine parameter_mode(
     pool: @|types|::TypePool,
     parameters: @Parameters,
+    parameter_pool: @ParameterPool,
     position: u64,
     argument: u32
 ) -> ParameterMode {
+    let restricted_slice: @[bool8] = |db|::as_slice::<bool8>(@parameter_pool.restricted);
+    let index: u64 = parameters.offset +| (position -| 1u64);
     transition {
-        position == 0 || position > parameters.count || position > parameters.restricted.length || argument == |types|::TYPE_NONE -> ParameterMode::Invalid,
+        position == 0 || position > parameters.count || index >= restricted_slice.length || argument == |types|::TYPE_NONE -> ParameterMode::Invalid,
         _ -> {
             transition {
-                parameters.restricted[position - 1] -> ParameterMode::Incompatible,
+                restricted_slice[index] -> ParameterMode::Incompatible,
                 |types|::type_kind(pool, argument) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(pool, argument) == |types|::REF_ACCESS_MUTABLE ->
                     ParameterMode::Incompatible,
                 _ -> ParameterMode::Ordinary
@@ -281,6 +323,7 @@ machine check_bindings(
     roots: @|executed|::Executed,
     product: @|symbols|::ResolvedSyntaxSideTable,
     parameters: @[Parameters],
+    parameter_pool: @ParameterPool,
     typed: @|types|::TypedSyntaxSideTable,
     rows: @[|bindings|::AdmittedRootBindingRow],
     primary: |targets|::EntrySlotInfo,
@@ -318,7 +361,7 @@ machine check_bindings(
                     let mode: ParameterMode = match {
                         actual != 1 -> ParameterMode::Ordinary,
                         page >= parameters.length -> ParameterMode::Invalid,
-                        _ -> parameter_mode(@typed.pool, @parameters[page], parameter, argument)
+                        _ -> parameter_mode(@typed.pool, @parameters[page], parameter_pool, parameter, argument)
                     };
                     transition {
                         |symbols|::type_parameters_get(product, symbol - 1).count != 0 -> Selection::Refused,
@@ -355,7 +398,7 @@ machine check_bindings(
                                 index: index,
                                 name: |symbols|::machine_name_spans_get(product, symbol - 1).span
                             },
-                        _ -> check_bindings(roots, product, parameters, typed, rows, primary, planned_index, index + 1)
+                        _ -> check_bindings(roots, product, parameters, parameter_pool, typed, rows, primary, planned_index, index + 1)
                     }
                 }
             }
@@ -442,11 +485,13 @@ public machine admit(
     companion: @|sites|::Companions,
     target: u8,
     policy: @mutable |providers|::Targeted,
+    policy_bufs: @mutable |providers|::ExecutedBuffers,
     selected: @mutable SelectedRoots
-) -> Admission {
+) -> Admission
+    reaches |vm|::OsPageMemory {
     policy.target = |catalog|::TARGET_NONE;
     policy.original = |tickets|::Receiver { .. };
-    |providers|::clear(@mutable policy.requests, @mutable session_buffers.targeted_provider_names);
+    |providers|::clear(@mutable policy.requests, @mutable session_buffers.targeted_provider_names, policy_bufs);
     $selected = |executed|::Executed { .. };
     transition invocation {
         |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination,.. } -> {
@@ -468,19 +513,20 @@ public machine admit(
                 true -> roots.enabled_unsafe_atoms.bits == 0,
                 false -> roots.enabled_unsafe_atoms.bits != 0 && (roots.enabled_unsafe_atoms.bits & 240u8) == 0u8
             };
-            let artifact_status: u8 = match session.host.artifact_count <= session.host.artifacts.length {
+            let artifacts_view: @[|checked|::RequiredArtifactRow] = |requests|::artifacts_slice(@session_buffers.host_bufs);
+            let artifact_status: u8 = match session.host.artifact_count <= artifacts_view.length {
                 false -> |checked|::ARTIFACT_ERR_CAPACITY,
                 true ->
                     |checked|::validate_artifact_only_completion(
                         session.host.artifact_only_requests != 0u64,
                         roots.committed,
                         roots.provider_count,
-                        @session.host.artifacts[..session.host.artifact_count],
+                        @artifacts_view[..session.host.artifact_count],
                         session.host.artifact_count
                     )
             };
             let product_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target));
-            let export_status: u8 = |returned_native|::validate_exports(@session.native, product_target, false);
+            let export_status: u8 = |returned_native|::validate_exports(@session.native, @session_buffers.returned_native, product_target, false);
             let local: bool8 = |installed|::pending(session) == 0;
             transition {
                 !named -> Admission::NotApplication,
@@ -499,7 +545,7 @@ public machine admit(
                 roots.native_count != 0 && !|tickets|::returned_to(roots, session.native.owner) -> Admission::WrongOwner,
                 roots.group_count != 0 && !|tickets|::returned_to(roots, session.groups.owner) -> Admission::WrongOwner,
                 local && !local_tickets_accounted(roots) -> Admission::UnaccountedTickets,
-                (!local || roots.provider_count != 0) && !|providers|::for_target(companion, @session_buffers.published_names.providers, @session.host, session.last_activation, session.host.roots.original, @session.providers, @session_buffers.provider_names, product_target, policy, @mutable session_buffers.targeted_provider_names) ->
+                (!local || roots.provider_count != 0) && !|providers|::for_target(companion, @session_buffers.published_names.providers, @session.host, session.last_activation, session.host.roots.original, @session.providers, @session_buffers.provider_names, @session_buffers.returned_providers, product_target, policy, @mutable session_buffers.targeted_provider_names, policy_bufs) ->
                     Admission::InvalidProviders,
                 !|executed|::retain(@session.host.roots, owner, |companion_names|::raw_bytes(@session_buffers.published_names.roots), |companion_names|::raw_starts(@session_buffers.published_names.roots), |companion_names|::raw_lengths(@session_buffers.published_names.roots), session_buffers.published_names.roots.count, session_buffers.published_names.roots.byte_len, selected) ->
                     Admission::InvalidBindings,
@@ -542,21 +588,23 @@ public machine after_packages(
     graph: @|packages|::Closure,
     host: @|requests|::Host,
     policy: @|providers|::Targeted,
+    policy_bufs: @|providers|::ExecutedBuffers,
     target: u8
 ) -> PlanResult {
     let count: u64 = graph.pending_providers;
     let product_count: u64 = policy.requests.count;
+    let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
     transition {
         !(graph.status in |packages|::Status::Closed) || graph.requires_admission -> PlanResult::NeedsPackages,
         count != host.roots.provider_count || product_count > count -> PlanResult::Refused,
         count == 0 -> PlanResult::Planned,
-        count > host.roots.providers.length || product_count > policy.requests.rows.length -> PlanResult::Refused,
+        count > host.roots.providers.length || product_count > policy_rows.length -> PlanResult::Refused,
         policy.target >= |catalog|::TARGET_COUNT || policy.target != |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target)) ->
             PlanResult::Refused,
         policy.original.root == 0 || policy.original.root != host.roots.original.root || policy.original.record_type != host.roots.original.record_type ->
             PlanResult::Refused,
         !|tickets|::returned_to(@host.roots, policy.requests.owner) -> PlanResult::Refused,
-        !matches(@host.roots.providers[..count], @policy.requests.rows[..product_count], 0, 0) -> PlanResult::Refused,
+        !matches(@host.roots.providers[..count], @policy_rows[..product_count], 0, 0) -> PlanResult::Refused,
         product_count == 0 -> PlanResult::Planned,
         _ -> PlanResult::NeedsProviders
     }
@@ -613,6 +661,7 @@ public machine plan_test_package(
     invocation: |receiver|::Invocation,
     text: @[u8],
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     candidates: @mutable |children|::Workspace,
     planning: @mutable Planning,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
@@ -626,7 +675,7 @@ public machine plan_test_package(
         !|returned|::apply(invocation, text, @mutable planning.manifest, manifest_buffers) -> PlanResult::Refused,
         planning.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE -> PlanResult::Refused,
         _ -> {
-            let joined: |children|::Result = |planned|::apply(host, candidates, @mutable planning.manifest, manifest_buffers);
+            let joined: |children|::Result = |planned|::apply(host, host_bufs, candidates, @mutable planning.manifest, manifest_buffers);
             match joined {
                 |children|::Result::Checked { count } -> {
                     |planner|::plan_build_manifest(
@@ -663,6 +712,7 @@ public machine plan(
     roots: @|executed|::Executed,
     expressions: @|values|::ExpressionTable,
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     candidates: @mutable |children|::Workspace,
     planning: @mutable Planning,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
@@ -680,7 +730,7 @@ public machine plan(
         _ -> {
             let joined: |children|::Result = match host.registrations.count == 0 {
                 true -> |children|::Result::Checked { count: 0 },
-                false -> |planned|::apply(host, candidates, @mutable planning.manifest, manifest_buffers)
+                false -> |planned|::apply(host, host_bufs, candidates, @mutable planning.manifest, manifest_buffers)
             };
             transition joined {
                 |children|::Result::Checked { count } ->

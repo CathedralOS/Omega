@@ -7,6 +7,7 @@ use project_build/inputs/page_slabs.omg;
 use project_build/queries/bundled_input.omg as bundle;
 use project_build/queries/bundled_query_pages.omg as hosted_pages;
 use project_build/queries/query_pages.omg as pages;
+use project_build/queries/query_handoff.omg as tracked;
 use project_build/queries/standalone_query.omg as core;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/host/dependencies/dependency_requests.omg as requests;
@@ -40,7 +41,9 @@ public machine answer_in_workspace(
     execution: @mutable |activation|::InterpreterWorkspace,
     interp_vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
+    trace_buffers: @mutable |tracked|::TraceBuffers,
     work: @mutable |core|::Workspace,
+    dep_packages_bufs: @mutable |packages|::ClosureBuffers,
     work_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
@@ -54,7 +57,16 @@ public machine answer_in_workspace(
             match |hosted_pages|::installed(library, library_buffers, library_bytes, index, slot) {
                 |hosted_pages|::Pinned::Unavailable -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::MissingQueryProduct),
                 |hosted_pages|::Pinned::Verified { directory } -> {
-                    transition !populate_deps(library, library_buffers, library_bytes, @execution.dependencies.host, directory, work) {
+                    transition !populate_deps(
+                            library,
+                            library_buffers,
+                            library_bytes,
+                            @execution.dependencies.host,
+                            @session_buffers.host_bufs,
+                            directory,
+                            work,
+                            dep_packages_bufs
+                        ) {
                         true -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 42u8 }),
                         false ->
                             hosted(
@@ -69,7 +81,9 @@ public machine answer_in_workspace(
                                 execution,
                                 interp_vm,
                                 session_buffers,
+                                trace_buffers,
                                 work,
+                                dep_packages_bufs,
                                 work_slabs,
                                 product
                             )
@@ -102,31 +116,50 @@ public machine answer(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition |frontend|::stage03_workspace_create() {
-        |frontend|::Stage03WorkspaceCreateOutcome::Failed -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity),
-        |frontend|::Stage03WorkspaceCreateOutcome::Ok { workspace as owned } -> {
-            mutable storage: |frontend|::Stage03Workspace = move owned;
-            let result: |receiver|::Invocation = answer_with_product(
-                paused,
-                entry,
-                artifact,
-                publication,
-                roots,
-                inputs,
-                input_slabs,
-                library,
-                library_buffers,
-                library_bytes,
-                index,
-                slot,
-                execution,
-                interp_vm,
-                session_buffers,
-                work,
-                work_slabs,
-                @mutable storage
-            );
-            |frontend|::stage03_workspace_release(move storage);
+    transition |tracked|::allocate_trace_buffers() {
+        |tracked|::TraceBuffersOutcome::Failed -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity),
+        |tracked|::TraceBuffersOutcome::Ok { buffers as owned_trace } -> {
+            mutable trace_buffers: |tracked|::TraceBuffers = move owned_trace;
+            let result: |receiver|::Invocation = match |packages|::allocate_closure_buffers() {
+                |packages|::ClosureBuffersOutcome::Failed -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity),
+                |packages|::ClosureBuffersOutcome::Ok { buffers as owned_dep_pkgs } -> {
+                    mutable dep_packages_bufs: |packages|::ClosureBuffers = move owned_dep_pkgs;
+                    let inner_res: |receiver|::Invocation = match |frontend|::stage03_workspace_create() {
+                        |frontend|::Stage03WorkspaceCreateOutcome::Failed ->
+                            |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity),
+                        |frontend|::Stage03WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+                            mutable storage: |frontend|::Stage03Workspace = move owned;
+                            let inner: |receiver|::Invocation = answer_with_product(
+                                paused,
+                                entry,
+                                artifact,
+                                publication,
+                                roots,
+                                inputs,
+                                input_slabs,
+                                library,
+                                library_buffers,
+                                library_bytes,
+                                index,
+                                slot,
+                                execution,
+                                interp_vm,
+                                session_buffers,
+                                @mutable trace_buffers,
+                                work,
+                                @mutable dep_packages_bufs,
+                                work_slabs,
+                                @mutable storage
+                            );
+                            |frontend|::stage03_workspace_release(move storage);
+                            inner
+                        }
+                    };
+                    |packages|::release_closure_buffers(move dep_packages_bufs);
+                    inner_res
+                }
+            };
+            |tracked|::release_trace_buffers(move trace_buffers);
             result
         }
     }
@@ -148,7 +181,9 @@ machine answer_with_product(
     execution: @mutable |activation|::InterpreterWorkspace,
     interp_vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
+    trace_buffers: @mutable |tracked|::TraceBuffers,
     work: @mutable |core|::Workspace,
+    dep_packages_bufs: @mutable |packages|::ClosureBuffers,
     work_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
@@ -163,7 +198,16 @@ machine answer_with_product(
             match |hosted_pages|::installed(library, library_buffers, library_bytes, index, slot) {
                 |hosted_pages|::Pinned::Unavailable -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::MissingQueryProduct),
                 |hosted_pages|::Pinned::Verified { directory } -> {
-                    transition !populate_deps(library, library_buffers, library_bytes, @execution.dependencies.host, directory, work) {
+                    transition !populate_deps(
+                            library,
+                            library_buffers,
+                            library_bytes,
+                            @execution.dependencies.host,
+                            @session_buffers.host_bufs,
+                            directory,
+                            work,
+                            dep_packages_bufs
+                        ) {
                         true -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 42u8 }),
                         false ->
                             hosted(
@@ -178,7 +222,9 @@ machine answer_with_product(
                                 execution,
                                 interp_vm,
                                 session_buffers,
+                                trace_buffers,
                                 work,
+                                dep_packages_bufs,
                                 work_slabs,
                                 product
                             )
@@ -197,17 +243,22 @@ machine populate_deps<'bytes, 'members>(
     library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     directory: |hosted_pages|::Directory<'bytes, 'members>,
-    work: @mutable |core|::Workspace
-) -> bool8 {
-    |packages|::reset(@mutable work.dep_packages);
+    work: @mutable |core|::Workspace,
+    dep_packages_bufs: @mutable |packages|::ClosureBuffers
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |packages|::reset(@mutable work.dep_packages, dep_packages_bufs);
     work.dep_used = 0;
     let dep_count: u64 = host.registrations.count;
     let audit_records: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@library_buffers.audit.records);
     let catalog_view: @[|catalog|::Entry] = |db|::as_slice::<|catalog|::Entry>(@library_buffers.catalog);
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_text: @[u8] = |requests|::text_slice(host_bufs);
     transition {
         dep_count == 0 -> true,
-        !library.opened || dep_count > host.dependencies.length || host.used > host.text.length -> false,
+        !library.opened || dep_count > host_deps.length || host.used > host_text.length -> false,
         _ ->
             match library.library {
                 |snapshot|::Snapshot::Verified { count as entries, used, identity } ->
@@ -220,7 +271,12 @@ machine populate_deps<'bytes, 'members>(
                                 _ -> 0
                             };
                             work.dep_packages.root = issuer_key;
-                            transition !insert_package(@mutable work.dep_packages, issuer_key, |packages|::Root::Bundled { directory: issuer_dir }) {
+                            transition !insert_package(
+                                    @mutable work.dep_packages,
+                                    dep_packages_bufs,
+                                    issuer_key,
+                                    |packages|::Root::Bundled { directory: issuer_dir }
+                                ) {
                                 true -> false,
                                 false -> {
                                     mutable catalog_scratch: [|catalog|::Entry; 256];
@@ -234,10 +290,13 @@ machine populate_deps<'bytes, 'members>(
                                                 @library_bytes[..used],
                                                 @audit_records[..entries],
                                                 host,
+                                                host_deps,
+                                                host_text,
                                                 dep_count,
                                                 issuer_key,
                                                 catalog_view,
                                                 work,
+                                                dep_packages_bufs,
                                                 0
                                             )
                                         },
@@ -256,23 +315,30 @@ machine populate_deps<'bytes, 'members>(
                                                 @library_bytes[..used],
                                                 @audit_records[..entries],
                                                 host,
+                                                host_deps,
+                                                host_text,
                                                 dep_count,
                                                 issuer_key,
                                                 @catalog_scratch[..],
                                                 work,
+                                                dep_packages_bufs,
                                                 0
                                             )
                                         }
                                     };
                                     transition !ok {
                                         true -> {
-                                            |packages|::reset(@mutable work.dep_packages);
+                                            |packages|::reset(@mutable work.dep_packages, dep_packages_bufs);
                                             work.dep_used = 0;
                                             false
                                         },
                                         false -> {
-                                            work.dep_packages.status = |packages|::validate(@mutable work.dep_packages, |graph|::DECL_PACKAGE);
-                                            |packages|::readable(@work.dep_packages)
+                                            work.dep_packages.status = |packages|::validate(
+                                                @mutable work.dep_packages,
+                                                dep_packages_bufs,
+                                                |graph|::DECL_PACKAGE
+                                            );
+                                            |packages|::readable(@work.dep_packages, dep_packages_bufs)
                                         }
                                     }
                                 }
@@ -285,27 +351,38 @@ machine populate_deps<'bytes, 'members>(
 
     machine insert_package(
         closure: @mutable |packages|::Closure,
+        closure_bufs: @mutable |packages|::ClosureBuffers,
         key: |graph|::PackageKeyDigest,
         root: |packages|::Root
-    ) -> bool8 {
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
         let count: u64 = closure.count;
-        transition count > closure.packages.length || count > closure.locations.length {
+        transition !|packages|::ensure_package_capacity(closure_bufs, count +| 1u64) {
             true -> false,
             false -> {
-                let limit: u64 = match count < closure.packages.length {
-                    true -> |planner|::insert_sorted_digest(@mutable closure.packages[..], count, key),
-                    false -> count
-                };
-                let at: u64 = |graph|::binary_search_package(@closure.packages[..limit], @key);
-                transition {
-                    at >= limit -> false,
-                    limit == count -> true,
-                    count >= closure.locations.length -> false,
-                    _ -> {
-                        shift_locations(@mutable closure.locations[..], at, count);
-                        closure.locations[at] = |packages|::Location { root: root, text: |views|::FieldSpan { .. } };
-                        closure.count = limit;
-                        true
+                let pkg_len: u64 = |packages|::packages_slice(closure_bufs).length;
+                let loc_len: u64 = |packages|::locations_slice(closure_bufs).length;
+                transition count >= pkg_len || count >= loc_len {
+                    true -> false,
+                    false -> {
+                        let limit: u64 = |planner|::insert_sorted_digest(|packages|::packages_mut_slice(closure_bufs), count, key);
+                        let at: u64 = find_package_slot(closure_bufs, limit, @key);
+                        transition {
+                            at >= limit -> false,
+                            limit == count -> true,
+                            _ -> {
+                                let locs_mut: @mutable [|packages|::Location] = |packages|::locations_mut_slice(closure_bufs);
+                                transition count >= locs_mut.length {
+                                    true -> false,
+                                    false -> {
+                                        shift_locations(locs_mut, at, count);
+                                        locs_mut[at] = |packages|::Location { root: root, text: |views|::FieldSpan { .. } };
+                                        closure.count = limit;
+                                        true
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -328,23 +405,57 @@ machine populate_deps<'bytes, 'members>(
         }
     }
 
+    machine find_package_slot(
+        closure_bufs: @|packages|::ClosureBuffers,
+        limit: u64,
+        key: @|graph|::PackageKeyDigest
+    ) -> u64 {
+        let pkgs_view: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(closure_bufs);
+        transition limit > pkgs_view.length {
+            true -> limit,
+            false -> |graph|::binary_search_package(@pkgs_view[..limit], key)
+        }
+    }
+
+    machine locate_edge_slot(
+        closure_bufs: @|packages|::ClosureBuffers,
+        count: u64,
+        used: u64,
+        edge: @|graph|::PackageDependencyEdge
+    ) -> u64 {
+        let edges_view: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(closure_bufs);
+        let aliases_view: @[u8] = |packages|::aliases_slice(closure_bufs);
+        transition count >= edges_view.length || used > aliases_view.length {
+            true -> count +| 1u64,
+            false -> find_edge_slot(@edges_view[..count], @aliases_view[..used], edge, 0)
+        }
+    }
+
     machine insert_edge(
         closure: @mutable |packages|::Closure,
+        closure_bufs: @mutable |packages|::ClosureBuffers,
         edge: |graph|::PackageDependencyEdge
-    ) -> bool8 {
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
         let count: u64 = closure.length;
         let used: u64 = closure.used;
-        transition {
-            count >= closure.edges.length || used > closure.aliases.length -> false,
-            _ -> {
-                let at: u64 = find_edge_slot(@closure.edges[..count], @closure.aliases[..used], @edge, 0);
+        transition !|packages|::ensure_edge_capacity(closure_bufs, count +| 1u64) {
+            true -> false,
+            false -> {
+                let at: u64 = locate_edge_slot(closure_bufs, count, used, @edge);
                 transition at > count {
                     true -> false,
                     false -> {
-                        shift_edges(@mutable closure.edges[..], at, count);
-                        closure.edges[at] = edge;
-                        closure.length = count + 1;
-                        true
+                        let edges_mut: @mutable [|graph|::PackageDependencyEdge] = |packages|::edges_mut_slice(closure_bufs);
+                        transition count >= edges_mut.length {
+                            true -> false,
+                            false -> {
+                                shift_edges(edges_mut, at, count);
+                                edges_mut[at] = edge;
+                                closure.length = count + 1;
+                                true
+                            }
+                        }
                     }
                 }
             }
@@ -413,19 +524,23 @@ machine populate_deps<'bytes, 'members>(
         payload: @[u8],
         entries: @[|member|::Entry],
         host: @|requests|::Host,
+        host_deps: @[|requests|::Dependency],
+        host_text: @[u8],
         dep_count: u64,
         issuer_key: |graph|::PackageKeyDigest,
         catalog_index: @[|catalog|::Entry],
         work: @mutable |core|::Workspace,
+        dep_packages_bufs: @mutable |packages|::ClosureBuffers,
         slot: u64
     ) -> bool8
+        reaches |vm|::OsPageMemory
         requires slot <= dep_count
         terminates by dep_count - slot {
         transition {
             slot == dep_count -> true,
-            slot >= host.dependencies.length || host.used > host.text.length -> false,
+            slot >= host_deps.length || host.used > host_text.length -> false,
             _ -> {
-                let row: |requests|::Dependency = host.dependencies[slot];
+                let row: |requests|::Dependency = host_deps[slot];
                 transition !(row.source in |requests|::Source::Bundled) {
                     true -> false,
                     false -> {
@@ -436,13 +551,14 @@ machine populate_deps<'bytes, 'members>(
                         };
                         let start: u64 = work.dep_used;
                         let alias_start: u64 = work.dep_packages.used;
+                        let aliases_len: u64 = |packages|::aliases_slice(dep_packages_bufs).length;
                         transition {
                             name_span.length == 0 || name_span.offset > host.used || name_span.length > host.used - name_span.offset -> false,
                             alias_span.length == 0 || alias_span.offset > host.used || alias_span.length > host.used - alias_span.offset -> false,
-                            start >= work.dep_members.length || alias_start > work.dep_packages.aliases.length -> false,
+                            start >= work.dep_members.length || alias_start != aliases_len -> false,
                             _ -> {
-                                let name: @[u8] = @host.text[name_span.offset..name_span.offset + name_span.length];
-                                let alias: @[u8] = @host.text[alias_span.offset..alias_span.offset + alias_span.length];
+                                let name: @[u8] = @host_text[name_span.offset..name_span.offset + name_span.length];
+                                let alias: @[u8] = @host_text[alias_span.offset..alias_span.offset + alias_span.length];
                                 let limits: |member|::Limits = |member|::Limits { entries: 4096u64, bytes: 268435456u64, depth: 64u64 };
                                 let retained: |member|::VerifiedMember = |bundle|::find_retained_member(library, library_buffers, name, 0u64);
                                 let acquired: |member|::Result = match retained {
@@ -469,10 +585,13 @@ machine populate_deps<'bytes, 'members>(
                                             payload,
                                             entries,
                                             host,
+                                            host_deps,
+                                            host_text,
                                             dep_count,
                                             issuer_key,
                                             catalog_index,
                                             work,
+                                            dep_packages_bufs,
                                             slot,
                                             start,
                                             alias_start,
@@ -497,10 +616,13 @@ machine populate_deps<'bytes, 'members>(
         payload: @[u8],
         entries: @[|member|::Entry],
         host: @|requests|::Host,
+        host_deps: @[|requests|::Dependency],
+        host_text: @[u8],
         dep_count: u64,
         issuer_key: |graph|::PackageKeyDigest,
         catalog_index: @[|catalog|::Entry],
         work: @mutable |core|::Workspace,
+        dep_packages_bufs: @mutable |packages|::ClosureBuffers,
         slot: u64,
         start: u64,
         alias_start: u64,
@@ -508,15 +630,16 @@ machine populate_deps<'bytes, 'members>(
         package_key: [u8; 32],
         count: u64
     ) -> bool8
-        requires slot < dep_count && start <= work.dep_members.length && alias_start <= work.dep_packages.aliases.length
+        reaches |vm|::OsPageMemory
+        requires slot < dep_count && start <= work.dep_members.length
         terminates by dep_count - slot {
         let dep_key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: package_key };
-        let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.dep_packages.aliases[..], alias_start, alias);
         transition {
-            count > work.dep_members.length - start || !copied.ok || copied.next_pos > work.dep_packages.aliases.length -> false,
-            !insert_package(@mutable work.dep_packages, dep_key, |packages|::Root::Snapshot { first: start, end: start + count }) -> false,
+            count > work.dep_members.length - start -> false,
+            !|packages|::append_alias_bytes(dep_packages_bufs, alias) -> false,
+            !insert_package(@mutable work.dep_packages, dep_packages_bufs, dep_key, |packages|::Root::Snapshot { first: start, end: start + count }) -> false,
             _ -> {
-                work.dep_packages.used = copied.next_pos;
+                work.dep_packages.used = alias_start +| alias.length;
                 let edge: |graph|::PackageDependencyEdge = |graph|::PackageDependencyEdge {
                     requester: issuer_key,
                     target: dep_key,
@@ -524,11 +647,26 @@ machine populate_deps<'bytes, 'members>(
                     alias_offset: alias_start,
                     alias_len: alias.length
                 };
-                transition !insert_edge(@mutable work.dep_packages, edge) {
+                transition !insert_edge(@mutable work.dep_packages, dep_packages_bufs, edge) {
                     true -> false,
                     false -> {
                         work.dep_used = start + count;
-                        acquire_deps(library, library_buffers, verified, payload, entries, host, dep_count, issuer_key, catalog_index, work, slot + 1)
+                        acquire_deps(
+                            library,
+                            library_buffers,
+                            verified,
+                            payload,
+                            entries,
+                            host,
+                            host_deps,
+                            host_text,
+                            dep_count,
+                            issuer_key,
+                            catalog_index,
+                            work,
+                            dep_packages_bufs,
+                            slot + 1
+                        )
                     }
                 }
             }
@@ -548,7 +686,9 @@ machine hosted<'bytes, 'members>(
     execution: @mutable |activation|::InterpreterWorkspace,
     interp_vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
+    trace_buffers: @mutable |tracked|::TraceBuffers,
     work: @mutable |core|::Workspace,
+    dep_packages_bufs: @|packages|::ClosureBuffers,
     work_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
@@ -572,7 +712,9 @@ machine hosted<'bytes, 'members>(
             execution,
             interp_vm,
             session_buffers,
+            trace_buffers,
             work,
+            dep_packages_bufs,
             @mutable work_slabs.additional,
             |page_slabs|::borrow_resolved(@mutable work_slabs.additional_bindings),
             |page_slabs|::borrow_typed(@mutable work_slabs.typed_pages),
@@ -594,7 +736,9 @@ machine hosted<'bytes, 'members>(
                 execution,
                 interp_vm,
                 session_buffers,
+                trace_buffers,
                 work,
+                dep_packages_bufs,
                 |page_slabs|::next_product_capacity(work_slabs.additional_bindings.count),
                 product
             )
@@ -616,7 +760,9 @@ machine expanded_reply<'bytes, 'members>(
     execution: @mutable |activation|::InterpreterWorkspace,
     interp_vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
+    trace_buffers: @mutable |tracked|::TraceBuffers,
     work: @mutable |core|::Workspace,
+    dep_packages_bufs: @|packages|::ClosureBuffers,
     capacity: u64,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
@@ -647,7 +793,9 @@ machine expanded_reply<'bytes, 'members>(
                         execution,
                         interp_vm,
                         session_buffers,
+                        trace_buffers,
                         work,
+                        dep_packages_bufs,
                         @mutable storage.additional,
                         |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
                         |page_slabs|::borrow_typed(@mutable storage.typed_pages),
@@ -675,7 +823,9 @@ machine expanded_reply<'bytes, 'members>(
                                         execution,
                                         interp_vm,
                                         session_buffers,
+                                        trace_buffers,
                                         work,
+                                        dep_packages_bufs,
                                         next,
                                         product
                                     )
@@ -702,7 +852,9 @@ public machine check_batch(
     target_members: @[|member|::Entry],
     target_count: u64,
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     work: @mutable |core|::Workspace,
+    dep_packages_bufs: @mutable |packages|::ClosureBuffers,
     work_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace
 ) -> CheckedPages
@@ -716,7 +868,16 @@ public machine check_batch(
             match |hosted_pages|::installed(library, library_buffers, library_bytes, index, batch_sources[index].slot) {
                 |hosted_pages|::Pinned::Unavailable -> CheckedPages::Refused,
                 |hosted_pages|::Pinned::Verified { directory } -> {
-                    transition !populate_deps(library, library_buffers, library_bytes, @execution.dependencies.host, directory, work) {
+                    transition !populate_deps(
+                            library,
+                            library_buffers,
+                            library_bytes,
+                            @execution.dependencies.host,
+                            @session_buffers.host_bufs,
+                            directory,
+                            work,
+                            dep_packages_bufs
+                        ) {
                         true -> CheckedPages::Refused,
                         false ->
                             match |core|::check_batch(
@@ -726,6 +887,7 @@ public machine check_batch(
                                     target_members,
                                     target_count,
                                     work,
+                                    dep_packages_bufs,
                                     @mutable work_slabs.additional,
                                     |page_slabs|::borrow_resolved(@mutable work_slabs.additional_bindings),
                                     |page_slabs|::borrow_typed(@mutable work_slabs.typed_pages),
@@ -741,6 +903,7 @@ public machine check_batch(
                                         target_members,
                                         target_count,
                                         work,
+                                        dep_packages_bufs,
                                         product,
                                         |page_slabs|::next_product_capacity(work_slabs.additional_bindings.count)
                                     )
@@ -756,6 +919,7 @@ machine expand_batch<'bytes, 'members>(
     target_members: @[|member|::Entry],
     target_count: u64,
     work: @mutable |core|::Workspace,
+    dep_packages_bufs: @|packages|::ClosureBuffers,
     product: @mutable |frontend|::Stage03Workspace,
     capacity: u64
 ) -> CheckedPages
@@ -777,6 +941,7 @@ machine expand_batch<'bytes, 'members>(
                         target_members,
                         target_count,
                         work,
+                        dep_packages_bufs,
                         @mutable storage.additional,
                         |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
                         |page_slabs|::borrow_typed(@mutable storage.typed_pages),
@@ -794,7 +959,7 @@ machine expand_batch<'bytes, 'members>(
                             |page_slabs|::release(move storage);
                             let next: u64 = |page_slabs|::next_product_capacity(capacity);
                             transition next > capacity {
-                                true -> expand_batch(directory, target_members, target_count, work, product, next),
+                                true -> expand_batch(directory, target_members, target_count, work, dep_packages_bufs, product, next),
                                 false -> CheckedPages::Capacity
                             }
                         }

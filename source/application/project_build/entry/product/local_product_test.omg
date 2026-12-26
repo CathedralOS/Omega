@@ -1,5 +1,7 @@
 use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {build_inputs}/dependency_graph.omg as dep_graph;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use host/bindings/installed_requests.omg as installed;
 use product/declarations/imported_member.omg as imported;
@@ -48,6 +50,18 @@ public trait LocalCaptureTests {
         crashes? Trap;
 }
 
+machine alloc_provider_bufs(
+) -> |providers|::ExecutedBuffers
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    match |providers|::allocate_buffers() {
+        |providers|::ExecutedBuffersOutcome::Ok { buffers as allocated } -> move allocated,
+        |providers|::ExecutedBuffersOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
 machine returned_application(
     storage: @mutable |buffers|::Buffers
 ) -> |local|::Admission
@@ -55,6 +69,7 @@ machine returned_application(
     crashes? Trap {
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
+    mutable policy_bufs: |providers|::ExecutedBuffers = alloc_provider_bufs();
     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 12,
         root_id: 41,
@@ -72,8 +87,10 @@ machine returned_application(
         @storage.companion,
         |targets|::PROFILE_ALPHA_BOOTSTRAP,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     );
+    |providers|::release_buffers(move policy_bufs);
     |fixture|::check(selected.count == 0 && policy.target == |catalog|::TARGET_NONE);
     admitted
 }
@@ -112,6 +129,7 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
     crashes? Trap {
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
+    mutable policy_bufs: |providers|::ExecutedBuffers = alloc_provider_bufs();
     |binding|::pair(@mutable storage.companion.roots, @mutable storage.session_buffers.published_names.roots);
     |binding|::stage(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
     storage.session.last_activation = storage.session.host.registrations.owner.activation_id;
@@ -132,16 +150,19 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::MissingBinding);
     |binding|::prepare(
         @mutable storage.session.host,
+        @mutable storage.session_buffers.host_bufs,
         @mutable storage.session_buffers.activation,
         @mutable storage.session_buffers.host_deps,
         @mutable storage.vm
     );
     |fixture|::check(|adapter|::response(
         @mutable storage.session.host,
+        @mutable storage.session_buffers.host_bufs,
         @mutable storage.session_buffers.activation,
         @mutable storage.session_buffers.host_deps,
         "",
@@ -157,12 +178,19 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::Accepted);
     |fixture|::check(policy.target == |catalog|::TARGET_NONE);
     // A dependency registration belongs to the same receiver as the entry.
     // Target profile numbers and Product target codes have different orders.
-    _ = |registrations|::issue(@mutable storage.session.host.registrations, @mutable storage.session.host.issued[..], |registrations|::Purpose::Product, 8);
+    |fixture|::check(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable storage.session_buffers.host_bufs.issued, 1u64));
+    _ = |registrations|::issue(
+        @mutable storage.session.host.registrations,
+        |adapter|::issued_mut_slice(@mutable storage.session_buffers.host_bufs),
+        |registrations|::Purpose::Product,
+        8
+    );
     |fixture|::check(storage.session.host.registrations.count == 1);
     storage.session.host.registrations.owner.activation_id = 6;
     |fixture|::check(|local|::admit(
@@ -173,6 +201,7 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::InvalidProviders);
     |fixture|::check(selected.count == 0 && policy.target == |catalog|::TARGET_NONE);
@@ -185,6 +214,7 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::Accepted);
     |fixture|::check(policy.target == |catalog|::TARGET_LINUX_X86_64 && policy.original.root == 41);
@@ -200,6 +230,7 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::WrongOwner);
     |fixture|::check(selected.count == 0 && |executed|::name_byte_len(@selected) == 0);
@@ -213,9 +244,11 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::WrongOwner);
     |fixture|::check(selected.count == 0);
+    |providers|::release_buffers(move policy_bufs);
 }
 
 public machine test_local_application_admits_authenticated_native_bindings_and_refuses_package_role(
@@ -227,17 +260,20 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     crashes? Trap {
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
+    mutable policy_bufs: |providers|::ExecutedBuffers = alloc_provider_bufs();
     |binding|::pair(@mutable storage.companion.roots, @mutable storage.session_buffers.published_names.roots);
     |binding|::stage(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
     storage.session.last_activation = storage.session.host.registrations.owner.activation_id;
     |binding|::prepare(
         @mutable storage.session.host,
+        @mutable storage.session_buffers.host_bufs,
         @mutable storage.session_buffers.activation,
         @mutable storage.session_buffers.host_deps,
         @mutable storage.vm
     );
     |fixture|::check(|adapter|::response(
         @mutable storage.session.host,
+        @mutable storage.session_buffers.host_bufs,
         @mutable storage.session_buffers.activation,
         @mutable storage.session_buffers.host_deps,
         "",
@@ -263,6 +299,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::NotApplication);
     let app_result: |receiver|::Invocation = |receiver|::Invocation::Completed {
@@ -289,6 +326,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::Accepted);
     // Negative twin: count mismatch between host.roots.native_count and session.native.count refuses fail-closed.
@@ -301,6 +339,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::UnsupportedRequests);
     storage.session.native.count = 1;
@@ -315,6 +354,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::WrongOwner);
     storage.session.native.owner = storage.session.host.roots.owner;
@@ -329,6 +369,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::UnaccountedTickets);
 
@@ -345,6 +386,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::UnsupportedRequests);
     storage.session.groups.count = 1;
@@ -357,6 +399,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::Accepted);
     |fixture|::check(selected.count == 1 && policy.requests.count == 0);
@@ -369,6 +412,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::WrongOwner);
     |fixture|::check(selected.count == 0);
@@ -386,6 +430,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::Accepted);
     storage.session.host.roots.enabled_unsafe_atoms.bits = 16;
@@ -397,6 +442,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::UnsupportedRequests);
     storage.session.host.roots.unsafe_enables = 0;
@@ -409,6 +455,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::UnsupportedRequests);
     storage.session.host.roots.enabled_unsafe_atoms.bits = 0;
@@ -431,6 +478,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::Accepted);
     let zero_proof: |receiver|::Invocation = |receiver|::Invocation::Completed {
@@ -450,20 +498,28 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::UnsupportedProofLimit);
+    |providers|::release_buffers(move policy_bufs);
 }
 
 machine register_path(
-    host: @mutable |adapter|::Host
+    host: @mutable |adapter|::Host,
+    host_bufs: @mutable |adapter|::HostBuffers
 )
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
+    |fixture|::check(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable host_bufs.issued, 1u64));
+    |fixture|::check(|db|::ensure_len_zeroed_in_place::<|adapter|::Dependency>(@mutable host_bufs.dependencies, 1u64));
+    |fixture|::check(|db|::ensure_len_zeroed_in_place::<u8>(@mutable host_bufs.text, 16u64));
+    _ = |registrations|::issue(@mutable host.registrations, |adapter|::issued_mut_slice(host_bufs), |registrations|::Purpose::Product, 8);
     |fixture|::check(host.registrations.count == 1);
-    |fixture|::check(|codec|::patch_bytes(@mutable host.text[..], 0, "lib"));
+    |fixture|::check(|codec|::patch_bytes(|adapter|::text_mut_slice(host_bufs), 0, "lib"));
     host.used = 3;
-    host.dependencies[0] = |adapter|::Dependency {
+    let deps_mut: @mutable [|adapter|::Dependency] = |adapter|::dependencies_mut_slice(host_bufs);
+    |fixture|::check(deps_mut.length >= 1u64);
+    deps_mut[0] = |adapter|::Dependency {
         source: |adapter|::Source::Path,
         locator: |views|::FieldSpan { offset: 0, length: 3 },
         ..
@@ -497,12 +553,14 @@ machine provider_activation(
     |fixture|::check(|selections|::install(@mutable storage.session.host.roots, @mutable storage.session_buffers.activation, 0, @row));
     |binding|::prepare(
         @mutable storage.session.host,
+        @mutable storage.session_buffers.host_bufs,
         @mutable storage.session_buffers.activation,
         @mutable storage.session_buffers.host_deps,
         @mutable storage.vm
     );
     |fixture|::check(|adapter|::response(
         @mutable storage.session.host,
+        @mutable storage.session_buffers.host_bufs,
         @mutable storage.session_buffers.activation,
         @mutable storage.session_buffers.host_deps,
         "",
@@ -517,7 +575,7 @@ machine provider_activation(
         |tickets|::Arguments::Target { ticket: 1, code: |catalog|::TARGET_LINUX_X86_64 as u64 }
     );
     match with_package {
-        true -> register_path(@mutable storage.session.host),
+        true -> register_path(@mutable storage.session.host, @mutable storage.session_buffers.host_bufs),
         false -> {}
     };
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
@@ -530,7 +588,8 @@ machine provider_activation(
         original.root,
         original.record_type,
         @mutable storage.session.providers,
-        @mutable storage.session_buffers.provider_names
+        @mutable storage.session_buffers.provider_names,
+        @mutable storage.session_buffers.returned_providers
     ));
     |receiver|::Invocation::Completed {
         receiver_type: original.record_type,
@@ -552,6 +611,7 @@ public machine test_local_provider_ticket_survives_entry_binding_without_package
     crashes? Trap {
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
+    mutable policy_bufs: |providers|::ExecutedBuffers = alloc_provider_bufs();
     let result: |receiver|::Invocation = provider_activation(storage, false);
     |fixture|::check(|local|::admit(
         result,
@@ -561,15 +621,13 @@ public machine test_local_provider_ticket_survives_entry_binding_without_package
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::Accepted);
     |fixture|::check(selected.count == 1 && policy.requests.count == 1 && policy.target == |catalog|::TARGET_LINUX_X86_64);
-    |fixture|::check(|providers|::applies(policy.requests.rows[0], policy.target));
-    |fixture|::check(|companion_names|::matches_text(
-        @storage.session_buffers.targeted_provider_names,
-        policy.requests.rows[0].request.provider.name,
-        "|app|::Actual"
-    ));
+    let pr0: @[|providers|::Selection] = |providers|::rows_slice(@policy_bufs);
+    |fixture|::check(pr0.length >= 1u64 && |providers|::applies(pr0[0], policy.target));
+    |fixture|::check(|companion_names|::matches_text(@storage.session_buffers.targeted_provider_names, pr0[0].request.provider.name, "|app|::Actual"));
     |fixture|::check(|local|::admit(
         result,
         @storage.session,
@@ -578,10 +636,21 @@ public machine test_local_provider_ticket_survives_entry_binding_without_package
         @storage.companion,
         |targets|::PROFILE_MACOS_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::Accepted);
-    |fixture|::check(selected.count == 1 && policy.requests.count == 1 && !|providers|::applies(policy.requests.rows[0], policy.target));
-    storage.session.providers.rows[0].request.provider.written.end = 72;
+    let pr1: @[|providers|::Selection] = |providers|::rows_slice(@policy_bufs);
+    |fixture|::check(selected.count == 1 && policy.requests.count == 1 && pr1.length >= 1u64 && !|providers|::applies(pr1[0], policy.target));
+    match true {
+        true -> {
+            let sr: @mutable [|providers|::Selection] = |providers|::rows_mut_slice(@mutable storage.session_buffers.returned_providers);
+            |fixture|::check(sr.length >= 1u64);
+            sr[0].request.provider.written.end = 72;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     |fixture|::check(|local|::admit(
         result,
         @storage.session,
@@ -590,9 +659,11 @@ public machine test_local_provider_ticket_survives_entry_binding_without_package
         @storage.companion,
         |targets|::PROFILE_MACOS_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::InvalidProviders);
     |fixture|::check(selected.count == 0 && policy.target == |catalog|::TARGET_NONE);
+    |providers|::release_buffers(move policy_bufs);
 }
 
 // The same returned ticket needs declaration checking whether its target
@@ -606,6 +677,7 @@ public machine test_package_closure_preserves_the_returning_provider_owner(
     crashes? Trap {
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
+    mutable policy_bufs: |providers|::ExecutedBuffers = alloc_provider_bufs();
     let result: |receiver|::Invocation = provider_activation(storage, true);
     |fixture|::check(|local|::admit(
         result,
@@ -615,10 +687,13 @@ public machine test_package_closure_preserves_the_returning_provider_owner(
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
         @mutable policy,
+        @mutable policy_bufs,
         @mutable selected
     ) in |local|::Admission::Accepted);
-    |fixture|::check(policy.requests.count == 1 && |providers|::applies(policy.requests.rows[0], policy.target));
+    let pr_act: @[|providers|::Selection] = |providers|::rows_slice(@policy_bufs);
+    |fixture|::check(policy.requests.count == 1 && pr_act.length >= 1u64 && |providers|::applies(pr_act[0], policy.target));
     mutable inactive: |providers|::Targeted;
+    mutable inactive_bufs: |providers|::ExecutedBuffers = alloc_provider_bufs();
     |fixture|::check(|local|::admit(
         result,
         @storage.session,
@@ -627,24 +702,85 @@ public machine test_package_closure_preserves_the_returning_provider_owner(
         @storage.companion,
         |targets|::PROFILE_MACOS_X64,
         @mutable inactive,
+        @mutable inactive_bufs,
         @mutable selected
     ) in |local|::Admission::Accepted);
-    |fixture|::check(inactive.requests.count == 1 && !|providers|::applies(inactive.requests.rows[0], inactive.target));
-    check_provider_package(@mutable storage.session.host, @storage.session_buffers.activation, @mutable policy, @inactive);
+    let pr_inact: @[|providers|::Selection] = |providers|::rows_slice(@inactive_bufs);
+    |fixture|::check(inactive.requests.count == 1 && pr_inact.length >= 1u64 && !|providers|::applies(pr_inact[0], inactive.target));
+    check_provider_package(
+        @mutable storage.session.host,
+        @mutable storage.session_buffers.host_bufs,
+        @storage.session_buffers.activation,
+        @mutable policy,
+        @mutable policy_bufs,
+        @inactive,
+        @inactive_bufs
+    );
+    |providers|::release_buffers(move inactive_bufs);
+    |providers|::release_buffers(move policy_bufs);
 }
 
 machine check_provider_package(
     host: @mutable |adapter|::Host,
+    host_bufs: @mutable |adapter|::HostBuffers,
     act_bufs: @|tickets|::ActivationBuffers,
     policy: @mutable |providers|::Targeted,
-    inactive: @|providers|::Targeted
+    policy_bufs: @mutable |providers|::ExecutedBuffers,
+    inactive: @|providers|::Targeted,
+    inactive_bufs: @|providers|::ExecutedBuffers
 )
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let target: u8 = |targets|::PROFILE_LINUX_X64;
     mutable graph: |packages|::Closure;
-    mutable work: |children|::Workspace;
-    |packages|::reset(@mutable graph);
+    mutable graph_bufs: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
+        |packages|::ClosureBuffersOutcome::Ok { buffers as gb } -> move gb,
+        |packages|::ClosureBuffersOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    transition |children|::workspace_create() {
+        |children|::WorkspaceOutcome::Failed -> {
+            |packages|::release_closure_buffers(move graph_bufs);
+            crash Trap;
+        },
+        |children|::WorkspaceOutcome::Ok { work as owned_work } -> {
+            mutable work: |children|::Workspace = move owned_work;
+            check_provider_package_with_work(
+                host,
+                host_bufs,
+                act_bufs,
+                policy,
+                policy_bufs,
+                inactive,
+                inactive_bufs,
+                target,
+                @mutable graph,
+                @mutable graph_bufs,
+                @mutable work
+            );
+            |children|::workspace_release(move work);
+            |packages|::release_closure_buffers(move graph_bufs);
+        }
+    }
+}
+
+machine check_provider_package_with_work(
+    host: @mutable |adapter|::Host,
+    host_bufs: @mutable |adapter|::HostBuffers,
+    act_bufs: @|tickets|::ActivationBuffers,
+    policy: @mutable |providers|::Targeted,
+    policy_bufs: @mutable |providers|::ExecutedBuffers,
+    inactive: @|providers|::Targeted,
+    inactive_bufs: @|providers|::ExecutedBuffers,
+    target: u8,
+    graph: @mutable |packages|::Closure,
+    graph_bufs: @mutable |packages|::ClosureBuffers,
+    work: @mutable |children|::Workspace
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    |packages|::reset(graph, graph_bufs);
     let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
@@ -654,26 +790,18 @@ machine check_provider_package(
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_PACKAGE, length: 6 },
         settings: |returned_settings|::defaults()
     };
-    |fixture|::check(|children|::retain_external(
-        host,
-        0,
-        host.issued[0].marker,
-        host.dependencies[0].alias,
-        "/project",
-        "/project/lib",
-        child,
-        0,
-        "timing",
-        @mutable work
-    ) in |children|::Result::Retained);
-    |fixture|::check(|children|::check(host, @mutable work) in |children|::Result::Checked);
+    let h_issued: @[|registrations|::Registration] = |adapter|::issued_slice(host_bufs);
+    let h_deps: @[|adapter|::Dependency] = |adapter|::dependencies_slice(host_bufs);
+    |fixture|::check(h_issued.length >= 1u64 && h_deps.length >= 1u64);
+    |fixture|::check(|children|::retain_external(host, host_bufs, 0, h_issued[0].marker, h_deps[0].alias, "/project", "/project/lib", child, 0, "timing", work) in |children|::Result::Retained);
+    |fixture|::check(|children|::check(host, host_bufs, work) in |children|::Result::Checked);
     mutable plan: |planner|::ValidatedBuildPlan;
     plan.status = |planner|::PLAN_OK;
     plan.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
     plan.dependency_count = 1;
     plan.product_name = |planner|::ManifestTextSpan { offset: 0, length: 4 };
     plan.normalized_pool_len = 4;
-    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::NeedsPackages);
+    |fixture|::check(|local|::after_packages(graph, host, policy, policy_bufs, target) in |local|::PlanResult::NeedsPackages);
     match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
@@ -688,12 +816,14 @@ machine check_provider_package(
                     mutable lp: |planner|::DynamicPlanBuffers = move local_plan_bufs;
                     |fixture|::check(|codec|::patch_bytes(|planner|::plan_text_mut(@mutable lp), 0, "demo"));
                     |fixture|::check(|packages|::finish_application(
-                        @mutable graph,
+                        graph,
+                        graph_bufs,
                         |packages|::Issuer::Local,
                         "/project",
                         host,
+                        host_bufs,
                         @local_act_bufs,
-                        @work,
+                        work,
                         @mutable plan,
                         @lp
                     ) in |packages|::Status::Closed);
@@ -711,17 +841,19 @@ machine check_provider_package(
     entry.has_package_identity = true;
     entry.package_identity.digest = graph.root.bytes;
     |fixture|::check(|declarations|::owns_entry(@plan, @build, @entry));
-    let foreign: u64 = match |provenance|::package_key_eq(entry.package_identity, |provenance|::PackageKeyIdentity { digest: graph.packages[0].bytes }) {
+    let g_pkgs: @[|dep_graph|::PackageKeyDigest] = |packages|::packages_slice(graph_bufs);
+    |fixture|::check(graph.count == 2 && g_pkgs.length >= 2u64);
+    let foreign: u64 = match |provenance|::package_key_eq(entry.package_identity, |provenance|::PackageKeyIdentity { digest: g_pkgs[0].bytes }) {
         true -> 1,
         false -> 0
     };
-    |fixture|::check(graph.count == 2 && foreign < graph.packages.length);
-    entry.package_identity.digest = graph.packages[foreign].bytes;
+    |fixture|::check(foreign < g_pkgs.length);
+    entry.package_identity.digest = g_pkgs[foreign].bytes;
     build.has_package_identity = true;
     build.package_identity = entry.package_identity;
     |fixture|::check(!|declarations|::owns_entry(@plan, @build, @entry));
-    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::NeedsProviders);
-    |fixture|::check(|local|::after_packages(@graph, host, inactive, |targets|::PROFILE_MACOS_X64) in |local|::PlanResult::NeedsProviders);
+    |fixture|::check(|local|::after_packages(graph, host, policy, policy_bufs, target) in |local|::PlanResult::NeedsProviders);
+    |fixture|::check(|local|::after_packages(graph, host, inactive, inactive_bufs, |targets|::PROFILE_MACOS_X64) in |local|::PlanResult::NeedsProviders);
     // Group-scoped provider events stay out of policy.requests and must still pass when Product rows match in execution order.
     let saved_provider_count: u64 = host.roots.provider_count;
     let saved_issued: u64 = host.roots.issued;
@@ -735,45 +867,79 @@ machine check_provider_package(
     host.roots.providers[1].scope = |tickets|::ProviderScope::Group { registration: 1 };
     host.roots.providers[1].index = 1;
     graph.pending_providers = 2;
-    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::NeedsProviders);
+    |fixture|::check(|local|::after_packages(graph, host, policy, policy_bufs, target) in |local|::PlanResult::NeedsProviders);
     // Negative twin: dropping the Product row still refuses even when a Group row is present.
     policy.requests.count = 0;
-    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::Refused);
+    |fixture|::check(|local|::after_packages(graph, host, policy, policy_bufs, target) in |local|::PlanResult::Refused);
     policy.requests.count = 1;
     host.roots.provider_count = saved_provider_count;
     host.roots.issued = saved_issued;
     host.roots.consumed = saved_consumed;
     host.roots.providers[1] = saved_second_provider;
     graph.pending_providers = saved_pending_providers;
-    |fixture|::check(|local|::after_packages(@graph, host, policy, |targets|::PROFILE_MACOS_X64) in |local|::PlanResult::Refused);
-    let row: |providers|::Selection = policy.requests.rows[0];
-    policy.requests.rows[0].target = |catalog|::TARGET_NONE;
-    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::Refused);
-    policy.requests.rows[0] = row;
-    policy.requests.rows[0].mode = |catalog|::COMP_MODE_INDEPENDENT;
-    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::Refused);
-    policy.requests.rows[0] = row;
-    policy.requests.rows[0].execution = 1;
-    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::Refused);
-    policy.requests.rows[0] = row;
+    |fixture|::check(|local|::after_packages(graph, host, policy, policy_bufs, |targets|::PROFILE_MACOS_X64) in |local|::PlanResult::Refused);
+    let row: |providers|::Selection = get_policy_row(policy_bufs, 0);
+    mutable alt: |providers|::Selection = row;
+    alt.target = |catalog|::TARGET_NONE;
+    set_policy_row(policy_bufs, 0, alt);
+    |fixture|::check(|local|::after_packages(graph, host, policy, policy_bufs, target) in |local|::PlanResult::Refused);
+    alt = row;
+    alt.mode = |catalog|::COMP_MODE_INDEPENDENT;
+    set_policy_row(policy_bufs, 0, alt);
+    |fixture|::check(|local|::after_packages(graph, host, policy, policy_bufs, target) in |local|::PlanResult::Refused);
+    alt = row;
+    alt.execution = 1;
+    set_policy_row(policy_bufs, 0, alt);
+    |fixture|::check(|local|::after_packages(graph, host, policy, policy_bufs, target) in |local|::PlanResult::Refused);
+    set_policy_row(policy_bufs, 0, row);
     let original: |tickets|::Receiver = policy.original;
     policy.original.root = 42;
-    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::Refused);
+    |fixture|::check(|local|::after_packages(graph, host, policy, policy_bufs, target) in |local|::PlanResult::Refused);
     policy.original = original;
     policy.requests.count = 0;
-    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::Refused);
+    |fixture|::check(|local|::after_packages(graph, host, policy, policy_bufs, target) in |local|::PlanResult::Refused);
     policy.requests.count = 1;
     policy.requests.owner.fingerprint[0] = 1;
-    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::Refused);
+    |fixture|::check(|local|::after_packages(graph, host, policy, policy_bufs, target) in |local|::PlanResult::Refused);
     policy.requests.owner.fingerprint[0] = 0;
-    |packages|::reset(@mutable graph);
+    |packages|::reset(graph, graph_bufs);
     |fixture|::check(graph.pending_providers == 0);
-    |packages|::retain_requests(@mutable graph, host, act_bufs, false);
+    |packages|::retain_requests(graph, host, host_bufs, act_bufs, false);
     |fixture|::check(graph.requires_admission && graph.pending_providers == 0);
-    |packages|::reset(@mutable graph);
-    host.dependencies[0].deferred_count = 1;
-    |packages|::retain_requests(@mutable graph, host, act_bufs, true);
+    |packages|::reset(graph, graph_bufs);
+    match true {
+        true -> {
+            let deps_mut: @mutable [|adapter|::Dependency] = |adapter|::dependencies_mut_slice(host_bufs);
+            |fixture|::check(deps_mut.length >= 1u64);
+            deps_mut[0].deferred_count = 1;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |packages|::retain_requests(graph, host, host_bufs, act_bufs, true);
     |fixture|::check(graph.requires_admission && graph.pending_providers == 0);
+
+    machine get_policy_row(
+        bufs: @|providers|::ExecutedBuffers,
+        index: u64
+    ) -> |providers|::Selection
+        crashes? Trap {
+        let rows: @[|providers|::Selection] = |providers|::rows_slice(bufs);
+        |fixture|::check(index < rows.length);
+        rows[index]
+    }
+
+    machine set_policy_row(
+        bufs: @mutable |providers|::ExecutedBuffers,
+        index: u64,
+        value: |providers|::Selection
+    )
+        crashes? Trap {
+        let rows: @mutable [|providers|::Selection] = |providers|::rows_mut_slice(bufs);
+        |fixture|::check(index < rows.length);
+        rows[index] = value;
+    }
 }
 
 machine select(
@@ -786,12 +952,21 @@ machine select(
     typed: @|types|::TypedSyntaxSideTable,
     target: u8,
     index: u64
-) -> |local|::Selection {
+) -> |local|::Selection
+    reaches |os_vm|::OsPageMemory {
     let pages: [|imported|::Page; 3] = |fixture|::pages(member, alias.length);
     mutable modes: [|local|::Parameters; 1];
-    transition {
-        !|local|::capture_modes(parameters, @mutable modes[0]) -> |local|::Selection::Refused,
-        _ -> |local|::select(roots, author, alias, @pages[..], product, @modes[..], typed, target, index)
+    transition |local|::allocate_parameter_pool() {
+        |local|::ParameterPoolOutcome::Failed -> |local|::Selection::Refused,
+        |local|::ParameterPoolOutcome::Ok { pool as created } -> {
+            mutable pool: |local|::ParameterPool = move created;
+            let result: |local|::Selection = match !|local|::capture_modes(parameters, @mutable pool, @mutable modes[0]) {
+                true -> |local|::Selection::Refused,
+                false -> |local|::select(roots, author, alias, @pages[..], product, @modes[..], @pool, typed, target, index)
+            };
+            |local|::release_parameter_pool(move pool);
+            result
+        }
     }
 }
 
@@ -1051,7 +1226,8 @@ machine plan(
     roots: @|executed|::Executed,
     expressions: @|values|::ExpressionTable,
     test: @mutable ApplicationPlan
-) -> |local|::PlanResult {
+) -> |local|::PlanResult
+    reaches |os_vm|::OsPageMemory {
     let invocation: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 3,
         root_id: 1,
@@ -1071,6 +1247,7 @@ machine plan(
         roots,
         expressions,
         @test.children.host,
+        @test.children.host_bufs,
         @mutable test.children.work,
         @mutable test.product,
         @mutable test.children.manifest_buffers,
@@ -1082,60 +1259,101 @@ public machine test_plan_requires_the_executed_build_operand()
     satisfies LocalPlanTests::run
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    transition |tickets|::allocate_activation_buffers() {
+    mutable ab: |tickets|::ActivationBuffers = match |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as v } -> move v,
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
+        }
+    };
+    mutable mb: |planner|::DynamicManifestBuffers = match |planner|::allocate_dynamic_manifest_buffers() {
+        |planner|::DynamicManifestBuffersOutcome::Ok { buffers as v } -> move v,
+        |planner|::DynamicManifestBuffersOutcome::Failed -> {
+            |tickets|::release_activation_buffers(move ab);
+            crash Trap;
+        }
+    };
+    mutable pb: |planner|::DynamicPlanBuffers = match |planner|::allocate_dynamic_plan_buffers() {
+        |planner|::DynamicPlanBuffersOutcome::Ok { buffers as v } -> move v,
+        |planner|::DynamicPlanBuffersOutcome::Failed -> {
+            |planner|::release_dynamic_manifest_buffers(move mb);
+            |tickets|::release_activation_buffers(move ab);
+            crash Trap;
+        }
+    };
+    mutable sb: |scope|::Buffers = match |scope|::allocate_buffers() {
+        |scope|::BuffersOutcome::Ok { buffers as v } -> move v,
+        |scope|::BuffersOutcome::Failed -> {
+            |planner|::release_dynamic_plan_buffers(move pb);
+            |planner|::release_dynamic_manifest_buffers(move mb);
+            |tickets|::release_activation_buffers(move ab);
+            crash Trap;
+        }
+    };
+    mutable wk: |children|::Workspace = match |children|::workspace_create() {
+        |children|::WorkspaceOutcome::Ok { work as v } -> move v,
+        |children|::WorkspaceOutcome::Failed -> {
+            |scope|::release_buffers(move sb);
+            |planner|::release_dynamic_plan_buffers(move pb);
+            |planner|::release_dynamic_manifest_buffers(move mb);
+            |tickets|::release_activation_buffers(move ab);
+            crash Trap;
+        }
+    };
+    mutable hb: |adapter|::HostBuffers = match |adapter|::allocate_host_buffers() {
+        |adapter|::HostBuffersOutcome::Ok { buffers as v } -> move v,
+        |adapter|::HostBuffersOutcome::Failed -> {
+            |children|::workspace_release(move wk);
+            |scope|::release_buffers(move sb);
+            |planner|::release_dynamic_plan_buffers(move pb);
+            |planner|::release_dynamic_manifest_buffers(move mb);
+            |tickets|::release_activation_buffers(move ab);
+            crash Trap;
+        }
+    };
+    mutable cb: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
+        |packages|::ClosureBuffersOutcome::Ok { buffers as v } -> move v,
+        |packages|::ClosureBuffersOutcome::Failed -> {
+            |adapter|::release_host_buffers(move hb);
+            |children|::workspace_release(move wk);
+            |scope|::release_buffers(move sb);
+            |planner|::release_dynamic_plan_buffers(move pb);
+            |planner|::release_dynamic_manifest_buffers(move mb);
+            |tickets|::release_activation_buffers(move ab);
+            crash Trap;
+        }
+    };
+    mutable test: ApplicationPlan = ApplicationPlan {
+        children: |staged|::Buffers {
+            scope_buffers: move sb,
+            closure_bufs: move cb,
+            host_bufs: move hb,
+            activation_buffers: move ab,
+            manifest_buffers: move mb,
+            plan_buffers: move pb,
+            work: move wk,
+            ..
         },
-        |tickets|::ActivationBuffersOutcome::Ok { buffers as ab } ->
-            match |planner|::allocate_dynamic_manifest_buffers() {
-                |planner|::DynamicManifestBuffersOutcome::Failed -> {
-                    |tickets|::release_activation_buffers(move ab);
-                    crash Trap;
-                },
-                |planner|::DynamicManifestBuffersOutcome::Ok { buffers as mb } ->
-                    match |planner|::allocate_dynamic_plan_buffers() {
-                        |planner|::DynamicPlanBuffersOutcome::Failed -> {
-                            |planner|::release_dynamic_manifest_buffers(move mb);
-                            |tickets|::release_activation_buffers(move ab);
-                            crash Trap;
-                        },
-                        |planner|::DynamicPlanBuffersOutcome::Ok { buffers as pb } ->
-                            match |scope|::allocate_buffers() {
-                                |scope|::BuffersOutcome::Failed -> {
-                                    |planner|::release_dynamic_plan_buffers(move pb);
-                                    |planner|::release_dynamic_manifest_buffers(move mb);
-                                    |tickets|::release_activation_buffers(move ab);
-                                    crash Trap;
-                                },
-                                |scope|::BuffersOutcome::Ok { buffers as sb } -> {
-                                    mutable test: ApplicationPlan = ApplicationPlan {
-                                        children: |staged|::Buffers {
-                                            scope_buffers: move sb,
-                                            activation_buffers: move ab,
-                                            manifest_buffers: move mb,
-                                            plan_buffers: move pb,
-                                            ..
-                                        },
-                                        ..
-                                    };
-                                    run_plan_requires_the_executed_build_operand(@mutable test);
-                                    let { children as ch, .. } = move test;
-                                    let {
-                                        scope_buffers as release_sb,
-                                        activation_buffers as release_ab,
-                                        manifest_buffers as release_mb,
-                                        plan_buffers as release_pb,
-                                        ..
-                                    } = move ch;
-                                    |scope|::release_buffers(move release_sb);
-                                    |planner|::release_dynamic_plan_buffers(move release_pb);
-                                    |planner|::release_dynamic_manifest_buffers(move release_mb);
-                                    |tickets|::release_activation_buffers(move release_ab);
-                                }
-                            }
-                    }
-            }
-    }
+        ..
+    };
+    run_plan_requires_the_executed_build_operand(@mutable test);
+    let { children as ch, .. } = move test;
+    let {
+        scope_buffers as release_sb,
+        closure_bufs as release_cb,
+        host_bufs as release_hb,
+        activation_buffers as release_ab,
+        manifest_buffers as release_mb,
+        plan_buffers as release_pb,
+        work as release_wk,
+        ..
+    } = move ch;
+    |packages|::release_closure_buffers(move release_cb);
+    |adapter|::release_host_buffers(move release_hb);
+    |children|::workspace_release(move release_wk);
+    |scope|::release_buffers(move release_sb);
+    |planner|::release_dynamic_plan_buffers(move release_pb);
+    |planner|::release_dynamic_manifest_buffers(move release_mb);
+    |tickets|::release_activation_buffers(move release_ab);
 }
 
 machine run_plan_requires_the_executed_build_operand(

@@ -15,9 +15,6 @@ use {wire}/record_views.omg as views;
 
 public data Pool {
     used: u64;
-    // A locator can retain an entire activation's byte arena. The same
-    // pool travels with the committed bindings when the VM is reused.
-    bytes: [u8; |storage|::MAX_BYTE_ARENA];
 }
 
 data Payload [copy] {

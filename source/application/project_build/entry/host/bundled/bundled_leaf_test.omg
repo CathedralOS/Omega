@@ -1,5 +1,6 @@
 use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use host/bundled/leaf_application.omg as graph;
 use host/bundled/supplied_leaf.omg as supplied;
 use host/successor/successor_plan.omg as successor;
@@ -37,6 +38,7 @@ public trait BundledLeafTests {
 machine check(
     ok: bool8
 )
+    ensures ok
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
     match ok {
@@ -55,15 +57,35 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
     crashes? Trap {
     buffers.host.receiver_type = 8;
     buffers.host.registrations.owner.activation_id = 7;
-    _ = |registrations|::issue(@mutable buffers.host.registrations, @mutable buffers.host.issued[..], |registrations|::Purpose::Product, 8);
+    check(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable buffers.host_bufs.issued, 1u64));
+    check(|db|::ensure_len_zeroed_in_place::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies, 1u64));
+    check(|db|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.host_bufs.text, 16u64));
+    _ = |registrations|::issue(
+        @mutable buffers.host.registrations,
+        |requests|::issued_mut_slice(@mutable buffers.host_bufs),
+        |registrations|::Purpose::Product,
+        8
+    );
     check(buffers.host.registrations.count == 1);
-    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "system"));
+    check(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 0, "system"));
     buffers.host.used = 6;
-    buffers.host.dependencies[0] = |requests|::Dependency {
-        source: |requests|::Source::Bundled,
-        locator: |views|::FieldSpan { offset: 0, length: 6 },
-        ..
+    match true {
+        true -> {
+            let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+            check(deps_mut.length >= 1u64);
+            deps_mut[0] = |requests|::Dependency {
+                source: |requests|::Source::Bundled,
+                locator: |views|::FieldSpan { offset: 0, length: 6 },
+                ..
+            };
+        },
+        false -> {
+            crash Trap;
+        }
     };
+    let issued_view0: @[|registrations|::Registration] = |requests|::issued_slice(@buffers.host_bufs);
+    check(issued_view0.length >= 1u64);
+    let marker: |handles|::MintedMarker = issued_view0[0].marker;
     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
@@ -74,6 +96,12 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
         settings: |returned_settings|::defaults()
     };
     mutable session: |installed|::Session;
+    mutable session_buffers: |installed|::SessionBuffers = match |installed|::allocate_session_buffers() {
+        |installed|::SessionBuffersOutcome::Ok { buffers as sb } -> move sb,
+        |installed|::SessionBuffersOutcome::Failed -> {
+            crash Trap;
+        }
+    };
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     let roots: |planner|::EntryDeclarations = |planner|::EntryDeclarations { free_build_machine_count: 1, .. };
@@ -101,13 +129,14 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
     session.program.program_fingerprint[31] = 91;
     let retained: |leaf|::Result = |leaf|::retain(
         0,
-        buffers.host.issued[0].marker,
+        marker,
         source,
         entry,
         seed,
         roots,
         result,
         @session,
+        @session_buffers,
         0,
         0,
         "system",
@@ -125,7 +154,6 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
     check(|codec|::patch_bytes(@mutable session.query_name[..], 0, "system"));
     let shared: |consumed|::Seed = |consumed|::Seed::Captured { key: key, digest: digest, count: |prelude|::LOCAL_BASE + 2 };
     let imported: |consumed|::Seed = |consumed|::Seed::Captured { key: key, digest: digest, count: |prelude|::LOCAL_BASE + 3 };
-    let marker: |handles|::MintedMarker = buffers.host.issued[0].marker;
     check(|leaf|::retain(
         0,
         marker,
@@ -135,6 +163,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
         roots,
         result,
         @session,
+        @session_buffers,
         2,
         1,
         "system",
@@ -153,6 +182,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
         roots,
         result,
         @session,
+        @session_buffers,
         2,
         2,
         "system",
@@ -171,6 +201,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
         roots,
         result,
         @session,
+        @session_buffers,
         2,
         0,
         "system",
@@ -189,6 +220,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
         roots,
         result,
         @session,
+        @session_buffers,
         2,
         1,
         "otherx",
@@ -207,6 +239,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
         roots,
         result,
         @session,
+        @session_buffers,
         2,
         2,
         "system",
@@ -216,15 +249,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
         @mutable plan,
         @mutable buffers.plan_buffers
     );
-    match |installed|::allocate_session_buffers() {
-        |installed|::SessionBuffersOutcome::Failed -> {
-            crash Trap;
-        },
-        |installed|::SessionBuffersOutcome::Ok { buffers as session_buffers } -> {
-            |installed|::clear(@mutable session, @mutable session_buffers);
-            |installed|::release_session_buffers(move session_buffers);
-        }
-    };
+    |installed|::clear(@mutable session, @mutable session_buffers);
     check(|leaf|::retain(
         0,
         marker,
@@ -234,6 +259,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
         roots,
         result,
         @session,
+        @session_buffers,
         0,
         1,
         "system",
@@ -243,7 +269,8 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
         @mutable plan,
         @mutable buffers.plan_buffers
     ) in |leaf|::Result::Invalid);
-    check(|children|::retain_bundled(0, buffers.host.issued[0].marker, source, result, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
+    |installed|::release_session_buffers(move session_buffers);
+    check(|children|::retain_bundled(0, marker, source, result, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
     transition retained {
         |leaf|::Result::Retained { record } -> {
             check(!|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
@@ -264,6 +291,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
                 parent,
                 "product.omg",
                 @buffers.host,
+                @buffers.host_bufs,
                 @mutable buffers.work,
                 @mutable manifest,
                 @mutable buffers.manifest_buffers,
@@ -276,6 +304,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
                 mismatched,
                 0,
                 @buffers.host,
+                @buffers.host_bufs,
                 @buffers.work,
                 @plan,
                 @buffers.plan_buffers,
@@ -290,6 +319,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
                 record,
                 0,
                 @buffers.host,
+                @buffers.host_bufs,
                 @buffers.work,
                 @plan,
                 @buffers.plan_buffers,
@@ -383,6 +413,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
                             queried_record,
                             0,
                             @buffers.host,
+                            @buffers.host_bufs,
                             @buffers.work,
                             @plan,
                             @buffers.plan_buffers,
@@ -449,6 +480,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
                 record,
                 0,
                 @buffers.host,
+                @buffers.host_bufs,
                 @buffers.work,
                 @plan,
                 @buffers.plan_buffers,
@@ -465,6 +497,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
                 record,
                 0,
                 @buffers.host,
+                @buffers.host_bufs,
                 @buffers.work,
                 @plan,
                 @buffers.plan_buffers,
@@ -481,6 +514,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
                 record,
                 0,
                 @buffers.host,
+                @buffers.host_bufs,
                 @buffers.work,
                 @plan,
                 @buffers.plan_buffers,
@@ -498,14 +532,22 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
             let changed: |consumed|::Seed = |consumed|::Seed::Captured { key: key, digest: digest, count: |prelude|::LOCAL_BASE + 1 };
             check(!|leaf|::current(record, 0, @buffers.work, profile, entry, changed));
             content[31] = 1;
-            buffers.work.sources[0] = |children|::Captured::Bundled {
+            let sources_mut_0: @mutable [|children|::Captured] = |children|::sources_mut_slice(@mutable buffers.work);
+            check(sources_mut_0.length > 0);
+            sources_mut_0[0] = |children|::Captured::Bundled {
                 member: |children|::Member::Installed { directory: 0, package_key: key, content: content }
             };
             check(!|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
-            buffers.work.sources[0] = |children|::Captured::Bundled { member: source };
-            buffers.work.markers[0].opaque_identity = 0;
+            let sources_mut_1: @mutable [|children|::Captured] = |children|::sources_mut_slice(@mutable buffers.work);
+            check(sources_mut_1.length > 0);
+            sources_mut_1[0] = |children|::Captured::Bundled { member: source };
+            let markers_mut_0: @mutable [|handles|::MintedMarker] = |children|::markers_mut_slice(@mutable buffers.work);
+            check(markers_mut_0.length > 0);
+            markers_mut_0[0].opaque_identity = 0;
             check(!|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
-            buffers.work.markers[0] = buffers.host.issued[0].marker;
+            let markers_mut_1: @mutable [|handles|::MintedMarker] = |children|::markers_mut_slice(@mutable buffers.work);
+            check(markers_mut_1.length > 0);
+            markers_mut_1[0] = marker;
             |children|::reset(@mutable buffers.work);
             check(!|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
         },
@@ -528,6 +570,12 @@ public machine test_separate_leaf_excludes_an_embedded_main_and_request_effects(
     roots.free_main_machine_count = 1;
     check(!|leaf|::separate(roots));
     mutable session: |installed|::Session;
+    mutable session_bufs: |installed|::SessionBuffers = match |installed|::allocate_session_buffers() {
+        |installed|::SessionBuffersOutcome::Ok { buffers as sb } -> move sb,
+        |installed|::SessionBuffersOutcome::Failed -> {
+            crash Trap;
+        }
+    };
     check(|leaf|::closed(@session));
     session.query_serial = 1;
     check(!|leaf|::closed(@session));
@@ -543,21 +591,22 @@ public machine test_separate_leaf_excludes_an_embedded_main_and_request_effects(
     session.host.registrations.count = 0;
     session.call_count = 2;
     session.query_variant = |project|::PRODUCT_VARIANT_PACKAGE;
-    check(!|leaf|::settled(@session, 2));
+    check(!|leaf|::settled(@session, @session_bufs, 2));
     session.query_length = 6;
-    check(|leaf|::settled(@session, 2));
-    check(!|leaf|::settled(@session, 1) && !|leaf|::settled(@session, 0));
+    check(|leaf|::settled(@session, @session_bufs, 2));
+    check(!|leaf|::settled(@session, @session_bufs, 1) && !|leaf|::settled(@session, @session_bufs, 0));
     session.query_serial = 1;
-    check(!|leaf|::settled(@session, 2));
+    check(!|leaf|::settled(@session, @session_bufs, 2));
     session.query_serial = 0;
     session.host.site_count = 1;
-    check(!|leaf|::settled(@session, 2));
+    check(!|leaf|::settled(@session, @session_bufs, 2));
     session.host.site_count = 0;
     session.host.roots.service_count = 1;
-    check(!|leaf|::settled(@session, 2));
+    check(!|leaf|::settled(@session, @session_bufs, 2));
     session.host.roots.service_count = 0;
     session.query_variant = |project|::PRODUCT_VARIANT_APPLICATION;
-    check(!|leaf|::settled(@session, 2));
+    check(!|leaf|::settled(@session, @session_bufs, 2));
+    |installed|::release_session_buffers(move session_bufs);
 }
 
 machine set_plan_dep_service_count(

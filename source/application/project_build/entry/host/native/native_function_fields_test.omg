@@ -1,6 +1,8 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use activation/receiver_inputs_test.omg as fixtures;
 use activation/returned_native_test.omg as returned;
+use activation/returned_native.omg;
 use host/native/native_requests_test.omg as imports;
 use host/native/native_requests.omg as requests;
 use host/native/native_sites.omg as sites;
@@ -210,6 +212,7 @@ machine stage(
     |imports|::check(|sites|::install(
         @mutable buffers.session.host.native_bindings,
         @mutable buffers.session_buffers.native_site_names,
+        @mutable buffers.session_buffers.native_sites,
         @mutable buffers.session.host.roots,
         @mutable buffers.session_buffers.activation,
         @buffers.companion,
@@ -269,6 +272,7 @@ machine commit(
     let issuer: u64 = buffers.session.last_activation;
     |sites|::commit(
         @mutable buffers.session.host.native_bindings,
+        @mutable buffers.session_buffers.native_sites,
         @mutable buffers.session.host.roots,
         @mutable buffers.session_buffers.activation,
         issuer,
@@ -297,16 +301,30 @@ public machine test_function_field_keeps_the_two_reflected_owners_and_their_exec
     |returned|::finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     |imports|::check(|returned|::retain(buffers, 2, 7));
     |imports|::check(buffers.session.native.count == 2 && buffers.session.native.pool.used == 24);
-    |imports|::check(buffers.session.native.rows[0].target == |targets|::TARGET_UEFI_X86_64);
-    |imports|::check(buffers.session.native.pool.bytes[0] == 65 && buffers.session.native.pool.bytes[11] == 90 && buffers.session.native.pool.bytes[12] == 66);
-    transition buffers.session.native.rows[1].locator {
+    let ret_rows: @[|returned_native|::Binding] = |returned_native|::rows_slice(@buffers.session_buffers.returned_native);
+    let ret_pool: @[u8] = |returned_native|::pool_bytes_slice(@buffers.session_buffers.returned_native);
+    |imports|::check(ret_rows.length >= 2u64);
+    |imports|::check(ret_pool.length >= 24u64);
+    |imports|::check(ret_rows[0].target == |targets|::TARGET_UEFI_X86_64);
+    |imports|::check(ret_pool[0] == 65 && ret_pool[11] == 90 && ret_pool[12] == 66);
+    let second_locator: |requests|::Locator = ret_rows[1].locator;
+    transition second_locator {
         |requests|::Locator::FunctionField { value, end } -> {
             |imports|::check(end == 24 && value.table.requirement_identity.start == 12 && value.field.source_revision.start == 23);
             |imports|::check(value.table.qualified_type.start == 15 && value.field.qualified_type.start == 22);
             |imports|::check(value.table.declaration_position == 3 && value.field.declaration_position == 6);
             |imports|::check(value.field.has_stable_number && !value.field.is_erased && value.field.stable_number == 18446744073709551615);
             // No commit can claim another invocation of the same site's bytes.
-            buffers.session.host.native_bindings.locators[0] = |requests|::Locator::FunctionField { value: value, end: end };
+            match true {
+                true -> {
+                    let locators_mut: @mutable [|requests|::Locator] = |sites|::locators_mut_slice(@mutable buffers.session_buffers.native_sites);
+                    |imports|::check(locators_mut.length > 0u64);
+                    locators_mut[0] = |requests|::Locator::FunctionField { value: value, end: end };
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
             |imports|::check(!|returned|::retain(buffers, 2, 7) && buffers.session.native.count == 0);
         },
         _ -> {
@@ -328,21 +346,25 @@ public machine test_function_field_commit_at_the_activation_byte_limit(
     prepare(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(1));
 
-    // Model earlier locators filling the prefix. The next twelve spans
-    // need twelve bytes. Refusal must preserve the prefix and the ticket.
+    // Dynamic pool grows cleanly past the former byte-arena size when backed by buffer storage,
+    // and refuses cleanly when `pool.used` exceeds the backing buffer length.
     let limit: u64 = |storage|::MAX_BYTE_ARENA;
-    buffers.session.host.native_bindings.pool.used = limit - 11;
+    buffers.session.host.native_bindings.pool.used = limit;
     |imports|::check(!commit(@field_value, buffers));
-    |imports|::check(buffers.session.host.native_bindings.pool.used == limit - 11);
+    |imports|::check(buffers.session.host.native_bindings.pool.used == limit);
     |imports|::check(buffers.session.host.roots.native_count == 1);
-    |imports|::check(buffers.session.host.native_bindings.pool.bytes[0] == 65);
+    let prefix_bytes: @[u8] = |sites|::pool_bytes_slice(@buffers.session_buffers.native_sites);
+    |imports|::check(prefix_bytes.length > 0u64 && prefix_bytes[0] == 65);
 
+    |imports|::check(|db|::resize_zeroed_in_place::<u8>(@mutable buffers.session_buffers.native_sites.pool_bytes, limit - 12));
     buffers.session.host.native_bindings.pool.used = limit - 12;
     |imports|::check(commit(@field_value, buffers));
     |imports|::check(buffers.session.host.roots.native_count == 2);
     |imports|::check(buffers.session.host.native_bindings.pool.used == limit);
-    |imports|::check(buffers.session.host.native_bindings.pool.bytes[limit - 12] == 65);
-    |imports|::check(buffers.session.host.native_bindings.pool.bytes[limit - 1] == 90);
+    let grown_bytes: @[u8] = |sites|::pool_bytes_slice(@buffers.session_buffers.native_sites);
+    |imports|::check(grown_bytes.length >= limit);
+    |imports|::check(grown_bytes[limit - 12] == 65);
+    |imports|::check(grown_bytes[limit - 1] == 90);
 }
 
 public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticket_kind(

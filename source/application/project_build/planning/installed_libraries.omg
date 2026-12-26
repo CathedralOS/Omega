@@ -8,6 +8,7 @@ use project_build/inputs/build_sources.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use project_build/planning/project_plan.omg as plan_core;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Installed dependencies borrow the hosted library snapshot. Request-backed
 // builds pass the issuer inventory directly to the same catalog binder.
@@ -25,15 +26,17 @@ public data Supply<'library, 'plan, 'plan_bufs, 'candidates> [copy] {
 public machine bind_libraries<'library, 'plan, 'plan_bufs, 'candidates>(
     supply: Supply<'library, 'plan, 'plan_bufs, 'candidates>,
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |hosted_pages|::PageStorage
 ) -> |plan_core|::Libraries
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition supply {
         Supply::None -> |plan_core|::Libraries::Selected,
         Supply::Bundles { opened, view, plan, plan_buffers, candidates } ->
-            bind_installed(opened, view, plan, plan_buffers, candidates, host, parsed, inputs, slabs)
+            bind_installed(opened, view, plan, plan_buffers, candidates, host, host_bufs, parsed, inputs, slabs)
     }
 }
 
@@ -44,10 +47,12 @@ machine bind_installed<'library>(
     plan_buffers: @|planner|::DynamicPlanBuffers,
     candidates: @|children|::Workspace,
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |hosted_pages|::PageStorage
 ) -> |plan_core|::Libraries
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition view.snapshot {
         |toolchain|::Snapshot::Verified { count, used, identity as digest } -> {
@@ -62,6 +67,7 @@ machine bind_installed<'library>(
                         plan_buffers,
                         candidates,
                         host,
+                        host_bufs,
                         parsed,
                         inputs,
                         @mutable slabs.additional,

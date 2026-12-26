@@ -301,7 +301,8 @@ machine run(
     product: @Entry,
     product_ws: @|frontend|::Stage06Workspace,
     rows: @mutable [|policy|::AdmittedTestGroupRow]
-) -> |policy|::DeclarationAdmission {
+) -> |policy|::DeclarationAdmission
+    reaches |os_vm|::OsPageMemory {
     |admission|::admit(
         session,
         group_names,

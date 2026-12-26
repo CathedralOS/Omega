@@ -12,6 +12,8 @@ use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
 use {build_entry}/host/queries/query_requests.omg as queries;
+use {build_entry}/host/bindings/installed_requests.omg as installed;
+use {omega_interpreter}/record_requests.omg as requests;
 use {build_entry}/host/queries/query_imports.omg as lookup;
 use {build_entry}/publication_inputs.omg as retained_inputs;
 use {build_entry}/product/product_imports.omg as imports;
@@ -22,6 +24,7 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser
 use {symbol_table}/source_selection.omg as selected;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {source_admission}/custody.omg;
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 
 public data Request [copy] {
     case Refused;
@@ -33,6 +36,7 @@ public machine request(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     service_names: @|retained_inputs|::CompanionNames,
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     vm: @|storage|::InterpreterState,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
@@ -41,12 +45,14 @@ public machine request(
     product_pool: @[u8],
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
-) -> Request {
+) -> Request
+    reaches |os_vm|::OsPageMemory {
     request_with_loaded_author(
         entry,
         publication,
         service_names,
         execution,
+        session_buffers,
         vm,
         roots,
         inputs,
@@ -66,6 +72,7 @@ public machine request_with_loaded_author(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     service_names: @|retained_inputs|::CompanionNames,
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     vm: @|storage|::InterpreterState,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
@@ -77,19 +84,15 @@ public machine request_with_loaded_author(
     loaded_author_generation: u32,
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
-) -> Request {
+) -> Request
+    reaches |os_vm|::OsPageMemory {
     |authored|::reset(output);
     let count: u64 = execution.dependencies.call_count;
+    let calls_view: @[|requests|::Site] = |installed|::calls_slice(session_buffers);
     transition {
-        count == 0 || count > execution.dependencies.calls.length -> Request::Refused,
+        count == 0 || count > calls_view.length -> Request::Refused,
         _ -> {
-            let call: |queries|::Selection = |queries|::select(
-                |build_publication|::sites(publication),
-                service_names,
-                entry,
-                @execution.dependencies.calls[..count],
-                @vm.waiting
-            );
+            let call: |queries|::Selection = |queries|::select(|build_publication|::sites(publication), service_names, entry, @calls_view[..count], @vm.waiting);
             locate(
                 call,
                 publication,

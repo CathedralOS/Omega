@@ -21,6 +21,7 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/tags.omg;
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 
 public data Selection [copy] {
     case Refused;
@@ -33,7 +34,8 @@ public machine select(
     entry: u64,
     sites: @[|requests|::Site],
     waiting: @|requests|::Waiting
-) -> Selection {
+) -> Selection
+    reaches |os_vm|::OsPageMemory {
     let call: |requests|::Pending = waiting.call;
     transition {
         publication.refused || entry == 0 || entry != publication.entry_id -> Selection::Refused,

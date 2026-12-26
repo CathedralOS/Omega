@@ -6,6 +6,7 @@ use {alpha_entry}/alpha_entry.omg as request;
 use {alpha_entry}/suppliers.omg;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/host/dependencies/dependency_requests.omg as dependencies;
+use {build_host_requests}/registrations.omg;
 use {build_entry}/host/dependencies/path_requests.omg as paths;
 use {build_entry}/host/dependencies/staged_children.omg as children;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
@@ -100,11 +101,13 @@ machine stage_bundled_only(
     scope: |suppliers|::Scope,
     returns: @Returns,
     host: @|dependencies|::Host,
+    host_bufs: @|dependencies|::HostBuffers,
     work: @mutable |children|::Workspace,
     count: u64
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     mutable normalized: [u8; 0];
-    issue(bytes, sources, owner, scope, returns, host, work, @mutable normalized[..], 0, count)
+    issue(bytes, sources, owner, scope, returns, host, host_bufs, work, @mutable normalized[..], 0, count)
 }
 
 machine stage_path_small(
@@ -114,11 +117,13 @@ machine stage_path_small(
     scope: |suppliers|::Scope,
     returns: @Returns,
     host: @|dependencies|::Host,
+    host_bufs: @|dependencies|::HostBuffers,
     work: @mutable |children|::Workspace,
     count: u64
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     mutable normalized: [u8; SUPPLIER_PATH_SMALL];
-    issue(bytes, sources, owner, scope, returns, host, work, @mutable normalized[..], 0, count)
+    issue(bytes, sources, owner, scope, returns, host, host_bufs, work, @mutable normalized[..], 0, count)
 }
 
 machine stage_path_medium(
@@ -128,11 +133,13 @@ machine stage_path_medium(
     scope: |suppliers|::Scope,
     returns: @Returns,
     host: @|dependencies|::Host,
+    host_bufs: @|dependencies|::HostBuffers,
     work: @mutable |children|::Workspace,
     count: u64
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     mutable normalized: [u8; SUPPLIER_PATH_MEDIUM];
-    issue(bytes, sources, owner, scope, returns, host, work, @mutable normalized[..], 0, count)
+    issue(bytes, sources, owner, scope, returns, host, host_bufs, work, @mutable normalized[..], 0, count)
 }
 
 machine stage_path_large(
@@ -142,6 +149,7 @@ machine stage_path_large(
     scope: |suppliers|::Scope,
     returns: @Returns,
     host: @|dependencies|::Host,
+    host_bufs: @|dependencies|::HostBuffers,
     work: @mutable |children|::Workspace,
     bound: u64,
     count: u64
@@ -151,7 +159,7 @@ machine stage_path_large(
         |dyn|::CreateOutcome::Failed -> false,
         |dyn|::CreateOutcome::Ok { buffer as owned } -> {
             mutable normalized_buf: |dyn|::DynamicBuffer<u8> = move owned;
-            let ok: bool8 = issue(bytes, sources, owner, scope, returns, host, work, |dyn|::as_mut_slice::<u8>(@mutable normalized_buf), 0, count);
+            let ok: bool8 = issue(bytes, sources, owner, scope, returns, host, host_bufs, work, |dyn|::as_mut_slice::<u8>(@mutable normalized_buf), 0, count);
             |dyn|::release::<u8>(move normalized_buf);
             ok
         }
@@ -165,6 +173,7 @@ public machine stage(
     scope: |suppliers|::Scope,
     returns: @Returns,
     host: @|dependencies|::Host,
+    host_bufs: @|dependencies|::HostBuffers,
     work: @mutable |children|::Workspace
 ) -> bool8
     reaches |vm|::OsPageMemory {
@@ -172,10 +181,12 @@ public machine stage(
     let index: u64 = owner as u64;
     let count: u64 = host.registrations.count;
     let owners: @[|request|::BuildRange] = |request|::owners_slice(sources);
+    let host_deps: @[|dependencies|::Dependency] = |dependencies|::dependencies_slice(host_bufs);
+    let host_issued: @[|registrations|::Registration] = |dependencies|::issued_slice(host_bufs);
+    let host_text: @[u8] = |dependencies|::text_slice(host_bufs);
     transition {
-        index >= owners.length || host.used > host.text.length -> false,
-        host.registrations.awaiting.found || host.registrations.product_count != count || count > host.dependencies.length || count > host.issued.length ->
-            false,
+        index >= owners.length || host.used > host_text.length -> false,
+        host.registrations.awaiting.found || host.registrations.product_count != count || count > host_deps.length || count > host_issued.length -> false,
         _ -> {
             let owner_range: |request|::BuildRange = owners[index];
             let range: |request|::EdgeRange = match scope {
@@ -185,13 +196,13 @@ public machine stage(
             transition {
                 range.first > range.end || range.end - range.first != count -> false,
                 count == 0 -> true,
-                !has_path_dependency(@host.dependencies[..count], 0) -> stage_bundled_only(bytes, sources, owner, scope, returns, host, work, count),
+                !has_path_dependency(@host_deps[..count], 0) -> stage_bundled_only(bytes, sources, owner, scope, returns, host, host_bufs, work, count),
                 _ -> {
                     let bound: u64 = owner_base_length(bytes, owner_range) +| host.used +| 2u64;
                     transition {
-                        bound <= SUPPLIER_PATH_SMALL -> stage_path_small(bytes, sources, owner, scope, returns, host, work, count),
-                        bound <= SUPPLIER_PATH_MEDIUM -> stage_path_medium(bytes, sources, owner, scope, returns, host, work, count),
-                        _ -> stage_path_large(bytes, sources, owner, scope, returns, host, work, bound, count)
+                        bound <= SUPPLIER_PATH_SMALL -> stage_path_small(bytes, sources, owner, scope, returns, host, host_bufs, work, count),
+                        bound <= SUPPLIER_PATH_MEDIUM -> stage_path_medium(bytes, sources, owner, scope, returns, host, host_bufs, work, count),
+                        _ -> stage_path_large(bytes, sources, owner, scope, returns, host, host_bufs, work, bound, count)
                     }
                 }
             }
@@ -206,30 +217,49 @@ machine issue(
     scope: |suppliers|::Scope,
     returns: @Returns,
     host: @|dependencies|::Host,
+    host_bufs: @|dependencies|::HostBuffers,
     work: @mutable |children|::Workspace,
     normalized: @mutable [u8],
     slot: u64,
     count: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires slot <= count
     terminates by count - slot {
     let owners: @[|request|::BuildRange] = |request|::owners_slice(sources);
+    let host_deps: @[|dependencies|::Dependency] = |dependencies|::dependencies_slice(host_bufs);
+    let host_issued: @[|registrations|::Registration] = |dependencies|::issued_slice(host_bufs);
+    let host_text: @[u8] = |dependencies|::text_slice(host_bufs);
     transition {
         slot == count -> true,
-        slot >= host.dependencies.length || slot >= host.issued.length || (owner as u64) >= owners.length -> false,
+        slot >= host_deps.length || slot >= host_issued.length || (owner as u64) >= owners.length -> false,
         _ -> {
-            let row: |dependencies|::Dependency = host.dependencies[slot];
+            let row: |dependencies|::Dependency = host_deps[slot];
             let start: u64 = row.alias.offset;
             let middle: u64 = row.locator.offset;
             let end: u64 = middle +| row.locator.length;
             transition {
-                start > middle || middle >= end || end > host.used || end > host.text.length || middle - start != row.alias.length || end - middle != row.locator.length ->
+                start > middle || middle >= end || end > host.used || end > host_text.length || middle - start != row.alias.length || end - middle != row.locator.length ->
                     false,
                 _ -> {
-                    let alias: @[u8] = @host.text[start..middle];
+                    let alias: @[u8] = @host_text[start..middle];
                     let retained: bool8 = match row.source {
                         |dependencies|::Source::Bundled ->
-                            retain(bytes, sources, owner, scope, returns, host, work, slot, |suppliers|::Source::Bundled, alias, @host.text[middle..end], ""),
+                            retain(
+                                bytes,
+                                sources,
+                                owner,
+                                scope,
+                                returns,
+                                host,
+                                host_bufs,
+                                work,
+                                slot,
+                                |suppliers|::Source::Bundled,
+                                alias,
+                                @host_text[middle..end],
+                                ""
+                            ),
                         |dependencies|::Source::Path ->
                             match |suppliers|::directory(bytes, owners[owner as u64]) {
                                 |suppliers|::Directory::Workspace { path, end as limit,.. } ->
@@ -239,8 +269,9 @@ machine issue(
                                             let base: @[u8] = @bytes[path..limit];
                                             let resolved: |paths|::Resolution = |paths|::resolve(
                                                 host,
-                                                host.issued[slot].marker.opaque_identity,
-                                                host.issued[slot].marker.structural_type,
+                                                host_bufs,
+                                                host_issued[slot].marker.opaque_identity,
+                                                host_issued[slot].marker.structural_type,
                                                 base,
                                                 normalized
                                             );
@@ -253,6 +284,7 @@ machine issue(
                                                         scope,
                                                         returns,
                                                         host,
+                                                        host_bufs,
                                                         work,
                                                         slot,
                                                         |suppliers|::Source::Workspace,
@@ -270,7 +302,7 @@ machine issue(
                     };
                     transition retained {
                         false -> false,
-                        true -> issue(bytes, sources, owner, scope, returns, host, work, normalized, slot + 1, count)
+                        true -> issue(bytes, sources, owner, scope, returns, host, host_bufs, work, normalized, slot + 1, count)
                     }
                 }
             }
@@ -285,20 +317,24 @@ machine retain(
     scope: |suppliers|::Scope,
     returns: @Returns,
     host: @|dependencies|::Host,
+    host_bufs: @|dependencies|::HostBuffers,
     work: @mutable |children|::Workspace,
     slot: u64,
     source: |suppliers|::Source,
     alias: @[u8],
     locator: @[u8],
     base: @[u8]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let host_deps: @[|dependencies|::Dependency] = |dependencies|::dependencies_slice(host_bufs);
+    let host_issued: @[|registrations|::Registration] = |dependencies|::issued_slice(host_bufs);
     transition |suppliers|::select(bytes, sources, owner, scope, source, locator, alias) {
         |suppliers|::Selection::Selected { supplier, name, name_end,.. } -> {
             let index: u64 = supplier as u64;
             let return_owners: @[Completed] = |dyn|::as_slice::<Completed>(@returns.owners);
             let source_owners: @[|request|::BuildRange] = |request|::owners_slice(sources);
             transition {
-                slot >= host.issued.length || slot >= host.dependencies.length || index >= return_owners.length || index >= source_owners.length || name >= name_end || name_end > bytes.length ->
+                slot >= host_issued.length || slot >= host_deps.length || index >= return_owners.length || index >= source_owners.length || name >= name_end || name_end > bytes.length ->
                     false,
                 _ ->
                     match return_owners[index] {
@@ -309,9 +345,10 @@ machine retain(
                                 |suppliers|::Source::Workspace ->
                                     |children|::retain_path(
                                         host,
+                                        host_bufs,
                                         slot,
-                                        host.issued[slot].marker,
-                                        host.dependencies[slot].alias,
+                                        host_issued[slot].marker,
+                                        host_deps[slot].alias,
                                         base,
                                         locator,
                                         member,
@@ -320,7 +357,7 @@ machine retain(
                                         declared,
                                         work
                                     ),
-                                |suppliers|::Source::Bundled -> |children|::retain_bundled(slot, host.issued[slot].marker, member, child, 0, declared, work)
+                                |suppliers|::Source::Bundled -> |children|::retain_bundled(slot, host_issued[slot].marker, member, child, 0, declared, work)
                             };
                             result in |children|::Result::Retained
                         }

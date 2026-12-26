@@ -109,6 +109,7 @@ public data Selection [copy] {
 
 public machine check(
     closure: @|packages|::Closure,
+    closure_bufs: @|packages|::ClosureBuffers,
     product: Selection,
     program: @|ir|::LoweredProgram,
     verdict: @|checked|::CheckedProgramVerdict,
@@ -121,15 +122,17 @@ public machine check(
     let count: u64 = program.machine_count as u64;
     let length: u64 = verdict.calls.count;
     let call_edges: @[|checked|::CheckedCall] = |checked|::checked_calls_slice(verdict);
+    let ceiling_services: @[|ceilings|::Service] = |ceilings|::services_slice(@closure_bufs.ceilings);
+    let ceiling_names: @[u8] = |ceilings|::names_slice(@closure_bufs.ceilings);
     transition {
-        !verdict.admitted || verdict.checked_machine_count != program.machine_count || (product.registered && !|packages|::readable(closure)) ->
+        !verdict.admitted || verdict.checked_machine_count != program.machine_count || (product.registered && !|packages|::readable(closure, closure_bufs)) ->
             Result::Unresolved,
         entry == 0 || entry > count || length > call_edges.length -> Result::Unresolved,
-        product.registered && (closure.ceilings.count > closure.ceilings.services.length || closure.ceilings.count != closure.ceilings.bound || closure.ceilings.used > closure.ceilings.names.length) ->
+        product.registered && (closure.ceilings.count > ceiling_services.length || closure.ceilings.count != closure.ceilings.bound || closure.ceilings.used > ceiling_names.length) ->
             Result::Unresolved,
         program.boundary_provider_selection_count > program.boundary_provider_selections.length || program.native_binding_count > program.native_bindings.length || program.requirement_count > program.requirement_members.length ->
             Result::Unresolved,
-        product.registered && !resolved_ceilings(closure, 0) -> Result::Unresolved,
+        product.registered && !resolved_ceilings(closure, ceiling_services, 0) -> Result::Unresolved,
         !product.registered && typed.boundary_count == 0 -> Result::Admitted,
         _ ->
             match walk_create(count, length) {
@@ -149,6 +152,7 @@ public machine check(
                     mutable owners_buf: |db|::DynamicBuffer<|symbols|::FileOwner> = move owned_owners;
                     let result: Result = check_with_buffers(
                         closure,
+                        closure_bufs,
                         product,
                         program,
                         resolved,
@@ -176,6 +180,7 @@ public machine check(
 
 machine check_with_buffers(
     closure: @|packages|::Closure,
+    closure_bufs: @|packages|::ClosureBuffers,
     product: Selection,
     program: @|ir|::LoweredProgram,
     resolved: @|symbols|::Publication,
@@ -202,11 +207,11 @@ machine check_with_buffers(
                 true -> Result::Unresolved,
                 false -> {
                     let uses: Result = match product.registered {
-                        true -> crossings(closure, program, resolved, call_edges, seen, owners, scratch, 0),
+                        true -> crossings(closure, closure_bufs, program, resolved, call_edges, seen, owners, scratch, 0),
                         false -> Result::Admitted
                     };
                     transition uses in Result::Admitted && typed.boundary_count != 0 {
-                        true -> bindings(closure, product, resolved, typed, program, queue, walk_length, owners, scratch, 0),
+                        true -> bindings(closure, closure_bufs, product, resolved, typed, program, queue, walk_length, owners, scratch, 0),
                         false -> uses
                     }
                 }
@@ -313,6 +318,7 @@ machine visit(
 
 machine crossings(
     closure: @|packages|::Closure,
+    closure_bufs: @|packages|::ClosureBuffers,
     program: @|ir|::LoweredProgram,
     resolved: @|symbols|::Publication,
     calls: @[|checked|::CheckedCall],
@@ -335,6 +341,7 @@ machine crossings(
                 _ ->
                     check_use(
                         closure,
+                        closure_bufs,
                         resolved,
                         @program.reach,
                         scratch,
@@ -348,7 +355,7 @@ machine crossings(
                     )
             };
             transition result in Result::Admitted {
-                true -> crossings(closure, program, resolved, calls, seen, owners, scratch, index + 1),
+                true -> crossings(closure, closure_bufs, program, resolved, calls, seen, owners, scratch, index + 1),
                 false -> result
             }
         }
@@ -365,6 +372,7 @@ data Crossing [copy] {
 
 machine check_use(
     closure: @|packages|::Closure,
+    closure_bufs: @|packages|::ClosureBuffers,
     resolved: @|symbols|::Publication,
     rows: @|ir|::ServiceRows,
     scratch: @mutable |canonical|::CanonicalPublishInput,
@@ -386,7 +394,7 @@ machine check_use(
                             let issuer: |graph|::PackageKeyDigest = package_key(closure, origin);
                             match |graph|::digest_eq(@issuer, @recipient) {
                                 true -> Result::Admitted,
-                                false -> check_edges(closure, resolved, rows, scratch, call, @issuer, @recipient, 0, false)
+                                false -> check_edges(closure, closure_bufs, resolved, rows, scratch, call, @issuer, @recipient, 0, false)
                             }
                         }
                     }
@@ -400,6 +408,7 @@ machine check_use(
 // Native bindings discharge a site without adding a machine edge.
 machine bindings(
     closure: @|packages|::Closure,
+    closure_bufs: @|packages|::ClosureBuffers,
     product: Selection,
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
@@ -423,9 +432,9 @@ machine bindings(
             transition {
                 slot >= owners.length || first > end || end > program.blocks.length || end >(program.block_count as u64) -> Result::Unresolved,
                 _ -> {
-                    let result: Result = blocks_in_body(closure, product, resolved, typed, program, scratch, slot, owners[slot], first, end);
+                    let result: Result = blocks_in_body(closure, closure_bufs, product, resolved, typed, program, scratch, slot, owners[slot], first, end);
                     transition result in Result::Admitted {
-                        true -> bindings(closure, product, resolved, typed, program, queue, walk_length, owners, scratch, index + 1),
+                        true -> bindings(closure, closure_bufs, product, resolved, typed, program, queue, walk_length, owners, scratch, index + 1),
                         false -> result
                     }
                 }
@@ -435,6 +444,7 @@ machine bindings(
 
     machine blocks_in_body(
         closure: @|packages|::Closure,
+        closure_bufs: @|packages|::ClosureBuffers,
         product: Selection,
         resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
@@ -456,9 +466,9 @@ machine bindings(
                 transition {
                     first > limit || limit > program.insts.length || limit >(program.inst_count as u64) -> Result::Unresolved,
                     _ -> {
-                        let result: Result = sites(closure, product, resolved, typed, program, scratch, caller, owner, first, limit);
+                        let result: Result = sites(closure, closure_bufs, product, resolved, typed, program, scratch, caller, owner, first, limit);
                         transition result in Result::Admitted {
-                            true -> blocks_in_body(closure, product, resolved, typed, program, scratch, caller, owner, index + 1, end),
+                            true -> blocks_in_body(closure, closure_bufs, product, resolved, typed, program, scratch, caller, owner, index + 1, end),
                             false -> result
                         }
                     }
@@ -469,6 +479,7 @@ machine bindings(
 
     machine sites(
         closure: @|packages|::Closure,
+        closure_bufs: @|packages|::ClosureBuffers,
         product: Selection,
         resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
@@ -516,6 +527,7 @@ machine bindings(
                                     true ->
                                         check_use(
                                             closure,
+                                            closure_bufs,
                                             resolved,
                                             @program.requirement_reach,
                                             scratch,
@@ -531,7 +543,7 @@ machine bindings(
                 };
                 transition result in Result::Admitted {
                     false -> result,
-                    true -> sites(closure, product, resolved, typed, program, scratch, caller, owner, index + 1, end)
+                    true -> sites(closure, closure_bufs, product, resolved, typed, program, scratch, caller, owner, index + 1, end)
                 }
             }
         }
@@ -567,6 +579,7 @@ machine package_key(
 // this use. Never combine the grants from two aliases.
 machine check_edges(
     closure: @|packages|::Closure,
+    closure_bufs: @|packages|::ClosureBuffers,
     resolved: @|symbols|::Publication,
     rows: @|ir|::ServiceRows,
     scratch: @mutable |canonical|::CanonicalPublishInput,
@@ -578,19 +591,20 @@ machine check_edges(
 ) -> Result
     requires index <= closure.length
     terminates by closure.length - index {
+    let edges_view: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(closure_bufs);
     transition {
         index == closure.length && found -> Result::Admitted,
-        index == closure.length || index >= closure.edges.length -> Result::Unresolved,
+        index == closure.length || index >= edges_view.length -> Result::Unresolved,
         _ -> {
-            let edge: |graph|::PackageDependencyEdge = closure.edges[index];
+            let edge: |graph|::PackageDependencyEdge = edges_view[index];
             transition {
                 !|graph|::digest_eq(@edge.requester, issuer) || !|graph|::digest_eq(@edge.target, target) ->
-                    check_edges(closure, resolved, rows, scratch, call, issuer, target, index + 1, found),
+                    check_edges(closure, closure_bufs, resolved, rows, scratch, call, issuer, target, index + 1, found),
                 _ -> {
-                    let result: Result = services(closure, resolved, rows, scratch, call, index, edge.alias_offset, 0);
+                    let result: Result = services(closure, closure_bufs, resolved, rows, scratch, call, index, edge.alias_offset, 0);
                     transition result in Result::Admitted {
                         false -> result,
-                        true -> check_edges(closure, resolved, rows, scratch, call, issuer, target, index + 1, true)
+                        true -> check_edges(closure, closure_bufs, resolved, rows, scratch, call, issuer, target, index + 1, true)
                     }
                 }
             }
@@ -600,6 +614,7 @@ machine check_edges(
 
 machine services(
     closure: @|packages|::Closure,
+    closure_bufs: @|packages|::ClosureBuffers,
     resolved: @|symbols|::Publication,
     rows: @|ir|::ServiceRows,
     scratch: @mutable |canonical|::CanonicalPublishInput,
@@ -635,14 +650,14 @@ machine services(
                                     let end: u64 = name.start +| name.len;
                                     transition {
                                         name.start >= end || end > scratch.name_pool.length -> Result::Unresolved,
-                                        !permits(closure, alias_offset, symbol as u32, @scratch.name_pool[name.start..end], 0) ->
+                                        !permits(closure, closure_bufs, alias_offset, symbol as u32, @scratch.name_pool[name.start..end], 0) ->
                                             Result::Exceeded {
                                                 edge: edge,
                                                 service: symbol as u32,
                                                 caller: call.caller,
                                                 callee: call.callee
                                             },
-                                        _ -> services(closure, resolved, rows, scratch, call, edge, alias_offset, index + 1)
+                                        _ -> services(closure, closure_bufs, resolved, rows, scratch, call, edge, alias_offset, index + 1)
                                     }
                                 }
                             }
@@ -658,28 +673,32 @@ machine services(
 // cannot stand in for a canonical service name.
 machine resolved_ceilings(
     closure: @|packages|::Closure,
+    ceiling_services: @[|ceilings|::Service],
     index: u64
 ) -> bool8
     requires index <= closure.ceilings.count
     terminates by closure.ceilings.count - index {
     transition {
         index == closure.ceilings.count -> true,
-        index >= closure.ceilings.services.length || !closure.ceilings.services[index].bound -> false,
-        _ ->
-            match closure.ceilings.services[index].identity {
-                |ceilings|::Identity::Reflected -> resolved_ceilings(closure, index + 1),
+        index >= ceiling_services.length || !ceiling_services[index].bound -> false,
+        _ -> {
+            let service_identity: |ceilings|::Identity = ceiling_services[index].identity;
+            match service_identity {
+                |ceilings|::Identity::Reflected -> resolved_ceilings(closure, ceiling_services, index + 1),
                 |ceilings|::Identity::Resolved { symbol } ->
                     match symbol != 0 {
-                        true -> resolved_ceilings(closure, index + 1),
+                        true -> resolved_ceilings(closure, ceiling_services, index + 1),
                         false -> false
                     },
                 _ -> false
             }
+        }
     }
 }
 
 machine permits(
     closure: @|packages|::Closure,
+    closure_bufs: @|packages|::ClosureBuffers,
     offset: u64,
     owner: u32,
     service: @[u8],
@@ -687,18 +706,20 @@ machine permits(
 ) -> bool8
     requires index <= closure.ceilings.count
     terminates by closure.ceilings.count - index {
+    let ceiling_services: @[|ceilings|::Service] = |ceilings|::services_slice(@closure_bufs.ceilings);
+    let ceiling_names: @[u8] = |ceilings|::names_slice(@closure_bufs.ceilings);
     transition {
-        index == closure.ceilings.count || index >= closure.ceilings.services.length -> false,
+        index == closure.ceilings.count || index >= ceiling_services.length -> false,
         _ -> {
-            let row: |ceilings|::Service = closure.ceilings.services[index];
+            let row: |ceilings|::Service = ceiling_services[index];
             let same: bool8 = match row.identity {
-                |ceilings|::Identity::Reflected -> |views|::view_bytes_equal(@closure.ceilings.names[..], row.name, service),
+                |ceilings|::Identity::Reflected -> |views|::view_bytes_equal(ceiling_names, row.name, service),
                 |ceilings|::Identity::Resolved { symbol } -> symbol == owner,
                 _ -> false
             };
             match row.alias_offset == offset && same {
                 true -> true,
-                false -> permits(closure, offset, owner, service, index + 1)
+                false -> permits(closure, closure_bufs, offset, owner, service, index + 1)
             }
         }
     }

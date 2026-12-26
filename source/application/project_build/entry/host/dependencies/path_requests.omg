@@ -25,12 +25,13 @@ public data Resolution [copy] {
 // The alias stays in host.text. An absent alias awaits the child's name.
 public machine resolve(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     identity: u64,
     structural_type: u64,
     base_dir: @[u8],
     output: @mutable [u8]
 ) -> Resolution {
-    select(host, identity, structural_type, false, base_dir, output)
+    select(host, host_bufs, identity, structural_type, false, base_dir, output)
 }
 
 // dependencies/source/local.rs::external_local_dependency_root. Only the
@@ -38,32 +39,37 @@ public machine resolve(
 // the filesystem resolves the candidate against the issuing package root.
 public machine external_candidate(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     identity: u64,
     structural_type: u64,
     requester: @[u8],
     output: @mutable [u8]
 ) -> Resolution {
-    select(host, identity, structural_type, true, requester, output)
+    select(host, host_bufs, identity, structural_type, true, requester, output)
 }
 
 machine select(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     identity: u64,
     structural_type: u64,
     absolute_root: bool8,
     base_dir: @[u8],
     output: @mutable [u8]
 ) -> Resolution {
-    let found: |registrations|::Lookup = |registrations|::lookup(@host.registrations, @host.issued[..], identity, structural_type);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_text: @[u8] = |requests|::text_slice(host_bufs);
+    let found: |registrations|::Lookup = |registrations|::lookup(@host.registrations, host_issued, identity, structural_type);
     transition found {
         |registrations|::Lookup::Registered { slot, dependency, prepared } -> {
             let count: u64 = host.registrations.count;
             transition {
                 prepared || !(dependency.purpose in |registrations|::Purpose::Product) || dependency.request_ordinal != slot -> Resolution::InvalidRequest,
-                count != host.registrations.product_count || slot >= count || count > host.dependencies.length || host.used > host.text.length ->
+                count != host.registrations.product_count || slot >= count || count > host_deps.length || host.used > host_text.length ->
                     Resolution::InvalidRequest,
                 _ -> {
-                    let row: |requests|::Dependency = host.dependencies[slot];
+                    let row: |requests|::Dependency = host_deps[slot];
                     let first: u64 = row.alias.offset;
                     let start: u64 = row.locator.offset;
                     let end: u64 = start +| row.locator.length;
@@ -71,12 +77,12 @@ machine select(
                         row.source in |requests|::Source::Unknown -> Resolution::InvalidRequest,
                         !(row.source in |requests|::Source::Path) -> Resolution::OtherSource,
                         row.revision.length != 0 || row.package_name.length != 0 -> Resolution::InvalidRequest,
-                        first > start || start >= end || end > host.used || end > host.text.length -> Resolution::InvalidRequest,
+                        first > start || start >= end || start > host_text.length || end > host.used || end > host_text.length -> Resolution::InvalidRequest,
                         start - first != row.alias.length || end - start != row.locator.length -> Resolution::InvalidRequest,
-                        !owns_span(@host.dependencies[..count], slot, first, end, host.used) -> Resolution::InvalidRequest,
-                        first != start && !|declarations|::project_name_is_valid(@host.text[first..start]) -> Resolution::InvalidRequest,
-                        absolute_root -> local_root(base_dir, @host.text[start..end], output, slot, row.alias),
-                        _ -> normalize(base_dir, @host.text[start..end], output, slot, row.alias)
+                        !owns_span(@host_deps[..count], slot, first, end, host.used) -> Resolution::InvalidRequest,
+                        first != start && !|declarations|::project_name_is_valid(@host_text[first..start]) -> Resolution::InvalidRequest,
+                        absolute_root -> local_root(base_dir, @host_text[start..end], output, slot, row.alias),
+                        _ -> normalize(base_dir, @host_text[start..end], output, slot, row.alias)
                     }
                 }
             }

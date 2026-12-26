@@ -7,6 +7,7 @@ use commands/packages/toolchain.omg;
 use commands/packages/toolchain_snapshot.omg as snapshot;
 use project_build/queries/bundled_view.omg;
 use {build_entry}/host/dependencies/dependency_requests.omg as requests;
+use {build_host_requests}/registrations.omg;
 use {build_entry}/host/bundled/bundled_requests.omg as bundled;
 use {pm_bundled_build_store}/catalog.omg;
 use {pm_bundled_build_store}/member.omg;
@@ -299,6 +300,7 @@ public machine view<'library>(
 // A second stage must see the same snapshot or the same discovery failure.
 public machine collect(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     profile: u8,
     expected: @[u8],
     workspace: @mutable Workspace,
@@ -308,7 +310,7 @@ public machine collect(
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
-    blocks? collect_range(host, 0, host.registrations.count, profile, expected, workspace, buffers, library_bytes)
+    blocks? collect_range(host, host_bufs, 0, host.registrations.count, profile, expected, workspace, buffers, library_bytes)
 }
 
 // A mixed Build also issues local Path requests. Its evaluator can select
@@ -317,6 +319,7 @@ public machine collect(
 // reusing the batch. The installed snapshot survives until reset.
 public machine collect_one(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     slot: u64,
     profile: u8,
     expected: @[u8],
@@ -327,11 +330,12 @@ public machine collect_one(
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
-    blocks? collect_range(host, slot, slot +| 1, profile, expected, workspace, buffers, library_bytes)
+    blocks? collect_range(host, host_bufs, slot, slot +| 1, profile, expected, workspace, buffers, library_bytes)
 }
 
 machine collect_range(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     first: u64,
     end: u64,
     profile: u8,
@@ -348,11 +352,13 @@ machine collect_range(
     |db|::clear::<|member|::Entry>(@mutable buffers.batch_members);
     |db|::clear::<Source>(@mutable buffers.batch_sources);
     let count: u64 = host.registrations.count;
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     transition {
-        count != host.registrations.product_count || count > host.issued.length || count > host.dependencies.length -> Result::InvalidRequest,
+        count != host.registrations.product_count || count > host_issued.length || count > host_deps.length -> Result::InvalidRequest,
         first > end || end > count -> Result::InvalidRequest,
         count == 0 -> Result::Empty,
-        !all_bundled(@host.dependencies[first..end], 0) -> Result::OtherSource,
+        !all_bundled(@host_deps[first..end], 0) -> Result::OtherSource,
         profile != |targets|::PROFILE_LINUX_X64 && profile != |targets|::PROFILE_LINUX_ARM64 && profile != |targets|::PROFILE_WINDOWS_X64 && profile != |targets|::PROFILE_WINDOWS_ARM64 && profile != |targets|::PROFILE_MACOS_X64 && profile != |targets|::PROFILE_MACOS_ARM64 ->
             Result::UnsupportedHost,
         _ -> {
@@ -365,7 +371,7 @@ machine collect_range(
                 },
                 true -> {}
             };
-            stage_from_opened(host, first, end, expected, workspace, buffers, @library_bytes[..])
+            stage_from_opened(host, host_bufs, first, end, expected, workspace, buffers, @library_bytes[..])
         }
     }
 }
@@ -410,6 +416,7 @@ machine ensure_library_verified(
 
 machine stage_verified_batch(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     first: u64,
     end: u64,
     entries: u64,
@@ -420,7 +427,7 @@ machine stage_verified_batch(
     library_bytes: @[u8]
 ) -> Result
     reaches |vm|::OsPageMemory
-    requires first <= end && end <= host.dependencies.length && final_used <= library_bytes.length {
+    requires first <= end && final_used <= library_bytes.length {
     let verified: |member|::VerifiedLibrary = workspace.verified;
     let staged: Result = match |db|::ensure_len_zeroed_in_place::<|member|::Entry>(@mutable buffers.batch_members, MAX_MEMBERS) {
         false -> Result::Capacity,
@@ -447,6 +454,7 @@ machine stage_verified_batch(
                         true ->
                             stage(
                                 host,
+                                host_bufs,
                                 first,
                                 end - first,
                                 identity,
@@ -467,7 +475,7 @@ machine stage_verified_batch(
             }
     };
     match staged in Result::Captured {
-        true -> retain_batch(host, workspace, buffers, 0u64),
+        true -> retain_batch(host, host_bufs, workspace, buffers, 0u64),
         false -> {}
     };
     staged
@@ -475,6 +483,7 @@ machine stage_verified_batch(
 
 machine stage_from_opened(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     first: u64,
     end: u64,
     expected: @[u8],
@@ -483,7 +492,7 @@ machine stage_from_opened(
     library_bytes: @[u8]
 ) -> Result
     reaches |vm|::OsPageMemory
-    requires first <= end && end <= host.dependencies.length {
+    requires first <= end {
     let opened_snapshot: |snapshot|::Snapshot = workspace.library;
     transition opened_snapshot {
         |snapshot|::Snapshot::RelativeRoot -> Result::InvalidRoot,
@@ -496,7 +505,7 @@ machine stage_from_opened(
                 entries > |db|::len::<|member|::Entry>(@buffers.audit.records) || initial_used > library_bytes.length -> Result::LibraryUnavailable,
                 _ -> {
                     ensure_library_verified(entries, initial_used, @identity, workspace, buffers, library_bytes);
-                    stage_verified_batch(host, first, end, entries, initial_used, @identity, workspace, buffers, library_bytes)
+                    stage_verified_batch(host, host_bufs, first, end, entries, initial_used, @identity, workspace, buffers, library_bytes)
                 }
             }
         },
@@ -506,6 +515,7 @@ machine stage_from_opened(
 
 machine retain_batch(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     workspace: @mutable Workspace,
     buffers: @mutable WorkspaceBuffers,
     index: u64
@@ -513,15 +523,17 @@ machine retain_batch(
     reaches |vm|::OsPageMemory
     terminates by workspace.batch.count -| index {
     let sources_view: @[Source] = |db|::as_slice::<Source>(@buffers.batch_sources);
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_text: @[u8] = |requests|::text_slice(host_bufs);
     transition index < workspace.batch.count && index < sources_view.length {
         false -> {},
         true -> {
             let source: Source = sources_view[index];
             let slot: u64 = source.slot;
-            match slot < host.dependencies.length && host.used <= host.text.length {
+            match slot < host_deps.length && host.used <= host_text.length {
                 false -> {},
                 true -> {
-                    let name: |views|::FieldSpan = host.dependencies[slot].locator;
+                    let name: |views|::FieldSpan = host_deps[slot].locator;
                     match name.length > 0u64 && name.offset <= host.used && name.length <= host.used - name.offset {
                         false -> {},
                         true -> {
@@ -533,12 +545,12 @@ machine retain_batch(
                                 content: source.content,
                                 entry: source.entry
                             };
-                            remember_retained_member(workspace, buffers, @host.text[name.offset..name.offset + name.length], retained);
+                            remember_retained_member(workspace, buffers, @host_text[name.offset..name.offset + name.length], retained);
                         }
                     }
                 }
             };
-            retain_batch(host, workspace, buffers, index + 1u64)
+            retain_batch(host, host_bufs, workspace, buffers, index + 1u64)
         }
     }
 }
@@ -558,6 +570,7 @@ machine all_bundled(
 
 machine stage(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     first: u64,
     total: u64,
     library: @[u8; 32],
@@ -576,6 +589,9 @@ machine stage(
     requires index <= total
     terminates by total - index {
     let request: u64 = first +| index;
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
+    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_text: @[u8] = |requests|::text_slice(host_bufs);
     transition {
         start > batch_members.length -> Result::Capacity,
         index == total -> {
@@ -583,16 +599,16 @@ machine stage(
             batch.used = start;
             Result::Captured
         },
-        request >= host.issued.length || index >= batch_sources.length -> Result::InvalidRequest,
+        request >= host_issued.length || index >= batch_sources.length -> Result::InvalidRequest,
         _ -> {
-            let identity: u64 = host.issued[request].marker.opaque_identity;
-            let kind: u64 = host.issued[request].marker.structural_type;
+            let identity: u64 = host_issued[request].marker.opaque_identity;
+            let kind: u64 = host_issued[request].marker.structural_type;
             let limits: |member|::Limits = |member|::Limits { entries: MAX_MEMBERS, bytes: 268435456, depth: 64 };
-            let retained: |member|::VerifiedMember = match request < host.dependencies.length && host.used <= host.text.length {
+            let retained: |member|::VerifiedMember = match request < host_deps.length && host.used <= host_text.length {
                 true -> {
-                    let span: |views|::FieldSpan = host.dependencies[request].locator;
+                    let span: |views|::FieldSpan = host_deps[request].locator;
                     match span.length > 0u64 && span.offset <= host.used && span.length <= host.used - span.offset {
-                        true -> find_retained_in_slices(retained_members, retained_names, @host.text[span.offset..span.offset + span.length], 0u64),
+                        true -> find_retained_in_slices(retained_members, retained_names, @host_text[span.offset..span.offset + span.length], 0u64),
                         false -> |member|::VerifiedMember::Missing
                     }
                 },
@@ -600,6 +616,7 @@ machine stage(
             };
             let acquired: |bundled|::Acquisition = |bundled|::acquire_retained_verified(
                 host,
+                host_bufs,
                 identity,
                 kind,
                 library,
@@ -630,6 +647,7 @@ machine stage(
                             };
                             stage(
                                 host,
+                                host_bufs,
                                 first,
                                 total,
                                 library,

@@ -14,6 +14,7 @@ use {wire}/record_views.omg as views;
 
 public machine apply(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     work: @mutable |children|::Workspace,
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
@@ -27,15 +28,19 @@ public machine apply(
         manifest.dependency_count != 0 || prior_services != 0 || manifest.has_invalid_dependency -> |children|::Result::InvalidRegistration,
         manifest.has_capacity_overflow || start > text_cap -> |children|::Result::Capacity,
         _ -> {
-            let checked: |children|::Result = |children|::check(host, work);
+            let checked: |children|::Result = |children|::check(host, host_bufs, work);
             match checked {
                 |children|::Result::Checked { count } -> {
                     let used: u64 = host.used;
                     let names: u64 = work.used;
+                    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+                    let host_text: @[u8] = |requests|::text_slice(host_bufs);
+                    let work_names: @[u8] = |children|::names_slice(work);
+                    let work_bindings: @[|staged|::SuccessorBinding] = |children|::bindings_slice(work);
                     match {
-                        count > host.dependencies.length || count > work.bindings.length || used > host.text.length || names > work.names.length ->
+                        count > host_deps.length || count > work_bindings.length || used > host_text.length || names > work_names.length ->
                             |children|::Result::Capacity,
-                        _ -> append(host, @host.dependencies[..count], work, @host.text[..used], @work.names[..names], manifest, manifest_buffers, 0)
+                        _ -> append(host, host_bufs, @host_deps[..count], work, @host_text[..used], @work_names[..names], manifest, manifest_buffers, 0)
                     }
                 },
                 _ -> checked
@@ -58,6 +63,7 @@ public machine apply(
 
 machine append(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     rows: @[|requests|::Dependency],
     work: @|children|::Workspace,
     issued: @[u8],
@@ -69,11 +75,13 @@ machine append(
     requires index <= rows.length
     reaches |os_vm|::OsPageMemory
     terminates by rows.length - index {
+    let work_bindings: @[|staged|::SuccessorBinding] = |children|::bindings_slice(work);
+    let work_keys: @[|planner|::DependencyIdentity] = |children|::keys_slice(work);
     transition {
         index == rows.length -> |children|::Result::Checked { count: index },
-        index >= work.bindings.length || index >= work.keys.length -> |children|::Result::Capacity,
+        index >= work_bindings.length || index >= work_keys.length -> |children|::Result::Capacity,
         _ -> {
-            let binding: |staged|::SuccessorBinding = work.bindings[index];
+            let binding: |staged|::SuccessorBinding = work_bindings[index];
             let locator: |views|::FieldSpan = rows[index].locator;
             let alias: |views|::FieldSpan = binding.name;
             transition {
@@ -97,13 +105,13 @@ machine append(
                     let transferred: |children|::Result = match result in |children|::Result::Retained {
                         false -> result,
                         true -> {
-                            set_dep_identity(manifest_buffers, index, work.keys[index]);
-                            transfer_reach(host, rows[index], index, manifest, manifest_buffers)
+                            set_dep_identity(manifest_buffers, index, work_keys[index]);
+                            transfer_reach(host, host_bufs, rows[index], index, manifest, manifest_buffers)
                         }
                     };
                     transition transferred in |children|::Result::Retained {
                         false -> transferred,
-                        true -> append(host, rows, work, issued, names, manifest, manifest_buffers, index + 1)
+                        true -> append(host, host_bufs, rows, work, issued, names, manifest, manifest_buffers, index + 1)
                     }
                 }
             }
@@ -130,6 +138,7 @@ machine set_dep_identity(
 // the receiving package and target are known.
 machine transfer_reach(
     host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
     row: |requests|::Dependency,
     dependency: u64,
     manifest: @mutable |planner|::ParsedBuildManifest,
@@ -138,19 +147,21 @@ machine transfer_reach(
     reaches |os_vm|::OsPageMemory {
     let used: u64 = host.roots.service_bytes;
     let owner: |tickets|::Owner = host.roots.owner;
+    let host_service_ids: @[u32] = |requests|::service_ids_slice(host_bufs);
+    let host_deferred: @[|paths|::PathSpan] = |requests|::deferred_slice(host_bufs);
     transition {
         row.service_count == 0 && row.deferred_count == 0 -> |children|::Result::Retained,
         owner.invocation != host.registrations.owner.activation_id || !|tickets|::returned_to(@host.roots, owner) -> |children|::Result::InvalidRegistration,
         used > host.roots.service_paths.length -> |children|::Result::InvalidRegistration,
-        row.service_start > host.service_ids.length || row.service_count > host.service_ids.length - row.service_start ->
+        row.service_start > host_service_ids.length || row.service_count > host_service_ids.length - row.service_start ->
             |children|::Result::InvalidRegistration,
-        row.deferred_start > host.deferred.length || row.deferred_count > host.deferred.length - row.deferred_start -> |children|::Result::InvalidRegistration,
+        row.deferred_start > host_deferred.length || row.deferred_count > host_deferred.length - row.deferred_start -> |children|::Result::InvalidRegistration,
         _ ->
             copy_reach(
                 host,
                 @host.roots.service_paths[..used],
-                @host.service_ids[row.service_start..row.service_start + row.service_count],
-                @host.deferred[row.deferred_start..row.deferred_start + row.deferred_count],
+                @host_service_ids[row.service_start..row.service_start + row.service_count],
+                @host_deferred[row.deferred_start..row.deferred_start + row.deferred_count],
                 dependency,
                 manifest,
                 manifest_buffers,

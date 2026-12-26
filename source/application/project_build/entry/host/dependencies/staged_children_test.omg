@@ -1,10 +1,13 @@
 use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
 use {compiler_foundation}/semantic-records/source/dependency_reach.omg as reach;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {build_host_requests}/workspace_catalogs.omg as paths;
 use {build_host_requests}/dependency_options.omg as options;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use host/dependencies/planned_children.omg as planned;
+use {build_host_requests}/activation_handles.omg as handles;
+use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use host/dependencies/staged_children.omg as children;
 use host/dependencies/checked_paths.omg as checked;
@@ -24,7 +27,9 @@ public data Buffers [linear] {
     stack: |scope|::Stack;
     scope_buffers: |scope|::Buffers;
     packages: |closure|::Closure;
+    closure_bufs: |closure|::ClosureBuffers;
     host: |requests|::Host;
+    host_bufs: |requests|::HostBuffers;
     activation_buffers: |tickets|::ActivationBuffers;
     manifest_buffers: |planner|::DynamicManifestBuffers;
     plan_buffers: |planner|::DynamicPlanBuffers;
@@ -69,28 +74,81 @@ public machine with_buffers<const Test: TestFunction>()
                                     |tickets|::release_activation_buffers(move activation_buffers);
                                     crash Trap;
                                 },
-                                |scope|::BuffersOutcome::Ok { buffers as scope_buffers } -> {
-                                    mutable buffers: Buffers = Buffers {
-                                        scope_buffers: move scope_buffers,
-                                        activation_buffers: move activation_buffers,
-                                        manifest_buffers: move manifest_buffers,
-                                        plan_buffers: move plan_buffers,
-                                        ..
-                                    };
-                                    Test(@mutable buffers);
-                                    let {
-                                        scope_buffers as sb,
-                                        activation_buffers as ab,
-                                        manifest_buffers as mb,
-                                        plan_buffers as pb,
-                                        ..
-                                    } = move buffers;
-                                    |scope|::release_buffers(move sb);
-                                    |planner|::release_dynamic_plan_buffers(move pb);
-                                    |planner|::release_dynamic_manifest_buffers(move mb);
-                                    |tickets|::release_activation_buffers(move ab);
-                                }
+                                |scope|::BuffersOutcome::Ok { buffers as scope_buffers } ->
+                                    with_work_buffer::<Test>(move activation_buffers, move manifest_buffers, move plan_buffers, move scope_buffers)
                             }
+                    }
+            }
+    }
+}
+
+machine with_work_buffer<const Test: TestFunction>(
+    activation_buffers: |tickets|::ActivationBuffers,
+    manifest_buffers: |planner|::DynamicManifestBuffers,
+    plan_buffers: |planner|::DynamicPlanBuffers,
+    scope_buffers: |scope|::Buffers
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    transition |children|::workspace_create() {
+        |children|::WorkspaceOutcome::Failed -> {
+            |scope|::release_buffers(move scope_buffers);
+            |planner|::release_dynamic_plan_buffers(move plan_buffers);
+            |planner|::release_dynamic_manifest_buffers(move manifest_buffers);
+            |tickets|::release_activation_buffers(move activation_buffers);
+            crash Trap;
+        },
+        |children|::WorkspaceOutcome::Ok { work } ->
+            match |requests|::allocate_host_buffers() {
+                |requests|::HostBuffersOutcome::Failed -> {
+                    |children|::workspace_release(move work);
+                    |scope|::release_buffers(move scope_buffers);
+                    |planner|::release_dynamic_plan_buffers(move plan_buffers);
+                    |planner|::release_dynamic_manifest_buffers(move manifest_buffers);
+                    |tickets|::release_activation_buffers(move activation_buffers);
+                    crash Trap;
+                },
+                |requests|::HostBuffersOutcome::Ok { buffers as host_bufs } ->
+                    match |closure|::allocate_closure_buffers() {
+                        |closure|::ClosureBuffersOutcome::Failed -> {
+                            |requests|::release_host_buffers(move host_bufs);
+                            |children|::workspace_release(move work);
+                            |scope|::release_buffers(move scope_buffers);
+                            |planner|::release_dynamic_plan_buffers(move plan_buffers);
+                            |planner|::release_dynamic_manifest_buffers(move manifest_buffers);
+                            |tickets|::release_activation_buffers(move activation_buffers);
+                            crash Trap;
+                        },
+                        |closure|::ClosureBuffersOutcome::Ok { buffers as closure_bufs } -> {
+                            mutable buffers: Buffers = Buffers {
+                                scope_buffers: move scope_buffers,
+                                closure_bufs: move closure_bufs,
+                                host_bufs: move host_bufs,
+                                activation_buffers: move activation_buffers,
+                                manifest_buffers: move manifest_buffers,
+                                plan_buffers: move plan_buffers,
+                                work: move work,
+                                ..
+                            };
+                            Test(@mutable buffers);
+                            let {
+                                scope_buffers as sb,
+                                closure_bufs as cb,
+                                host_bufs as hb,
+                                activation_buffers as ab,
+                                manifest_buffers as mb,
+                                plan_buffers as pb,
+                                work as wk,
+                                ..
+                            } = move buffers;
+                            |closure|::release_closure_buffers(move cb);
+                            |requests|::release_host_buffers(move hb);
+                            |children|::workspace_release(move wk);
+                            |scope|::release_buffers(move sb);
+                            |planner|::release_dynamic_plan_buffers(move pb);
+                            |planner|::release_dynamic_manifest_buffers(move mb);
+                            |tickets|::release_activation_buffers(move ab);
+                        }
                     }
             }
     }
@@ -109,31 +167,79 @@ machine require_ok(
     }
 }
 
-machine issue(
-    host: @mutable |requests|::Host
+machine marker_at(
+    host_bufs: @|requests|::HostBuffers,
+    index: u64
+) -> |handles|::MintedMarker
+    crashes? Trap {
+    let rows: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
+    require_ok(index < rows.length);
+    rows[index].marker
+}
+
+machine dep_at(
+    host_bufs: @|requests|::HostBuffers,
+    index: u64
+) -> |requests|::Dependency
+    crashes? Trap {
+    let rows: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    require_ok(index < rows.length);
+    rows[index]
+}
+
+machine set_request_ordinal(
+    host_bufs: @mutable |requests|::HostBuffers,
+    index: u64,
+    ordinal: u64
 )
     crashes? Trap {
-    issue_for(host, 7);
+    let rows: @mutable [|registrations|::Registration] = |requests|::issued_mut_slice(host_bufs);
+    require_ok(index < rows.length);
+    rows[index].dependency.request_ordinal = ordinal;
+}
+
+machine check_unprepared2(
+    host_bufs: @|requests|::HostBuffers
+)
+    crashes? Trap {
+    let rows: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
+    require_ok(rows.length >= 2u64 && !rows[0].prepared && !rows[1].prepared);
+}
+
+machine issue(
+    host: @mutable |requests|::Host,
+    host_bufs: @mutable |requests|::HostBuffers
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    issue_for(host, host_bufs, 7);
 }
 
 machine issue_for(
     host: @mutable |requests|::Host,
+    host_bufs: @mutable |requests|::HostBuffers,
     owner: u64
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     host.registrations.owner.activation_id = owner;
-    _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
-    _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
+    require_ok(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable host_bufs.issued, 2u64));
+    require_ok(|db|::ensure_len_zeroed_in_place::<|requests|::Dependency>(@mutable host_bufs.dependencies, 2u64));
+    require_ok(|db|::ensure_len_zeroed_in_place::<u8>(@mutable host_bufs.text, 128u64));
+    _ = |registrations|::issue(@mutable host.registrations, |requests|::issued_mut_slice(host_bufs), |registrations|::Purpose::Product, 8);
+    _ = |registrations|::issue(@mutable host.registrations, |requests|::issued_mut_slice(host_bufs), |registrations|::Purpose::Product, 8);
     require_ok(host.registrations.count == 2);
-    require_ok(|codec|::patch_bytes(@mutable host.text[..], 0, "toolslibsystem"));
+    require_ok(|codec|::patch_bytes(|requests|::text_mut_slice(host_bufs), 0, "toolslibsystem"));
     host.used = 14;
-    host.dependencies[0] = |requests|::Dependency {
+    let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(host_bufs);
+    require_ok(deps_mut.length >= 2u64);
+    deps_mut[0] = |requests|::Dependency {
         source: |requests|::Source::Bundled,
         alias: |views|::FieldSpan { offset: 0, length: 5 },
         locator: |views|::FieldSpan { offset: 5, length: 3 },
         ..
     };
-    host.dependencies[1] = |requests|::Dependency {
+    deps_mut[1] = |requests|::Dependency {
         source: |requests|::Source::Bundled,
         alias: |views|::FieldSpan { offset: 8, length: 0 },
         locator: |views|::FieldSpan { offset: 8, length: 6 },
@@ -160,19 +266,21 @@ machine collect(
     buffers: @mutable Buffers,
     second: @[u8]
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     |children|::reset(@mutable buffers.work);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     let next: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, second.length);
-    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
-    require_ok(|children|::retain(1, buffers.host.issued[1].marker, next, 0, second, @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain(1, marker_at(@buffers.host_bufs, 1), next, 0, second, @mutable buffers.work) in |children|::Result::Retained);
 }
 
 public machine collect_bundles(
     buffers: @mutable Buffers
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
     collect(buffers, "system");
 }
 
@@ -180,25 +288,29 @@ public machine test_child_names_follow_the_issued_alias_and_the_returned_product
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     collect_bundles(buffers);
-    match |children|::check(@buffers.host, @mutable buffers.work) {
+    match |children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) {
         |children|::Result::Checked { count } -> require_ok(count == 2),
         _ -> {
             crash Trap;
         }
     };
-    require_ok(buffers.work.bindings[0].explicit && buffers.work.bindings[0].prepared_index == 0);
-    require_ok(|views|::view_bytes_equal(@buffers.host.text[..], buffers.work.bindings[0].name, "tools"));
-    require_ok(!buffers.work.bindings[1].explicit && buffers.work.bindings[1].prepared_index == 1);
-    require_ok(|views|::view_bytes_equal(@buffers.work.names[..], buffers.work.bindings[1].name, "system"));
-    require_ok(!buffers.host.issued[0].prepared && !buffers.host.issued[1].prepared);
+    let bindings_view: @[|staged|::SuccessorBinding] = |children|::bindings_slice(@buffers.work);
+    let names_view: @[u8] = |children|::names_slice(@buffers.work);
+    require_ok(bindings_view.length >= 2);
+    require_ok(bindings_view[0].explicit && bindings_view[0].prepared_index == 0);
+    require_ok(|views|::view_bytes_equal(|requests|::text_slice(@buffers.host_bufs), bindings_view[0].name, "tools"));
+    require_ok(!bindings_view[1].explicit && bindings_view[1].prepared_index == 1);
+    require_ok(|views|::view_bytes_equal(names_view, bindings_view[1].name, "system"));
+    check_unprepared2(@buffers.host_bufs);
 
     collect(buffers, "tools");
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::DuplicateAlias);
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::DuplicateAlias);
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
     collect(buffers, "bad_");
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidName);
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidName);
     require_ok(buffers.work.pending == 0);
 }
 
@@ -206,8 +318,9 @@ public machine test_checked_directory_survives_sibling_reuse_until_reset(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
     mutable key: [u8; 32];
     mutable content: [u8; 32];
     key[0] = 23;
@@ -215,13 +328,13 @@ public machine test_checked_directory_survives_sibling_reuse_until_reset(
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
     let source: |children|::Member = |children|::Member::Installed { directory: 4, package_key: key, content: content };
-    require_ok(|children|::retain_bundled(0, buffers.host.issued[0].marker, source, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain_bundled(0, marker_at(@buffers.host_bufs, 0), source, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
     key[0] = 71;
     content[0] = 36;
     let next: |children|::Member = |children|::Member::Installed { directory: 9, package_key: key, content: content };
-    require_ok(|children|::retain_bundled(1, buffers.host.issued[1].marker, next, second, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain_bundled(1, marker_at(@buffers.host_bufs, 1), next, second, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
     require_ok(|children|::installed(@buffers.work, 0) in |children|::Member::Unavailable);
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::Checked);
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::Checked);
     match |children|::installed(@buffers.work, 0) {
         |children|::Member::Installed { directory, package_key, content as digest } -> require_ok(directory == 4 && package_key[0] == 23 && digest[0] == 58),
         _ -> {
@@ -235,12 +348,12 @@ public machine test_checked_directory_survives_sibling_reuse_until_reset(
         }
     };
     require_ok(|children|::installed(@buffers.work, 2) in |children|::Member::Unavailable);
-    buffers.host.issued[1].dependency.request_ordinal = 0;
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    set_request_ordinal(@mutable buffers.host_bufs, 1, 0);
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidRegistration);
     require_ok(|children|::installed(@buffers.work, 0) in |children|::Member::Unavailable);
-    buffers.host.issued[1].dependency.request_ordinal = 1;
+    set_request_ordinal(@mutable buffers.host_bufs, 1, 1);
     collect(buffers, "system");
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::Checked);
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::Checked);
     require_ok(|children|::installed(@buffers.work, 0) in |children|::Member::Unavailable);
 }
 
@@ -248,36 +361,38 @@ public machine test_bundled_child_cannot_return_the_explicit_alias_as_its_name(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 5);
     let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
-    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "tools", @mutable buffers.work) in |children|::Result::Retained);
-    require_ok(|children|::retain(1, buffers.host.issued[1].marker, second, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 0, "tools", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain(1, marker_at(@buffers.host_bufs, 1), second, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidRegistration);
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
-    require_ok(!buffers.host.issued[0].prepared && !buffers.host.issued[1].prepared);
+    check_unprepared2(@buffers.host_bufs);
 }
 
 public machine test_bundled_child_must_match_the_live_requested_name(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
     collect(buffers, "server");
     mutable manifest: |planner|::ParsedBuildManifest;
     |planner|::manifest_init(@mutable manifest);
     let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, @mutable buffers.manifest_buffers, "parent");
     require_ok(parent.ok);
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && manifest.service_count == 0 && manifest.text_len == 6);
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
-    require_ok(!buffers.host.issued[0].prepared && !buffers.host.issued[1].prepared);
+    check_unprepared2(@buffers.host_bufs);
 
     collect(buffers, "system");
     buffers.host.used = 13;
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidRegistration);
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
 }
 
@@ -285,19 +400,22 @@ public machine test_child_rows_reject_foreign_markers_and_wrong_ordinals(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
     collect(buffers, "system");
-    buffers.work.markers[1] = buffers.work.markers[0];
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    let markers_mut: @mutable [|handles|::MintedMarker] = |children|::markers_mut_slice(@mutable buffers.work);
+    require_ok(markers_mut.length >= 2);
+    markers_mut[1] = markers_mut[0];
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidRegistration);
     require_ok(buffers.work.pending == 0);
     collect(buffers, "system");
-    buffers.host.issued[1].dependency.request_ordinal = 0;
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
-    buffers.host.issued[1].dependency.request_ordinal = 1;
+    set_request_ordinal(@mutable buffers.host_bufs, 1, 0);
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    set_request_ordinal(@mutable buffers.host_bufs, 1, 1);
     collect(buffers, "system");
     buffers.host.registrations.owner.activation_id = 8;
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidRegistration);
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
 }
 
@@ -305,17 +423,18 @@ public machine test_no_child_result_survives_a_failed_return(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     let wrong: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_APPLICATION, 3);
-    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
-    require_ok(|children|::retain(1, buffers.host.issued[1].marker, wrong, 0, "app", @mutable buffers.work) in |children|::Result::NotPackage);
+    require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain(1, marker_at(@buffers.host_bufs, 1), wrong, 0, "app", @mutable buffers.work) in |children|::Result::NotPackage);
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
-    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 1, "lib", @mutable buffers.work) in |children|::Result::NeedsDependencies);
-    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "li", @mutable buffers.work) in |children|::Result::Capacity);
-    require_ok(|children|::retain(0, buffers.host.issued[0].marker, |receiver|::Invocation::ZeroProofLimit, 0, "lib", @mutable buffers.work) in |children|::Result::InvalidReturn);
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 1, "lib", @mutable buffers.work) in |children|::Result::NeedsDependencies);
+    require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 0, "li", @mutable buffers.work) in |children|::Result::Capacity);
+    require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), |receiver|::Invocation::ZeroProofLimit, 0, "lib", @mutable buffers.work) in |children|::Result::InvalidReturn);
     require_ok(buffers.work.pending == 0);
 }
 
@@ -323,8 +442,9 @@ public machine test_settled_aliases_survive_child_storage_reuse(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
     collect(buffers, "system");
     mutable manifest: |planner|::ParsedBuildManifest;
     |planner|::manifest_init(@mutable manifest);
@@ -334,10 +454,11 @@ public machine test_settled_aliases_survive_child_storage_reuse(
     let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, @mutable buffers.manifest_buffers, "parent");
     require_ok(parent.ok);
     manifest.product_name = parent.span;
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
-    require_ok(manifest.dependency_count == 2 && !buffers.host.issued[0].prepared && !buffers.host.issued[1].prepared);
-    require_ok(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "XXXXXXXXXXXXXX"));
-    require_ok(|codec|::patch_bytes(@mutable buffers.work.names[..], 0, "XXXXXXXXX"));
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
+    require_ok(manifest.dependency_count == 2);
+    check_unprepared2(@buffers.host_bufs);
+    require_ok(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 0, "XXXXXXXXXXXXXX"));
+    require_ok(|children|::restore_names(@mutable buffers.work, "XXXXXXXXX"));
     mutable plan: |planner|::ValidatedBuildPlan;
     |planner|::plan_build_manifest(
         @manifest,
@@ -371,7 +492,7 @@ public machine test_restricted_dependencies_keep_their_returned_activation_names
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
     mutable manifest: |planner|::ParsedBuildManifest;
     |planner|::manifest_init(@mutable manifest);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
@@ -383,26 +504,39 @@ public machine test_restricted_dependencies_keep_their_returned_activation_names
     buffers.host.roots.catalog.services[1] = |options|::ServiceNode { identity_index: 5, .. };
     buffers.host.roots.catalog.names[0] = |paths|::PathSpan { offset: 0, len: 4 };
     buffers.host.roots.catalog.names[1] = |paths|::PathSpan { offset: 4, len: 5 };
-    buffers.host.dependencies[0].service_count = 2;
-    buffers.host.service_ids[0] = 5;
-    buffers.host.service_ids[1] = 3;
-    buffers.host.dependencies[1].service_start = 2;
-    buffers.host.dependencies[1].deferred_count = 1;
-    buffers.host.deferred[0] = |paths|::PathSpan { offset: 9, len: 11 };
+    require_ok(|db|::ensure_len_zeroed_in_place::<u32>(@mutable buffers.host_bufs.service_ids, 2u64));
+    require_ok(|db|::ensure_len_zeroed_in_place::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred, 1u64));
+    match true {
+        true -> {
+            let deps_mut: @mutable [|requests|::Dependency] = |db|::as_mut_slice::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies);
+            let sids_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable buffers.host_bufs.service_ids);
+            let def_mut: @mutable [|paths|::PathSpan] = |db|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred);
+            require_ok(deps_mut.length >= 2u64 && sids_mut.length >= 2u64 && def_mut.length >= 1u64);
+            deps_mut[0].service_count = 2;
+            sids_mut[0] = 5;
+            sids_mut[1] = 3;
+            deps_mut[1].service_start = 2;
+            deps_mut[1].deferred_count = 1;
+            def_mut[0] = |paths|::PathSpan { offset: 9, len: 11 };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     collect(buffers, "system");
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(|tickets|::finish(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, true) in |tickets|::Completion::Returned);
     buffers.host.roots.service_bytes = 19;
     |planner|::manifest_init(@mutable manifest);
     |planner|::clear_dynamic_manifest_buffers(@mutable buffers.manifest_buffers);
     collect(buffers, "system");
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.service_count == 0 && manifest.text_len == 0 && manifest.dependency_count == 0);
     buffers.host.roots.service_bytes = 20;
     |planner|::manifest_init(@mutable manifest);
     |planner|::clear_dynamic_manifest_buffers(@mutable buffers.manifest_buffers);
     collect(buffers, "system");
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
     let m_deps: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
     let m_svcs: @[|reach|::ServiceByteSpan] = |planner|::manifest_services_slice(@buffers.manifest_buffers);
     let m_text: @[u8] = |planner|::manifest_text_slice(@buffers.manifest_buffers);
@@ -422,51 +556,70 @@ public machine test_invalid_late_child_cannot_leave_a_partial_plan(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
     collect(buffers, "system");
     mutable manifest: |planner|::ParsedBuildManifest;
     |planner|::manifest_init(@mutable manifest);
     let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, @mutable buffers.manifest_buffers, "parent");
     require_ok(parent.ok);
-    buffers.host.dependencies[1].service_count = 1;
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
+    set_dep1_counts(@mutable buffers.host_bufs, 1, 0, 8);
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && manifest.text_len == 6);
-    buffers.host.dependencies[1].service_count = 0;
-    buffers.host.dependencies[1].deferred_count = 1;
+    set_dep1_counts(@mutable buffers.host_bufs, 0, 1, 8);
     collect(buffers, "system");
     manifest.has_invalid_dependency = false;
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && manifest.text_len == 6);
-    buffers.host.dependencies[1].deferred_count = 0;
+    set_dep1_counts(@mutable buffers.host_bufs, 0, 0, 10);
     collect(buffers, "system");
     manifest.has_invalid_dependency = false;
-    buffers.host.dependencies[1].locator.offset = 10;
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && manifest.text_len == 6);
     require_ok(buffers.work.pending == 0);
 
-    buffers.host.dependencies[1].locator.offset = 8;
+    set_dep1_counts(@mutable buffers.host_bufs, 0, 0, 8);
     collect(buffers, "system");
     |planner|::manifest_init(@mutable manifest);
     |planner|::clear_dynamic_manifest_buffers(@mutable buffers.manifest_buffers);
     manifest.text_len = |planner|::manifest_text_slice(@buffers.manifest_buffers).length +| 1u64;
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Capacity);
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Capacity);
     require_ok(manifest.has_capacity_overflow && manifest.dependency_count == 0);
     require_ok(buffers.work.pending == 0);
+
+    machine set_dep1_counts(
+        host_bufs: @mutable |requests|::HostBuffers,
+        service_count: u64,
+        deferred_count: u64,
+        locator_offset: u64
+    )
+        crashes? Trap {
+        let deps: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(host_bufs);
+        require_ok(deps.length >= 2u64);
+        deps[1].service_count = service_count;
+        deps[1].deferred_count = deferred_count;
+        deps[1].locator.offset = locator_offset;
+    }
 }
 
 machine local_second(
     host: @mutable |requests|::Host,
+    host_bufs: @mutable |requests|::HostBuffers,
     alias: @[u8]
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    let name: |codec|::WriteResult = |codec|::write_bytes(@mutable host.text[..], 8, alias);
     let locator: @[u8] = "../subsystems/compiler/psi";
-    let written: |codec|::WriteResult = |codec|::write_bytes(@mutable host.text[..], name.next_pos, locator);
+    require_ok(|db|::ensure_len_zeroed_in_place::<u8>(@mutable host_bufs.text, 8u64 +| alias.length +| locator.length));
+    let txt_mut: @mutable [u8] = |requests|::text_mut_slice(host_bufs);
+    let name: |codec|::WriteResult = |codec|::write_bytes(txt_mut, 8, alias);
+    let written: |codec|::WriteResult = |codec|::write_bytes(txt_mut, name.next_pos, locator);
     require_ok(name.ok && written.ok);
     host.used = written.next_pos;
-    host.dependencies[1] = |requests|::Dependency {
+    let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(host_bufs);
+    require_ok(deps_mut.length >= 2u64);
+    deps_mut[1] = |requests|::Dependency {
         source: |requests|::Source::Path,
         alias: |views|::FieldSpan { offset: 8, length: alias.length },
         locator: |views|::FieldSpan { offset: name.next_pos, length: locator.length },
@@ -478,15 +631,18 @@ machine collect_mixed(
     buffers: @mutable Buffers,
     member: @[u8]
 ) -> |children|::Result
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     |children|::reset(@mutable buffers.work);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
-    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    let d1: |requests|::Dependency = dep_at(@buffers.host_bufs, 1);
     |children|::retain_path(
         @buffers.host,
+        @buffers.host_bufs,
         1,
-        buffers.host.issued[1].marker,
-        buffers.host.dependencies[1].alias,
+        marker_at(@buffers.host_bufs, 1),
+        d1.alias,
         "source/application",
         member,
         |children|::Member::Unavailable,
@@ -501,9 +657,10 @@ public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
-    local_second(@mutable buffers.host, "");
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
+    local_second(@mutable buffers.host, @mutable buffers.host_bufs, "");
     let member: @[u8] = "source/subsystems/compiler/psi";
     require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
     mutable manifest: |planner|::ParsedBuildManifest;
@@ -514,8 +671,9 @@ public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
     let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, @mutable buffers.manifest_buffers, "parent");
     require_ok(parent.ok);
     manifest.product_name = parent.span;
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
-    require_ok(manifest.dependency_count == 2 && !buffers.host.issued[0].prepared && !buffers.host.issued[1].prepared);
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
+    require_ok(manifest.dependency_count == 2);
+    check_unprepared2(@buffers.host_bufs);
     let m_deps_1: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
     match m_deps_1.length < 2 {
         true -> {
@@ -556,11 +714,11 @@ public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
         }
     };
 
-    local_second(@mutable buffers.host, "engine");
+    local_second(@mutable buffers.host, @mutable buffers.host_bufs, "engine");
     require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
     |planner|::manifest_init(@mutable manifest);
     |planner|::clear_dynamic_manifest_buffers(@mutable buffers.manifest_buffers);
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
     let m_deps_2: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
     match m_deps_2.length < 2 {
         true -> {
@@ -581,33 +739,52 @@ public machine test_a_path_child_cannot_be_redirected_or_joined_as_bundled(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
-    local_second(@mutable buffers.host, "engine");
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
+    local_second(@mutable buffers.host, @mutable buffers.host_bufs, "engine");
     collect(buffers, "compiler_psi");
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidRegistration);
     require_ok(collect_mixed(buffers, "subsystems/compiler/psi") in |children|::Result::InvalidRegistration);
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
 
     let member: @[u8] = "source/subsystems/compiler/psi";
     require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
-    buffers.host.dependencies[1].source = |requests|::Source::Bundled;
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
-    local_second(@mutable buffers.host, "engine");
+    match true {
+        true -> {
+            let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+            require_ok(deps_mut.length >= 2u64);
+            deps_mut[1].source = |requests|::Source::Bundled;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    local_second(@mutable buffers.host, @mutable buffers.host_bufs, "engine");
     require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
-    require_ok(|codec|::patch_bytes(@mutable buffers.host.text[..], 14, "../subsystems/compiler/xyz"));
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 14, "../subsystems/compiler/xyz"));
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidRegistration);
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
 
-    local_second(@mutable buffers.host, "tools");
+    local_second(@mutable buffers.host, @mutable buffers.host_bufs, "tools");
     require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::DuplicateAlias);
-    local_second(@mutable buffers.host, "engine");
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::DuplicateAlias);
+    local_second(@mutable buffers.host, @mutable buffers.host_bufs, "engine");
     require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
-    buffers.host.dependencies[1].service_count = 1;
+    match true {
+        true -> {
+            let deps_mut2: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+            require_ok(deps_mut2.length >= 2u64);
+            deps_mut2[1].service_count = 1;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     mutable manifest: |planner|::ParsedBuildManifest;
     |planner|::manifest_init(@mutable manifest);
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && buffers.work.pending == 0);
 }
 
@@ -616,15 +793,18 @@ machine external(
     requester: @[u8],
     member: @[u8]
 ) -> |children|::Result
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     |children|::reset(@mutable buffers.work);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
-    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    let d1: |requests|::Dependency = dep_at(@buffers.host_bufs, 1);
     |children|::retain_external(
         @buffers.host,
+        @buffers.host_bufs,
         1,
-        buffers.host.issued[1].marker,
-        buffers.host.dependencies[1].alias,
+        marker_at(@buffers.host_bufs, 1),
+        d1.alias,
         requester,
         member,
         named(|project|::PRODUCT_VARIANT_PACKAGE, 12),
@@ -638,14 +818,16 @@ public machine test_returned_external_child_retains_its_issued_locator(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
-    local_second(@mutable buffers.host, "engine");
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
+    local_second(@mutable buffers.host, @mutable buffers.host_bufs, "engine");
     let requester: @[u8] = "/work tree/source/application";
     let member: @[u8] = "/work tree/source/subsystems/compiler/psi";
     require_ok(external(buffers, requester, member) in |children|::Result::Retained);
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::Checked);
-    require_ok(buffers.work.pending == 2 && !buffers.host.issued[1].prepared);
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::Checked);
+    let issued_ext: @[|registrations|::Registration] = |requests|::issued_slice(@buffers.host_bufs);
+    require_ok(buffers.work.pending == 2 && issued_ext.length >= 2u64 && !issued_ext[1].prepared);
     require_ok(external(buffers, "/other/application", member) in |children|::Result::InvalidRegistration);
     require_ok(external(buffers, requester, "/work tree/source/subsystems/compiler/xyz") in |children|::Result::InvalidRegistration);
     require_ok(external(buffers, requester, "work tree/source/subsystems/compiler/psi") in |children|::Result::InvalidRegistration);
@@ -653,14 +835,24 @@ public machine test_returned_external_child_retains_its_issued_locator(
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
 
     let location: @[u8] = "/work tree/tmp/../source/./subsystems/compiler/psi";
-    let written: |codec|::WriteResult = |codec|::write_bytes(@mutable buffers.host.text[..], 14, location);
+    require_ok(|db|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.host_bufs.text, 14u64 +| location.length));
+    let written: |codec|::WriteResult = |codec|::write_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 14, location);
     require_ok(written.ok);
     buffers.host.used = written.next_pos;
-    buffers.host.dependencies[1].locator.length = location.length;
+    match true {
+        true -> {
+            let deps_mut3: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+            require_ok(deps_mut3.length >= 2u64);
+            deps_mut3[1].locator.length = location.length;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     require_ok(external(buffers, member, member) in |children|::Result::InvalidRegistration);
     require_ok(external(buffers, requester, member) in |children|::Result::Retained);
-    require_ok(|codec|::patch_bytes(@mutable buffers.host.text[..], 14, "/some"));
-    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 14, "/some"));
+    require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidRegistration);
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
 }
 
@@ -670,60 +862,78 @@ public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
-    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
     require_ok(|scope|::enter(
         @buffers.host,
+        @buffers.host_bufs,
         "/app/deps",
         second,
         "system",
         @mutable buffers.work,
         @mutable buffers.stack,
         @mutable buffers.scope_buffers,
-        @mutable buffers.packages
+        @mutable buffers.packages,
+        @mutable buffers.closure_bufs
     ) in |scope|::Step::Entered);
     require_ok(buffers.work.pending == 0 && buffers.stack.depth == 1);
     require_ok(|scope|::enter(
         @buffers.host,
+        @buffers.host_bufs,
         "/app/deps",
         second,
         "system",
         @mutable buffers.work,
         @mutable buffers.stack,
         @mutable buffers.scope_buffers,
-        @mutable buffers.packages
+        @mutable buffers.packages,
+        @mutable buffers.closure_bufs
     ) in |scope|::Step::Cycle);
-    buffers.host.text[0] = 0;
+    match true {
+        true -> {
+            let txt_mut: @mutable [u8] = |requests|::text_mut_slice(@mutable buffers.host_bufs);
+            require_ok(txt_mut.length >= 1u64);
+            txt_mut[0] = 0;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     buffers.host.registrations.count = 0;
-    require_ok(|scope|::project(@buffers.stack, @buffers.scope_buffers, @mutable buffers.host));
-    require_ok(buffers.host.text[0] == 116 && buffers.host.registrations.count == 2);
+    require_ok(|scope|::project(@buffers.stack, @buffers.scope_buffers, @mutable buffers.host, @mutable buffers.host_bufs));
+    let txt_proj: @[u8] = |requests|::text_slice(@buffers.host_bufs);
+    require_ok(txt_proj.length >= 1u64 && txt_proj[0] == 116 && buffers.host.registrations.count == 2);
     // Suspend a second issuer after its first sibling. The same slot
     // numbers carry different markers across the two activations.
-    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
     buffers.host.registrations = |registrations|::Registrations { .. };
-    issue_for(@mutable buffers.host, 8);
+    issue_for(@mutable buffers.host, @mutable buffers.host_bufs, 8);
     require_ok(|scope|::enter(
         @buffers.host,
+        @buffers.host_bufs,
         "/app/core",
         second,
         "system",
         @mutable buffers.work,
         @mutable buffers.stack,
         @mutable buffers.scope_buffers,
-        @mutable buffers.packages
+        @mutable buffers.packages,
+        @mutable buffers.closure_bufs
     ) in |scope|::Step::Entered);
     require_ok(buffers.stack.depth == 2 && buffers.work.pending == 0);
     require_ok(|scope|::enter(
         @buffers.host,
+        @buffers.host_bufs,
         "/app/deps",
         second,
         "system",
         @mutable buffers.work,
         @mutable buffers.stack,
         @mutable buffers.scope_buffers,
-        @mutable buffers.packages
+        @mutable buffers.packages,
+        @mutable buffers.closure_bufs
     ) in |scope|::Step::Cycle);
     collect(buffers, "system");
     mutable product: [u8; 16];
@@ -731,19 +941,23 @@ public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
         @mutable buffers.stack,
         @buffers.scope_buffers,
         @mutable buffers.packages,
+        @mutable buffers.closure_bufs,
         @mutable buffers.host,
+        @mutable buffers.host_bufs,
         @mutable buffers.work,
         @mutable product[..]
     ) in |scope|::Return::Joined);
     require_ok(buffers.stack.depth == 1 && buffers.work.pending == 1);
-    require_ok(|scope|::project(@buffers.stack, @buffers.scope_buffers, @mutable buffers.host));
+    require_ok(|scope|::project(@buffers.stack, @buffers.scope_buffers, @mutable buffers.host, @mutable buffers.host_bufs));
     require_ok(buffers.host.registrations.owner.activation_id == 7);
-    require_ok(|children|::retain(1, buffers.host.issued[1].marker, second, 0, @product[..], @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|children|::retain(1, marker_at(@buffers.host_bufs, 1), second, 0, @product[..], @mutable buffers.work) in |children|::Result::Retained);
     let returned: |scope|::Return = |scope|::leave(
         @mutable buffers.stack,
         @buffers.scope_buffers,
         @mutable buffers.packages,
+        @mutable buffers.closure_bufs,
         @mutable buffers.host,
+        @mutable buffers.host_bufs,
         @mutable buffers.work,
         @mutable product[..]
     );
@@ -751,8 +965,8 @@ public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
     transition returned {
         |scope|::Return::Joined { result, length } -> {
             require_ok(length == 6);
-            require_ok(|children|::retain(1, buffers.host.issued[1].marker, result, 0, @product[..], @mutable buffers.work) in |children|::Result::Retained);
-            require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::Checked);
+            require_ok(|children|::retain(1, marker_at(@buffers.host_bufs, 1), result, 0, @product[..], @mutable buffers.work) in |children|::Result::Retained);
+            require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::Checked);
         },
         _ -> {
             crash Trap;
@@ -766,17 +980,19 @@ public machine test_nested_return_refuses_an_unmatched_child_without_resuming_th
     satisfies StagedChildrenTests::run
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    issue(@mutable buffers.host);
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
     let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
     require_ok(|scope|::enter(
         @buffers.host,
+        @buffers.host_bufs,
         "/app/deps",
         second,
         "system",
         @mutable buffers.work,
         @mutable buffers.stack,
         @mutable buffers.scope_buffers,
-        @mutable buffers.packages
+        @mutable buffers.packages,
+        @mutable buffers.closure_bufs
     ) in |scope|::Step::Entered);
     collect(buffers, "server");
     mutable product: [u8; 16];
@@ -784,13 +1000,15 @@ public machine test_nested_return_refuses_an_unmatched_child_without_resuming_th
         @mutable buffers.stack,
         @buffers.scope_buffers,
         @mutable buffers.packages,
+        @mutable buffers.closure_bufs,
         @mutable buffers.host,
+        @mutable buffers.host_bufs,
         @mutable buffers.work,
         @mutable product[..]
     );
     require_ok(returned in |scope|::Return::Refused && buffers.stack.depth == 1 && !buffers.work.checked && buffers.work.pending == 0);
-    |scope|::reset(@mutable buffers.stack, @mutable buffers.scope_buffers, @mutable buffers.packages);
-    require_ok(!|scope|::project(@buffers.stack, @buffers.scope_buffers, @mutable buffers.host));
+    |scope|::reset(@mutable buffers.stack, @mutable buffers.scope_buffers, @mutable buffers.packages, @mutable buffers.closure_bufs);
+    require_ok(!|scope|::project(@buffers.stack, @buffers.scope_buffers, @mutable buffers.host, @mutable buffers.host_bufs));
 }
 
 public machine test_repeated_local_declarations_require_the_same_captured_pages(
@@ -819,7 +1037,7 @@ public machine test_repeated_local_declarations_require_the_same_captured_pages(
     files[0].source = |custody|::TextSpan { start: 2, len: 2 };
     let split: |checked|::Key = |checked|::identify("/lib", "abcd", 1, @files[..], @flags[..], 1);
     require_ok(|checked|::lookup(@buffers.stack.completed, @buffers.scope_buffers.completed, split, @mutable output[..]) in |checked|::Lookup::Changed);
-    |scope|::reset(@mutable buffers.stack, @mutable buffers.scope_buffers, @mutable buffers.packages);
+    |scope|::reset(@mutable buffers.stack, @mutable buffers.scope_buffers, @mutable buffers.packages, @mutable buffers.closure_bufs);
     require_ok(|checked|::lookup(@buffers.stack.completed, @buffers.scope_buffers.completed, key, @mutable output[..]) in |checked|::Lookup::Missing);
 }
 
@@ -847,6 +1065,6 @@ public machine test_installed_declaration_requires_matching_catalog_and_content(
     package_key[31] = 1;
     let other: |checked|::Key = |checked|::Key::Captured { installed: true, identity: package_key, capture: content };
     require_ok(|checked|::lookup(@buffers.stack.completed, @buffers.scope_buffers.completed, other, @mutable output[..]) in |checked|::Lookup::Missing);
-    |scope|::reset(@mutable buffers.stack, @mutable buffers.scope_buffers, @mutable buffers.packages);
+    |scope|::reset(@mutable buffers.stack, @mutable buffers.scope_buffers, @mutable buffers.packages, @mutable buffers.closure_bufs);
     require_ok(|checked|::lookup(@buffers.stack.completed, @buffers.scope_buffers.completed, key, @mutable output[..]) in |checked|::Lookup::Missing);
 }

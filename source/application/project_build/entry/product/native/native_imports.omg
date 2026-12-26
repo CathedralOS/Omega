@@ -36,6 +36,7 @@ machine current(
     let count: u64 = session.native.count;
     let activation: u64 = session.last_activation;
     let native_rows: @[|tickets|::Native] = |tickets|::native_slice(@buffers.activation);
+    let selections_view: @[|sites|::Selection] = |sites|::selections_slice(@buffers.native_sites);
     transition {
         activation == 0 || activation != session.host.registrations.owner.activation_id || activation != session.native.owner.invocation -> false,
         index >= count || count != session.host.roots.native_count || count > native_rows.length -> false,
@@ -52,10 +53,10 @@ machine current(
                 _ -> false
             };
             transition {
-                site >= session.host.native_bindings.count || site >= session.host.native_bindings.selections.length -> false,
+                site >= session.host.native_bindings.count || site >= selections_view.length -> false,
                 issued.locator_id != index + 1 || issued.target != row.target || !matches -> false,
                 _ -> {
-                    let expected: |sites|::Declaration = session.host.native_bindings.selections[site].declaration;
+                    let expected: |sites|::Declaration = selections_view[site].declaration;
                     let actual: |sites|::Declaration = row.declaration;
                     actual.occurrence == expected.occurrence && same_span(actual.selecting_machine, expected.selecting_machine) && same_span(
                         actual.operand.source_span,
@@ -84,14 +85,15 @@ public machine select(
     |authored|::reset(output);
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
+    let rows_view: @[|returned|::Binding] = |returned|::rows_slice(@buffers.returned_native);
     transition {
-        index >= session.native.count || session.native.count > session.native.rows.length -> |deferred|::Selection::Refused,
+        index >= session.native.count || session.native.count > rows_view.length -> |deferred|::Selection::Refused,
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.resolution_stratum != |custody|::STRATUM_BASE ->
             |deferred|::Selection::Refused,
         start > pool.length || size > pool.length - start -> |deferred|::Selection::Refused,
         _ -> {
             let source: @[u8] = @pool[start..start + size];
-            let row: |returned|::Binding = session.native.rows[index];
+            let row: |returned|::Binding = rows_view[index];
             let author: |syntax|::SyntaxSourceSpan = row.declaration.selecting_machine;
             let call: |syntax|::SyntaxSourceSpan = row.declaration.operand.source_span;
             let path: @[u8] = |deferred|::text(source, |deferred|::spelling(source, row.declaration.operand.subject, @buffers.native_names));
