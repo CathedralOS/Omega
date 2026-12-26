@@ -134,7 +134,8 @@ pub use recovery_classification::{
 };
 pub use recovery_reanalysis::{
     NoCandidateViewsSite, PartialLegalityRecoveryFacts, ReanalysisScratch, RecoveryReanalysisError,
-    UnsealedRecoveryFacts, reanalyze_rewritten_functions, reanalyze_single_function_legality,
+    RecoverySealTarget, UnsealedRecoveryFacts, reanalyze_rewritten_functions,
+    reanalyze_single_function_legality,
 };
 pub use selected_analysis_facts::SelectedOptimizationRecord;
 pub use selected_input::{

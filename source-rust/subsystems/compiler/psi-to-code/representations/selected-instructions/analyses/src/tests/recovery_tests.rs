@@ -235,10 +235,13 @@ fn reanalysis_refreshes_legality_after_an_allocator_policy_change() {
         facts.seal(
             &selected,
             &ranges,
-            &unrestricted,
-            &selected,
-            availability,
-            environment.identity(),
+            Some(&unrestricted),
+            RecoverySealTarget {
+                selected: &selected,
+                availability,
+                register_environment: environment.identity(),
+                materialize_liveness: true,
+            },
         )
     };
     let no_views = availability(
@@ -249,10 +252,13 @@ fn reanalysis_refreshes_legality_after_an_allocator_policy_change() {
         cache.clone().seal(
             &selected,
             &ranges,
-            &unrestricted,
-            &selected,
-            &all,
-            windows.identity(),
+            Some(&unrestricted),
+            RecoverySealTarget {
+                selected: &selected,
+                availability: &all,
+                register_environment: windows.identity(),
+                materialize_liveness: true,
+            },
         ),
         Err(AllocationLegalityError::RootMismatch)
     ));
@@ -371,10 +377,13 @@ fn reanalysis_tracks_added_and_removed_functions_and_seals_only_its_selection() 
         facts.seal(
             &first,
             &ranges,
-            &legality,
-            selected,
-            &availability,
-            environment.identity(),
+            Some(&legality),
+            RecoverySealTarget {
+                selected,
+                availability: &availability,
+                register_environment: environment.identity(),
+                materialize_liveness: true,
+            },
         )
     };
     let grown = reanalyze(&original, &first, &two);
@@ -598,23 +607,28 @@ fn compact_live_ranges_and_anchor_count_sealing_match_materialized_path() {
     let anchor_counts = compact_ranges.ranges().anchor_counts();
     let (sealed_liveness, sealed_ranges, sealed_legality) = unsealed
         .clone()
-        .seal_with_anchor_counts(
+        .seal_from_anchor_counts(
             &anchor_counts,
             None,
-            &original,
-            &availability,
-            environment.identity(),
-            true,
+            RecoverySealTarget {
+                selected: &original,
+                availability: &availability,
+                register_environment: environment.identity(),
+                materialize_liveness: true,
+            },
         )
         .unwrap();
     let (reference_liveness, reference_ranges, reference_legality) = unsealed
-        .seal_from_live_ranges_with_liveness(
+        .seal(
             full_ranges.selected(),
             full_ranges.ranges(),
-            &original,
-            &availability,
-            environment.identity(),
-            true,
+            None,
+            RecoverySealTarget {
+                selected: &original,
+                availability: &availability,
+                register_environment: environment.identity(),
+                materialize_liveness: true,
+            },
         )
         .unwrap();
     assert_eq!(sealed_liveness, reference_liveness);

@@ -723,167 +723,8 @@ impl UnsealedRecoveryFacts {
         self,
         anchor_selected: &impl SelectedProgramView,
         anchor_ranges: &ValidatedLiveRanges,
-        anchor_legality: &ValidatedAllocationLegality,
-        selected: &impl SelectedProgramView,
-        availability: &ValidatedAllocatorAvailability,
-        register_environment: register_model::TargetRegisterEnvironmentIdentity,
-    ) -> Result<
-        (
-            ValidatedLiveness,
-            ValidatedLiveRanges,
-            ValidatedAllocationLegality,
-        ),
-        AllocationLegalityError,
-    > {
-        self.seal_inner(
-            anchor_selected,
-            anchor_ranges,
-            Some(anchor_legality),
-            selected,
-            availability,
-            register_environment,
-            true,
-        )
-    }
-
-    pub fn seal_with_liveness(
-        self,
-        anchor_selected: &impl SelectedProgramView,
-        anchor_ranges: &ValidatedLiveRanges,
-        anchor_legality: &ValidatedAllocationLegality,
-        selected: &impl SelectedProgramView,
-        availability: &ValidatedAllocatorAvailability,
-        register_environment: register_model::TargetRegisterEnvironmentIdentity,
-        materialize_liveness: bool,
-    ) -> Result<
-        (
-            ValidatedLiveness,
-            ValidatedLiveRanges,
-            ValidatedAllocationLegality,
-        ),
-        AllocationLegalityError,
-    > {
-        self.seal_inner(
-            anchor_selected,
-            anchor_ranges,
-            Some(anchor_legality),
-            selected,
-            availability,
-            register_environment,
-            materialize_liveness,
-        )
-    }
-
-    pub fn seal_from_live_ranges(
-        self,
-        anchor_selected: &impl SelectedProgramView,
-        anchor_ranges: &ValidatedLiveRanges,
-        selected: &impl SelectedProgramView,
-        availability: &ValidatedAllocatorAvailability,
-        register_environment: register_model::TargetRegisterEnvironmentIdentity,
-    ) -> Result<
-        (
-            ValidatedLiveness,
-            ValidatedLiveRanges,
-            ValidatedAllocationLegality,
-        ),
-        AllocationLegalityError,
-    > {
-        self.seal_inner(
-            anchor_selected,
-            anchor_ranges,
-            None,
-            selected,
-            availability,
-            register_environment,
-            true,
-        )
-    }
-
-    pub fn seal_from_live_ranges_with_liveness(
-        self,
-        anchor_selected: &impl SelectedProgramView,
-        anchor_ranges: &ValidatedLiveRanges,
-        selected: &impl SelectedProgramView,
-        availability: &ValidatedAllocatorAvailability,
-        register_environment: register_model::TargetRegisterEnvironmentIdentity,
-        materialize_liveness: bool,
-    ) -> Result<
-        (
-            ValidatedLiveness,
-            ValidatedLiveRanges,
-            ValidatedAllocationLegality,
-        ),
-        AllocationLegalityError,
-    > {
-        self.seal_inner(
-            anchor_selected,
-            anchor_ranges,
-            None,
-            selected,
-            availability,
-            register_environment,
-            materialize_liveness,
-        )
-    }
-
-    /// Seal recovery facts using only the anchor's retained validation counts,
-    /// allowing the caller to drop the pre-recovery selected program, liveness,
-    /// and live-range tables before recovery runs.
-    #[allow(clippy::too_many_arguments)]
-    pub fn seal_with_anchor_counts(
-        self,
-        anchor_range_counts: &LiveRangeAnchorCounts,
-        anchor_legality_counts: Option<&AllocationLegalityAnchorCounts>,
-        selected: &impl SelectedProgramView,
-        availability: &ValidatedAllocatorAvailability,
-        register_environment: register_model::TargetRegisterEnvironmentIdentity,
-        materialize_liveness: bool,
-    ) -> Result<
-        (
-            ValidatedLiveness,
-            ValidatedLiveRanges,
-            ValidatedAllocationLegality,
-        ),
-        AllocationLegalityError,
-    > {
-        let range_carried: Vec<bool> = self
-            .function_flags
-            .iter()
-            .map(|&flags| (flags & FLAG_RANGE_CARRIED) != 0)
-            .collect();
-        let (legality_carried, legality_counts) = match anchor_legality_counts {
-            Some(counts) => (
-                self.function_flags
-                    .iter()
-                    .map(|&flags| (flags & FLAG_LEGALITY_CARRIED) != 0)
-                    .collect(),
-                counts.0.as_ref(),
-            ),
-            None => (Vec::new(), &[][..]),
-        };
-        self.seal_with_carried(
-            &range_carried,
-            anchor_range_counts.0.as_ref(),
-            &legality_carried,
-            legality_counts,
-            selected,
-            availability,
-            register_environment,
-            materialize_liveness,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn seal_inner(
-        self,
-        anchor_selected: &impl SelectedProgramView,
-        anchor_ranges: &ValidatedLiveRanges,
         anchor_legality: Option<&ValidatedAllocationLegality>,
-        selected: &impl SelectedProgramView,
-        availability: &ValidatedAllocatorAvailability,
-        register_environment: register_model::TargetRegisterEnvironmentIdentity,
-        materialize_liveness: bool,
+        target: RecoverySealTarget<'_, impl SelectedProgramView>,
     ) -> Result<
         (
             ValidatedLiveness,
@@ -892,14 +733,14 @@ impl UnsealedRecoveryFacts {
         ),
         AllocationLegalityError,
     > {
-        if !self.belongs_to(selected)
-            || self.availability != availability.receipt().identity()
-            || availability.receipt().register_environment() != register_environment
+        if !self.belongs_to(target.selected)
+            || self.availability != target.availability.receipt().identity()
+            || target.availability.receipt().register_environment() != target.register_environment
         {
             return Err(AllocationLegalityError::RootMismatch);
         }
         let anchor_plan = anchor_selected.selected_plan();
-        let next_plan = selected.selected_plan();
+        let next_plan = target.selected.selected_plan();
         // A function whose body and range rows are unchanged keeps the
         // anchor's range counts; legality rows are carried only when an
         // anchor legality analysis is available.
@@ -946,29 +787,23 @@ impl UnsealedRecoveryFacts {
             }
             None => (Vec::new(), &[][..]),
         };
-        self.seal_with_carried(
+        self.seal_carried(
             &range_carried,
             anchor_ranges.function_counts.as_ref(),
             &legality_carried,
             legality_counts,
-            selected,
-            availability,
-            register_environment,
-            materialize_liveness,
+            target,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn seal_with_carried(
+    /// Seal recovery facts using only the anchor's retained validation counts,
+    /// allowing the caller to drop the pre-recovery selected program, liveness,
+    /// and live-range tables before recovery runs.
+    pub fn seal_from_anchor_counts(
         self,
-        range_carried: &[bool],
-        anchor_range_counts: &[live_ranges::validate::FunctionCounts],
-        legality_carried: &[bool],
-        anchor_legality_counts: &[allocation_legality::validate::FunctionCounts],
-        selected: &impl SelectedProgramView,
-        availability: &ValidatedAllocatorAvailability,
-        register_environment: register_model::TargetRegisterEnvironmentIdentity,
-        materialize_liveness: bool,
+        anchor_range_counts: &LiveRangeAnchorCounts,
+        anchor_legality_counts: Option<&AllocationLegalityAnchorCounts>,
+        target: RecoverySealTarget<'_, impl SelectedProgramView>,
     ) -> Result<
         (
             ValidatedLiveness,
@@ -977,6 +812,51 @@ impl UnsealedRecoveryFacts {
         ),
         AllocationLegalityError,
     > {
+        let range_carried: Vec<bool> = self
+            .function_flags
+            .iter()
+            .map(|&flags| (flags & FLAG_RANGE_CARRIED) != 0)
+            .collect();
+        let (legality_carried, legality_counts) = match anchor_legality_counts {
+            Some(counts) => (
+                self.function_flags
+                    .iter()
+                    .map(|&flags| (flags & FLAG_LEGALITY_CARRIED) != 0)
+                    .collect(),
+                counts.0.as_ref(),
+            ),
+            None => (Vec::new(), &[][..]),
+        };
+        self.seal_carried(
+            &range_carried,
+            anchor_range_counts.0.as_ref(),
+            &legality_carried,
+            legality_counts,
+            target,
+        )
+    }
+
+    fn seal_carried(
+        self,
+        range_carried: &[bool],
+        anchor_range_counts: &[live_ranges::validate::FunctionCounts],
+        legality_carried: &[bool],
+        anchor_legality_counts: &[allocation_legality::validate::FunctionCounts],
+        target: RecoverySealTarget<'_, impl SelectedProgramView>,
+    ) -> Result<
+        (
+            ValidatedLiveness,
+            ValidatedLiveRanges,
+            ValidatedAllocationLegality,
+        ),
+        AllocationLegalityError,
+    > {
+        let RecoverySealTarget {
+            selected,
+            availability,
+            register_environment,
+            materialize_liveness,
+        } = target;
         if !self.belongs_to(selected)
             || self.availability != availability.receipt().identity()
             || availability.receipt().register_environment() != register_environment
@@ -1039,6 +919,15 @@ impl UnsealedRecoveryFacts {
     }
 }
 
+/// Target selected program, allocator availability, register environment, and
+/// liveness materialization policy for sealing [`UnsealedRecoveryFacts`].
+pub struct RecoverySealTarget<'a, S: SelectedProgramView> {
+    pub selected: &'a S,
+    pub availability: &'a ValidatedAllocatorAvailability,
+    pub register_environment: register_model::TargetRegisterEnvironmentIdentity,
+    pub materialize_liveness: bool,
+}
+
 /// Liveness, live ranges and allocation legality for `selected`, a rewrite of
 /// `previous`, given `previous`'s validated facts. Only the functions whose
 /// selected body changed are recomputed; every other function keeps its rows
@@ -1075,10 +964,13 @@ pub fn reanalyze_rewritten_functions(
         .seal(
             previous,
             ranges,
-            legality,
-            selected,
-            availability,
-            environment.identity(),
+            Some(legality),
+            RecoverySealTarget {
+                selected,
+                availability,
+                register_environment: environment.identity(),
+                materialize_liveness: true,
+            },
         )
         .map_err(RecoveryReanalysisError::Legality)
 }
