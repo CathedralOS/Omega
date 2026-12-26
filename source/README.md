@@ -3,9 +3,11 @@
 The Omega implementation has a hosted application, shared foundations and
 compiler subsystems corresponding to the [Rust implementation](../source-rust).
 The [compiler map](subsystems/compiler/README.md) shows the numbered source
-and native stages. Both implementations use these stage names, and the
-pipeline architecture calls for differential testing against Rust. A matching path alone says nothing
-about which inputs the hosted compiler accepts.
+and native stages. Both implementations share these stage names and target
+behavioral parity (spec verdicts, Psi artifacts, diagnostics, and native
+outputs) rather than file-for-file Rust mirroring. Do not port Rust-only
+caches, serialization workarounds, or unwired subsystems into `source/`. A
+matching path alone says nothing about which inputs the hosted compiler accepts.
 This tree also ships the [libraries](library/README.md) that programs import.
 
 ## Follow a request across both trees
