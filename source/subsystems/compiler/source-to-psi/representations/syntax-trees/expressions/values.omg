@@ -1957,24 +1957,6 @@ machine expressiontablegrp3_create(
     }
 }
 
-machine expressiontablegrp3_release(
-    value: ExpressionTableGrp3
-)
-    reaches |vm|::OsPageMemory {
-    let {
-        struct_literals,
-        float_spellings,
-        membership_expressions,
-        requirement_bindings,
-        name_extras
-    } = move value;
-    |dyn|::release::<TableNameExtra>(move name_extras);
-    |dyn|::release::<TableRequirementBinding>(move requirement_bindings);
-    |dyn|::release::<TableMembershipExpression>(move membership_expressions);
-    |dyn|::release::<|float_spelling|::FloatSpelling>(move float_spellings);
-    |dyn|::release::<TableStructLiteral>(move struct_literals);
-}
-
 public data ExpressionTableCreateOutcome {
     case Ok(value: ExpressionTable);
     case Failed;

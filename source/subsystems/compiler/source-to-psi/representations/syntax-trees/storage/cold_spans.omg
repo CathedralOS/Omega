@@ -41,13 +41,8 @@ public machine cold_span_table_create(
     reaches |vm|::OsPageMemory {
     transition |dyn|::allocate::<ColdByteSpan>(0u64) {
         |dyn|::CreateOutcome::Failed -> ColdSpanTableCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer } ->
-            ColdSpanTableCreateOutcome::Ok {
-                table: ColdSpanTable {
-                    source_id: 0u32,
-                    spans: move buffer,
-                    count: 0u32
-                }
+        |dyn|::CreateOutcome::Ok { buffer } -> ColdSpanTableCreateOutcome::Ok {
+                table: ColdSpanTable { source_id: 0u32, spans: move buffer, count: 0u32 }
             }
     }
 }
@@ -104,14 +99,9 @@ public machine cold_span_table_push(
     transition index < 4294967294u64 && |dyn|::ensure_len_zeroed_in_place::<ColdByteSpan>(@mutable table.spans, index + 1u64) {
         true -> {
             let view: @mutable [ColdByteSpan] = |dyn|::as_mut_slice::<ColdByteSpan>(@mutable table.spans);
-            transition index < view.length {
-                true -> {
-                    view[index] = span;
-                    table.count = (index + 1u64) as u32;
-                    (index + 1u64) as u32
-                },
-                false -> 0u32
-            }
+            view[index] = span;
+            table.count = (index + 1u64) as u32;
+            (index + 1u64) as u32
         },
         false -> 0u32
     }

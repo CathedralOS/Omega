@@ -781,7 +781,7 @@ public machine test_reused_symbol_does_not_inherit_data_lifetimes(
                 }
             }
         }
-    };
+    }
 }
 
 public machine test_wired_all_symbol_table_entrypoints(

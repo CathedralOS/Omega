@@ -743,10 +743,8 @@ public machine test_prepared_index_epochs_wrap_to_empty_columns(
     let cb2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.closed_call_buckets);
     let ocf2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.open_call_first);
     let ocl2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.open_call_last);
-    let cleared_ok: bool8 = match last_spec < mb2.length && last_spec < ab2.length && last_call < cb2.length && last_caller < ocf2.length && last_caller < ocl2.length {
-        true -> mb2[0] == 0 && mb2[last_spec] == 0 && ab2[0] == 0 && ab2[last_spec] == 0 && cb2[0] == 0 && cb2[last_call] == 0 && ocf2[0] == 0 && ocf2[last_caller] == 0 && ocl2[0] == 0 && ocl2[last_caller] == 0,
-        false -> false
-    };
+    let cleared_ok: bool8 = mb2[0] == 0 && mb2[last_spec] == 0 && ab2[0] == 0 && ab2[last_spec] == 0 && cb2[0] == 0 && cb2[last_call] == 0 && ocf2[0] == 0
+        && ocf2[last_caller] == 0 && ocl2[0] == 0 && ocl2[last_caller] == 0;
     require_ok(cleared_ok);
 }
 
@@ -1311,14 +1309,14 @@ public machine test_prepared_side_table_prefix_reset(
     let sf_v: @[u8] = |dyn|::as_slice::<u8>(@bufs.side_table.sym_flags);
     let sh_v: @[u64] = |dyn|::as_slice::<u64>(@bufs.side_table.spec_hashes);
     let ec_v: @[|pst|::ConstValue] = |dyn|::as_slice::<|pst|::ConstValue>(@bufs.side_table.expr_const);
-    let p1_ok: bool8 = match b_v.length >= 7u64 && sc_v.length >= 7u64 && fo_v.length >= 7u64 && fc_v.length >= 7u64 && ce_v.length >= 7u64
-        && pc_v.length >= 7u64 && rf_v.length >= 7u64 && rvb_v.length >= 7u64 && gp_v.length >= 7u64 && fcb_v.length >= 7u64
-        && egp_v.length >= 7u64 && lp_v.length >= 7u64 && sf_v.length >= 7u64 && sh_v.length >= 2u64 && ec_v.length >= 1u64 {
-        true -> b_v[5u64] in |pst|::BodyDemand::Unselected && sc_v[5u64].kind == |pst|::CONST_NONE && sc_v[5u64].u64_val == 0u64
-            && fo_v[5u64] == 0u32 && fc_v[5u64] == 0u32 && ce_v[5u64] == |pst|::CONST_STATE_UNVISITED
-            && pc_v[5u64] == 0u32 && rf_v[5u64] == 0u32 && rvb_v[5u64] == 1u8
-            && gp_v[5u64] == 0u32 && fcb_v[5u64] == 0u32 && egp_v[5u64] == 0u32 && lp_v[5u64] == 0u32
-            && sf_v[5u64] == |pst|::SYM_FLAG_NONE && pc_v[6u64] == 99u32 && sh_v[0u64] == 0u64 && sh_v[1u64] == 67890u64 && ec_v[0u64].u64_val == 55u64,
+    let p1_ok: bool8 = match b_v.length >= 7u64 && sc_v.length >= 7u64 && fo_v.length >= 7u64 && fc_v.length >= 7u64 && ce_v.length >= 7u64 && pc_v.length >= 7u64
+            && rf_v.length >= 7u64 && rvb_v.length >= 7u64 && gp_v.length >= 7u64 && fcb_v.length >= 7u64 && egp_v.length >= 7u64 && lp_v.length >= 7u64
+            && sf_v.length >= 7u64 && sh_v.length >= 2u64 && ec_v.length >= 1u64 {
+        true ->
+            b_v[5u64] in |pst|::BodyDemand::Unselected && sc_v[5u64].kind == |pst|::CONST_NONE && sc_v[5u64].u64_val == 0u64 && fo_v[5u64] == 0u32
+                && fc_v[5u64] == 0u32 && ce_v[5u64] == |pst|::CONST_STATE_UNVISITED && pc_v[5u64] == 0u32 && rf_v[5u64] == 0u32 && rvb_v[5u64] == 1u8
+                && gp_v[5u64] == 0u32 && fcb_v[5u64] == 0u32 && egp_v[5u64] == 0u32 && lp_v[5u64] == 0u32 && sf_v[5u64] == |pst|::SYM_FLAG_NONE
+                && pc_v[6u64] == 99u32 && sh_v[0u64] == 0u64 && sh_v[1u64] == 67890u64 && ec_v[0u64].u64_val == 55u64,
         false -> false
     };
     require_ok(p1_ok);

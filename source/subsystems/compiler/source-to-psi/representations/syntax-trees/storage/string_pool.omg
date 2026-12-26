@@ -820,14 +820,9 @@ public machine copy_source_bytes(
                 false -> false,
                 true -> {
                     let bytes_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable pool.bytes);
-                    transition size <= bytes_mut.length {
-                        false -> false,
-                        true -> {
-                            copy_source_words(@mutable bytes_mut[0u64..size], source, 0u64);
-                            pool.used = size;
-                            true
-                        }
-                    }
+                    copy_source_words(@mutable bytes_mut[0u64..size], source, 0u64);
+                    pool.used = size;
+                    true
                 }
             }
         }
@@ -841,25 +836,29 @@ public machine copy_source_bytes(
         requires index <= source.length && source.length == destination.length && source.length <= BYTE_CAPACITY
         terminates by source.length - index {
         transition (source.length - index >= 16u64) {
-    true -> {
+            true -> {
                 |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
                 |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
                 copy_source_words(destination, source, index + 16u64)
             },
-    false -> { transition (source.length - index >= 8u64) {
-    true -> {
-                |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
-                copy_source_words(destination, source, index + 8u64)
-            },
-    false -> { transition (index < source.length) {
-    true -> {
-                destination[index] = source[index];
-                copy_source_words(destination, source, index + 1u64)
-            },
-    false -> {}
-} }
-} }
-}
+            false -> {
+                transition (source.length - index >= 8u64) {
+                    true -> {
+                        |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+                        copy_source_words(destination, source, index + 8u64)
+                    },
+                    false -> {
+                        transition (index < source.length) {
+                            true -> {
+                                destination[index] = source[index];
+                                copy_source_words(destination, source, index + 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
