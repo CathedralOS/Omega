@@ -6387,6 +6387,7 @@ machine run_verified_sample_in_evidence(
                                     |page_arena|::arena_close(move settled_state);
                                     let inspect_outcome: SampleOutcome = blocks? verify_saved_psi_inspection(
                                         omega_bin,
+                                        peer_bin,
                                         library_root,
                                         worker_threads,
                                         sample_directory,
@@ -6430,6 +6431,7 @@ machine run_verified_sample_in_evidence(
                                                 true -> {
                                                     let peer_insp: SampleOutcome = blocks? verify_saved_psi_inspection(
                                                         peer_bin,
+                                                        omega_bin,
                                                         library_root,
                                                         worker_threads,
                                                         sample_directory,
@@ -9160,8 +9162,56 @@ machine verify_native_rejection_standalone(
     }
 }
 
+// Compare the identity of one artifact across readers. A different producer
+// may publish a different program fingerprint for the same source.
+public machine same_inspection_identity(
+    emitted: @[u8],
+    verified: @[u8]
+) -> bool8
+    reaches none {
+    let first: u64 = fingerprint_start(emitted, 0, emitted.length);
+    let second: u64 = fingerprint_start(verified, 0, verified.length);
+    transition first <= emitted.length && 64 <= emitted.length - first && second <= verified.length && 64 <= verified.length - second {
+        false -> false,
+        true -> |byte_text|::bytes_equal(@emitted[first..first + 64], @verified[second..second + 64])
+    }
+
+    // Return the end of the buffer for missing, duplicate or malformed identities.
+    machine fingerprint_start(
+        bytes: @[u8],
+        offset: u64,
+        found: u64
+    ) -> u64
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+        reaches none {
+        transition offset >= bytes.length {
+            true -> found,
+            false -> {
+                let boundary: |byte_text|::LineBoundary = |byte_text|::line_boundary(bytes, offset);
+                let line: @[u8] = @bytes[offset..boundary.end];
+                let marker: @[u8] = "psi program_fingerprint=";
+                transition {
+                    !|byte_text|::starts_with(line, marker) -> fingerprint_start(bytes, boundary.next, found),
+                    found != bytes.length || marker.length > line.length -> bytes.length,
+                    !|byte_text|::is_lower_hex_64(@line[marker.length..]) -> bytes.length,
+                    _ -> fingerprint_start(bytes, boundary.next, offset + marker.length)
+                }
+            }
+        }
+    }
+}
+
+data ProfileCheck [copy] {
+    case EmitFailed;
+    case ProducerFailed;
+    case PeerFailed;
+    case Verified;
+}
+
 machine verify_saved_psi_inspection(
     omega_bin: @[u8],
+    peer_bin: @[u8],
     library_root: @[u8],
     worker_threads: u64,
     sample_directory: @[u8],
@@ -9189,6 +9239,7 @@ machine verify_saved_psi_inspection(
                         true ->
                             blocks? run_inspection_steps(
                                 omega_bin,
+                                peer_bin,
                                 library_root,
                                 worker_threads,
                                 sample_directory,
@@ -9200,6 +9251,7 @@ machine verify_saved_psi_inspection(
                         false ->
                             blocks? run_inspection_steps(
                                 omega_bin,
+                                peer_bin,
                                 library_root,
                                 worker_threads,
                                 sample_directory,
@@ -9217,6 +9269,7 @@ machine verify_saved_psi_inspection(
 
     machine run_inspection_steps(
         omega_bin: @[u8],
+        peer_bin: @[u8],
         library_root: @[u8],
         worker_threads: u64,
         sample_directory: @[u8],
@@ -9274,6 +9327,7 @@ machine verify_saved_psi_inspection(
                                 |page_arena|::arena_close(move emit_stdout);
                                 let step_outcome: SampleOutcome = blocks? inspect_and_mutate(
                                     omega_bin,
+                                    peer_bin,
                                     library_root,
                                     worker_threads,
                                     sample_directory,
@@ -9460,6 +9514,7 @@ machine verify_saved_psi_inspection(
 
     machine inspect_and_mutate(
         omega_bin: @[u8],
+        peer_bin: @[u8],
         library_root: @[u8],
         worker_threads: u64,
         sample_directory: @[u8],
@@ -9483,86 +9538,118 @@ machine verify_saved_psi_inspection(
             "--emit-observation-profile",
             profile_path
         );
-        let emit_has_floating_point: bool8 = match emitted {
+        let status: ProfileCheck = match emitted {
+            |process_runner|::CommandCapture::Failed { kind as _kind } -> ProfileCheck::EmitFailed,
+            |process_runner|::CommandCapture::Completed { result } -> {
+                let text: @[u8] = |process_runner|::completed_capture_stdout_slice(@result);
+                let ready: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32 && blocks? |host_io|::path_is_file(profile_path);
+                let checked: ProfileCheck = match ready {
+                    false -> ProfileCheck::EmitFailed,
+                    true ->
+                        match blocks? verify_profile(omega_bin, library_root, worker_threads, inspect_directory, artifact_path, profile_path, text) {
+                            false -> ProfileCheck::ProducerFailed,
+                            true ->
+                                match peer_bin.length == 0 || blocks? verify_profile(
+                                        peer_bin,
+                                        library_root,
+                                        worker_threads,
+                                        inspect_directory,
+                                        artifact_path,
+                                        profile_path,
+                                        text
+                                    ) {
+                                    true -> ProfileCheck::Verified,
+                                    false -> ProfileCheck::PeerFailed
+                                }
+                        }
+                };
+                |page_arena|::arena_close(move result.stdout_arena);
+                |page_arena|::arena_close(move result.stderr_arena);
+                checked
+            }
+        };
+        transition status {
+            ProfileCheck::EmitFailed -> format_pair_message("emit observation profile failed", ""),
+            ProfileCheck::ProducerFailed -> format_pair_message("producer failed to verify its observation profile or fingerprint: ", omega_bin),
+            ProfileCheck::PeerFailed -> format_pair_message("peer failed to verify observation profile or fingerprint: ", peer_bin),
+            ProfileCheck::Verified ->
+                match manifest.saved_psi_mode {
+                    SavedPsiMode::None -> make_ready_state("continue"),
+                    SavedPsiMode::VerifyProfile -> make_ready_state("continue"),
+                    SavedPsiMode::TamperArtifact ->
+                        blocks? run_tampered_check(
+                            sample_directory,
+                            omega_bin,
+                            peer_bin,
+                            library_root,
+                            worker_threads,
+                            inspect_directory,
+                            artifact_path,
+                            profile_path,
+                            true,
+                            manifest
+                        ),
+                    SavedPsiMode::TamperProfile ->
+                        blocks? run_tampered_check(
+                            sample_directory,
+                            omega_bin,
+                            peer_bin,
+                            library_root,
+                            worker_threads,
+                            inspect_directory,
+                            artifact_path,
+                            profile_path,
+                            false,
+                            manifest
+                        ),
+                    SavedPsiMode::ReplayProfile ->
+                        blocks? run_replay_check(
+                            omega_bin,
+                            peer_bin,
+                            library_root,
+                            worker_threads,
+                            sample_directory,
+                            target_name,
+                            inspect_directory,
+                            profile_path,
+                            manifest
+                        )
+                }
+        }
+    }
+
+    machine verify_profile(
+        reader: @[u8],
+        library_root: @[u8],
+        worker_threads: u64,
+        inspect_directory: @[u8],
+        artifact_path: @[u8],
+        profile_path: @[u8],
+        emitted: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? run_inspect_command(
+                reader,
+                library_root,
+                worker_threads,
+                inspect_directory,
+                artifact_path,
+                "--verify-observation-profile",
+                profile_path
+            ) {
             |process_runner|::CommandCapture::Failed { kind as _kind } -> false,
             |process_runner|::CommandCapture::Completed { result } -> {
-                let has_fingerprint: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32 && |byte_text|::contains_bytes(
-                    |process_runner|::completed_capture_stdout_slice(@result),
-                    "psi program_fingerprint="
+                let ok: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32 && same_inspection_identity(
+                    emitted,
+                    |process_runner|::completed_capture_stdout_slice(@result)
                 );
                 |page_arena|::arena_close(move result.stdout_arena);
                 |page_arena|::arena_close(move result.stderr_arena);
-                has_fingerprint
-            }
-        };
-        let emit_succeeded: bool8 = emit_has_floating_point && blocks? |host_io|::path_is_file(profile_path);
-        transition emit_succeeded {
-            false -> format_pair_message("emit observation profile failed", ""),
-            true -> {
-                let verified: |process_runner|::CommandCapture = blocks? run_inspect_command(
-                    omega_bin,
-                    library_root,
-                    worker_threads,
-                    inspect_directory,
-                    artifact_path,
-                    "--verify-observation-profile",
-                    profile_path
-                );
-                let verify_succeeded: bool8 = match verified {
-                    |process_runner|::CommandCapture::Failed { kind as _kind } -> false,
-                    |process_runner|::CommandCapture::Completed { result } -> {
-                        let has_fingerprint: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32 && |byte_text|::contains_bytes(
-                            |process_runner|::completed_capture_stdout_slice(@result),
-                            "psi program_fingerprint="
-                        );
-                        |page_arena|::arena_close(move result.stdout_arena);
-                        |page_arena|::arena_close(move result.stderr_arena);
-                        has_fingerprint
-                    }
-                };
-                match verify_succeeded {
-                    false -> format_pair_message("verify untouched observation profile failed", ""),
-                    true ->
-                        match manifest.saved_psi_mode {
-                            SavedPsiMode::None -> make_ready_state("continue"),
-                            SavedPsiMode::VerifyProfile -> make_ready_state("continue"),
-                            SavedPsiMode::TamperArtifact ->
-                                blocks? run_tampered_check(
-                                    sample_directory,
-                                    omega_bin,
-                                    library_root,
-                                    worker_threads,
-                                    inspect_directory,
-                                    artifact_path,
-                                    profile_path,
-                                    true,
-                                    manifest
-                                ),
-                            SavedPsiMode::TamperProfile ->
-                                blocks? run_tampered_check(
-                                    sample_directory,
-                                    omega_bin,
-                                    library_root,
-                                    worker_threads,
-                                    inspect_directory,
-                                    artifact_path,
-                                    profile_path,
-                                    false,
-                                    manifest
-                                ),
-                            SavedPsiMode::ReplayProfile ->
-                                blocks? run_replay_check(
-                                    omega_bin,
-                                    library_root,
-                                    worker_threads,
-                                    sample_directory,
-                                    target_name,
-                                    inspect_directory,
-                                    profile_path,
-                                    manifest
-                                )
-                        }
-                }
+                ok
             }
         }
     }
@@ -9570,6 +9657,7 @@ machine verify_saved_psi_inspection(
     machine run_tampered_check(
         sample_directory: @[u8],
         omega_bin: @[u8],
+        peer_bin: @[u8],
         library_root: @[u8],
         worker_threads: u64,
         inspect_directory: @[u8],
@@ -9627,30 +9715,26 @@ machine verify_saved_psi_inspection(
                                         format_pair_message("failed writing tampered saved-psi file", "")
                                     },
                                     false -> {
-                                        let rejection_capture: |process_runner|::CommandCapture = match tamper_artifact {
-                                            true ->
-                                                blocks? run_inspect_command(
-                                                    omega_bin,
-                                                    library_root,
-                                                    worker_threads,
-                                                    inspect_directory,
-                                                    arena_slice(@destination_path),
-                                                    "--verify-observation-profile",
-                                                    profile_path
-                                                ),
-                                            false ->
-                                                blocks? run_inspect_command(
-                                                    omega_bin,
-                                                    library_root,
-                                                    worker_threads,
-                                                    inspect_directory,
-                                                    artifact_path,
-                                                    "--verify-observation-profile",
-                                                    arena_slice(@destination_path)
-                                                )
-                                        };
+                                        let altered: @[u8] = arena_slice(@destination_path);
+                                        let rejected: SampleOutcome = blocks? check_rejection(
+                                            omega_bin,
+                                            peer_bin,
+                                            library_root,
+                                            worker_threads,
+                                            sample_directory,
+                                            inspect_directory,
+                                            match tamper_artifact {
+                                                true -> altered,
+                                                false -> artifact_path
+                                            },
+                                            match tamper_artifact {
+                                                true -> profile_path,
+                                                false -> altered
+                                            },
+                                            manifest
+                                        );
                                         |page_arena|::arena_close(move destination_path);
-                                        judge_inspect_rejection(sample_directory, move rejection_capture, manifest)
+                                        move rejected
                                     }
                                 }
                             }
@@ -9662,6 +9746,7 @@ machine verify_saved_psi_inspection(
 
     machine run_replay_check(
         omega_bin: @[u8],
+        peer_bin: @[u8],
         library_root: @[u8],
         worker_threads: u64,
         sample_directory: @[u8],
@@ -9729,21 +9814,72 @@ machine verify_saved_psi_inspection(
                                     },
                                     SampleOutcome::Ready { state as emit_stdout } -> {
                                         |page_arena|::arena_close(move emit_stdout);
-                                        let rejection_capture: |process_runner|::CommandCapture = blocks? run_inspect_command(
+                                        let rejected: SampleOutcome = blocks? check_rejection(
                                             omega_bin,
+                                            peer_bin,
                                             library_root,
                                             worker_threads,
+                                            sample_directory,
                                             inspect_directory,
                                             arena_slice(@replay_artifact),
-                                            "--verify-observation-profile",
-                                            profile_path
+                                            profile_path,
+                                            manifest
                                         );
                                         |page_arena|::arena_close(move replay_artifact);
-                                        judge_inspect_rejection(sample_directory, move rejection_capture, manifest)
+                                        move rejected
                                     }
                                 }
                             }
                         }
+                    }
+                }
+        }
+    }
+
+    // Mutate once. Both readers must reject the same bytes for the pinned reason.
+    machine check_rejection(
+        producer: @[u8],
+        peer: @[u8],
+        library_root: @[u8],
+        worker_threads: u64,
+        sample_directory: @[u8],
+        inspect_directory: @[u8],
+        artifact_path: @[u8],
+        profile_path: @[u8],
+        manifest: @SampleManifest
+    ) -> SampleOutcome
+        blocks?
+        terminates?
+        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let own: |process_runner|::CommandCapture = blocks? run_inspect_command(
+            producer,
+            library_root,
+            worker_threads,
+            inspect_directory,
+            artifact_path,
+            "--verify-observation-profile",
+            profile_path
+        );
+        transition judge_inspect_rejection(sample_directory, move own, manifest) {
+            SampleOutcome::AllocationFailed -> SampleOutcome::AllocationFailed,
+            SampleOutcome::Failed { message } -> SampleOutcome::Failed { message: move message },
+            SampleOutcome::Ready { state } ->
+                match peer.length == 0 {
+                    true -> SampleOutcome::Ready { state: move state },
+                    false -> {
+                        |page_arena|::arena_close(move state);
+                        let other: |process_runner|::CommandCapture = blocks? run_inspect_command(
+                            peer,
+                            library_root,
+                            worker_threads,
+                            inspect_directory,
+                            artifact_path,
+                            "--verify-observation-profile",
+                            profile_path
+                        );
+                        judge_inspect_rejection(sample_directory, move other, manifest)
                     }
                 }
         }
