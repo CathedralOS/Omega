@@ -356,8 +356,11 @@ machine imports_match_profile(
     requires index <= table.entries.length
     terminates by table.entries.length - index {
     transition {
+        table.count > table.entries.length || table.name_len > table.name_pool.length -> false,
+        table.has_process_exit && table.process_exit_import_index >= table.count -> false,
         index == table.count -> true,
-        index >= table.entries.length -> false,
+        index >= table.count || index >= table.entries.length -> false,
+        (table.entries[index].param_count as u64) > table.entries[index].param_kinds.length -> false,
         table.entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_LINUX_X64 && profile != |target_profile_mod|::PROFILE_LINUX_ARM64 ->
             false,
         !table.entries[index].is_linux_syscall && !|target_profile_mod|::profile_imports_through_pe(profile) && |target_profile_mod|::profile_macho_platform(profile) == |target_profile_mod|::MACHO_PLATFORM_NONE ->
@@ -611,7 +614,8 @@ public machine link_image(
     signature_scratch: @mutable [u8],
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
-) -> EmittedNativeImage {
+) -> EmittedNativeImage
+    reaches |vm|::OsPageMemory {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     transition {
         !imports_match_profile(external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, total_fns, selected_profile),

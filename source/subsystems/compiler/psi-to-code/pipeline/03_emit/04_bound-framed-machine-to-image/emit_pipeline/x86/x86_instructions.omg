@@ -1755,7 +1755,7 @@ machine encode_x86_64_instruction(
             let call_site_offset: u64 = cursor.text_len;
             let iat_slot: u64 = workspace.slot_call_count;
             let import_idx: u64 = inst.call_target_id;
-            let linux: bool8 = import_idx < imports.entries.length && imports.entries[import_idx].is_linux_syscall;
+            let linux: bool8 = import_idx < imports.count && import_idx < imports.entries.length && imports.entries[import_idx].is_linux_syscall;
             transition import_idx >= imports.count || import_idx >= imports.entries.length || (!linux && iat_slot >= slot_calls.length) {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,

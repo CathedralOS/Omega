@@ -1448,6 +1448,7 @@ machine call_parameters(
 // Both ends of a call derive the physical result from the declared
 // fields and the selected target. Leave indirect results to a memory home.
 machine result_layout(
+    record_rows: @mutable [|record|::Field],
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     scalar_types: @|abstract_ir|::ScalarTypePool,
@@ -1473,12 +1474,12 @@ machine result_layout(
             mutable plan: |record|::Layout = match row.use_input_types {
                 true ->
                     match rf_start <= callee_type_bytes.length && rf_count <= callee_type_bytes.length - rf_start {
-                        true -> |record|::layout(@callee_type_bytes[rf_start..rf_start + rf_count]),
+                        true -> |record|::layout(record_rows, @callee_type_bytes[rf_start..rf_start + rf_count]),
                         false -> missing
                     },
                 false ->
                     match rf_start <= scalar_type_bytes.length && rf_count <= scalar_type_bytes.length - rf_start {
-                        true -> |record|::layout(@scalar_type_bytes[rf_start..rf_start + rf_count]),
+                        true -> |record|::layout(record_rows, @scalar_type_bytes[rf_start..rf_start + rf_count]),
                         false -> missing
                     }
             };
@@ -1498,6 +1499,7 @@ machine result_layout(
 }
 
 machine call_result(
+    record_rows: @[|record|::Field],
     plan: @|record|::Layout,
     operation: @|abstract_ir|::AbstractOperationEntry,
     state: @mutable BlockSelectionState,
@@ -1532,9 +1534,22 @@ machine call_result(
         count <= 1 -> note_vreg_defined(state, base, b_use_owner, b_defined, b_count_block, b_use_counts),
         raw >= MAX_TRACKED_VREGS || plan.count != count -> false,
         plan.indirect ->
-            |indirect|::project(plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, raw, base)
-                && define_fields(state, base, count, b_use_owner, b_defined, b_count_block, b_use_counts),
-        !|record|::unpack(plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, raw, base) -> false,
+            |indirect|::project(
+                record_rows,
+                plan,
+                out,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                raw,
+                base
+            ) && define_fields(state, base, count, b_use_owner, b_defined, b_count_block, b_use_counts),
+        !|record|::unpack(record_rows, plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, raw, base) ->
+            false,
         _ -> {
             match plan.low_count < count && out.vreg_count <= raw + 1 {
                 true -> {
@@ -1574,6 +1589,7 @@ data ReturnWords [copy] {
 }
 
 machine packed_return(
+    record_rows: @mutable [|record|::Field],
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     scalar_types: @|abstract_ir|::ScalarTypePool,
@@ -1614,6 +1630,7 @@ machine packed_return(
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
     let plan: |record|::Layout = result_layout(
+        record_rows,
         functions,
         function_count,
         scalar_types,
@@ -1634,6 +1651,7 @@ machine packed_return(
                 !use_fields(fields, state, 0, b_use_owner, b_defined, b_count_block, b_use_counts) -> invalid,
                 plan.indirect ->
                     match |indirect|::returned(
+                            @record_rows[..],
                             @plan,
                             out,
                             si_functions,
@@ -1652,6 +1670,7 @@ machine packed_return(
                     },
                 _ -> {
                     let low: u64 = |record|::pack_word(
+                        @record_rows[..],
                         @plan,
                         fields,
                         out,
@@ -1670,6 +1689,7 @@ machine packed_return(
                         plan.low_count == count -> ReturnWords { low: low, high: 0 },
                         _ -> {
                             let high: u64 = |record|::pack_word(
+                                @record_rows[..],
                                 @plan,
                                 fields,
                                 out,
@@ -3101,6 +3121,7 @@ machine check_call_args_defined(
 }
 
 machine select_call_op(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     functions: @[|abstract_ir|::AbstractFunctionEntry],
@@ -3159,20 +3180,7 @@ machine select_call_op(
                 |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
                 operation_index
             ),
-        arg_count > |selected_ir|::MAX_SCALAR_PARAMETERS ->
-            record_select_refusal(
-                out_selected,
-                si_functions,
-                si_blocks,
-                si_instructions,
-                si_terminators,
-                si_trapping,
-                si_arg_vregs,
-                si_arg_param_bits,
-                |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
-                operation_index
-            ),
-        first > si_arg_vregs.length || arg_count > si_arg_vregs.length - first ->
+        first > si_arg_vregs.length || arg_count > si_arg_vregs.length - first || first > si_arg_param_bits.length || arg_count > si_arg_param_bits.length - first ->
             record_select_refusal(
                 out_selected,
                 si_functions,
@@ -3233,6 +3241,7 @@ machine select_call_op(
                     let plan: |record|::Layout = match operation.result_field_count > 1u32 {
                         true ->
                             result_layout(
+                                record_rows,
                                 functions,
                                 function_count,
                                 scalar_types,
@@ -3254,7 +3263,7 @@ machine select_call_op(
                         true -> raw +| 1,
                         false -> 0
                     };
-                    let extent: u16 = match plan.indirect && plan.bytes > 0 && plan.bytes <= 512 {
+                    let extent: u16 = match plan.indirect && plan.bytes > 0 && plan.bytes <= 65535u64 {
                         true -> plan.bytes as u16,
                         false -> 0
                     };
@@ -3286,6 +3295,7 @@ machine select_call_op(
                         }
                     };
                     match emitted && call_result(
+                            @record_rows[..],
                             @plan,
                             operation,
                             state,
@@ -3325,6 +3335,7 @@ machine select_call_op(
 }
 
 machine select_single_operation_no_inline(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -3706,6 +3717,7 @@ machine select_single_operation_no_inline(
             ),
         op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL ->
             select_call_op(
+                record_rows,
                 target_arch,
                 entry,
                 functions,
@@ -3968,6 +3980,7 @@ machine exec_frame_from_plan(
 }
 
 machine emit_copy_vreg(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -4023,6 +4036,7 @@ machine emit_copy_vreg(
     };
     let one_copy: [|abstract_ir|::AbstractOperationEntry; 1] = [copy_op];
     select_single_operation_no_inline(
+        record_rows,
         target_arch,
         entry,
         literals,
@@ -4056,6 +4070,7 @@ machine emit_copy_vreg(
 }
 
 machine emit_copy_args_to_frame(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -4114,6 +4129,7 @@ machine emit_copy_args_to_frame(
                     let src_vreg: u64 = resolve_frame_vreg(arg_values[arg_start + arg_index] as u64, src_base, src_args, src_ret);
                     let dst_vreg: u64 = dst_base +| arg_index +| 1u64;
                     let status: u32 = emit_copy_vreg(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -4151,6 +4167,7 @@ machine emit_copy_args_to_frame(
                         true -> status,
                         false ->
                             emit_copy_args_to_frame(
+                                record_rows,
                                 target_arch,
                                 entry,
                                 literals,
@@ -4194,6 +4211,7 @@ machine emit_copy_args_to_frame(
 }
 
 machine emit_frame_return_copies(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -4240,6 +4258,7 @@ machine emit_frame_return_copies(
                 true -> |selected_ir|::SELECT_OK,
                 false -> {
                     let st0: u32 = emit_copy_vreg(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -4277,6 +4296,7 @@ machine emit_frame_return_copies(
                         true -> st0,
                         false ->
                             emit_copy_vreg(
+                                record_rows,
                                 target_arch,
                                 entry,
                                 literals,
@@ -4319,6 +4339,7 @@ machine emit_frame_return_copies(
                 true -> |selected_ir|::SELECT_OK,
                 false ->
                     emit_copy_vreg(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -4357,6 +4378,7 @@ machine emit_frame_return_copies(
 }
 
 machine emit_inlined_direct_call(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -4420,6 +4442,7 @@ machine emit_inlined_direct_call(
         true -> |selected_ir|::SELECT_OK,
         false ->
             emit_copy_args_to_frame(
+                record_rows,
                 target_arch,
                 entry,
                 literals,
@@ -4463,6 +4486,7 @@ machine emit_inlined_direct_call(
             let f0: InlineExecFrame = exec_frame_from_plan(plan, root_base, dest_0, dest_1, sub_args, dir_ret);
             let empty_frame: InlineExecFrame = InlineExecFrame { .. };
             emit_frames_loop(
+                record_rows,
                 target_arch,
                 entry,
                 literals,
@@ -4610,6 +4634,7 @@ machine select_top_exec_frame(
 }
 
 machine emit_frames_loop(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -4667,6 +4692,7 @@ machine emit_frames_loop(
                 true -> |selected_ir|::SELECT_OK,
                 false ->
                     emit_frames_active_step(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -4710,6 +4736,7 @@ machine emit_frames_loop(
 }
 
 machine emit_frames_active_step(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -4765,6 +4792,7 @@ machine emit_frames_active_step(
     transition top.ops_cursor >= top.ops_end {
         true -> {
             let ret_status: u32 = emit_frame_return_copies(
+                record_rows,
                 target_arch,
                 entry,
                 literals,
@@ -4798,6 +4826,7 @@ machine emit_frames_active_step(
                 true -> ret_status,
                 false ->
                     emit_frames_loop(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -4843,6 +4872,7 @@ machine emit_frames_active_step(
                 false -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
                 true ->
                     emit_frames_op_step(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -4887,6 +4917,7 @@ machine emit_frames_active_step(
 }
 
 machine emit_frames_op_step(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -5005,6 +5036,7 @@ machine emit_frames_op_step(
                         true -> |selected_ir|::SELECT_OK,
                         false ->
                             emit_copy_args_to_frame(
+                                record_rows,
                                 target_arch,
                                 entry,
                                 literals,
@@ -5059,6 +5091,7 @@ machine emit_frames_op_step(
                                 false -> nf3
                             };
                             emit_frames_loop(
+                                record_rows,
                                 target_arch,
                                 entry,
                                 literals,
@@ -5105,6 +5138,7 @@ machine emit_frames_op_step(
         false -> {
             let one_op: [|abstract_ir|::AbstractOperationEntry; 1] = [remap_frame_op(raw_op, top.callee_machine_id, top.vreg_base, @top.args, @top.ret)];
             let status: u32 = select_single_operation_no_inline(
+                record_rows,
                 target_arch,
                 entry,
                 literals,
@@ -5139,6 +5173,7 @@ machine emit_frames_op_step(
                 true -> status,
                 false ->
                     emit_frames_loop(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -5183,6 +5218,7 @@ machine emit_frames_op_step(
 }
 
 machine select_single_operation(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -5232,6 +5268,7 @@ machine select_single_operation(
     transition caller_op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
         false ->
             select_single_operation_no_inline(
+                record_rows,
                 target_arch,
                 entry,
                 literals,
@@ -5282,6 +5319,7 @@ machine select_single_operation(
             transition plan.eligible && plan.ops_start <= operations.length && plan.ops_len <= operations.length - plan.ops_start {
                 true ->
                     emit_inlined_direct_call(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -5319,6 +5357,7 @@ machine select_single_operation(
                     ),
                 false ->
                     select_single_operation_no_inline(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -5408,6 +5447,7 @@ machine close_split_block(
 }
 
 machine emit_guard_terminator(
+    record_rows: @mutable [|record|::Field],
     term: @|abstract_ir|::AbstractTerminatorEntry,
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
@@ -5476,6 +5516,7 @@ machine emit_guard_terminator(
                 true -> |selected_ir|::SELECT_OK,
                 false ->
                     emit_copy_vreg(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -5616,6 +5657,7 @@ machine emit_guard_terminator(
 }
 
 machine emit_direct_call_at_depth(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -5688,6 +5730,7 @@ machine emit_direct_call_at_depth(
         true -> |selected_ir|::SELECT_OK,
         false ->
             emit_copy_args_to_frame(
+                record_rows,
                 target_arch,
                 entry,
                 literals,
@@ -5731,6 +5774,7 @@ machine emit_direct_call_at_depth(
             let f_init: InlineExecFrame = exec_frame_from_plan(plan, root_base, dest_0, dest_1, sub_args, dir_ret);
             let ef: InlineExecFrame = InlineExecFrame { .. };
             emit_frames_loop(
+                record_rows,
                 target_arch,
                 entry,
                 literals,
@@ -5786,6 +5830,7 @@ machine emit_direct_call_at_depth(
 }
 
 machine emit_guard_leaf_block_ops(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -5869,6 +5914,7 @@ machine emit_guard_leaf_block_ops(
                         false -> |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
                         true ->
                             emit_direct_call_at_depth(
+                                record_rows,
                                 target_arch,
                                 entry,
                                 literals,
@@ -5912,6 +5958,7 @@ machine emit_guard_leaf_block_ops(
                 false -> {
                     let one_op: [|abstract_ir|::AbstractOperationEntry; 1] = [remap_frame_op(raw_op, callee_machine_id, vreg_base, args, ret)];
                     select_single_operation_no_inline(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -5948,6 +5995,7 @@ machine emit_guard_leaf_block_ops(
                 true -> status,
                 false ->
                     emit_guard_leaf_block_ops(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -5993,6 +6041,7 @@ machine emit_guard_leaf_block_ops(
 }
 
 machine emit_guard_leaf_blocks(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -6056,6 +6105,7 @@ machine emit_guard_leaf_blocks(
             match |acyclic_inline|::is_empty_guard_trampoline(blocks, terminators, plan.blocks_start, plan.blocks_len, offset) {
                 true ->
                     emit_guard_leaf_blocks(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -6118,6 +6168,7 @@ machine emit_guard_leaf_blocks(
                         false -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
                         true -> {
                             let op_st: u32 = emit_guard_leaf_block_ops(
+                                record_rows,
                                 target_arch,
                                 entry,
                                 literals,
@@ -6161,6 +6212,7 @@ machine emit_guard_leaf_blocks(
                                 true -> op_st,
                                 false -> {
                                     let term_st: u32 = emit_guard_terminator(
+                                        record_rows,
                                         term,
                                         blocks,
                                         terminators,
@@ -6209,6 +6261,7 @@ machine emit_guard_leaf_blocks(
                                         true -> term_st,
                                         false ->
                                             emit_guard_leaf_blocks(
+                                                record_rows,
                                                 target_arch,
                                                 entry,
                                                 literals,
@@ -6263,6 +6316,7 @@ machine emit_guard_leaf_blocks(
 }
 
 machine emit_guard_outer_block_ops(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -6322,6 +6376,7 @@ machine emit_guard_outer_block_ops(
             let status: u32 = match raw_op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
                 true ->
                     emit_guard_outer_nested_call(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -6363,6 +6418,7 @@ machine emit_guard_outer_block_ops(
                 false -> {
                     let one_op: [|abstract_ir|::AbstractOperationEntry; 1] = [remap_frame_op(raw_op, callee_machine_id, vreg_base, args, ret)];
                     select_single_operation_no_inline(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -6399,6 +6455,7 @@ machine emit_guard_outer_block_ops(
                 true -> status,
                 false ->
                     emit_guard_outer_block_ops(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -6444,6 +6501,7 @@ machine emit_guard_outer_block_ops(
 }
 
 machine emit_guard_outer_nested_call(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -6517,6 +6575,7 @@ machine emit_guard_outer_nested_call(
     transition dplan.eligible {
         true ->
             emit_direct_call_at_depth(
+                record_rows,
                 target_arch,
                 entry,
                 literals,
@@ -6597,6 +6656,7 @@ machine emit_guard_outer_nested_call(
                         true -> |selected_ir|::SELECT_OK,
                         false ->
                             emit_copy_args_to_frame(
+                                record_rows,
                                 target_arch,
                                 entry,
                                 literals,
@@ -6641,6 +6701,7 @@ machine emit_guard_outer_nested_call(
                             let inner_cont_blk: u64 = inner_base_blk +| gplan.blocks_len;
                             let entry_cur: ActiveBlockCursor = ActiveBlockCursor { block_id: active.block_id, inst_start: active.inst_start };
                             let emit_st: u32 = emit_guard_leaf_blocks(
+                                record_rows,
                                 target_arch,
                                 entry,
                                 literals,
@@ -6695,6 +6756,7 @@ machine emit_guard_outer_nested_call(
 }
 
 machine emit_guard_outer_blocks(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -6757,6 +6819,7 @@ machine emit_guard_outer_blocks(
             match |acyclic_inline|::is_empty_guard_trampoline(blocks, terminators, plan.blocks_start, plan.blocks_len, offset) {
                 true ->
                     emit_guard_outer_blocks(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -6818,6 +6881,7 @@ machine emit_guard_outer_blocks(
                         false -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
                         true -> {
                             let op_st: u32 = emit_guard_outer_block_ops(
+                                record_rows,
                                 target_arch,
                                 entry,
                                 literals,
@@ -6861,6 +6925,7 @@ machine emit_guard_outer_blocks(
                                 true -> op_st,
                                 false -> {
                                     let term_st: u32 = emit_guard_terminator(
+                                        record_rows,
                                         term,
                                         blocks,
                                         terminators,
@@ -6909,6 +6974,7 @@ machine emit_guard_outer_blocks(
                                         true -> term_st,
                                         false ->
                                             emit_guard_outer_blocks(
+                                                record_rows,
                                                 target_arch,
                                                 entry,
                                                 literals,
@@ -6962,6 +7028,7 @@ machine emit_guard_outer_blocks(
 }
 
 machine emit_guard_branch_callee(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -7033,6 +7100,7 @@ machine emit_guard_branch_callee(
         true -> |selected_ir|::SELECT_OK,
         false ->
             emit_copy_args_to_frame(
+                record_rows,
                 target_arch,
                 entry,
                 literals,
@@ -7077,6 +7145,7 @@ machine emit_guard_branch_callee(
             let cont_blk: u64 = base_blk +| plan.blocks_len;
             let entry_cur: ActiveBlockCursor = ActiveBlockCursor { block_id: active.block_id, inst_start: active.inst_start };
             let emit_st: u32 = emit_guard_outer_blocks(
+                record_rows,
                 target_arch,
                 entry,
                 literals,
@@ -7126,6 +7195,7 @@ machine emit_guard_branch_callee(
 }
 
 machine select_block_operations_loop(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -7202,6 +7272,7 @@ machine select_block_operations_loop(
                     && gplan.blocks_len <= terminators.length - gplan.blocks_start && out_selected.block_count <= |selected_ir|::MAX_SELECTED_BLOCKS - 16u64 {
                 true ->
                     emit_guard_branch_callee(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -7239,6 +7310,7 @@ machine select_block_operations_loop(
                     ),
                 false ->
                     select_single_operation(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -7277,6 +7349,7 @@ machine select_block_operations_loop(
                 true -> status,
                 false ->
                     select_block_operations_loop(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -8941,6 +9014,7 @@ machine finalize_selected_block(
 }
 
 machine select_single_block(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -9082,6 +9156,7 @@ machine select_single_block(
                     ),
                 false ->
                     select_block_operations_loop(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -9126,6 +9201,7 @@ machine select_single_block(
                     match term_entry.returned_fields.count != 0 {
                         true -> {
                             let words: ReturnWords = packed_return(
+                                record_rows,
                                 functions,
                                 function_count,
                                 scalar_types,
@@ -9240,6 +9316,7 @@ machine select_single_block(
 }
 
 machine select_function_blocks_loop(
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -9310,6 +9387,7 @@ machine select_function_blocks_loop(
         false -> |selected_ir|::SELECT_OK,
         true -> {
             let block_status: u32 = select_single_block(
+                record_rows,
                 target_arch,
                 entry,
                 literals,
@@ -9359,6 +9437,7 @@ machine select_function_blocks_loop(
                 true -> block_status,
                 false ->
                     select_function_blocks_loop(
+                        record_rows,
                         target_arch,
                         entry,
                         literals,
@@ -9411,30 +9490,32 @@ machine select_function_blocks_loop(
 
 machine select_parameter_carriers(
     types: @[u8],
-    function: @mutable |selected_ir|::SelectedFunctionEntry,
+    carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
     index: u64
 ) -> bool8
     requires index <= types.length
     terminates by types.length - index {
     transition {
         index == types.length -> true,
-        index >= function.parameter_carriers.length -> false,
+        index >= carriers.length -> false,
         _ -> {
             let ty: u8 = types[index];
             let payload: u8 = match ty == |abstract_ir|::SCALAR_TYPE_BOOL {
                 true -> |abstract_ir|::SCALAR_TYPE_U8,
                 false -> float_payload(ty)
             };
-            function.parameter_carriers[index] = integer_description(payload);
-            transition function.parameter_carriers[index].bits == 0 {
+            carriers[index] = integer_description(payload);
+            transition carriers[index].bits == 0 {
                 true -> false,
-                false -> select_parameter_carriers(types, function, index + 1)
+                false -> select_parameter_carriers(types, carriers, index + 1)
             }
         }
     }
 }
 
 machine select_functions_loop(
+    carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
+    record_rows: @mutable [|record|::Field],
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
     literals: @|literals|::Pool,
@@ -9528,7 +9609,7 @@ machine select_functions_loop(
                         |selected_ir|::SELECT_REFUSAL_CAPACITY,
                         function_cursor
                     ),
-                !|abstract_ir|::scalar_type_span_valid(scalar_types, scalar_type_bytes, fn_entry.signature.scalar_params) || param_start > scalar_type_bytes.length || count > scalar_type_bytes.length - param_start || count > |selected_ir|::MAX_SCALAR_PARAMETERS ->
+                !|abstract_ir|::scalar_type_span_valid(scalar_types, scalar_type_bytes, fn_entry.signature.scalar_params) || param_start > scalar_type_bytes.length || count > scalar_type_bytes.length - param_start || param_start > carriers.length || count > carriers.length - param_start || count >= MAX_TRACKED_VREGS ->
                     record_select_refusal(
                         out_selected,
                         si_functions,
@@ -9594,6 +9675,7 @@ machine select_functions_loop(
                             state.result_pointer = 0;
                             let fields: u64 = fn_entry.signature.result_fields.count as u64;
                             match fields > 1 && result_layout(
+                                    record_rows,
                                     functions,
                                     function_count,
                                     scalar_types,
@@ -9617,6 +9699,7 @@ machine select_functions_loop(
                                 false -> {}
                             };
                             let block_status: u32 = select_function_blocks_loop(
+                                record_rows,
                                 target_arch,
                                 entry,
                                 literals,
@@ -9683,13 +9766,18 @@ machine select_functions_loop(
                                         indirect_result: state.result_pointer != 0,
                                         machine_id: fn_entry.row.machine_id,
                                         entry_block_id: (fn_entry.row.entry_block_id as u64),
+                                        parameter_start: param_start,
                                         parameter_count: count,
                                         blocks_start: start,
                                         blocks_len: out_selected.block_count - start,
                                         storage_id: fn_header.next_storage_id,
                                         ..
                                     };
-                                    transition select_parameter_carriers(@scalar_type_bytes[param_start..param_start + count], @mutable si_functions[index], 0) {
+                                    transition select_parameter_carriers(
+                                            @scalar_type_bytes[param_start..param_start + count],
+                                            @mutable carriers[param_start..param_start + count],
+                                            0
+                                        ) {
                                         false ->
                                             record_select_refusal(
                                                 out_selected,
@@ -9705,6 +9793,8 @@ machine select_functions_loop(
                                             ),
                                         true -> {
                                             select_functions_loop(
+                                                carriers,
+                                                record_rows,
                                                 target_arch,
                                                 entry,
                                                 literals,
@@ -9767,6 +9857,140 @@ machine select_functions_loop(
 }
 
 public machine select_slices(
+    carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
+    admitted: bool8,
+    target_arch: u8,
+    entry_machine_id: u64,
+    entry: |publication|::AdmittedEntry,
+    external_imports: @|publication|::ExternalImportTable,
+    literals: @|literals|::Pool,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    block_count: u64,
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    operation_count: u64,
+    binding_rows: @[|abstract_ir|::ScalarBinding],
+    binding_count: u64,
+    arg_values: @[u32],
+    arg_count: u64,
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
+    selections: |selections|::OptimizationSelections,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    first: u64,
+    limit: u64,
+    workspace: @mutable SelectionWorkspace,
+    b_use_owner: @mutable [u32],
+    b_defined: @mutable [bool8],
+    b_count_block: @mutable [u32],
+    b_use_counts: @mutable [u64],
+    b_shift_defs: @mutable [u64],
+    b_shift_uses: @mutable [u64],
+    b_shift_pinned: @mutable [bool8],
+    b_shift_eligible_pos: @mutable [u64],
+    b_shift_last_write: @mutable [u64],
+    b_edge_last_read: @mutable [u64],
+    b_edge_saved_slots: @mutable [u64],
+    b_function_pages: @mutable [|sel_funcs|::FunctionPageMeta],
+    b_function_entries: @mutable [|sel_funcs|::FunctionSlotRef]
+) -> u32
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
+    // A result span belongs to exactly one of these live scalar pools.
+    let length: u64 = match scalar_types.count > callee_types.count {
+        true -> scalar_types.count,
+        false -> callee_types.count
+    };
+    transition scalar_types.count > scalar_type_bytes.length || callee_types.count > callee_type_bytes.length {
+        true -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
+        false ->
+            match |dyn|::allocate_zeroed::<|record|::Field>(length) {
+                |dyn|::CreateOutcome::Failed -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                |dyn|::CreateOutcome::Ok { buffer } -> {
+                    mutable storage: |dyn|::DynamicBuffer<|record|::Field> = move buffer;
+                    let status: u32 = select_with_record_rows(
+                        carriers,
+                        |dyn|::as_mut_slice::<|record|::Field>(@mutable storage),
+                        admitted,
+                        target_arch,
+                        entry_machine_id,
+                        entry,
+                        external_imports,
+                        literals,
+                        functions,
+                        function_count,
+                        scalar_types,
+                        scalar_type_bytes,
+                        callee_functions,
+                        callee_types,
+                        callee_type_bytes,
+                        blocks,
+                        terminators,
+                        block_count,
+                        operations,
+                        operation_count,
+                        binding_rows,
+                        binding_count,
+                        arg_values,
+                        arg_count,
+                        fact_rows,
+                        fact_count,
+                        selections,
+                        out_selected,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        first,
+                        limit,
+                        workspace,
+                        b_use_owner,
+                        b_defined,
+                        b_count_block,
+                        b_use_counts,
+                        b_shift_defs,
+                        b_shift_uses,
+                        b_shift_pinned,
+                        b_shift_eligible_pos,
+                        b_shift_last_write,
+                        b_edge_last_read,
+                        b_edge_saved_slots,
+                        b_function_pages,
+                        b_function_entries
+                    );
+                    |dyn|::release::<|record|::Field>(move storage);
+                    status
+                }
+            }
+    }
+}
+
+machine select_with_record_rows(
+    carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
+    record_rows: @mutable [|record|::Field],
     admitted: bool8,
     target_arch: u8,
     entry_machine_id: u64,
@@ -9897,6 +10121,8 @@ public machine select_slices(
                                 false -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
                                 true ->
                                     select_functions_loop(
+                                        carriers,
+                                        record_rows,
                                         target_arch,
                                         entry,
                                         literals,
@@ -9964,6 +10190,7 @@ public machine select_slices(
 }
 
 machine select_slices_with_workspace(
+    carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
     admitted: bool8,
     target_arch: u8,
     entry_machine_id: u64,
@@ -10014,6 +10241,7 @@ machine select_slices_with_workspace(
         SelectScratchOutcome::Ok { scratch as raw_scratch } -> {
             mutable scratch: SelectScratchBufs = move raw_scratch;
             let status: u32 = select_slices(
+                carriers,
                 admitted,
                 target_arch,
                 entry_machine_id,
@@ -10447,6 +10675,7 @@ machine alloc_select_tail_fe(
 }
 
 public machine select_batch_with_workspace(
+    carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
     batch: @|abstract_ir|::AbstractBatchProgram,
     bt_functions: @[|abstract_ir|::AbstractFunctionEntry],
     bt_blocks: @[|abstract_ir|::AbstractBlockEntry],
@@ -10479,6 +10708,7 @@ public machine select_batch_with_workspace(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |vm|::OsPageMemory {
     select_slices_with_workspace(
+        carriers,
         batch.admitted,
         batch.target_arch,
         batch.entry_machine_id,
@@ -10520,6 +10750,7 @@ public machine select_batch_with_workspace(
 
 // Read absolute source spans, but pack the selected rows from zero in each batch.
 public machine select_range(
+    carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
     ab_functions: @[|abstract_ir|::AbstractFunctionEntry],
     ab_blocks: @[|abstract_ir|::AbstractBlockEntry],
@@ -10551,6 +10782,7 @@ public machine select_range(
     reaches |vm|::OsPageMemory {
     mutable workspace: SelectionWorkspace;
     select_range_with_workspace(
+        carriers,
         abstract_program,
         ab_functions,
         ab_blocks,
@@ -10576,6 +10808,7 @@ public machine select_range(
 }
 
 public machine select_range_with_workspace(
+    carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
     ab_functions: @[|abstract_ir|::AbstractFunctionEntry],
     ab_blocks: @[|abstract_ir|::AbstractBlockEntry],
@@ -10608,6 +10841,7 @@ public machine select_range_with_workspace(
     reaches |vm|::OsPageMemory {
     let empty_callees: [|abstract_ir|::AdmittedFunctionInput; 0] = [];
     select_slices_with_workspace(
+        carriers,
         abstract_program.admitted,
         abstract_program.target_arch,
         abstract_program.entry_machine_id,
@@ -10650,12 +10884,14 @@ public machine select_range_with_workspace(
 // Unified lowering entrypoints.
 
 public machine record_result_layout(
+    record_rows: @mutable [|record|::Field],
     fields: @[u8]
 ) -> |record|::Layout {
-    |record|::layout(fields)
+    |record|::layout(record_rows, fields)
 }
 
 public machine project_indirect_result(
+    record_rows: @[|record|::Field],
     plan: @|record|::Layout,
     out: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
@@ -10675,7 +10911,20 @@ public machine project_indirect_result(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    |indirect|::project(plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, pointer, destination)
+    |indirect|::project(
+        record_rows,
+        plan,
+        out,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        pointer,
+        destination
+    )
 }
 
 public machine clamp_saturating_word(

@@ -211,7 +211,8 @@ machine link_hosted_image(
     signature_scratch: @mutable [u8],
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
-) -> |pipeline|::EmittedNativeImage {
+) -> |pipeline|::EmittedNativeImage
+    reaches |vm|::OsPageMemory {
     let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
         selected_profile,
         |target_profile_mod|::target_linux_x64()

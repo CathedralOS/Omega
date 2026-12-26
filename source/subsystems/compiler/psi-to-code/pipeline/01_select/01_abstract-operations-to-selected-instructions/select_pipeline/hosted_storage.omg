@@ -188,6 +188,7 @@ public machine alloc_select_buffers(
 }
 
 public machine select_batch_with_buffers(
+    carriers: @mutable [|selected_ir|::ParameterCarrier],
     batch: @|abstract_ir|::AbstractBatchProgram,
     bt_functions: @[|abstract_ir|::AbstractFunctionEntry],
     bt_blocks: @[|abstract_ir|::AbstractBlockEntry],
@@ -218,8 +219,10 @@ public machine select_batch_with_buffers(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     |selection|::select_slices(
+        carriers,
         batch.admitted,
         batch.target_arch,
         batch.entry_machine_id,

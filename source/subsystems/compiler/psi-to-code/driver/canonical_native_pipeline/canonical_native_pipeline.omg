@@ -2127,6 +2127,98 @@ machine run_canonical_batches_with_arena(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(bt_types.length) {
+        |dyn|::CreateOutcome::Failed ->
+            CanonicalNativeResult {
+                admitted: false,
+                failed_stage: STAGE_SELECT,
+                status_code: |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                target_profile: selected_profile,
+                ..
+            },
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            mutable storage: |dyn|::DynamicBuffer<|selected_ir|::ParameterCarrier> = move buffer;
+            let result: CanonicalNativeResult = run_canonical_batches_with_carriers(
+                |dyn|::as_mut_slice::<|selected_ir|::ParameterCarrier>(@mutable storage),
+                input,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                selected_profile,
+                selections,
+                workspace,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                bt_functions,
+                bt_blocks,
+                bt_terminators,
+                bt_operations,
+                bt_arguments,
+                bt_bindings,
+                bt_facts,
+                bt_types,
+                hi_slab,
+                image_output,
+                limit
+            );
+            |dyn|::release::<|selected_ir|::ParameterCarrier>(move storage);
+            result
+        }
+    }
+}
+
+machine run_canonical_batches_with_carriers(
+    carriers: @mutable [|selected_ir|::ParameterCarrier],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bt_arguments: @mutable [u32],
+    bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    bt_types: @mutable [u8],
+    hi_slab: @mutable HostedHiSlab,
+    image_output: @mutable [u8],
+    limit: u64
+) -> CanonicalNativeResult
+    requires limit <= input.function_count
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     match |front_half|::alloc_front_half_buffers() {
         |front_half|::FrontHalfBuffersOutcome::Failed ->
             CanonicalNativeResult {
@@ -2166,6 +2258,7 @@ machine run_canonical_batches_with_arena(
                             mutable alloc_bufs: |allocate_storage|::AllocBuffers = move raw_alloc_bufs;
                             mutable emit_bufs: EmitDynBufs = move raw_emit_bufs;
                             let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_buffers(
+                                carriers,
                                 input,
                                 ad_types,
                                 ad_bindings,
@@ -2199,6 +2292,7 @@ machine run_canonical_batches_with_arena(
                                 @mutable front_bufs
                             );
                             mutable result: CanonicalNativeResult = call_compile_batches_checked_with_hi(
+                                carriers,
                                 input,
                                 ad_types,
                                 ad_bindings,
@@ -2263,6 +2357,7 @@ machine run_canonical_batches_with_arena(
 }
 
 machine call_compile_batches_checked_with_hi(
+    carriers: @mutable [|selected_ir|::ParameterCarrier],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
     ad_bindings: @[|abstract_ir|::ScalarBinding],
@@ -2332,6 +2427,7 @@ machine call_compile_batches_checked_with_hi(
             },
         true ->
             compile_batches(
+                carriers,
                 input,
                 ad_types,
                 ad_bindings,
@@ -2382,6 +2478,7 @@ machine call_compile_batches_checked_with_hi(
 }
 
 machine compile_batches(
+    carriers: @mutable [|selected_ir|::ParameterCarrier],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
     ad_bindings: @[|abstract_ir|::ScalarBinding],
@@ -2462,6 +2559,7 @@ machine compile_batches(
         false -> {
             let abi: u8 = abi_for_profile(selected_profile);
             let alloc_status: u32 = |allocate_storage|::allocate_with_buffers(
+                @carriers[..],
                 @workspace.selected_program,
                 si_functions,
                 si_blocks,
@@ -2573,6 +2671,7 @@ machine compile_batches(
                                         selected_profile
                                     );
                                     let batch: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_buffers(
+                                        carriers,
                                         input,
                                         ad_types,
                                         ad_bindings,
@@ -2611,6 +2710,7 @@ machine compile_batches(
                                     transition next > limit && remaining > 0 {
                                         true ->
                                             compile_batches(
+                                                carriers,
                                                 input,
                                                 ad_types,
                                                 ad_bindings,

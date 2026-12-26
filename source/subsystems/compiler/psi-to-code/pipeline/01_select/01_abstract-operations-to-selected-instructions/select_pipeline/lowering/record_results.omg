@@ -6,7 +6,13 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
 use {structural_records_arrays_and_runs}/structural_records_arrays_and_runs.omg as srar;
 
-const MAX_RECORD_BYTES: u64 = |selected|::MAX_SCALAR_PARAMETERS * 8;
+// The indirect call instruction encodes result_storage_bytes as u16.
+const ENCODED_RESULT_LIMIT: u64 = 65535u64;
+
+public data Field [copy] {
+    offset: u16;
+    scalar_type: u8;
+}
 
 public data Layout [copy] {
     count: u64;
@@ -14,20 +20,20 @@ public data Layout [copy] {
     bytes: u64;
     alignment: u64;
     indirect: bool8;
-    offsets: [u16; |selected|::MAX_SCALAR_PARAMETERS];
-    types: [u8; |selected|::MAX_SCALAR_PARAMETERS];
 }
 
 public machine layout(
+    rows: @mutable [Field],
     fields: @[u8]
 ) -> Layout {
     mutable plan: Layout = Layout { alignment: 1, .. };
-    transition fields.length > 0 && fields.length <= plan.types.length && place(fields, @mutable plan, 0) {
+    transition fields.length > 0 && fields.length <= rows.length && place(rows, fields, @mutable plan, 0) {
         true -> plan,
         false -> Layout { .. }
     }
 
     machine place(
+        rows: @mutable [Field],
         fields: @[u8],
         plan: @mutable Layout,
         index: u64
@@ -38,9 +44,9 @@ public machine layout(
             index == fields.length -> {
                 plan.bytes = align(plan.bytes, plan.alignment);
                 plan.count = index;
-                plan.bytes <= MAX_RECORD_BYTES
+                plan.bytes <= ENCODED_RESULT_LIMIT
             },
-            index >= plan.types.length || index >= plan.offsets.length -> false,
+            index >= rows.length -> false,
             _ -> {
                 let ty: u8 = fields[index];
                 let width: u16 = match ty == |ir|::SCALAR_TYPE_BOOL {
@@ -53,10 +59,12 @@ public machine layout(
                 let size: u64 = field.shape.byte_size as u64;
                 let fits_bucket: bool8 = size > 0 && size <= 8 && (offset >= 16 || |srar|::fragment_field_fits_single_bucket(offset, size, 16));
                 transition {
-                    !field.some || offset >= MAX_RECORD_BYTES || size > MAX_RECORD_BYTES - offset || !fits_bucket -> false,
+                    !field.some || offset >= ENCODED_RESULT_LIMIT || size > ENCODED_RESULT_LIMIT - offset || !fits_bucket -> false,
                     _ -> {
-                        plan.types[index] = |ir|::integer_type(width, |ir|::signed_integer(ty));
-                        plan.offsets[index] = offset as u16;
+                        rows[index] = Field {
+                            offset: offset as u16,
+                            scalar_type: |ir|::integer_type(width, |ir|::signed_integer(ty))
+                        };
                         plan.bytes = offset + size;
                         match offset < 8 {
                             true -> {
@@ -70,7 +78,7 @@ public machine layout(
                             },
                             false -> {}
                         };
-                        place(fields, plan, index + 1)
+                        place(rows, fields, plan, index + 1)
                     }
                 }
             }
@@ -81,8 +89,8 @@ public machine layout(
         cursor: u64,
         alignment: u64
     ) -> u64 {
-        transition alignment == 0 || alignment > 8 || cursor > MAX_RECORD_BYTES {
-            true -> MAX_RECORD_BYTES + 1,
+        transition alignment == 0 || alignment > 8 || cursor > ENCODED_RESULT_LIMIT {
+            true -> ENCODED_RESULT_LIMIT + 1,
             false -> {
                 let mask: u64 = alignment - 1;
                 (cursor + mask) & (18446744073709551615u64 - mask)
@@ -130,6 +138,7 @@ machine shift(
 // Sign extension belongs to a read. Zero extend each source before
 // shifting it into its lane so negative fields cannot fill later lanes.
 public machine pack_word(
+    rows: @[Field],
     plan: @Layout,
     values: @[u32],
     out: @mutable |selected|::SelectedInstructionProgram,
@@ -151,9 +160,11 @@ public machine pack_word(
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     transition {
-        plan.bytes > 16 || values.length != plan.count || plan.low_count == 0 || plan.low_count > plan.count -> |selected|::MAX_SELECTED_VREGS,
+        plan.count > rows.length || plan.bytes > 16 || values.length != plan.count || plan.low_count == 0 || plan.low_count > plan.count ->
+            |selected|::MAX_SELECTED_VREGS,
         !upper ->
             combine(
+                rows,
                 plan,
                 values,
                 out,
@@ -172,6 +183,7 @@ public machine pack_word(
         plan.low_count == plan.count -> |selected|::MAX_SELECTED_VREGS,
         _ ->
             combine(
+                rows,
                 plan,
                 values,
                 out,
@@ -190,6 +202,7 @@ public machine pack_word(
     }
 
     machine combine(
+        rows: @[Field],
         plan: @Layout,
         values: @[u32],
         out: @mutable |selected|::SelectedInstructionProgram,
@@ -216,11 +229,10 @@ public machine pack_word(
         transition {
             remaining == 0 -> previous,
             index >= values.length -> |selected|::MAX_SELECTED_VREGS,
-            index >= plan.types.length || index >= plan.offsets.length || (values[index] as u64) >= |selected|::MAX_SELECTED_VREGS ->
-                |selected|::MAX_SELECTED_VREGS,
+            index >= rows.length || (values[index] as u64) >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
             _ -> {
                 mutable next: u64 = start;
-                let unsigned: u8 = |ir|::integer_type(|ir|::integer_bits(plan.types[index]), false);
+                let unsigned: u8 = |ir|::integer_type(|ir|::integer_bits(rows[index].scalar_type), false);
                 let field: u64 = |word|::normalize(
                     out,
                     si_functions,
@@ -245,7 +257,7 @@ public machine pack_word(
                     si_arg_param_bits,
                     |selected|::SEL_OP_SHL_RI,
                     field,
-                    (plan.offsets[index] & 7u16) as u8,
+                    (rows[index].offset & 7u16) as u8,
                     @mutable next
                 );
                 let combined: u64 = join(
@@ -265,6 +277,7 @@ public machine pack_word(
                 transition combined < |selected|::MAX_SELECTED_VREGS {
                     true ->
                         combine(
+                            rows,
                             plan,
                             values,
                             out,
@@ -324,6 +337,7 @@ public machine pack_word(
 // The incoming registers are scratch. Every projected field defines a
 // distinct dense register in declaration order.
 public machine unpack(
+    rows: @[Field],
     plan: @Layout,
     out: @mutable |selected|::SelectedInstructionProgram,
     si_functions: @mutable [|selected|::SelectedFunctionEntry],
@@ -343,8 +357,9 @@ public machine unpack(
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
-    plan.bytes <= 16 && raw < |selected|::MAX_SELECTED_VREGS && (plan.low_count == plan.count || raw + 1 < |selected|::MAX_SELECTED_VREGS) && destination <= raw
-        && plan.count > 0 && plan.count <= raw - destination && project(
+    plan.count <= rows.length && plan.bytes <= 16 && raw < |selected|::MAX_SELECTED_VREGS && (plan.low_count == plan.count || raw + 1 < |selected|::MAX_SELECTED_VREGS)
+        && destination <= raw && plan.count > 0 && plan.count <= raw - destination && project(
+        rows,
         plan,
         out,
         si_functions,
@@ -361,6 +376,7 @@ public machine unpack(
     )
 
     machine project(
+        rows: @[Field],
         plan: @Layout,
         out: @mutable |selected|::SelectedInstructionProgram,
         si_functions: @mutable [|selected|::SelectedFunctionEntry],
@@ -385,8 +401,7 @@ public machine unpack(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            index >= plan.types.length || index >= plan.offsets.length || destination >= |selected|::MAX_SELECTED_VREGS || raw >= |selected|::MAX_SELECTED_VREGS ->
-                false,
+            index >= rows.length || destination >= |selected|::MAX_SELECTED_VREGS || raw >= |selected|::MAX_SELECTED_VREGS -> false,
             _ -> {
                 mutable next: u64 = match plan.low_count < plan.count {
                     true -> raw + 2,
@@ -407,7 +422,7 @@ public machine unpack(
                     si_arg_param_bits,
                     |selected|::SEL_OP_SHR_U_RI,
                     source,
-                    (plan.offsets[index] & 7u16) as u8,
+                    (rows[index].offset & 7u16) as u8,
                     @mutable next
                 );
                 transition field < |selected|::MAX_SELECTED_VREGS && |word|::append_transfer(
@@ -421,11 +436,12 @@ public machine unpack(
                         si_arg_param_bits,
                         field,
                         destination,
-                        plan.types[index],
+                        rows[index].scalar_type,
                         |selected|::SEL_REG_CLASS_GPR64
                     ) {
                     true ->
                         project(
+                            rows,
                             plan,
                             out,
                             si_functions,

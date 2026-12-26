@@ -1118,7 +1118,108 @@ machine run_alpha_batch_stages(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires first <= limit {
+    requires first <= limit
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(bt_types.length) {
+        |dyn|::CreateOutcome::Failed -> failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, first),
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            mutable storage: |dyn|::DynamicBuffer<|selected_ir|::ParameterCarrier> = move buffer;
+            let result: AlphaNativeResult = run_alpha_batch_stages_with_carriers(
+                |dyn|::as_mut_slice::<|selected_ir|::ParameterCarrier>(@mutable storage),
+                workspace,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                bt_functions,
+                bt_blocks,
+                bt_terminators,
+                bt_operations,
+                bt_arguments,
+                bt_bindings,
+                bt_facts,
+                bt_types,
+                selections,
+                first,
+                limit
+            );
+            |dyn|::release::<|selected_ir|::ParameterCarrier>(move storage);
+            result
+        }
+    }
+}
+
+machine run_alpha_batch_stages_with_carriers(
+    carriers: @mutable [|selected_ir|::ParameterCarrier],
+    workspace: @mutable AlphaNativeWorkspace,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument],
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bt_arguments: @mutable [u32],
+    bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    bt_types: @mutable [u8],
+    selections: |selections|::OptimizationSelections,
+    first: u64,
+    limit: u64
+) -> AlphaNativeResult
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires first <= limit
+    reaches |vm|::OsPageMemory {
     workspace.abstract_batch.admitted = false;
     let admit_status: u32 = |stage00_admit|::admit_batch(
         @workspace.input_program,
@@ -1150,6 +1251,7 @@ machine run_alpha_batch_stages(
                 false -> ad_fns.length
             };
             let select_status: u32 = |stage01_select|::select_batch_with_workspace(
+                carriers,
                 @workspace.abstract_batch,
                 @bt_functions[..],
                 @bt_blocks[..],
@@ -1177,6 +1279,7 @@ machine run_alpha_batch_stages(
                 true -> failed_alpha(STAGE_SELECT, select_status, workspace.selected_program.refusal_site),
                 false -> {
                     let alloc_status: u32 = |stage03_allocate|::allocate_with_state(
+                        @carriers[..],
                         @workspace.selected_program,
                         si_functions,
                         si_blocks,

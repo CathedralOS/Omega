@@ -54,25 +54,12 @@ public data StructuralArgSpan [copy] {
     access: u8;
 }
 
-// Function signatures share the scalar arity of the admitted call table.
-// Register targets check their machine argument capacity during selection.
-public const MAX_SCALAR_PARAMETERS: u64 = 64;
-
-// Scalar leaves in declaration order. Placement and register counts
-// belong to the selected calling convention, not this signature.
 // Flat pool ceiling for scalar parameter and structural-return field tags.
 public const MAX_SCALAR_TYPES: u64 = 65536u64;
 
 public data ScalarTypeSpan [copy] {
     start: u32;
     count: u32;
-}
-
-// Scalar leaves in declaration order. Placement and register counts
-// belong to the selected calling convention, not this signature.
-public data RecordFields [copy] {
-    types: [u8; MAX_SCALAR_PARAMETERS];
-    count: u64;
 }
 
 public data AbstractCallSignature [copy] {

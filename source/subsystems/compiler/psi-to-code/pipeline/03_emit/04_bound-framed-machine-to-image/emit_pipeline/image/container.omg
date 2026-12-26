@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {native_image}/imports_and_thunks.omg as thk;
 use emit_pipeline.omg as pipeline;
@@ -21,7 +23,7 @@ machine build_pe_import_specs(
     out: @mutable [|pe_imports|::PeImportSpec],
     index: u64
 )
-    requires index <= out.length && out.length <= |publication|::MAX_EXTERNAL_IMPORTS
+    requires index <= out.length && out.length <= table.count && table.count <= table.entries.length
     terminates by out.length - index {
     transition index < out.length {
         true -> {
@@ -45,7 +47,6 @@ machine build_pe_import_specs(
 }
 
 const MACHO_LIBSYSTEM_LEN: u64 = |runtime_imports|::SYSTEM_LIBRARY_LENGTH;
-const MACHO_DATA_SCRATCH_BYTES: u64 = 256u64;
 const MACHO_DATA_SEGMENT_INDEX: u8 = 2u8;
 
 machine copy_bytes_at(
@@ -182,7 +183,7 @@ machine build_macho_import_libraries(
     out: @mutable [|macho_imports|::TextSpan],
     index: u64
 ) -> bool8
-    requires index <= out.length && out.length <= |publication|::MAX_EXTERNAL_IMPORTS
+    requires index <= out.length && out.length <= table.count && table.count <= table.entries.length
     terminates by out.length - index {
     transition index < out.length {
         false -> true,
@@ -210,7 +211,11 @@ machine build_macho_thunk_specs(
     out: @mutable [|macho_imports|::MachoImportThunkSpecU32],
     index: u64
 ) -> bool8
-    requires index <= out.length && out.length <= |publication|::MAX_EXTERNAL_IMPORTS && dylibs.length <= 15u64
+    requires index <= out.length
+        && out.length <= table.count
+        && table.count <= table.entries.length
+        && dylibs.length <= 15u64
+        && out.length <= 18446744073709551615u64 / 8u64
     terminates by out.length - index {
     transition index < out.length {
         false -> true,
@@ -256,7 +261,7 @@ machine patch_macho_call_sites(
     data_address: u64,
     index: u64
 ) -> bool8
-    requires index <= calls.length && import_count <= |publication|::MAX_EXTERNAL_IMPORTS
+    requires index <= calls.length
     terminates by calls.length - index {
     transition index < calls.length {
         false -> true,
@@ -669,6 +674,144 @@ machine build_pe_coff_local_symtab(
     }
 }
 
+data PeImportScratch [linear] {
+    specs: |dyn|::DynamicBuffer<|pe_imports|::PeImportSpec>;
+    scratch_groups: |dyn|::DynamicBuffer<|pe_imports|::PeLibraryGroup>;
+    scratch_next: |dyn|::DynamicBuffer<u64>;
+    scratch_hints: |dyn|::DynamicBuffer<u64>;
+    out_iat_offsets: |dyn|::DynamicBuffer<u64>;
+}
+
+data PeImportScratchOutcome {
+    case Failed;
+    case Ok(storage: PeImportScratch);
+}
+
+machine release_pe_imports(
+    storage: PeImportScratch
+)
+    reaches |vm|::OsPageMemory {
+    let PeImportScratch {
+        specs,
+        scratch_groups,
+        scratch_next,
+        scratch_hints,
+        out_iat_offsets
+    } = move storage;
+    |dyn|::release::<|pe_imports|::PeImportSpec>(move specs);
+    |dyn|::release::<|pe_imports|::PeLibraryGroup>(move scratch_groups);
+    |dyn|::release::<u64>(move scratch_next);
+    |dyn|::release::<u64>(move scratch_hints);
+    |dyn|::release::<u64>(move out_iat_offsets);
+}
+
+machine allocate_pe_imports(
+    count: u64
+) -> PeImportScratchOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|pe_imports|::PeImportSpec>(count) {
+        |dyn|::CreateOutcome::Failed -> PeImportScratchOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as specs } ->
+            match |dyn|::allocate_zeroed::<|pe_imports|::PeLibraryGroup>(count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|pe_imports|::PeImportSpec>(move specs);
+                    PeImportScratchOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as scratch_groups } ->
+                    match |dyn|::allocate_zeroed::<u64>(count) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|pe_imports|::PeImportSpec>(move specs);
+                            |dyn|::release::<|pe_imports|::PeLibraryGroup>(move scratch_groups);
+                            PeImportScratchOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as scratch_next } ->
+                            match |dyn|::allocate_zeroed::<u64>(count) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|pe_imports|::PeImportSpec>(move specs);
+                                    |dyn|::release::<|pe_imports|::PeLibraryGroup>(move scratch_groups);
+                                    |dyn|::release::<u64>(move scratch_next);
+                                    PeImportScratchOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as scratch_hints } ->
+                                    match |dyn|::allocate_zeroed::<u64>(count) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|pe_imports|::PeImportSpec>(move specs);
+                                            |dyn|::release::<|pe_imports|::PeLibraryGroup>(move scratch_groups);
+                                            |dyn|::release::<u64>(move scratch_next);
+                                            |dyn|::release::<u64>(move scratch_hints);
+                                            PeImportScratchOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as out_iat_offsets } ->
+                                            PeImportScratchOutcome::Ok {
+                                                storage: PeImportScratch {
+                                                    specs: move specs,
+                                                    scratch_groups: move scratch_groups,
+                                                    scratch_next: move scratch_next,
+                                                    scratch_hints: move scratch_hints,
+                                                    out_iat_offsets: move out_iat_offsets
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+data MachoImportScratch [linear] {
+    macho_pool: |dyn|::DynamicBuffer<u8>;
+    import_libs: |dyn|::DynamicBuffer<|macho_imports|::TextSpan>;
+    thunks: |dyn|::DynamicBuffer<|macho_imports|::MachoImportThunkSpecU32>;
+}
+
+data MachoImportScratchOutcome {
+    case Failed;
+    case Ok(storage: MachoImportScratch);
+}
+
+machine release_macho_imports(
+    storage: MachoImportScratch
+)
+    reaches |vm|::OsPageMemory {
+    let MachoImportScratch { macho_pool, import_libs, thunks } = move storage;
+    |dyn|::release::<u8>(move macho_pool);
+    |dyn|::release::<|macho_imports|::TextSpan>(move import_libs);
+    |dyn|::release::<|macho_imports|::MachoImportThunkSpecU32>(move thunks);
+}
+
+machine allocate_macho_imports(
+    count: u64,
+    pool_length: u64
+) -> MachoImportScratchOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u8>(pool_length) {
+        |dyn|::CreateOutcome::Failed -> MachoImportScratchOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as macho_pool } ->
+            match |dyn|::allocate_zeroed::<|macho_imports|::TextSpan>(count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move macho_pool);
+                    MachoImportScratchOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as import_libs } ->
+                    match |dyn|::allocate_zeroed::<|macho_imports|::MachoImportThunkSpecU32>(count) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u8>(move macho_pool);
+                            |dyn|::release::<|macho_imports|::TextSpan>(move import_libs);
+                            MachoImportScratchOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as thunks } ->
+                            MachoImportScratchOutcome::Ok {
+                                storage: MachoImportScratch {
+                                    macho_pool: move macho_pool,
+                                    import_libs: move import_libs,
+                                    thunks: move thunks
+                                }
+                            }
+                    }
+            }
+    }
+}
+
 machine emit_container(
     functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u32],
@@ -691,7 +834,8 @@ machine emit_container(
         && entry_offset < text_length
         && container_scratch.length >= 8192u64
         && container_scratch.length <= 67108864u64
-        && signature_scratch.length >= 1024u64 {
+        && signature_scratch.length >= 1024u64
+    reaches |vm|::OsPageMemory {
     let empty_buffer: [u8; 1] = [0u8];
     let empty_slice: @[u8] = @empty_buffer[0u64..0u64];
     let text_slice: @[u8] = @text_store[0u64..text_length];
@@ -760,87 +904,98 @@ machine emit_container(
             let import_count: u64 = imports.count;
             let iat_count: u64 = workspace.slot_call_count;
             transition {
-                import_count > |publication|::MAX_EXTERNAL_IMPORTS || iat_count > slot_calls.length || (iat_count > 0 && import_count == 0) ->
+                import_count > imports.entries.length || imports.name_len > imports.name_pool.length || iat_count > slot_calls.length || (iat_count > 0 && import_count == 0) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 import_count > 0u64 -> {
-                    mutable specs: [|pe_imports|::PeImportSpec; |publication|::MAX_EXTERNAL_IMPORTS];
-                    build_pe_import_specs(imports, @mutable specs[..import_count], 0u64);
-                    let empty_thunks: [|pe_imports|::PeImportThunkRecord; 0] = [];
-                    mutable scratch_groups: [|pe_imports|::PeLibraryGroup; |publication|::MAX_EXTERNAL_IMPORTS];
-                    mutable scratch_next: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
-                    mutable scratch_hints: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
-                    mutable out_iat_offsets: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
-                    let pool_len: u64 = match imports.name_len <= imports.name_pool.length {
-                        true -> imports.name_len,
-                        false -> imports.name_pool.length
-                    };
-                    let emitted: |pe_emit|::PeEmitWithImportsResult = |pe_emit|::emit_pe_executable_with_imports(
-                        pe_isa,
-                        standalone_meta.subsystem,
-                        stack_reserve,
-                        entry_offset,
-                        0u64,
-                        text_store,
-                        text_length,
-                        empty_slice,
-                        empty_slice,
-                        @imports.name_pool[..pool_len],
-                        @specs[..import_count],
-                        @empty_thunks[..],
-                        @slot_calls[..iat_count],
-                        @mutable scratch_groups[..],
-                        @mutable scratch_next[..import_count],
-                        @mutable scratch_hints[..import_count],
-                        @mutable out_iat_offsets[..import_count],
-                        @mutable container_scratch[..],
-                        image_output
-                    );
-                    transition emitted.ok {
-                        false ->
-                            match emitted.output_too_small {
-                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
-                                false ->
-                                    |pipeline|::failed_emit(
-                                        |pipeline|::EMIT_REFUSAL_IMAGE_EMISSION,
-                                        (emitted.status as u64) * 256u64 + (emitted.detail_code as u64),
-                                        selected_profile
-                                    )
-                            },
-                        true -> {
-                            let pe_sym_cap: u64 = container_scratch.length / 2u64;
-                            let pe_str_cap: u64 = container_scratch.length - pe_sym_cap;
-                            let pe_syms: LocalSymtabCounts = build_pe_coff_local_symtab(
-                                functions,
-                                function_offsets,
-                                text_length,
-                                @mutable container_scratch[..],
-                                pe_sym_cap,
-                                pe_str_cap
-                            );
-                            let final_bytes: u64 = match pe_syms.nsyms > 0u64 && pe_syms.nlist_len <= pe_sym_cap && pe_syms.strtab_len <= pe_str_cap {
-                                true ->
-                                    |pe_emit|::append_pe_coff_symtab(
-                                        image_output,
-                                        emitted.bytes_written,
-                                        @container_scratch[0u64..pe_syms.nlist_len],
-                                        @container_scratch[pe_sym_cap..pe_sym_cap + pe_syms.strtab_len],
-                                        pe_syms.nsyms
-                                    ),
-                                false -> emitted.bytes_written
+                    match allocate_pe_imports(import_count) {
+                        PeImportScratchOutcome::Failed -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
+                        PeImportScratchOutcome::Ok { storage } -> {
+                            mutable scratch: PeImportScratch = move storage;
+                            let specs: @mutable [|pe_imports|::PeImportSpec] = |dyn|::as_mut_slice::<|pe_imports|::PeImportSpec>(@mutable scratch.specs);
+                            let scratch_groups: @mutable [|pe_imports|::PeLibraryGroup] = |dyn|::as_mut_slice::<|pe_imports|::PeLibraryGroup>(@mutable scratch.scratch_groups);
+                            let scratch_next: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.scratch_next);
+                            let scratch_hints: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.scratch_hints);
+                            let out_iat_offsets: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.out_iat_offsets);
+                            let result: |pipeline|::EmittedNativeImage = match specs.length == import_count && scratch_groups.length == import_count
+                                    && scratch_next.length == import_count && scratch_hints.length == import_count && out_iat_offsets.length == import_count {
+                                false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
+                                true -> {
+                                    build_pe_import_specs(imports, @mutable specs[..import_count], 0u64);
+                                    let empty_thunks: [|pe_imports|::PeImportThunkRecord; 0] = [];
+                                    let pool_len: u64 = imports.name_len;
+                                    let emitted: |pe_emit|::PeEmitWithImportsResult = |pe_emit|::emit_pe_executable_with_imports(
+                                        pe_isa,
+                                        standalone_meta.subsystem,
+                                        stack_reserve,
+                                        entry_offset,
+                                        0u64,
+                                        text_store,
+                                        text_length,
+                                        empty_slice,
+                                        empty_slice,
+                                        @imports.name_pool[..pool_len],
+                                        @specs[..import_count],
+                                        @empty_thunks[..],
+                                        @slot_calls[..iat_count],
+                                        @mutable scratch_groups[..],
+                                        @mutable scratch_next[..import_count],
+                                        @mutable scratch_hints[..import_count],
+                                        @mutable out_iat_offsets[..import_count],
+                                        @mutable container_scratch[..],
+                                        image_output
+                                    );
+                                    match emitted.ok {
+                                        false ->
+                                            match emitted.output_too_small {
+                                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                                                false ->
+                                                    |pipeline|::failed_emit(
+                                                        |pipeline|::EMIT_REFUSAL_IMAGE_EMISSION,
+                                                        (emitted.status as u64) * 256u64 + (emitted.detail_code as u64),
+                                                        selected_profile
+                                                    )
+                                            },
+                                        true -> {
+                                            let pe_sym_cap: u64 = container_scratch.length / 2u64;
+                                            let pe_str_cap: u64 = container_scratch.length - pe_sym_cap;
+                                            let pe_syms: LocalSymtabCounts = build_pe_coff_local_symtab(
+                                                functions,
+                                                function_offsets,
+                                                text_length,
+                                                @mutable container_scratch[..],
+                                                pe_sym_cap,
+                                                pe_str_cap
+                                            );
+                                            let final_bytes: u64 = match pe_syms.nsyms > 0u64 && pe_syms.nlist_len <= pe_sym_cap && pe_syms.strtab_len <= pe_str_cap {
+                                                true ->
+                                                    |pe_emit|::append_pe_coff_symtab(
+                                                        image_output,
+                                                        emitted.bytes_written,
+                                                        @container_scratch[0u64..pe_syms.nlist_len],
+                                                        @container_scratch[pe_sym_cap..pe_sym_cap + pe_syms.strtab_len],
+                                                        pe_syms.nsyms
+                                                    ),
+                                                false -> emitted.bytes_written
+                                            };
+                                            |pipeline|::EmittedNativeImage {
+                                                admitted: true,
+                                                status: |pipeline|::EMIT_OK,
+                                                refusal_site: 0u64,
+                                                target_profile: selected_profile,
+                                                object_format: native_target.object_format,
+                                                architecture: native_target.architecture,
+                                                encoded_instruction_count: encoded_count,
+                                                text_byte_length: text_length,
+                                                text_file_offset: emitted.plan.text_raw,
+                                                entry_address: emitted.entry_rva as u64,
+                                                image_byte_length: final_bytes
+                                            }
+                                        }
+                                    }
+                                }
                             };
-                            |pipeline|::EmittedNativeImage {
-                                admitted: true,
-                                status: |pipeline|::EMIT_OK,
-                                refusal_site: 0u64,
-                                target_profile: selected_profile,
-                                object_format: native_target.object_format,
-                                architecture: native_target.architecture,
-                                encoded_instruction_count: encoded_count,
-                                text_byte_length: text_length,
-                                text_file_offset: emitted.plan.text_raw,
-                                entry_address: emitted.entry_rva as u64,
-                                image_byte_length: final_bytes
-                            }
+                            release_pe_imports(move scratch);
+                            result
                         }
                     }
                 },
@@ -928,177 +1083,203 @@ machine emit_container(
             transition {
                 !|macho_isa|::macho_platform_is_supported(macho_arch, macho_platform) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
-                import_count > |publication|::MAX_EXTERNAL_IMPORTS || call_count > slot_calls.length || (call_count > 0u64 && import_count == 0u64) || (import_count > 0u64 && native_target.architecture != |target_profile_mod|::ARCH_X86_64 && native_target.architecture != |target_profile_mod|::ARCH_AARCH64) ->
+                import_count > imports.entries.length || imports.name_len > imports.name_pool.length || call_count > slot_calls.length || (call_count > 0u64 && import_count == 0u64) || (import_count > 0u64 && native_target.architecture != |target_profile_mod|::ARCH_X86_64 && native_target.architecture != |target_profile_mod|::ARCH_AARCH64) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 import_count > 0u64 -> {
                     let pool_len: u64 = imports.name_len;
-                    transition pool_len > imports.name_pool.length || import_count * 8u64 > MACHO_DATA_SCRATCH_BYTES {
+                    transition pool_len > imports.name_pool.length || import_count > container_scratch.length / 8u64 || pool_len > 18446744073709551615u64 - MACHO_LIBSYSTEM_LEN {
                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, pool_len, selected_profile),
                         false -> {
-                            mutable macho_pool: [u8; MACHO_LIBSYSTEM_LEN + |publication|::MAX_EXTERNAL_IMPORT_BYTES];
-                            copy_bytes_at(@libsystem_path[..], MACHO_LIBSYSTEM_LEN, @mutable macho_pool[..], 0u64, 0u64);
-                            copy_bytes_at(@imports.name_pool[..], pool_len, @mutable macho_pool[..], MACHO_LIBSYSTEM_LEN, 0u64);
                             let pool_total: u64 = MACHO_LIBSYSTEM_LEN + pool_len;
-                            let libsystem_span: |macho_imports|::TextSpan = |macho_imports|::TextSpan { start: 0u64, len: MACHO_LIBSYSTEM_LEN };
-                            mutable import_libs: [|macho_imports|::TextSpan; |publication|::MAX_EXTERNAL_IMPORTS];
-                            let libs_ok: bool8 = build_macho_import_libraries(
-                                imports,
-                                MACHO_LIBSYSTEM_LEN,
-                                pool_len,
-                                @mutable import_libs[..import_count],
-                                0u64
-                            );
-                            mutable dylib_roster: [|macho_imports|::TextSpan; 15];
-                            let roster: |macho_imports|::DylibPlanResult = match libs_ok {
-                                true ->
-                                    |macho_imports|::plan_macho_dylib_roster(
-                                        @macho_pool[..pool_total],
-                                        libsystem_span,
-                                        @import_libs[..import_count],
-                                        @mutable dylib_roster[..]
-                                    ),
-                                false -> |macho_imports|::DylibPlanResult {
-                                        status: |macho_imports|::IMPORT_ERR_BAD_LIBRARY,
-                                        dylib_count: 0u64
-                                    }
-                            };
-                            transition roster.status != |macho_imports|::IMPORT_OK || roster.dylib_count == 0u64 || roster.dylib_count > 15u64 {
-                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, roster.status as u64, selected_profile),
-                                false -> {
-                                    mutable thunks: [|macho_imports|::MachoImportThunkSpecU32; |publication|::MAX_EXTERNAL_IMPORTS];
-                                    let thunks_ok: bool8 = build_macho_thunk_specs(
-                                        @macho_pool[..pool_total],
-                                        imports,
-                                        MACHO_LIBSYSTEM_LEN,
-                                        pool_len,
-                                        @dylib_roster[..roster.dylib_count],
-                                        @mutable thunks[..import_count],
-                                        0u64
-                                    );
-                                    let data_len: u64 = import_count * 8u64;
-                                    zero_bytes_prefix(@mutable container_scratch[..], data_len, 0u64);
-                                    let bind: |macho_imports|::BindEncodeResult = match thunks_ok {
-                                        true ->
-                                            |macho_imports|::encode_macho_bind_info_u32(
-                                                @macho_pool[..pool_total],
-                                                @thunks[..import_count],
-                                                MACHO_DATA_SEGMENT_INDEX,
-                                                @mutable container_scratch[MACHO_DATA_SCRATCH_BYTES..]
-                                            ),
-                                        false -> |macho_imports|::BindEncodeResult {
-                                                status: |macho_imports|::IMPORT_ERR_BAD_THUNK,
-                                                bytes_written: 0u64
-                                            }
-                                    };
-                                    transition bind.status != |macho_imports|::IMPORT_OK || bind.bytes_written == 0u64 || bind.bytes_written > container_scratch.length - MACHO_DATA_SCRATCH_BYTES {
-                                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, bind.status as u64, selected_profile),
-                                        false -> {
-                                            let dylib_cmds_sz: u64 = sum_macho_dylib_cmd_sizes(@dylib_roster[..roster.dylib_count], 0u64, 0u64);
-                                            let plan_inputs: |macho_plan|::MachOPlanInputs = |macho_plan|::MachOPlanInputs {
-                                                text_len: text_length,
-                                                data_len: data_len,
-                                                bss_size: 0u64,
-                                                bss_alignment: 16u64,
-                                                import_count: import_count,
-                                                rebase_size: 0u64,
-                                                bind_size: bind.bytes_written,
-                                                dylib_count: roster.dylib_count,
-                                                dylib_commands_size: dylib_cmds_sz,
-                                                code_signature_identifier_len: signature_identifier.length,
-                                                isa: macho_arch,
-                                                is_dylib: false,
-                                                identity_command_size: 0u64,
-                                                export_size: 0u64,
-                                                symtab_size: 0u64,
-                                                strtab_size: 0u64
-                                            };
-                                            let pre_plan: |macho_plan|::MachOImagePlan = |macho_plan|::plan_macho_container(plan_inputs);
-                                            let patched_ok: bool8 = match pre_plan.ok && pre_plan.has_data_segment && pre_plan.data_segment_index == MACHO_DATA_SEGMENT_INDEX {
+                            match allocate_macho_imports(import_count, pool_total) {
+                                MachoImportScratchOutcome::Failed ->
+                                    |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
+                                MachoImportScratchOutcome::Ok { storage } -> {
+                                    mutable scratch: MachoImportScratch = move storage;
+                                    let macho_pool: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable scratch.macho_pool);
+                                    let import_libs: @mutable [|macho_imports|::TextSpan] = |dyn|::as_mut_slice::<|macho_imports|::TextSpan>(@mutable scratch.import_libs);
+                                    let thunks: @mutable [|macho_imports|::MachoImportThunkSpecU32] = |dyn|::as_mut_slice::<|macho_imports|::MachoImportThunkSpecU32>(@mutable scratch.thunks);
+                                    let result: |pipeline|::EmittedNativeImage = match macho_pool.length == pool_total && import_libs.length == import_count
+                                            && thunks.length == import_count {
+                                        false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
+                                        true -> {
+                                            copy_bytes_at(@libsystem_path[..], MACHO_LIBSYSTEM_LEN, @mutable macho_pool[..], 0u64, 0u64);
+                                            copy_bytes_at(@imports.name_pool[..], pool_len, @mutable macho_pool[..], MACHO_LIBSYSTEM_LEN, 0u64);
+                                            let libsystem_span: |macho_imports|::TextSpan = |macho_imports|::TextSpan { start: 0u64, len: MACHO_LIBSYSTEM_LEN };
+                                            let libs_ok: bool8 = build_macho_import_libraries(
+                                                imports,
+                                                MACHO_LIBSYSTEM_LEN,
+                                                pool_len,
+                                                @mutable import_libs[..import_count],
+                                                0u64
+                                            );
+                                            mutable dylib_roster: [|macho_imports|::TextSpan; 15];
+                                            let roster: |macho_imports|::DylibPlanResult = match libs_ok {
                                                 true ->
-                                                    patch_macho_call_sites(
-                                                        native_target.architecture,
-                                                        @mutable text_store[..text_length],
-                                                        @slot_calls[..call_count],
-                                                        import_count,
-                                                        pre_plan.text_address,
-                                                        pre_plan.data_address,
-                                                        0u64
-                                                    ),
-                                                false -> false
-                                            };
-                                            transition !patched_ok {
-                                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, call_count, selected_profile),
-                                                false -> {
-                                                    let sym_base: u64 = MACHO_DATA_SCRATCH_BYTES + bind.bytes_written;
-                                                    let sym_avail: u64 = container_scratch.length - sym_base;
-                                                    let sym_nlist_cap: u64 = (sym_avail / 32u64) * 16u64;
-                                                    let sym_counts: LocalSymtabCounts = match sym_nlist_cap <= sym_avail {
-                                                        true -> {
-                                                            let sym_strtab_cap: u64 = sym_avail - sym_nlist_cap;
-                                                            build_macho_local_symtab(
-                                                                functions,
-                                                                function_offsets,
-                                                                pre_plan.text_address,
-                                                                text_length,
-                                                                @mutable container_scratch[sym_base..],
-                                                                sym_nlist_cap,
-                                                                sym_strtab_cap
-                                                            )
-                                                        },
-                                                        false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
-                                                    };
-                                                    let sym_str_base: u64 = sym_base + sym_nlist_cap;
-                                                    let sym_ok: bool8 = sym_counts.nsyms > 0u64 && sym_str_base <= container_scratch.length && sym_counts.nlist_len <= sym_nlist_cap
-                                                        && sym_counts.strtab_len <= container_scratch.length - sym_str_base;
-                                                    let sym_n_end: u64 = match sym_ok {
-                                                        true -> sym_base + sym_counts.nlist_len,
-                                                        false -> sym_base
-                                                    };
-                                                    let sym_s_start: u64 = match sym_ok {
-                                                        true -> sym_str_base,
-                                                        false -> 0u64
-                                                    };
-                                                    let sym_s_end: u64 = match sym_ok {
-                                                        true -> sym_str_base + sym_counts.strtab_len,
-                                                        false -> 0u64
-                                                    };
-                                                    let sym_count_out: u64 = match sym_ok {
-                                                        true -> sym_counts.nsyms,
-                                                        false -> 0u64
-                                                    };
-                                                    emit_macho_checked(
-                                                        imports,
-                                                        workspace,
-                                                        @mutable signature_scratch[..],
-                                                        @text_store[..],
-                                                        text_length,
-                                                        @container_scratch[..],
-                                                        data_len,
-                                                        entry_offset,
-                                                        stack_reserve,
-                                                        empty_slice,
-                                                        bind.bytes_written,
-                                                        import_count,
+                                                    |macho_imports|::plan_macho_dylib_roster(
                                                         @macho_pool[..pool_total],
+                                                        libsystem_span,
+                                                        @import_libs[..import_count],
+                                                        @mutable dylib_roster[..]
+                                                    ),
+                                                false -> |macho_imports|::DylibPlanResult {
+                                                        status: |macho_imports|::IMPORT_ERR_BAD_LIBRARY,
+                                                        dylib_count: 0u64
+                                                    }
+                                            };
+                                            match roster.status != |macho_imports|::IMPORT_OK || roster.dylib_count == 0u64 || roster.dylib_count > 15u64 {
+                                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, roster.status as u64, selected_profile),
+                                                false -> {
+                                                    let thunks_ok: bool8 = build_macho_thunk_specs(
+                                                        @macho_pool[..pool_total],
+                                                        imports,
+                                                        MACHO_LIBSYSTEM_LEN,
+                                                        pool_len,
                                                         @dylib_roster[..roster.dylib_count],
-                                                        sym_base,
-                                                        sym_n_end,
-                                                        sym_s_start,
-                                                        sym_s_end,
-                                                        sym_count_out,
-                                                        @signature_identifier[..],
-                                                        macho_arch,
-                                                        macho_platform,
-                                                        selected_profile,
-                                                        native_target.object_format,
-                                                        native_target.architecture,
-                                                        encoded_count,
-                                                        image_output
-                                                    )
+                                                        @mutable thunks[..import_count],
+                                                        0u64
+                                                    );
+                                                    let data_len: u64 = import_count * 8u64;
+                                                    zero_bytes_prefix(@mutable container_scratch[..], data_len, 0u64);
+                                                    let bind: |macho_imports|::BindEncodeResult = match thunks_ok {
+                                                        true ->
+                                                            |macho_imports|::encode_macho_bind_info_u32(
+                                                                @macho_pool[..pool_total],
+                                                                @thunks[..import_count],
+                                                                MACHO_DATA_SEGMENT_INDEX,
+                                                                @mutable container_scratch[data_len..]
+                                                            ),
+                                                        false ->
+                                                            |macho_imports|::BindEncodeResult {
+                                                                status: |macho_imports|::IMPORT_ERR_BAD_THUNK,
+                                                                bytes_written: 0u64
+                                                            }
+                                                    };
+                                                    match bind.status != |macho_imports|::IMPORT_OK || bind.bytes_written == 0u64 || bind.bytes_written > container_scratch.length - data_len {
+                                                        true ->
+                                                            |pipeline|::failed_emit(
+                                                                |pipeline|::EMIT_REFUSAL_IMAGE_EMISSION,
+                                                                bind.status as u64,
+                                                                selected_profile
+                                                            ),
+                                                        false -> {
+                                                            let dylib_cmds_sz: u64 = sum_macho_dylib_cmd_sizes(@dylib_roster[..roster.dylib_count], 0u64, 0u64);
+                                                            let plan_inputs: |macho_plan|::MachOPlanInputs = |macho_plan|::MachOPlanInputs {
+                                                                text_len: text_length,
+                                                                data_len: data_len,
+                                                                bss_size: 0u64,
+                                                                bss_alignment: 16u64,
+                                                                import_count: import_count,
+                                                                rebase_size: 0u64,
+                                                                bind_size: bind.bytes_written,
+                                                                dylib_count: roster.dylib_count,
+                                                                dylib_commands_size: dylib_cmds_sz,
+                                                                code_signature_identifier_len: signature_identifier.length,
+                                                                isa: macho_arch,
+                                                                is_dylib: false,
+                                                                identity_command_size: 0u64,
+                                                                export_size: 0u64,
+                                                                symtab_size: 0u64,
+                                                                strtab_size: 0u64
+                                                            };
+                                                            let pre_plan: |macho_plan|::MachOImagePlan = |macho_plan|::plan_macho_container(plan_inputs);
+                                                            let patched_ok: bool8 = match pre_plan.ok && pre_plan.has_data_segment && pre_plan.data_segment_index == MACHO_DATA_SEGMENT_INDEX {
+                                                                true ->
+                                                                    patch_macho_call_sites(
+                                                                        native_target.architecture,
+                                                                        @mutable text_store[..text_length],
+                                                                        @slot_calls[..call_count],
+                                                                        import_count,
+                                                                        pre_plan.text_address,
+                                                                        pre_plan.data_address,
+                                                                        0u64
+                                                                    ),
+                                                                false -> false
+                                                            };
+                                                            match !patched_ok {
+                                                                true ->
+                                                                    |pipeline|::failed_emit(
+                                                                        |pipeline|::EMIT_REFUSAL_IMAGE_EMISSION,
+                                                                        call_count,
+                                                                        selected_profile
+                                                                    ),
+                                                                false -> {
+                                                                    let sym_base: u64 = data_len + bind.bytes_written;
+                                                                    let sym_avail: u64 = container_scratch.length - sym_base;
+                                                                    let sym_nlist_cap: u64 = (sym_avail / 32u64) * 16u64;
+                                                                    let sym_counts: LocalSymtabCounts = match sym_nlist_cap <= sym_avail {
+                                                                        true -> {
+                                                                            let sym_strtab_cap: u64 = sym_avail - sym_nlist_cap;
+                                                                            build_macho_local_symtab(
+                                                                                functions,
+                                                                                function_offsets,
+                                                                                pre_plan.text_address,
+                                                                                text_length,
+                                                                                @mutable container_scratch[sym_base..],
+                                                                                sym_nlist_cap,
+                                                                                sym_strtab_cap
+                                                                            )
+                                                                        },
+                                                                        false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
+                                                                    };
+                                                                    let sym_str_base: u64 = sym_base + sym_nlist_cap;
+                                                                    let sym_ok: bool8 = sym_counts.nsyms > 0u64 && sym_str_base <= container_scratch.length
+                                                                        && sym_counts.nlist_len <= sym_nlist_cap && sym_counts.strtab_len <= container_scratch.length - sym_str_base;
+                                                                    let sym_n_end: u64 = match sym_ok {
+                                                                        true -> sym_base + sym_counts.nlist_len,
+                                                                        false -> sym_base
+                                                                    };
+                                                                    let sym_s_start: u64 = match sym_ok {
+                                                                        true -> sym_str_base,
+                                                                        false -> 0u64
+                                                                    };
+                                                                    let sym_s_end: u64 = match sym_ok {
+                                                                        true -> sym_str_base + sym_counts.strtab_len,
+                                                                        false -> 0u64
+                                                                    };
+                                                                    let sym_count_out: u64 = match sym_ok {
+                                                                        true -> sym_counts.nsyms,
+                                                                        false -> 0u64
+                                                                    };
+                                                                    emit_macho_checked(
+                                                                        imports,
+                                                                        workspace,
+                                                                        @mutable signature_scratch[..],
+                                                                        @text_store[..],
+                                                                        text_length,
+                                                                        @container_scratch[..],
+                                                                        data_len,
+                                                                        entry_offset,
+                                                                        stack_reserve,
+                                                                        empty_slice,
+                                                                        bind.bytes_written,
+                                                                        import_count,
+                                                                        @macho_pool[..pool_total],
+                                                                        @dylib_roster[..roster.dylib_count],
+                                                                        sym_base,
+                                                                        sym_n_end,
+                                                                        sym_s_start,
+                                                                        sym_s_end,
+                                                                        sym_count_out,
+                                                                        @signature_identifier[..],
+                                                                        macho_arch,
+                                                                        macho_platform,
+                                                                        selected_profile,
+                                                                        native_target.object_format,
+                                                                        native_target.architecture,
+                                                                        encoded_count,
+                                                                        image_output
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
+                                    };
+                                    release_macho_imports(move scratch);
+                                    result
                                 }
                             }
                         }
@@ -1227,10 +1408,10 @@ machine emit_macho_checked(
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage {
     let bounds_ok: bool8 = text_length <= text_store.length && text_length <= 67108864u64 && data_len <= container_scratch.length && data_len <= 67108864u64
-        && MACHO_DATA_SCRATCH_BYTES <= container_scratch.length && bind_written <= container_scratch.length - MACHO_DATA_SCRATCH_BYTES && bind_written <= 67108864u64
-        && sym_base <= sym_n_end && sym_n_end <= container_scratch.length && sym_n_end - sym_base <= 67108864u64 && sym_s_start <= sym_s_end && sym_s_end <= container_scratch.length
-        && sym_s_end - sym_s_start <= 67108864u64 && empty_slice.length <= 67108864u64 && dylib_roster.length >= 1u64 && dylib_roster.length <= 15u64
-        && signature_identifier.length >= 1u64 && signature_identifier.length <= 17u64;
+        && bind_written <= container_scratch.length - data_len && bind_written <= 67108864u64 && sym_base <= sym_n_end && sym_n_end <= container_scratch.length
+        && sym_n_end - sym_base <= 67108864u64 && sym_s_start <= sym_s_end && sym_s_end <= container_scratch.length && sym_s_end - sym_s_start <= 67108864u64
+        && empty_slice.length <= 67108864u64 && dylib_roster.length >= 1u64 && dylib_roster.length <= 15u64 && signature_identifier.length >= 1u64
+        && signature_identifier.length <= 17u64;
     transition !bounds_ok {
         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile),
         false -> {
@@ -1245,7 +1426,7 @@ machine emit_macho_checked(
                 entry_offset,
                 stack_reserve,
                 empty_slice,
-                @container_scratch[MACHO_DATA_SCRATCH_BYTES..MACHO_DATA_SCRATCH_BYTES + bind_written],
+                @container_scratch[data_len..data_len + bind_written],
                 import_count,
                 macho_pool,
                 dylib_roster,

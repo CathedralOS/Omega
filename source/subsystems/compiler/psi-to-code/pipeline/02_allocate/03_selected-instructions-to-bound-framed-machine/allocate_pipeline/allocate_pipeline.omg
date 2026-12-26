@@ -176,6 +176,7 @@ machine place_inputs(
 }
 
 machine parameter_inputs(
+    carriers: @[|selected_ir|::ParameterCarrier],
     function: @|selected_ir|::SelectedFunctionEntry,
     abi: u8,
     layout: |bound_ir|::ScalarCallLayout,
@@ -184,25 +185,25 @@ machine parameter_inputs(
 ) -> bool8 {
     mutable bits: [u16; |bound_ir|::MAX_PARAMETERS];
     let count: u64 = function.parameter_count;
-    transition count <= bits.length && count <= rows.length {
+    transition count <= bits.length && count <= rows.length && function.parameter_start <= carriers.length && count <= carriers.length - function.parameter_start {
         false -> false,
         true -> {
-            widths(function, @mutable bits[..count], 0);
+            widths(@carriers[function.parameter_start..function.parameter_start + count], @mutable bits[..count], 0);
             place_inputs(abi, layout, true, @bits[..count], rows, inputs)
         }
     }
 
     machine widths(
-        function: @|selected_ir|::SelectedFunctionEntry,
+        source: @[|selected_ir|::ParameterCarrier],
         bits: @mutable [u16],
         index: u64
     )
-        requires index <= bits.length && bits.length <= |bound_ir|::MAX_PARAMETERS
+        requires index <= bits.length && bits.length == source.length && bits.length <= |bound_ir|::MAX_PARAMETERS
         terminates by bits.length - index {
         transition index < bits.length {
             true -> {
-                bits[index] = function.parameter_carriers[index].bits;
-                widths(function, bits, index + 1)
+                bits[index] = source[index].bits;
+                widths(source, bits, index + 1)
             },
             false -> {}
         }
@@ -4323,6 +4324,7 @@ machine unpin_crossing_parameters(
 }
 
 machine publish_parameter_moves(
+    carriers: @[|selected_ir|::ParameterCarrier],
     function: @|selected_ir|::SelectedFunctionEntry,
     state: @VregAllocationState,
     incoming_rows: @[|bound_ir|::ScalarInput],
@@ -4413,15 +4415,16 @@ machine publish_parameter_moves(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && incoming_rows.length == |bound_ir|::MAX_PARAMETERS
+    requires function.parameter_start <= carriers.length && function.parameter_count <= carriers.length - function.parameter_start
     terminates by |bound_ir|::MAX_PARAMETERS - index {
-    transition index < |bound_ir|::MAX_PARAMETERS && (b_parameters[0] & (1u64 << index)) != 0u64 {
+    transition index < function.parameter_count && index < |bound_ir|::MAX_PARAMETERS && (b_parameters[0] & (1u64 << index)) != 0u64 {
         false -> mask,
         true -> {
             let next: u64 = match needs_saved_home(@b_crossing[..], index) {
                 false -> mask,
                 true -> {
                     bf_parameter_moves[function_index * |bound_ir|::MAX_PARAMETERS + index] = |bound_ir|::ParameterMove {
-                        carrier: function.parameter_carriers[index],
+                        carrier: carriers[function.parameter_start + index],
                         source: incoming_rows[index].register,
                         stack_offset: incoming_rows[index].offset,
                         stack_bytes: incoming_rows[index].bytes,
@@ -4432,6 +4435,7 @@ machine publish_parameter_moves(
                 }
             };
             publish_parameter_moves(
+                carriers,
                 function,
                 state,
                 incoming_rows,
@@ -4833,6 +4837,7 @@ machine plan_preservation(
 
 // End-to-end Stage 03 allocation pass.
 public machine allocate_selected_instructions(
+    carriers: @[|selected_ir|::ParameterCarrier],
     selected: @|selected_ir|::SelectedInstructionProgram,
     si_functions: @[|selected_ir|::SelectedFunctionEntry],
     si_blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -4868,6 +4873,7 @@ public machine allocate_selected_instructions(
     reaches |vm|::OsPageMemory {
     mutable state: VregAllocationState;
     allocate_with_state(
+        carriers,
         selected,
         si_functions,
         si_blocks,
@@ -5911,6 +5917,7 @@ machine linear_publish_multiblock(
 }
 
 machine linear_run_multiblock(
+    carriers: @[|selected_ir|::ParameterCarrier],
     selected: @|selected_ir|::SelectedInstructionProgram,
     func: @|selected_ir|::SelectedFunctionEntry,
     si_blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -5941,6 +5948,7 @@ machine linear_run_multiblock(
     mutable incoming_rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
     mutable incoming_meta: |frame_proto|::ScalarInputs;
     let params_ok: bool8 = parameter_inputs(
+        carriers,
         func,
         abi,
         |bound_ir|::argument_bank(out_program.scalar_calls, selected.target_arch, false),
@@ -6064,6 +6072,7 @@ machine linear_has_duplicate_block_id(
 }
 
 machine try_allocate_small_multiblock_linear(
+    carriers: @[|selected_ir|::ParameterCarrier],
     selected: @|selected_ir|::SelectedInstructionProgram,
     si_functions: @[|selected_ir|::SelectedFunctionEntry],
     si_blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -6100,6 +6109,7 @@ machine try_allocate_small_multiblock_linear(
                 true -> false,
                 false ->
                     linear_run_multiblock(
+                        carriers,
                         selected,
                         func,
                         si_blocks,
@@ -6122,6 +6132,7 @@ machine try_allocate_small_multiblock_linear(
 }
 
 machine try_allocate_single_block_linear(
+    carriers: @[|selected_ir|::ParameterCarrier],
     selected: @|selected_ir|::SelectedInstructionProgram,
     si_functions: @[|selected_ir|::SelectedFunctionEntry],
     si_blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -6166,6 +6177,7 @@ machine try_allocate_single_block_linear(
                     mutable incoming_rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
                     mutable incoming_meta: |frame_proto|::ScalarInputs;
                     let params_ok: bool8 = parameter_inputs(
+                        carriers,
                         func,
                         abi,
                         |bound_ir|::argument_bank(out_program.scalar_calls, selected.target_arch, false),
@@ -6258,6 +6270,7 @@ machine try_allocate_single_block_linear(
 }
 
 machine try_allocate_linear_fast_path(
+    carriers: @[|selected_ir|::ParameterCarrier],
     selected: @|selected_ir|::SelectedInstructionProgram,
     si_functions: @[|selected_ir|::SelectedFunctionEntry],
     si_blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -6282,6 +6295,7 @@ machine try_allocate_linear_fast_path(
     match selected.block_count == 1u64 {
         true ->
             try_allocate_single_block_linear(
+                carriers,
                 selected,
                 si_functions,
                 si_blocks,
@@ -6297,6 +6311,7 @@ machine try_allocate_linear_fast_path(
             ),
         false ->
             try_allocate_small_multiblock_linear(
+                carriers,
                 selected,
                 si_functions,
                 si_blocks,
@@ -6314,6 +6329,7 @@ machine try_allocate_linear_fast_path(
 }
 
 machine allocate_with_full_stack_scratch(
+    carriers: @[|selected_ir|::ParameterCarrier],
     selected: @|selected_ir|::SelectedInstructionProgram,
     si_functions: @[|selected_ir|::SelectedFunctionEntry],
     si_blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -6356,6 +6372,7 @@ machine allocate_with_full_stack_scratch(
         FullAllocScratchOutcome::Ok { scratch as raw_scratch } -> {
             mutable sc: FullAllocScratchBufs = move raw_scratch;
             let status: u32 = allocate_with_scratch(
+                carriers,
                 selected,
                 si_functions,
                 si_blocks,
@@ -7461,6 +7478,7 @@ machine alloc_block_scratch_exits(
 }
 
 public machine allocate_with_state(
+    carriers: @[|selected_ir|::ParameterCarrier],
     selected: @|selected_ir|::SelectedInstructionProgram,
     si_functions: @[|selected_ir|::SelectedFunctionEntry],
     si_blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -7520,6 +7538,7 @@ public machine allocate_with_state(
             out_program.callee_saved_count = 0u64;
             out_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
             match try_allocate_linear_fast_path(
+                    carriers,
                     selected,
                     si_functions,
                     si_blocks,
@@ -7536,6 +7555,7 @@ public machine allocate_with_state(
                 true -> |bound_ir|::ALLOC_OK,
                 false ->
                     allocate_with_full_stack_scratch(
+                        carriers,
                         selected,
                         si_functions,
                         si_blocks,
@@ -7559,6 +7579,7 @@ public machine allocate_with_state(
         },
         false ->
             allocate_with_full_stack_scratch(
+                carriers,
                 selected,
                 si_functions,
                 si_blocks,
@@ -7582,6 +7603,7 @@ public machine allocate_with_state(
 }
 
 public machine allocate_with_scratch(
+    carriers: @[|selected_ir|::ParameterCarrier],
     selected: @|selected_ir|::SelectedInstructionProgram,
     si_functions: @[|selected_ir|::SelectedFunctionEntry],
     si_blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -7659,6 +7681,7 @@ public machine allocate_with_scratch(
     match fast_candidate {
         false ->
             allocate_with_scratch_full(
+                carriers,
                 selected,
                 si_functions,
                 si_blocks,
@@ -7737,6 +7760,7 @@ public machine allocate_with_scratch(
             out_program.callee_saved_count = 0u64;
             out_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
             match try_allocate_linear_fast_path(
+                    carriers,
                     selected,
                     si_functions,
                     si_blocks,
@@ -7753,6 +7777,7 @@ public machine allocate_with_scratch(
                 true -> |bound_ir|::ALLOC_OK,
                 false ->
                     allocate_with_scratch_full(
+                        carriers,
                         selected,
                         si_functions,
                         si_blocks,
@@ -7815,6 +7840,7 @@ public machine allocate_with_scratch(
 }
 
 machine allocate_with_scratch_full(
+    carriers: @[|selected_ir|::ParameterCarrier],
     selected: @|selected_ir|::SelectedInstructionProgram,
     si_functions: @[|selected_ir|::SelectedFunctionEntry],
     si_blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -8031,6 +8057,7 @@ machine allocate_with_scratch_full(
                                                     $maps_initialized = false;
                                                     vstate.maps_ready = false;
                                                     allocate_functions(
+                                                        carriers,
                                                         selected,
                                                         si_functions,
                                                         si_blocks,
@@ -9234,8 +9261,9 @@ machine allocate_with_scratch_full(
                                         let high: u64 = (inst.high_result_vreg as u64);
                                         let invalid_pair: bool8 = (inst.high_result_vreg as u64) != 0 && (inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT
                                             || (inst.destination_vreg as u64) == 0 || (inst.high_result_vreg as u64) == (inst.destination_vreg as u64));
-                                        let invalid_storage: bool8 = inst.result_storage_bytes != 0 && (inst.result_storage_bytes > 512 || hidden == |bound_ir|::PHYS_REG_NONE
-                                            || inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || (inst.high_result_vreg as u64) != 0 || (inst.destination_vreg as u64) == 0);
+                                        let invalid_storage: bool8 = inst.result_storage_bytes != 0 && (inst.result_storage_bytes > state.result_storage_bytes
+                                            || hidden == |bound_ir|::PHYS_REG_NONE || inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || (inst.high_result_vreg as u64) != 0
+                                            || (inst.destination_vreg as u64) == 0);
                                         mutable displacement: u32 = inst.memory_offset;
                                         transition !has_home(
                                                 state,
@@ -9785,6 +9813,7 @@ machine allocate_with_scratch_full(
     }
 
     machine allocate_functions(
+        carriers: @[|selected_ir|::ParameterCarrier],
         source: @|selected_ir|::SelectedInstructionProgram,
         si_functions: @[|selected_ir|::SelectedFunctionEntry],
         si_blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -9896,8 +9925,9 @@ machine allocate_with_scratch_full(
                 let func_entry_block_id: u64 = func.entry_block_id;
                 let func_parameter_count: u64 = func.parameter_count;
                 let func_indirect_result: bool8 = func.indirect_result;
-                transition func_blocks_len == 0u64 || func_blocks_start > source.block_count || func_blocks_len > source.block_count - func_blocks_start
-                        || func_blocks_start > |selected_ir|::MAX_SELECTED_BLOCKS || func_blocks_len > |selected_ir|::MAX_SELECTED_BLOCKS - func_blocks_start {
+                transition func.parameter_start > carriers.length || func.parameter_count > carriers.length - func.parameter_start || func_blocks_len == 0u64
+                        || func_blocks_start > source.block_count || func_blocks_len > source.block_count - func_blocks_start || func_blocks_start > |selected_ir|::MAX_SELECTED_BLOCKS
+                        || func_blocks_len > |selected_ir|::MAX_SELECTED_BLOCKS - func_blocks_start {
                     true -> AllocStepResult {
                             status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN,
                             site: func_index
@@ -9947,6 +9977,7 @@ machine allocate_with_scratch_full(
                         let capacity: u64 = |bound_ir|::MAX_PARAMETERS;
                         mutable incoming_rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
                         let p_ok: bool8 = func.parameter_count <= capacity && parameter_inputs(
+                            carriers,
                             func,
                             selected_abi,
                             |bound_ir|::argument_bank(out_prog.scalar_calls, source.target_arch, func.indirect_result),
@@ -10286,6 +10317,7 @@ machine allocate_with_scratch_full(
                                                             _ -> |frame_proto|::CUSTODY_LIVE_LINK_REGISTER
                                                         };
                                                         let moves: u64 = publish_parameter_moves(
+                                                            carriers,
                                                             func,
                                                             state,
                                                             @incoming_rows[..],
@@ -10364,6 +10396,7 @@ machine allocate_with_scratch_full(
                                                             false -> {}
                                                         };
                                                         allocate_functions(
+                                                            carriers,
                                                             source,
                                                             si_functions,
                                                             si_blocks,

@@ -1935,6 +1935,26 @@ machine translate_blocks(
 }
 
 // Compaction numbers the incoming registers first, in declaration order.
+machine append_parameter_types(
+    pool: @mutable |abstract_ir|::ScalarTypePool,
+    storage: @mutable [u8],
+    types: @[|scalar_body|::ScalarType],
+    count: u64
+) -> |abstract_ir|::ScalarTypeSpanResult {
+    let start: u64 = pool.count;
+    transition start <= storage.length && count <= storage.length - start && start <= 4294967295u64 && count <= 4294967295u64 {
+        false -> |abstract_ir|::ScalarTypeSpanResult { .. },
+        true -> {
+            parameter_types(types, @mutable storage[start..start + count], 0u64);
+            pool.count = start + count;
+            |abstract_ir|::ScalarTypeSpanResult {
+                ok: true,
+                span: |abstract_ir|::scalar_type_span(start as u32, count as u32)
+            }
+        }
+    }
+}
+
 machine parameter_types(
     types: @[|scalar_body|::ScalarType],
     output: @mutable [u8],
@@ -1951,22 +1971,53 @@ machine parameter_types(
     }
 }
 
-machine result_types(
-    fields: @[|scalar_body|::ScalarType],
-    output: @mutable |abstract_calls|::RecordFields,
-    index: u64
-) -> bool8
-    requires index <= fields.length
-    terminates by fields.length - index {
+// Map directly into the live scalar pool. Publish the span only after every
+// source and destination bound has been established.
+machine append_result_types(
+    pool: @mutable |abstract_ir|::ScalarTypePool,
+    storage: @mutable [u8],
+    record: |inputs|::RecordResult,
+    fields: @[|scalar_body|::ScalarType]
+) -> |abstract_ir|::ScalarTypeSpanResult {
+    let start: u64 = pool.count;
+    let count: u64 = record.count;
+    let invalid: |abstract_ir|::ScalarTypeSpanResult = |abstract_ir|::ScalarTypeSpanResult { .. };
     transition {
-        index == fields.length -> {
-            output.count = index;
-            true
-        },
-        index >= output.types.length -> false,
+        start > storage.length || count > storage.length - start || start > 4294967295u64 || count > 4294967295u64 -> invalid,
+        record.reference && (count != 1 || start >= storage.length) -> invalid,
+        !record.reference && count > 0 && (record.first > fields.length || count > fields.length - record.first) -> invalid,
         _ -> {
-            output.types[index] = map_scalar_type(fields[index]);
-            result_types(fields, output, index + 1)
+            match count > 0 {
+                false -> {},
+                true ->
+                    match record.reference {
+                        true -> {
+                            storage[start] = |abstract_ir|::SCALAR_TYPE_U64;
+                        },
+                        false -> fill(@fields[record.first..record.first + count], @mutable storage[start..start + count], 0u64)
+                    }
+            };
+            pool.count = start + count;
+            |abstract_ir|::ScalarTypeSpanResult {
+                ok: true,
+                span: |abstract_ir|::scalar_type_span(start as u32, count as u32)
+            }
+        }
+    }
+
+    machine fill(
+        fields: @[|scalar_body|::ScalarType],
+        output: @mutable [u8],
+        index: u64
+    )
+        requires index <= fields.length && fields.length == output.length
+        terminates by fields.length - index {
+        transition index < fields.length {
+            true -> {
+                output[index] = map_scalar_type(fields[index]);
+                fill(fields, output, index + 1)
+            },
+            false -> {}
         }
     }
 }
@@ -2084,22 +2135,13 @@ machine translate_machines(
             let unsupported_alpha: bool8 = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && machine_summary.id == entry_machine_id
                 && (machine_summary.body.record_result.reference || machine_summary.body.record_result.count != 0 || machine_summary.body.result.scalar_type.width > 64u8);
             let record: |inputs|::RecordResult = machine_summary.body.record_result;
-            mutable result_fields: |abstract_calls|::RecordFields;
             let register_target: bool8 = out_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || out_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
                 || out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
             let valid_record: bool8 = match record.reference {
-                true -> {
-                    result_fields.count = 1;
-                    result_fields.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
-                    record.count == 1
-                },
+                true -> record.count == 1,
                 false ->
                     record.count == 0 || ((record.count == 1 || register_target) && record.first <= machine_summary.body.layout.fields.length
-                        && record.count <= machine_summary.body.layout.fields.length - record.first && result_types(
-                        @machine_summary.body.layout.fields[record.first..record.first + record.count],
-                        @mutable result_fields,
-                        0
-                    ))
+                        && record.count <= machine_summary.body.layout.fields.length - record.first)
             };
             transition !loaded_ok || !valid_record || first_argument > argument_end || argument_end > arguments.length || !machine_summary.body.ok
                     || bad_params || unsupported_alpha || machine_param_base > params.length || param_count > params.length - machine_param_base
@@ -2226,22 +2268,18 @@ machine translate_machines(
                                         _ -> |abstract_calls|::RESULT_SCALAR
                                     };
                                     let result_scalar_type: u8 = map_scalar_type(machine_summary.body.result.scalar_type);
-                                    mutable parameters: [u8; |abstract_ir|::MAX_ABSTRACT_CALL_ARGS];
-                                    parameter_types(types, @mutable parameters[..arity], 0);
-                                    let param_span: |abstract_ir|::ScalarTypeSpanResult = |abstract_ir|::append_scalar_types(
+                                    let param_span: |abstract_ir|::ScalarTypeSpanResult = append_parameter_types(
                                         @mutable out_input.scalar_types,
                                         ad_types,
-                                        @parameters[..arity]
+                                        types,
+                                        arity
                                     );
-                                    let result_span: |abstract_ir|::ScalarTypeSpanResult = match result_fields.count <= result_fields.types.length {
-                                        false -> |abstract_ir|::ScalarTypeSpanResult { ok: false, span: |abstract_ir|::scalar_type_span(0u32, 0u32) },
-                                        true ->
-                                            |abstract_ir|::append_scalar_types(
-                                                @mutable out_input.scalar_types,
-                                                ad_types,
-                                                @result_fields.types[..result_fields.count]
-                                            )
-                                    };
+                                    let result_span: |abstract_ir|::ScalarTypeSpanResult = append_result_types(
+                                        @mutable out_input.scalar_types,
+                                        ad_types,
+                                        record,
+                                        @machine_summary.body.layout.fields[..]
+                                    );
                                     transition !param_span.ok || !result_span.ok {
                                         true ->
                                             BlockTranslationStatus {
@@ -3340,7 +3378,7 @@ machine fill_external_boundary_ids(
     out: @mutable [u64],
     index: u64
 ) -> bool8
-    requires index <= out.length && out.length <= |publication|::MAX_EXTERNAL_IMPORTS
+    requires index <= out.length && out.length <= external_imports.entries.length
     terminates by out.length - index {
     transition {
         index >= out.length -> true,
@@ -3752,7 +3790,8 @@ public machine inspect_saved_program(
     let ext_count: u64 = external_imports.count;
     mutable ext_ids: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
     transition {
-        ext_count > ext_ids.length || external_imports.has_process_exit -> BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
+        ext_count > external_imports.entries.length || ext_count > ext_ids.length || external_imports.has_process_exit ->
+            BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
         arch_for_profile(selected_profile) == 255 ->
             BlockTranslationStatus {
                 error_code: BRIDGE_ERR_UNSUPPORTED_PROFILE,

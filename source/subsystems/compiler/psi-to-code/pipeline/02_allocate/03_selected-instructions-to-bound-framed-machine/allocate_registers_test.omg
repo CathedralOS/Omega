@@ -1229,6 +1229,7 @@ public machine test_unbounded_allocate_and_bind_function_into()
 
 public data Stage03AllocateTestBufs {
     selected: |selected_ir|::SelectedInstructionProgram;
+    carriers: [|selected_ir|::ParameterCarrier; 65536];
     si_functions: [|selected_ir|::SelectedFunctionEntry; |selected_ir|::MAX_SELECTED_FUNCTIONS];
     si_blocks: [|selected_ir|::SelectedBlockEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
     si_instructions: [|selected_ir|::SelectedInstructionEntry; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
@@ -1353,6 +1354,7 @@ public machine test_allocate_selected_instructions(
         @mutable bufs.si_arg_vregs[..]
     );
     let ok_status: u32 = |s3_pipe|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1380,6 +1382,7 @@ public machine test_allocate_selected_instructions(
 
     // 2. Negative twin: ABI mismatched with target architecture fails closed.
     let bad_abi: u32 = |s3_pipe|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1403,6 +1406,7 @@ public machine test_allocate_selected_instructions(
     // 3. Negative twin: truncated call argument pool fails closed.
     bufs.selected.arguments.count = 8u64;
     let truncated: u32 = |s3_pipe|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1427,6 +1431,7 @@ public machine test_allocate_selected_instructions(
     bufs.selected.arguments.count = 9u64;
     bufs.si_arg_vregs[8u64] = 5u64;
     let bad_vreg: u32 = |s3_pipe|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1450,6 +1455,7 @@ public machine test_allocate_selected_instructions(
     // 5. Negative twin: unadmitted input program fails closed.
     bufs.selected.admitted = false;
     let unadmitted: u32 = |s3_pipe|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],

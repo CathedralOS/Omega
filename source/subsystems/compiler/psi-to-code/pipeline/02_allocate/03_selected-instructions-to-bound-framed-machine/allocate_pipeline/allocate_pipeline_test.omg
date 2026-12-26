@@ -12,6 +12,7 @@ use allocate_pipeline.omg as allocator;
 
 public data AllocateTestBuffers {
     selected: |selected_ir|::SelectedInstructionProgram;
+    carriers: [|arithmetic|::ClosedIntegerDesc; 65536];
     si_functions: [|selected_ir|::SelectedFunctionEntry; |selected_ir|::MAX_SELECTED_FUNCTIONS];
     si_blocks: [|selected_ir|::SelectedBlockEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
     si_instructions: [|selected_ir|::SelectedInstructionEntry; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
@@ -160,6 +161,7 @@ public machine test_call_binds_repeated_arguments_and_refuses_undefined_last(
     bufs.si_arg_vregs[7] = 3;
     bufs.si_arg_vregs[8] = 2;
     let valid: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -186,6 +188,7 @@ public machine test_call_binds_repeated_arguments_and_refuses_undefined_last(
     require_ok(bufs.bf_arg_rows[7].preg == add.source_right_preg && bufs.bf_arg_rows[7].spill_slot == add.source_right_spill_slot);
     bufs.selected.arguments.count = 8;
     let truncated: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -208,6 +211,7 @@ public machine test_call_binds_repeated_arguments_and_refuses_undefined_last(
     bufs.selected.arguments.count = 9;
     bufs.si_arg_vregs[8] = 5;
     let invalid: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -249,6 +253,7 @@ public machine test_allocate_x86_64_sysv_and_win64_registers_and_frames(
 
     // 1. SysV AMD64: params in rdi(7), rsi(6); caller-stack-slot custody; 16-byte aligned frame.
     let sysv_status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -282,6 +287,7 @@ public machine test_allocate_x86_64_sysv_and_win64_registers_and_frames(
 
     // 2. Microsoft x64: params in rcx(1), rdx(2); shadow space >= 32 bytes for calls.
     let win_status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -341,6 +347,7 @@ public machine test_frame_homes_keep_their_full_extents(
         ..
     };
     let valid: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -364,6 +371,7 @@ public machine test_frame_homes_keep_their_full_extents(
     require_ok(bufs.bf_functions[0].frame_size_bytes >= 8216 && |bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
     bufs.si_instructions[1].local_storage_bytes = (|bound_ir|::MAX_FRAME_BYTES - 8192u64) as u32;
     let overflow: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -451,6 +459,7 @@ public machine test_allocate_branch_with_crash_terminator(
     bufs.si_terminators[2] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
 
     let status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -491,6 +500,7 @@ public machine test_allocate_aarch64_darwin_registers_calls_and_custody(
         @mutable bufs.si_arg_param_bits[..]
     );
     let arm_status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -540,6 +550,7 @@ public machine test_allocate_refuses_unadmitted_abi_mismatch_and_undefined_vreg(
     // 1. Unadmitted input fails closed.
     bufs.selected.admitted = false;
     let s1: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -563,6 +574,7 @@ public machine test_allocate_refuses_unadmitted_abi_mismatch_and_undefined_vreg(
     // 2. Arch/ABI mismatch (x86-64 with AAPCS64) fails closed.
     bufs.selected.admitted = true;
     let s2: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -586,6 +598,7 @@ public machine test_allocate_refuses_unadmitted_abi_mismatch_and_undefined_vreg(
     // 3. Undefined operand vreg fails closed.
     bufs.si_instructions[0].source_right_vreg = 55u16;
     let s3: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -635,6 +648,7 @@ public machine test_copy_coalescing_respects_live_input(
         ..
     };
     let dying: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -657,6 +671,7 @@ public machine test_copy_coalescing_respects_live_input(
     require_ok(bufs.bf_instructions[0].destination_preg == 7u8 && bufs.bf_instructions[1].source_left_preg == 7u8);
     bufs.si_instructions[1].source_right_vreg = 1u16;
     let live: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -698,6 +713,7 @@ public machine test_preserve_live_value_across_call(
     );
     bufs.si_terminators[0].condition_vreg = 3u64;
     let status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -741,6 +757,7 @@ public machine test_alpha_parameters_and_value_live_across_call(
     );
     bufs.si_terminators[0].condition_vreg = 3;
     let status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -790,6 +807,7 @@ public machine test_copy_chain_exceeds_exact_search_capacity(
     bufs.si_terminators[0].condition_vreg = 41u64;
     chain(@mutable bufs.selected, @mutable bufs.si_instructions[..], 0u64);
     let status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -870,6 +888,7 @@ public machine test_unpinned_volatile_result_uses_return_register(
     };
     bufs.si_terminators[0].condition_vreg = 2u64;
     let status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -943,6 +962,7 @@ public machine test_backedge_call_preserves_the_loop_input(
     bufs.si_arg_vregs[0] = 3u64;
     bufs.si_instructions[1].source_left_vreg = 0u16;
     let loop_status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -965,6 +985,7 @@ public machine test_backedge_call_preserves_the_loop_input(
     require_ok(bufs.bf_arg_rows[0].preg == bufs.bf_instructions[0].destination_preg);
     bufs.si_terminators[1].fallthrough_target_block = 99u64;
     let once: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -986,6 +1007,7 @@ public machine test_backedge_call_preserves_the_loop_input(
     require_ok(once == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].callee_saved_count == 0u64);
     bufs.si_terminators[1].fallthrough_target_block = 100u64;
     let missing: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1045,6 +1067,7 @@ public machine test_liveness_through_a_loop_with_an_exit(
         ..
     };
     let valid: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1066,6 +1089,7 @@ public machine test_liveness_through_a_loop_with_an_exit(
     require_ok(valid == |bound_ir|::ALLOC_OK && bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[1].source_left_preg);
     bufs.si_functions[0].entry_block_id = 2;
     let bypass: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1131,6 +1155,7 @@ public machine test_out_of_order_dominating_definition_and_bypassed_definition(
         ..
     };
     let valid: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1152,6 +1177,7 @@ public machine test_out_of_order_dominating_definition_and_bypassed_definition(
     require_ok(valid == |bound_ir|::ALLOC_OK && bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[1].source_left_preg);
     bufs.si_functions[0].entry_block_id = 9u64;
     let reordered: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1177,6 +1203,7 @@ public machine test_out_of_order_dominating_definition_and_bypassed_definition(
     bufs.si_terminators[0].condition_vreg = 1u64;
     bufs.si_terminators[0].fallthrough_target_block = 7u64;
     let invalid: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1237,6 +1264,7 @@ public machine test_reverse_layout_keeps_add_operands_distinct(
         ..
     };
     let status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1281,6 +1309,7 @@ public machine test_parameter_survives_a_call(
     );
     bufs.si_terminators[0].condition_vreg = 1u64;
     let status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1306,6 +1335,7 @@ public machine test_parameter_survives_a_call(
     require_ok(bufs.bf_instructions[0].source_left_preg == saved && bufs.bf_instructions[0].source_right_preg == 6u8);
     bufs.si_terminators[0].condition_vreg = 4u64;
     let dead: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1354,6 +1384,7 @@ public machine test_disjoint_call_crossings_share_one_saved_register(
     bufs.si_terminators[0].condition_vreg = 18u64;
     fill_calls(@mutable bufs.selected, @mutable bufs.si_instructions[..], 0u64);
     let status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1443,6 +1474,7 @@ public machine test_third_liveness_word_and_call_result(
     fill(@mutable bufs.selected, @mutable bufs.si_instructions[..], 0u64);
     bufs.si_terminators[0].condition_vreg = 129u64;
     let through: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1465,6 +1497,7 @@ public machine test_third_liveness_word_and_call_result(
     require_ok(bufs.bf_instructions[126].destination_preg == bufs.bf_terminators[0].condition_preg);
     bufs.si_terminators[0].condition_vreg = 130u64;
     let result: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1525,7 +1558,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
         @mutable bufs.si_arg_param_bits[..]
     );
     bufs.si_functions[0].parameter_count = 8u64;
-    bufs.si_functions[0].parameter_carriers[4].bits = 16;
+    bufs.carriers[4].bits = 16;
     bufs.selected.instruction_count = 9u64;
     bufs.si_blocks[0].instructions_len = 9u64;
     bufs.selected.vreg_count = 17u64;
@@ -1539,6 +1572,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
     accumulate(@mutable bufs.selected, @mutable bufs.si_instructions[..], 1u64);
     bufs.si_terminators[0].condition_vreg = 17u64;
     let status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1571,6 +1605,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
         carrier: |arithmetic|::SAT_U64
     };
     let fixed: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1665,6 +1700,7 @@ public machine test_packed_field_keeps_its_pointer_and_value_out_of_the_byte_scr
         };
         bufs.si_terminators[0].condition_vreg = 3;
         let status: u32 = |allocator|::allocate_selected_instructions(
+            @bufs.carriers[..],
             @bufs.selected,
             @bufs.si_functions[..],
             @bufs.si_blocks[..],
@@ -1736,6 +1772,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
         ..
     };
     let live: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1771,6 +1808,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
         carrier: |arithmetic|::SAT_U64
     };
     let product: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1795,6 +1833,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     require_ok(bufs.bf_instructions[0].saturating.operation == |arithmetic|::SAT_OP_MULTIPLY && bufs.bf_instructions[0].saturating.carrier == |arithmetic|::SAT_U64);
     bufs.si_instructions[0].saturating.operation = |arithmetic|::SAT_OP_DIVIDE;
     require_ok(|allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1817,6 +1856,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     bufs.si_instructions[0].opcode = |selected_ir|::SEL_OP_DIV_RR;
     bufs.si_instructions[0].saturating = |arithmetic|::SaturatingForm { .. };
     require_ok(|allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1843,6 +1883,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     };
     bufs.si_instructions[1].source_right_vreg = 1u16;
     let dead: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1893,6 +1934,7 @@ public machine test_allocate_preserves_integer_word_extension(
         ..
     };
     let status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -1967,6 +2009,7 @@ public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carri
             }
         );
         let status: u32 = |allocator|::allocate_selected_instructions(
+            @bufs.carriers[..],
             @bufs.selected,
             @bufs.si_functions[..],
             @bufs.si_blocks[..],
@@ -2028,9 +2071,10 @@ public machine test_private_call_forwards_extended_registers_and_packed_stack_ar
         ..
     };
     bufs.selected.arguments.count = 18;
-    forward(@mutable bufs.selected, @mutable bufs.si_functions[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], 0);
+    forward(@mutable bufs.selected, @mutable bufs.carriers[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], 0);
     bufs.si_terminators[0].condition_vreg = 18;
     let status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2056,6 +2100,7 @@ public machine test_private_call_forwards_extended_registers_and_packed_stack_ar
     require_ok(bufs.bf_arg_rows[16].target.offset == 2 && bufs.bf_arg_rows[16].target.bytes == 2);
     bufs.si_arg_param_bits[17] = 0;
     let missing: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2078,13 +2123,13 @@ public machine test_private_call_forwards_extended_registers_and_packed_stack_ar
 
     machine forward(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
-        si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+        carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
         si_arg_vregs: @mutable [u64],
         si_arg_param_bits: @mutable [u16],
         index: u64
     )
         requires index <= 17
-            && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+            && carriers.length == 65536u64
             && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
             && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 17 - index {
@@ -2096,10 +2141,10 @@ public machine test_private_call_forwards_extended_registers_and_packed_stack_ar
                     index == 16 -> 16,
                     _ -> 64
                 };
-                si_functions[0].parameter_carriers[index].bits = bits;
+                carriers[index].bits = bits;
                 si_arg_param_bits[index + 1] = bits;
                 si_arg_vregs[index + 1] = index + 1;
-                forward(program, si_functions, si_arg_vregs, si_arg_param_bits, index + 1)
+                forward(program, carriers, si_arg_vregs, si_arg_param_bits, index + 1)
             }
         }
     }
@@ -2135,9 +2180,10 @@ public machine test_alpha_direct_call_places_overflow_arguments_on_stack(
         ..
     };
     bufs.selected.arguments.count = 11;
-    forward(@mutable bufs.selected, @mutable bufs.si_functions[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], 0);
+    forward(@mutable bufs.selected, @mutable bufs.carriers[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], 0);
     bufs.si_terminators[0].condition_vreg = 11;
     let status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2164,6 +2210,7 @@ public machine test_alpha_direct_call_places_overflow_arguments_on_stack(
     require_ok(bufs.bf_parameter_moves[9].source == |bound_ir|::PHYS_REG_NONE && bufs.bf_parameter_moves[9].stack_offset == 8);
     bufs.si_arg_param_bits[10] = 0;
     let missing: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2186,23 +2233,23 @@ public machine test_alpha_direct_call_places_overflow_arguments_on_stack(
 
     machine forward(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
-        si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+        carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
         si_arg_vregs: @mutable [u64],
         si_arg_param_bits: @mutable [u16],
         index: u64
     )
         requires index <= 10
-            && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+            && carriers.length == 65536u64
             && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
             && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 10 - index {
         transition index < 10 {
             false -> {},
             true -> {
-                si_functions[0].parameter_carriers[index].bits = 64;
+                carriers[index].bits = 64;
                 si_arg_param_bits[index + 1] = 64;
                 si_arg_vregs[index + 1] = index + 1;
-                forward(program, si_functions, si_arg_vregs, si_arg_param_bits, index + 1)
+                forward(program, carriers, si_arg_vregs, si_arg_param_bits, index + 1)
             }
         }
     }
@@ -2229,6 +2276,7 @@ public machine test_call_result_words_interfere_and_reach_return(
     bufs.si_instructions[1].high_result_vreg = 5u16;
     bufs.si_terminators[0].high_result_vreg = 5;
     let valid: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2256,6 +2304,7 @@ public machine test_call_result_words_interfere_and_reach_return(
     bufs.si_instructions[1].high_result_vreg = 4u16;
     bufs.si_terminators[0].high_result_vreg = 4;
     require_ok(|allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2323,6 +2372,7 @@ public machine test_function_boundaries_retire_parameters_and_sparse_results(
         ..
     };
     let valid: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2347,6 +2397,7 @@ public machine test_function_boundaries_retire_parameters_and_sparse_results(
     // Neither the previous parameter nor the old upper result is in scope.
     bufs.si_terminators[1].condition_vreg = 1;
     let parameter: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2369,6 +2420,7 @@ public machine test_function_boundaries_retire_parameters_and_sparse_results(
     bufs.si_terminators[1].condition_vreg = last;
     bufs.si_instructions[2].destination_vreg = 1u16;
     let upper: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2410,6 +2462,7 @@ public machine test_indirect_result_reserves_storage_and_shifts_only_x86_argumen
     bufs.si_functions[0].indirect_result = true;
     bufs.si_instructions[1].result_storage_bytes = 24;
     let sysv: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2432,6 +2485,7 @@ public machine test_indirect_result_reserves_storage_and_shifts_only_x86_argumen
     require_ok(bufs.bf_functions[0].indirect_result && bufs.bf_functions[0].frame_size_bytes >= 24);
     require_ok(bufs.bf_instructions[0].source_left_preg == 6 && bufs.bf_arg_rows[0].target.register == 6);
     let microsoft: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2454,6 +2508,7 @@ public machine test_indirect_result_reserves_storage_and_shifts_only_x86_argumen
     require_ok(bufs.bf_instructions[0].source_left_preg == 2 && bufs.bf_arg_rows[0].target.register == 2);
     bufs.selected.target_arch = |selected_ir|::SEL_ARCH_AARCH64;
     let arm: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2478,6 +2533,7 @@ public machine test_indirect_result_reserves_storage_and_shifts_only_x86_argumen
     bufs.si_instructions[0].source_left_vreg = 0u16;
     bufs.si_instructions[0].source_right_vreg = 0u16;
     let capture: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2499,6 +2555,7 @@ public machine test_indirect_result_reserves_storage_and_shifts_only_x86_argumen
     require_ok(capture == |bound_ir|::ALLOC_OK && bufs.bf_instructions[0].source_left_preg == 8);
     bufs.si_functions[0].indirect_result = false;
     require_ok(|allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2570,6 +2627,7 @@ public machine test_alpha_leaf_return_register_stays_in_allocatable_pool(
         ..
     };
     let alpha_status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2599,6 +2657,7 @@ public machine test_alpha_leaf_return_register_stays_in_allocatable_pool(
     // Contrast twin: SysV AMD64 keeps RAX (0) in slot 0 and still renames the return value to RAX.
     bufs.selected.target_arch = |selected_ir|::SEL_ARCH_X86_64;
     let sysv_status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2679,6 +2738,7 @@ public machine test_nonzero_base_batched_blocks_and_duplicate_block_refusal(
         ..
     };
     require_ok(|allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2702,6 +2762,7 @@ public machine test_nonzero_base_batched_blocks_and_duplicate_block_refusal(
     // Negative twin 1: out-of-range jump target (152) fails closed.
     bufs.si_terminators[0].taken_target_block = 152u64;
     require_ok(|allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2726,6 +2787,7 @@ public machine test_nonzero_base_batched_blocks_and_duplicate_block_refusal(
     bufs.si_terminators[0].taken_target_block = 150u64;
     bufs.si_blocks[1].block_id = 150u64;
     require_ok(|allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2849,6 +2911,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
         @mutable bufs.si_arg_param_bits[..]
     );
     require_ok(|allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2868,6 +2931,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
         @mutable bufs.bf_arg_rows[..]
     ) == |bound_ir|::ALLOC_OK);
     require_ok(|allocator|::allocate_with_state(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2894,6 +2958,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
     bufs.si_blocks[0].instructions_len = 1;
     bufs.si_instructions[0].destination_vreg = 5u16;
     require_ok(|allocator|::allocate_with_state(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2930,6 +2995,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
     );
     bufs.si_instructions[1].arguments.count = (|bound_ir|::MAX_PARAMETERS + 1) as u16;
     require_ok(|allocator|::allocate_with_state(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2961,6 +3027,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
         @mutable bufs.si_arg_param_bits[..]
     );
     require_ok(|allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -2980,6 +3047,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
         @mutable bufs.bf_arg_rows[..]
     ) == |bound_ir|::ALLOC_OK);
     require_ok(|allocator|::allocate_with_state(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3111,6 +3179,7 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
         @mutable bufs.si_arg_param_bits[..]
     );
     require_ok(|allocator|::allocate_with_state(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3143,6 +3212,7 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
         @mutable bufs.si_arg_param_bits[..]
     );
     require_ok(|allocator|::allocate_with_state(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3163,6 +3233,7 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
         @mutable state
     ) == |bound_ir|::ALLOC_OK);
     require_ok(|allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3197,6 +3268,7 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
         @mutable bufs.si_arg_param_bits[..]
     );
     require_ok(|allocator|::allocate_with_state(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3217,6 +3289,7 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
         @mutable state
     ) == |bound_ir|::ALLOC_OK);
     require_ok(|allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3304,6 +3377,7 @@ public machine test_byte_sequence_equal_extra_args_and_invalid_vreg_refusal(
         ..
     };
     let ok_status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3327,6 +3401,7 @@ public machine test_byte_sequence_equal_extra_args_and_invalid_vreg_refusal(
     // Negative twin: undefined vreg in SEL_OP_BYTE_SEQUENCE_EQUAL extra args fails closed.
     bufs.si_arg_vregs[1] = 99u64;
     let bad_status: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3406,6 +3481,7 @@ public machine test_linear_fast_path_aarch64_single_block_and_custody(
         ..
     };
     let darwin_st: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3435,6 +3511,7 @@ public machine test_linear_fast_path_aarch64_single_block_and_custody(
     require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
 
     let linux_st: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3541,6 +3618,7 @@ public machine test_linear_fast_path_small_multiblock_x64_and_arm64(
         ..
     };
     let x64_st: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3568,6 +3646,7 @@ public machine test_linear_fast_path_small_multiblock_x64_and_arm64(
 
     bufs.selected.target_arch = |selected_ir|::SEL_ARCH_AARCH64;
     let arm_st: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3625,6 +3704,7 @@ public machine test_alpha_large_frame_above_64kib_and_hosted_ceiling(
         ..
     };
     let alpha_ok: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],
@@ -3650,6 +3730,7 @@ public machine test_alpha_large_frame_above_64kib_and_hosted_ceiling(
     // Negative twin: hosted x86-64 preserves the MAX_FRAME_BYTES (523,264 B) per-frame ceiling.
     bufs.selected.target_arch = |selected_ir|::SEL_ARCH_X86_64;
     let hosted_overflow: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
         @bufs.si_blocks[..],

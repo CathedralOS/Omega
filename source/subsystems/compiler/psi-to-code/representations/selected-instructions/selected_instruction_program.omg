@@ -141,8 +141,6 @@ public const MAX_SELECTED_TRAPPING: u64 = 512u64;
 
 // A selected call owns a range of virtual registers in argument order.
 // Rewriting an operand never changes the admitted input or another call.
-public const MAX_SCALAR_PARAMETERS: u64 = 64;
-
 public data CallArgumentSpan [copy] {
     start: u16;
     count: u16;
@@ -162,17 +160,21 @@ public machine contains_arguments(
     let count: u64 = span.count as u64;
     transition {
         start > vregs.length || count > vregs.length - start -> false,
-        table.count > vregs.length || start > table.count || count > table.count - start -> false,
-        _ -> count <= MAX_SCALAR_PARAMETERS
+        _ -> table.count <= vregs.length && start <= table.count && count <= table.count - start
     }
 }
+
+// The selected batch owns the carrier buffer. Functions retain only a span
+// so the function directory stays copyable through instruction rewriting.
+public data ParameterCarrier = |arithmetic|::ClosedIntegerDesc;
 
 public data SelectedFunctionEntry [copy] {
     indirect_result: bool8;
     machine_id: u64;
     entry_block_id: u64;
     parameter_count: u64;
-    parameter_carriers: [|arithmetic|::ClosedIntegerDesc; MAX_SCALAR_PARAMETERS];
+    // Parallel to the scalar type pool, shared across the selected batch.
+    parameter_start: u64;
     blocks_start: u64;
     blocks_len: u64;
     storage_id: u64;

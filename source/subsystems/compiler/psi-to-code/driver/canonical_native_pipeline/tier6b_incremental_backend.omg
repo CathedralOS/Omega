@@ -4072,9 +4072,184 @@ public machine tier6b_run_incremental(
             && bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
             && bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(bt_types.length) {
+            |dyn|::CreateOutcome::Failed ->
+                tier6b_step_fail(
+                    failed_tier6b(
+                        summary,
+                        profile,
+                        src_input.entry_machine_id,
+                        total_fns,
+                        |driver|::STAGE_SELECT,
+                        |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                        fn_idx
+                    ),
+                    move buffers
+                ),
+            |dyn|::CreateOutcome::Ok { buffer } -> {
+                mutable storage: |dyn|::DynamicBuffer<|selected_ir|::ParameterCarrier> = move buffer;
+                let result: Tier6bStepOutcome = step_recompile_machine_with_carriers(
+                    |dyn|::as_mut_slice::<|selected_ir|::ParameterCarrier>(@mutable storage),
+                    src_input,
+                    ad_types,
+                    ad_bindings,
+                    ad_args,
+                    ad_ev_idx,
+                    ad_ev_rows,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops,
+                    bt_functions,
+                    bt_blocks,
+                    bt_terminators,
+                    bt_operations,
+                    bt_arguments,
+                    bt_bindings,
+                    bt_facts,
+                    bt_types,
+                    si_functions,
+                    si_blocks,
+                    si_instructions,
+                    si_terminators,
+                    si_trapping,
+                    si_arg_vregs,
+                    si_arg_param_bits,
+                    bf_functions,
+                    bf_parameter_moves,
+                    bf_blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    bf_trapping,
+                    bf_arg_rows,
+                    profile,
+                    opts,
+                    sum,
+                    content_digest,
+                    summary,
+                    move buffers,
+                    nws,
+                    emit_functions,
+                    emit_slot_calls,
+                    emit_calls,
+                    emit_nodes,
+                    emit_stack,
+                    emit_path,
+                    emit_contributors,
+                    emit_text_bytes,
+                    emit_function_offsets,
+                    emit_call_patch_offsets,
+                    emit_block_ids,
+                    emit_block_offsets,
+                    emit_patch_text_offsets,
+                    emit_patch_target_blocks,
+                    emit_patch_kinds,
+                    emit_patch_cond_codes,
+                    emit_flags_dead_after,
+                    img_out,
+                    fn_idx,
+                    total_fns,
+                    text_len,
+                    patch_count,
+                    slot_count,
+                    encoded_count,
+                    alloc_vregs,
+                    frame_bytes,
+                    selected_count
+                );
+                |dyn|::release::<|selected_ir|::ParameterCarrier>(move storage);
+                result
+            }
+        }
+    }
+
+    machine step_recompile_machine_with_carriers(
+        carriers: @mutable [|selected_ir|::ParameterCarrier],
+        src_input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+        bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+        bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+        bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+        bt_arguments: @mutable [u32],
+        bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+        bt_types: @mutable [u8],
+        si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+        si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+        si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+        si_trapping: @mutable [|selected_ir|::TrappingInteger],
+        si_arg_vregs: @mutable [u64],
+        si_arg_param_bits: @mutable [u16],
+        bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+        bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+        bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+        bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+        bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+        bf_arg_rows: @mutable [|bound_ir|::CallArgument],
+        profile: u8,
+        opts: |selections|::OptimizationSelections,
+        sum: @|sec6|::MachineSummary,
+        content_digest: [u8; 32],
+        summary: Tier6bPlanSummary,
+        buffers: Tier6bBuffers,
+        nws: @mutable |driver|::CanonicalNativeWorkspace,
+        emit_functions: @mutable [|physical|::PhysicalStackFunction],
+        emit_slot_calls: @mutable [|thk|::SlotCallSite],
+        emit_calls: @mutable [|physical|::PhysicalStackCall],
+        emit_nodes: @mutable [|demand|::VisitNode],
+        emit_stack: @mutable [|demand|::DfsFrame],
+        emit_path: @mutable [u64],
+        emit_contributors: @mutable [u64],
+        emit_text_bytes: @mutable [u8],
+        emit_function_offsets: @mutable [u32],
+        emit_call_patch_offsets: @mutable [u32],
+        emit_block_ids: @mutable [u64],
+        emit_block_offsets: @mutable [u64],
+        emit_patch_text_offsets: @mutable [u64],
+        emit_patch_target_blocks: @mutable [u64],
+        emit_patch_kinds: @mutable [u8],
+        emit_patch_cond_codes: @mutable [u8],
+        emit_flags_dead_after: @mutable [u8],
+        img_out: @mutable [u8],
+        fn_idx: u64,
+        total_fns: u64,
+        text_len: u64,
+        patch_count: u64,
+        slot_count: u64,
+        encoded_count: u64,
+        alloc_vregs: u64,
+        frame_bytes: u64,
+        selected_count: u64
+    ) -> Tier6bStepOutcome
+        requires fn_idx < total_fns
+            && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+            && si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+            && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+            && si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+            && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+            && bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+            && bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+            && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+            && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+            && bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+            && bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        reaches |vm|::OsPageMemory {
         nws.emit_workspace.state.call_patch_count = patch_count;
         nws.emit_workspace.state.slot_call_count = slot_count;
         let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_workspace(
+            carriers,
             src_input,
             ad_types,
             ad_bindings,
@@ -4115,6 +4290,7 @@ public machine tier6b_run_incremental(
             false -> {
                 let abi: u8 = |driver|::abi_for_profile(profile);
                 let alloc_status: u32 = |stage03_allocate|::allocate_with_state(
+                    @carriers[..],
                     @nws.selected_program,
                     si_functions,
                     si_blocks,
