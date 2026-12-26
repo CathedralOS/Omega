@@ -160,8 +160,8 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
                 tag_byte_offset: 0,
                 tag_byte_size: 4,
                 discriminant: calling_conventions::SumDiscriminantEncoding::Tagged,
-                indices: vec![],
-                pointer_slots: vec![],
+                indices: vec![].into(),
+                pointer_slots: vec![].into(),
             },
         )
     };
@@ -173,10 +173,10 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
         terminator,
     };
     let mut instructions: Vec<_> = [99, 4, 8, 21, 13, 2]
-        .map(|id| membership(id, vec![StructuralPathSegment::Referent]))
+        .map(|id| membership(id, vec![StructuralPathSegment::Referent].into()))
         .into_iter()
         .collect();
-    instructions.push(membership(5100, vec![]));
+    instructions.push(membership(5100, vec![].into()));
     instructions.push(instruction(
         100,
         LegalizedScalarInstructionKind::Call(call(vec![
@@ -398,8 +398,8 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
         }),
         kind: LegalizedScalarInstructionKind::PrimitiveScalarRead {
             source: place(place_id),
-            path: vec![StructuralPathSegment::Field(lo_ident)],
-            indices: vec![],
+            path: vec![StructuralPathSegment::Field(lo_ident)].into(),
+            indices: vec![].into(),
             storage_scalar: u64_scalar,
         },
         work: vec![],
@@ -412,8 +412,8 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
         kind: LegalizedScalarInstructionKind::ObserveStorageLocation {
             query: terminal_psi::StorageLocationQuery::Address,
             source: place(11),
-            path: vec![],
-            indices: vec![],
+            path: vec![].into(),
+            indices: vec![].into(),
         },
         work: vec![],
         effect,

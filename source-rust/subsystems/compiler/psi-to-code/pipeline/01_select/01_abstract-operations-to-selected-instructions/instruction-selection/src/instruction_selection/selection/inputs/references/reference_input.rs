@@ -523,7 +523,7 @@ pub(crate) fn establishment(
         codec,
         storage,
         pointer_slots: geometry.pointer_slots,
-        indices: indices.clone(),
+        indices: indices.to_vec(),
     })
 }
 

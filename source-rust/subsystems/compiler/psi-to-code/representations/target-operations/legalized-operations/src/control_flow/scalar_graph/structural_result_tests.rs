@@ -26,7 +26,7 @@ fn structural_result_lookup_preserves_the_declared_result_without_admission() {
     let reference = LegalizedScalarInstructionKind::EstablishReference {
         result: expected.clone(),
         storage: None,
-        indices: Vec::new(),
+        indices: std::sync::Arc::from([]),
         source: StructuralArgument {
             place: PlaceId::new(3).unwrap(),
             path: vec![],
@@ -45,7 +45,7 @@ fn structural_result_lookup_preserves_the_declared_result_without_admission() {
     assert!(
         LegalizedScalarInstructionKind::ReleaseReference {
             source: expected.place,
-            path: Vec::new(),
+            path: std::sync::Arc::from([]),
         }
         .get_structural_result()
         .is_none()
@@ -108,7 +108,7 @@ fn lifecycle_result_lookup_retains_custody_and_does_not_become_a_scalar() {
                 access: StructuralAccess::SharedBorrow,
             },
         },
-        indices: vec![],
+        indices: std::sync::Arc::from([]),
         result: expected.clone(),
     };
     assert_eq!(instruction.get_structural_result(), Some(&expected));

@@ -47,7 +47,7 @@ pub(crate) fn emit(
             "borrowed placement result changed its reference or empty rejection",
         ));
     }
-    let mut remaining = indices.as_slice();
+    let mut remaining = indices.as_ref();
     let storage_indices = operand_indices(storage, &mut remaining)?;
     let profile_indices = operand_indices(profile, &mut remaining)?;
     if !remaining.is_empty() {

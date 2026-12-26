@@ -408,7 +408,7 @@ impl LegalizedScalarInstruction {
     ) -> std::ops::ControlFlow<()> {
         match &self.kind {
             LegalizedScalarInstructionKind::InstallStaticInterrupt { indices, calls, .. } => {
-                for operand in indices.iter().flatten() {
+                for operand in indices.iter().flat_map(|items| items.iter()) {
                     visit(operand.operand.value)?;
                 }
                 for call in calls.iter() {
@@ -417,7 +417,7 @@ impl LegalizedScalarInstruction {
             }
             LegalizedScalarInstructionKind::StaticInterrupt { indices, .. }
             | LegalizedScalarInstructionKind::AccessLifecycle { indices, .. } => {
-                for index in indices {
+                for index in indices.iter() {
                     visit(index.operand.value)?;
                 }
             }
@@ -503,7 +503,7 @@ impl LegalizedScalarInstruction {
                 Self::try_visit_path_indices(&third_operand.path, &mut visit)?;
             }
             LegalizedScalarInstructionKind::EstablishStructuralArray { elements, .. } => {
-                for element in elements {
+                for element in elements.iter() {
                     Self::try_visit_path_indices(&element.path, &mut visit)?;
                 }
             }
@@ -523,13 +523,13 @@ impl LegalizedScalarInstruction {
                 visit(right.length())?;
             }
             LegalizedScalarInstructionKind::EstablishScalarArray { elements, .. } => {
-                for &element in elements {
+                for &element in elements.iter() {
                     visit(element)?;
                 }
             }
             LegalizedScalarInstructionKind::EstablishRecord { fields, .. }
             | LegalizedScalarInstructionKind::EstablishCase { fields, .. } => {
-                for field in fields {
+                for field in fields.iter() {
                     match &field.value {
                         terminal_psi::RecordFieldValue::Scalar { value, .. }
                         | terminal_psi::RecordFieldValue::PendingScalar { value } => {
@@ -551,7 +551,7 @@ impl LegalizedScalarInstruction {
                 value, indices, ..
             }
             | LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { value, indices, .. } => {
-                for index in indices {
+                for index in indices.iter() {
                     visit(index.operand.value)?;
                 }
                 visit(value.value)?;
@@ -564,7 +564,7 @@ impl LegalizedScalarInstruction {
                 selector, indices, ..
             } => {
                 visit(*selector)?;
-                for index in indices.iter().flatten() {
+                for index in indices.iter().flat_map(|items| items.iter()) {
                     visit(index.operand.value)?;
                 }
             }
@@ -572,7 +572,7 @@ impl LegalizedScalarInstruction {
                 selector, indices, ..
             } => {
                 visit(*selector)?;
-                for index in indices.iter().flatten() {
+                for index in indices.iter().flat_map(|items| items.iter()) {
                     visit(index.operand.value)?;
                 }
             }
@@ -588,7 +588,7 @@ impl LegalizedScalarInstruction {
                 indices, ..
             }
             | LegalizedScalarInstructionKind::StructuralByteViewFieldStore { indices, .. } => {
-                for index in indices {
+                for index in indices.iter() {
                     visit(index.operand.value)?;
                 }
             }
@@ -613,7 +613,7 @@ impl LegalizedScalarInstruction {
                 indices,
                 ..
             } => {
-                for index in indices {
+                for index in indices.iter() {
                     visit(index.operand.value)?;
                 }
                 visit(*start)?;
@@ -660,7 +660,7 @@ impl LegalizedScalarInstruction {
                 indices,
                 ..
             } => {
-                for runtime_index in indices {
+                for runtime_index in indices.iter() {
                     visit(runtime_index.operand.value)?;
                 }
                 visit(*index)?;
@@ -677,7 +677,7 @@ impl LegalizedScalarInstruction {
                 length,
                 ..
             } => {
-                for runtime_index in indices {
+                for runtime_index in indices.iter() {
                     visit(runtime_index.operand.value)?;
                 }
                 visit(*index)?;
@@ -691,14 +691,14 @@ impl LegalizedScalarInstruction {
             } => {
                 visit(*index)?;
                 visit(*length)?;
-                for element in indices {
+                for element in indices.iter() {
                     visit(element.operand.value)?;
                 }
             }
             LegalizedScalarInstructionKind::StructuralLeafCopy { indices, .. }
             | LegalizedScalarInstructionKind::StructuralCaseMembership { indices, .. }
             | LegalizedScalarInstructionKind::StoreStructuralField { indices, .. } => {
-                for index in indices {
+                for index in indices.iter() {
                     visit(index.operand.value)?;
                 }
             }
@@ -723,14 +723,14 @@ impl LegalizedScalarInstruction {
             }
             LegalizedScalarInstructionKind::EstablishAccessReference { indices, .. }
             | LegalizedScalarInstructionKind::UpgradeMutability { indices, .. } => {
-                for index in indices {
+                for index in indices.iter() {
                     visit(index.operand.value)?;
                 }
             }
             LegalizedScalarInstructionKind::ElementViewFixedArray {
                 indices, length, ..
             } => {
-                for index in indices {
+                for index in indices.iter() {
                     visit(index.operand.value)?;
                 }
                 visit(*length)?;
@@ -738,7 +738,7 @@ impl LegalizedScalarInstruction {
             LegalizedScalarInstructionKind::EstablishReference {
                 indices, storage, ..
             } => {
-                for index in indices {
+                for index in indices.iter() {
                     visit(index.operand.value)?;
                 }
                 if let Some(storage) = storage {
@@ -751,7 +751,7 @@ impl LegalizedScalarInstruction {
             LegalizedScalarInstructionKind::EstablishElementView {
                 region, indices, ..
             } => {
-                for index in indices {
+                for index in indices.iter() {
                     visit(index.operand.value)?;
                 }
                 match region {
@@ -785,7 +785,7 @@ impl LegalizedScalarInstruction {
                     target_vocabulary::storage::AccessorTransfer::Scalar { .. }
                     | target_vocabulary::storage::AccessorTransfer::Structural { .. } => {}
                 }
-                for index in indices {
+                for index in indices.iter() {
                     visit(index.operand.value)?;
                 }
             }
@@ -797,7 +797,7 @@ impl LegalizedScalarInstruction {
                 }
             }
             LegalizedScalarInstructionKind::AtomicAccess { indices, event, .. } => {
-                for index in indices {
+                for index in indices.iter() {
                     visit(index.operand.value)?;
                 }
                 for operand in event.operands() {
@@ -808,7 +808,11 @@ impl LegalizedScalarInstruction {
                 for argument in &call.scalar_arguments {
                     visit(argument.source.source_value())?;
                 }
-                for index in call.structural_indices.iter().flatten() {
+                for index in call
+                    .structural_indices
+                    .iter()
+                    .flat_map(|items| items.iter())
+                {
                     visit(index.operand.value)?;
                 }
             }
@@ -862,7 +866,7 @@ impl LegalizedScalarInstruction {
                 visit(*argument)?;
             }
             LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { arguments, .. } => {
-                for &argument in arguments {
+                for &argument in arguments.iter() {
                     visit(argument)?;
                 }
             }
@@ -896,8 +900,8 @@ pub enum LegalizedSaturatingOperator {
 pub enum LegalizedScalarInstructionKind {
     InstallStaticInterrupt {
         boundary: BoundaryMachineId,
-        arguments: Vec<terminal_psi::StructuralArgument>,
-        indices: Vec<Vec<LegalizedRuntimeIndexOperand>>,
+        arguments: std::sync::Arc<[terminal_psi::StructuralArgument]>,
+        indices: std::sync::Arc<[std::sync::Arc<[LegalizedRuntimeIndexOperand]>]>,
         // Keep Validate and Work in that order. The immutable pair lives
         // out of line so ordinary instructions never reserve space for it.
         calls: std::sync::Arc<[crate::LegalizedScalarCall; 2]>,
@@ -906,13 +910,13 @@ pub enum LegalizedScalarInstructionKind {
         boundary: BoundaryMachineId,
         operation: language_core::static_interrupts::StaticInterruptOperation,
         token: terminal_psi::StructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         result: Option<terminal_psi::StructuralOperationResult>,
     },
     AccessLifecycle {
         boundary: BoundaryMachineId,
         operands: operation_operands::access_lifecycles::AccessLifecycleOperands,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         result: terminal_psi::StructuralOperationResult,
     },
     EstablishActivationClaim {
@@ -982,8 +986,8 @@ pub enum LegalizedScalarInstructionKind {
     ObserveStorageLocation {
         query: terminal_psi::StorageLocationQuery,
         source: semantic_vocabulary::PlaceId,
-        path: Vec<terminal_psi::StructuralPathSegment>,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
     },
     ActivateTaskRegister {
         service: semantic_vocabulary::ServiceId,
@@ -992,7 +996,7 @@ pub enum LegalizedScalarInstructionKind {
         task_state: terminal_psi::StructuralArgument,
         selector: ValueId,
         scratch: terminal_psi::StructuralArgument,
-        indices: [Vec<LegalizedRuntimeIndexOperand>; 3],
+        indices: [std::sync::Arc<[LegalizedRuntimeIndexOperand]>; 3],
     },
     ReloadSegmentDescriptors {
         service: semantic_vocabulary::ServiceId,
@@ -1001,7 +1005,7 @@ pub enum LegalizedScalarInstructionKind {
         gdt: terminal_psi::StructuralArgument,
         selector: ValueId,
         scratch: terminal_psi::StructuralArgument,
-        indices: [Vec<LegalizedRuntimeIndexOperand>; 2],
+        indices: [std::sync::Arc<[LegalizedRuntimeIndexOperand]>; 2],
     },
     ReadSegmentSelector {
         service: semantic_vocabulary::ServiceId,
@@ -1014,14 +1018,14 @@ pub enum LegalizedScalarInstructionKind {
         service: semantic_vocabulary::ServiceId,
         operation: terminal_psi::GlobalDescriptorTableOperation,
         source: semantic_vocabulary::PlaceId,
-        path: Vec<terminal_psi::StructuralPathSegment>,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
     },
     FxState {
         operation: terminal_psi::FxStateOperation,
         source: semantic_vocabulary::PlaceId,
-        path: Vec<terminal_psi::StructuralPathSegment>,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
     },
     RegisterAccess {
         service: Option<semantic_vocabulary::ServiceId>,
@@ -1036,7 +1040,7 @@ pub enum LegalizedScalarInstructionKind {
         boundary: semantic_vocabulary::BoundaryMachineId,
         realization: target_vocabulary::AccessorScalarAccessRealization,
         location: terminal_psi::StructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         transfer: target_vocabulary::storage::AccessorTransfer<
             ValueId,
             LegalizedRuntimeIndexOperand,
@@ -1055,7 +1059,7 @@ pub enum LegalizedScalarInstructionKind {
     },
     AtomicAccess {
         location: terminal_psi::StructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         scalar_type: ClosedIntegerType,
         field_byte_offset: u32,
         event: terminal_psi::AtomicAccessEvent,
@@ -1080,7 +1084,7 @@ pub enum LegalizedScalarInstructionKind {
     NearestIeeeFloatArithmetic {
         boundary: semantic_vocabulary::BoundaryMachineId,
         realization: target_vocabulary::NearestIeeeFloatArithmeticRealization,
-        arguments: Vec<ValueId>,
+        arguments: std::sync::Arc<[ValueId]>,
     },
     EstablishByteSequenceConcatenation {
         result: terminal_psi::StructuralOperationResult,
@@ -1127,18 +1131,18 @@ pub enum LegalizedScalarInstructionKind {
     },
     EstablishStructuralArray {
         result: terminal_psi::StructuralOperationResult,
-        elements: Vec<terminal_psi::StructuralArgument>,
+        elements: std::sync::Arc<[terminal_psi::StructuralArgument]>,
         shape: calling_conventions::ValueShape,
     },
     EstablishScalarArray {
         result: terminal_psi::StructuralOperationResult,
-        elements: Vec<ValueId>,
+        elements: std::sync::Arc<[ValueId]>,
         storage: calling_conventions::terminal_layout::ScalarArrayStorage,
     },
     EstablishRecord {
         result: terminal_psi::StructuralOperationResult,
         instantiated: operation_operands::structural_stores::InstantiatedFieldTypes,
-        fields: Vec<terminal_psi::RecordFieldInitializer>,
+        fields: std::sync::Arc<[terminal_psi::RecordFieldInitializer]>,
         shape: calling_conventions::ValueShape,
     },
     EstablishZeroedStructural {
@@ -1152,20 +1156,20 @@ pub enum LegalizedScalarInstructionKind {
     EstablishCase {
         result: terminal_psi::StructuralOperationResult,
         result_case: semantic_vocabulary::StructuralCaseId,
-        fields: Vec<terminal_psi::RecordFieldInitializer>,
+        fields: std::sync::Arc<[terminal_psi::RecordFieldInitializer]>,
         layout: calling_conventions::ConventionalSumLayout,
     },
     EstablishAccessReference {
         result: terminal_psi::StructuralOperationResult,
         source: terminal_psi::StructuralArgument,
         correspondence: operation_operands::access_references::AccessReferenceBacking,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         shape: calling_conventions::ValueShape,
     },
     ElementViewFixedArray {
         result: terminal_psi::StructuralOperationResult,
         source: terminal_psi::StructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         length: ValueId,
         extent: u64,
         obligation: semantic_vocabulary::ObligationId,
@@ -1181,19 +1185,19 @@ pub enum LegalizedScalarInstructionKind {
     UpgradeMutability {
         result: terminal_psi::StructuralOperationResult,
         source: terminal_psi::StructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         shape: calling_conventions::ValueShape,
     },
     EstablishReference {
         result: terminal_psi::StructuralOperationResult,
         source: terminal_psi::StructuralArgument,
         storage: Option<terminal_psi::ReferenceStorageView>,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         shape: calling_conventions::ValueShape,
     },
     ReleaseReference {
         source: semantic_vocabulary::PlaceId,
-        path: Vec<terminal_psi::StructuralPathSegment>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
     },
     EstablishPrimitiveLocal {
         result: terminal_psi::StructuralOperationResult,
@@ -1208,8 +1212,8 @@ pub enum LegalizedScalarInstructionKind {
         /// Type of the stored scalar before a dependent callable field is opened.
         storage_scalar: semantic_vocabulary::ScalarType,
         source: semantic_vocabulary::PlaceId,
-        path: Vec<terminal_psi::StructuralPathSegment>,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
     },
     StructuralScalarFieldRead {
         source: terminal_psi::StructuralArgument,
@@ -1217,7 +1221,7 @@ pub enum LegalizedScalarInstructionKind {
         field: semantic_vocabulary::StructuralFieldId,
     },
     StructuralByteSequenceFieldRead {
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         source: terminal_psi::StructuralArgument,
         field: semantic_vocabulary::StructuralFieldId,
         index: ValueId,
@@ -1226,7 +1230,7 @@ pub enum LegalizedScalarInstructionKind {
         accepted_fact: optimization_core::AcceptedObligationFactIdentity,
     },
     StructuralByteSequenceFieldLength {
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         source: terminal_psi::StructuralArgument,
         field: semantic_vocabulary::StructuralFieldId,
     },
@@ -1246,7 +1250,7 @@ pub enum LegalizedScalarInstructionKind {
         accepted_fact: optimization_core::AcceptedObligationFactIdentity,
     },
     StructuralByteViewFieldStore {
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         destination: terminal_psi::StructuralArgument,
         field: Option<semantic_vocabulary::StructuralFieldId>,
         source: semantic_vocabulary::PlaceId,
@@ -1262,15 +1266,15 @@ pub enum LegalizedScalarInstructionKind {
     },
     StructuralCaseMembership {
         source: semantic_vocabulary::PlaceId,
-        path: Vec<terminal_psi::StructuralPathSegment>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
         case: semantic_vocabulary::StructuralCaseId,
         case_tag: u64,
         tag_byte_offset: u32,
         tag_byte_size: u8,
         discriminant: calling_conventions::SumDiscriminantEncoding,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         /// Pointer slots recorded for this case membership check.
-        pointer_slots: Vec<target_vocabulary::TargetCasePointerSlot>,
+        pointer_slots: std::sync::Arc<[target_vocabulary::TargetCasePointerSlot]>,
     },
     StructuralLeafCopy {
         result: terminal_psi::StructuralOperationResult,
@@ -1278,17 +1282,17 @@ pub enum LegalizedScalarInstructionKind {
         path: operation_operands::structural_stores::StructuralCopyPath,
         byte_offset: u32,
         shape: calling_conventions::ValueShape,
-        indices: Vec<LegalizedRuntimeIndexOperand>, // Resolved operands for `RuntimeIndex` segments in path order.
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>, // Resolved operands for `RuntimeIndex` segments in path order.
     },
     StoreStructuralField {
         streaming: bool,
         destination: operation_operands::structural_stores::StructuralWindowRoot,
-        path: Vec<terminal_psi::StructuralPathSegment>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
         field: Option<semantic_vocabulary::StructuralFieldId>,
         value: semantic_vocabulary::PlaceId,
         byte_offset: u32,
         shape: calling_conventions::ValueShape,
-        indices: Vec<LegalizedRuntimeIndexOperand>, // Resolved operands for `RuntimeIndex` segments in path order.
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>, // Resolved operands for `RuntimeIndex` segments in path order.
     },
     /// Checked ownership split; emits no machine code.
     DecomposeStructuralValue {
@@ -1300,11 +1304,11 @@ pub enum LegalizedScalarInstructionKind {
     },
     WriteOnlyPrimitiveStore {
         destination: operation_operands::structural_stores::StructuralScalarStoreDestination,
-        path: Vec<terminal_psi::StructuralPathSegment>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
         value: operation_operands::values::AbstractResult,
         byte_offset: u32,
         byte_size: u8,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
     },
     HostedWriteByteI32 {
         boundary: semantic_vocabulary::BoundaryMachineId,
@@ -1323,23 +1327,23 @@ pub enum LegalizedScalarInstructionKind {
     },
     StructuralScalarFieldStore {
         destination: operation_operands::structural_stores::StructuralScalarStoreDestination,
-        path: Vec<terminal_psi::StructuralPathSegment>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
         field: semantic_vocabulary::StructuralFieldId,
         storage_scalar: semantic_vocabulary::ScalarType,
         value: operation_operands::values::AbstractResult,
         byte_offset: u32,
         byte_size: u32, // Physical access envelope, not the semantic register width.
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
     },
     EstablishByteSequenceLiteral {
         destination: terminal_psi::StructuralPlaceDeclaration,
         structural_type: terminal_psi::StructuralTypeDeclaration,
-        bytes: Vec<u8>,
+        bytes: std::sync::Arc<[u8]>,
     },
     ByteSequenceSubslice {
         result: terminal_psi::StructuralOperationResult,
         source: terminal_psi::StructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         start: ValueId,
         end: ValueId,
         length: ValueId,
@@ -1348,7 +1352,7 @@ pub enum LegalizedScalarInstructionKind {
     },
     ByteSequenceWrite {
         destination: terminal_psi::StructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         index: ValueId,
         value: ValueId,
         length: ValueId,
@@ -1357,7 +1361,7 @@ pub enum LegalizedScalarInstructionKind {
     },
     ByteSequenceRead {
         source: terminal_psi::StructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         index: ValueId,
         length: ValueId,
         obligation: semantic_vocabulary::ObligationId,
@@ -1365,7 +1369,7 @@ pub enum LegalizedScalarInstructionKind {
     },
     ByteSequenceLength {
         source: terminal_psi::StructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         length_byte_offset: u32,
     },
     ByteSequencePredicate {
@@ -1377,7 +1381,7 @@ pub enum LegalizedScalarInstructionKind {
         right: terminal_psi::control_flow::ByteSequenceOperand,
     },
     EstablishElementView {
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         result: terminal_psi::StructuralOperationResult,
         destination: semantic_vocabulary::PlaceId,
         source: terminal_psi::StructuralArgument,
@@ -1386,9 +1390,9 @@ pub enum LegalizedScalarInstructionKind {
         accepted_fact: Option<optimization_core::AcceptedObligationFactIdentity>,
     },
     ElementViewWrite {
-        path: Vec<terminal_psi::StructuralPathSegment>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
         destination: terminal_psi::StructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         index: ValueId,
         value: ValueId,
         length: ValueId,
@@ -1398,7 +1402,7 @@ pub enum LegalizedScalarInstructionKind {
     ElementViewSubslice {
         result: terminal_psi::StructuralOperationResult,
         source: terminal_psi::StructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         start: ValueId,
         end: ValueId,
         length: ValueId,
@@ -1411,12 +1415,12 @@ pub enum LegalizedScalarInstructionKind {
         length: ValueId,
         obligation: semantic_vocabulary::ObligationId,
         accepted_fact: optimization_core::AcceptedObligationFactIdentity,
-        path: Vec<terminal_psi::StructuralPathSegment>,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
     },
     ElementViewLength {
         source: terminal_psi::StructuralArgument,
-        indices: Vec<LegalizedRuntimeIndexOperand>,
+        indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         length_byte_offset: u32,
     },
     Constant(IntegerValue),
@@ -2131,8 +2135,8 @@ mod operand_visitor_tests {
             result: None,
             kind: LegalizedScalarInstructionKind::InstallStaticInterrupt {
                 boundary: BoundaryMachineId::new(1).unwrap(),
-                arguments: Vec::new(),
-                indices: Vec::new(),
+                arguments: std::sync::Arc::from([]),
+                indices: std::sync::Arc::from([]),
                 calls: std::sync::Arc::new([
                     dummy_call(
                         target_vocabulary::NativeCallTarget::Machine(MachineId::new(3).unwrap()),

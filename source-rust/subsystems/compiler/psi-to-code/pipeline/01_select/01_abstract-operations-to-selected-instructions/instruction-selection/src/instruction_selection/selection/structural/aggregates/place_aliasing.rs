@@ -304,7 +304,7 @@ impl PlaceAliasingFacts {
                         if fields.is_empty() {
                             has_empty_record = true;
                         }
-                        for field in fields {
+                        for field in fields.iter() {
                             if let RecordFieldValue::Structural(arg) = &field.value
                                 && (arg.access != StructuralAccess::Owned || !arg.path.is_empty())
                             {
@@ -317,7 +317,7 @@ impl PlaceAliasingFacts {
                     Kind::EstablishStructuralArray {
                         result, elements, ..
                     } => {
-                        for arg in elements {
+                        for arg in elements.iter() {
                             needs_memory_home.push(arg.place);
                         }
                         pointer_backed.push((result.place, result.structural_type));
@@ -369,7 +369,7 @@ impl PlaceAliasingFacts {
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
                     }
                     Kind::EstablishCase { result, fields, .. } => {
-                        for field in fields {
+                        for field in fields.iter() {
                             if let RecordFieldValue::Structural(arg) = &field.value
                                 && (arg.access != StructuralAccess::Owned || !arg.path.is_empty())
                             {
@@ -597,7 +597,7 @@ impl PlaceAliasingFacts {
                     Kind::InstallStaticInterrupt {
                         arguments, calls, ..
                     } => {
-                        for arg in arguments {
+                        for arg in arguments.iter() {
                             mutated.push(arg.place);
                             other_mutated.push(arg.place);
                         }

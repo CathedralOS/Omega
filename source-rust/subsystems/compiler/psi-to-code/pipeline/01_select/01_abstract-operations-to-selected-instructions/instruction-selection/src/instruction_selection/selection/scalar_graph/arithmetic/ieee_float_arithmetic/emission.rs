@@ -306,7 +306,7 @@ pub(crate) fn emit(
     {
         let mut vec_operands = [VirtualRegisterId(0); 3];
         let mut vec_operand_len = 0usize;
-        for &value in values {
+        for &value in values.iter() {
             vec_operands[vec_operand_len] = ensure_vec_operand(value, operand, reg_keys, state)?;
             vec_operand_len += 1;
         }
@@ -432,7 +432,7 @@ pub(crate) fn emit(
     }
 
     let mut registers = Vec::with_capacity(values.len() + 1);
-    for value in values {
+    for value in values.iter() {
         let (_, register, _, value_type) = state
             .resolve(*value)
             .ok_or(SelectedInstructionError::custody())?;

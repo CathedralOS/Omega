@@ -57,7 +57,7 @@ pub(super) fn collect_field_reads(
                 && let Some(result) = row.result
                 && result.scalar_type.as_checking() == *storage_scalar
             {
-                reads.push(((*source, path.as_slice()), position, result));
+                reads.push(((*source, path.as_ref()), position, result));
             }
         }
         reads.sort_unstable_by_key(|&(location, position, _)| (location, position));
@@ -201,7 +201,7 @@ pub(super) fn initial_field_snapshot(
     else {
         return None;
     };
-    let [StructuralPathSegment::Field(identity)] = path.as_slice() else {
+    let [StructuralPathSegment::Field(identity)] = path.as_ref() else {
         return None;
     };
     let output = read.result?;

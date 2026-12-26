@@ -81,7 +81,7 @@ pub(crate) fn establish(
         && let [(offset, field_shape, _)] = fields.as_slice()
         && *offset == 0
         && field_shape.byte_size == shape.byte_size
-        && let [initializer] = initializers.as_slice()
+        && let [initializer] = initializers.as_ref()
         && let terminal_psi::RecordFieldValue::Structural(arg) = &initializer.value
         && arg.access == terminal_psi::StructuralAccess::Owned
         && arg.path.is_empty()
@@ -236,7 +236,7 @@ pub(crate) fn establish(
         && *offset == 0
         && field_shape.byte_size == shape.byte_size
         && field_shape.alignment >= shape.alignment
-        && let [initializer] = initializers.as_slice()
+        && let [initializer] = initializers.as_ref()
         && let terminal_psi::RecordFieldValue::Structural(arg) = &initializer.value
         && arg.access == terminal_psi::StructuralAccess::Owned
         && arg.path.is_empty()

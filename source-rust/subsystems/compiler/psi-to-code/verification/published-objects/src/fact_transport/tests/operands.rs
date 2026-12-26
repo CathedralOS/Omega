@@ -40,9 +40,10 @@ fn repeated_field_reads_stop_at_writes_and_do_not_cross_fields() {
                 source: PlaceId::new(1).unwrap(),
                 path: vec![StructuralPathSegment::Field(
                     terminal_psi::TerminalIdentityIndex(identity),
-                )],
+                )]
+                .into(),
                 storage_scalar: u64_scalar(),
-                indices: vec![],
+                indices: vec![].into(),
             },
         )
     };
@@ -70,7 +71,7 @@ fn repeated_field_reads_stop_at_writes_and_do_not_cross_fields() {
                 PlaceId::new(2).unwrap(),
                 terminal_psi::StructuralAccess::MutableBorrow,
             ),
-            indices: vec![],
+            indices: vec![].into(),
             index: ValueId::new(4).unwrap(),
             value: ValueId::new(5).unwrap(),
             length: ValueId::new(6).unwrap(),
@@ -99,7 +100,7 @@ fn byte_length_reuse_requires_the_whole_descriptor_and_exact_width() {
                     PlaceId::new(place).unwrap(),
                     terminal_psi::StructuralAccess::SharedBorrow,
                 ),
-                indices: vec![],
+                indices: vec![].into(),
                 length_byte_offset: 8,
             },
         )

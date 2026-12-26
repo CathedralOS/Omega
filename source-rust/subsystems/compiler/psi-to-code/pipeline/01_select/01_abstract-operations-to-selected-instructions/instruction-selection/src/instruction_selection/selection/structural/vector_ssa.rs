@@ -519,7 +519,7 @@ impl VectorSsaPlan {
                             )
                         });
                         if all_owned_structural {
-                            for field_init in fields {
+                            for field_init in fields.iter() {
                                 if let RecordFieldValue::Structural(field_argument) =
                                     &field_init.value
                                 {
@@ -1247,7 +1247,7 @@ impl VectorSsaPlan {
                                 && let [(offset, field_shape, _)] = record_fields.as_slice()
                                 && *offset == 0
                                 && field_shape.byte_size == shape.byte_size
-                                && let [init] = fields.as_slice()
+                                && let [init] = fields.as_ref()
                                 && let RecordFieldValue::Structural(arg) = &init.value
                                 && arg.access == StructuralAccess::Owned
                                 && arg.path.is_empty()

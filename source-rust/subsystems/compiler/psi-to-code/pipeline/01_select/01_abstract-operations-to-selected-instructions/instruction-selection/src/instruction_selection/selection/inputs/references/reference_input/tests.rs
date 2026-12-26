@@ -290,7 +290,7 @@ fn storage_view_function(
                 byte_offset: ValueId::new(2).unwrap(),
                 stored_scalar: None,
             }),
-            indices: Vec::new(),
+            indices: Vec::new().into(),
             shape: ValueShape::integer(8, 8),
         },
         work: Vec::new(),

@@ -220,7 +220,7 @@ pub(crate) fn copy(
                 .pending_provenance
                 .work
                 .extend(row.work.iter().cloned());
-            for index in indices {
+            for index in indices.iter() {
                 builder.pending_provenance.values.push(index.operand.value);
                 builder
                     .pending_provenance

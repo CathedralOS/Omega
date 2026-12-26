@@ -914,7 +914,7 @@ mod tests {
                             access: StructuralAccess::SharedBorrow,
                             path: Vec::new(),
                         },
-                        indices: Vec::new(),
+                        indices: Vec::new().into(),
                         index: index_val,
                         length: length_val,
                         obligation,

@@ -222,7 +222,7 @@ fn make_store_instr(
         result: None,
         kind: Kind::StructuralScalarFieldStore {
             destination,
-            path: Vec::new(),
+            path: Vec::new().into(),
             field: id(1),
             storage_scalar: u64_ty().into(),
             value: AbstractResult {
@@ -231,7 +231,7 @@ fn make_store_instr(
             },
             byte_offset: 0,
             byte_size: 8,
-            indices: Vec::new(),
+            indices: Vec::new().into(),
         },
         work: Vec::new(),
         effect: effect(),
@@ -561,7 +561,7 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
             path: StructuralCopyPath::Ordinary(Vec::new()),
             byte_offset: 0,
             shape: view_shape,
-            indices: Vec::new(),
+            indices: Vec::new().into(),
         },
         work: Vec::new(),
         effect: effect(),
@@ -666,7 +666,7 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
                                 access: StructuralAccess::SharedBorrow,
                             },
                             length_byte_offset: 8,
-                            indices: Vec::new(),
+                            indices: Vec::new().into(),
                         },
                         work: Vec::new(),
                         effect: effect(),
@@ -1861,7 +1861,7 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
                         path: StructuralCopyPath::Ordinary(Vec::new()),
                         byte_offset: 0,
                         shape: view_shape,
-                        indices: Vec::new(),
+                        indices: Vec::new().into(),
                     },
                     work: Vec::new(),
                     effect: effect(),
@@ -1927,7 +1927,7 @@ fn rejects_scalar_candidate_used_as_runtime_index_in_unrewritten_paths() {
     let cases = [
         Kind::ReleaseReference {
             source: id::<PlaceId>(1),
-            path: runtime_index_path,
+            path: runtime_index_path.into(),
         },
         Kind::DecomposeStructuralValue {
             subject: indexed_arg.clone(),
@@ -2184,8 +2184,8 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
         result: None,
         kind: Kind::InstallStaticInterrupt {
             boundary: id(1),
-            arguments: Vec::new(),
-            indices: Vec::new(),
+            arguments: Vec::new().into(),
+            indices: Vec::new().into(),
             calls: std::sync::Arc::new([make_call(v_sel, v_arg), make_call(v_root, v_root)]),
         },
         work: Vec::new(),

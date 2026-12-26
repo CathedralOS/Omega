@@ -519,7 +519,7 @@ fn try_analyze_header(
                 ..
             } => {
                 if let [StructuralPathSegment::RuntimeIndex { .. }] = source.path.as_slice()
-                    && let [runtime] = indices.as_slice()
+                    && let [runtime] = indices.as_ref()
                     && runtime.operand.value == iv
                 {
                     let base = resolve_place_alias(&place_aliases, source.place);
@@ -998,9 +998,9 @@ fn try_analyze_header(
                 let (element_width, _) = element_width_for_type(ty)?;
                 let expected_stride = 1u32 << element_width.byte_shift();
                 let dst_place = resolve_place_alias(&place_aliases, destination.place());
-                match path.as_slice() {
+                match path.as_ref() {
                     [StructuralPathSegment::RuntimeIndex { .. }] => {
-                        let [runtime] = indices.as_slice() else {
+                        let [runtime] = indices.as_ref() else {
                             return None;
                         };
                         if runtime.operand.value != iv || runtime.stride != expected_stride {
@@ -1327,10 +1327,10 @@ fn try_analyze_header(
                 indices,
                 ..
             } => {
-                let [StructuralPathSegment::RuntimeIndex { .. }] = path.as_slice() else {
+                let [StructuralPathSegment::RuntimeIndex { .. }] = path.as_ref() else {
                     return None;
                 };
-                let [runtime] = indices.as_slice() else {
+                let [runtime] = indices.as_ref() else {
                     return None;
                 };
                 if runtime.operand.value != iv || runtime.stride != (1u32 << width.byte_shift()) {
@@ -1523,7 +1523,7 @@ fn try_analyze_header(
                     | IeeeFloatArithmeticOperation::Classify
                     | IeeeFloatArithmeticOperation::Compare(_) => return None,
                 };
-                let [left, right] = *arguments.as_slice() else {
+                let [left, right] = *arguments.as_ref() else {
                     return None;
                 };
                 let left_expr = build_expr(

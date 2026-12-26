@@ -697,7 +697,7 @@ impl<'a> NativeFunction<'a> {
                         }
                         crate::LegalizedScalarInstructionKind::EstablishRecord { fields, .. }
                         | crate::LegalizedScalarInstructionKind::EstablishCase { fields, .. } => {
-                            for field in fields {
+                            for field in fields.iter() {
                                 if let terminal_psi::RecordFieldValue::Structural(argument) =
                                     &field.value
                                 {
@@ -709,7 +709,7 @@ impl<'a> NativeFunction<'a> {
                             elements,
                             ..
                         } => {
-                            for argument in elements {
+                            for argument in elements.iter() {
                                 out.insert(argument.place.get(), ());
                             }
                         }

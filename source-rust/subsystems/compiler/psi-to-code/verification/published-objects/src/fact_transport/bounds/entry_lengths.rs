@@ -362,7 +362,7 @@ mod tests {
                     path,
                     access,
                 },
-                indices: Vec::new(),
+                indices: Vec::new().into(),
                 length_byte_offset,
             },
             work: Vec::new(),
@@ -388,7 +388,7 @@ mod tests {
                 path: Vec::new(),
                 access: shared,
             },
-            indices: Vec::new(),
+            indices: Vec::new().into(),
             length_byte_offset: 8,
         };
         for access in [None, Some(shared)] {
@@ -537,7 +537,7 @@ mod tests {
             }),
             kind: LegalizedScalarInstructionKind::ElementViewLength {
                 source: StructuralArgument::whole(place, StructuralAccess::SharedBorrow),
-                indices: vec![],
+                indices: vec![].into(),
                 length_byte_offset: 8,
             },
             work: vec![],

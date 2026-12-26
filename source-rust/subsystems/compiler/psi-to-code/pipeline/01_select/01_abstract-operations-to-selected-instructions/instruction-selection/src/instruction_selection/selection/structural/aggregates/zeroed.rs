@@ -761,12 +761,12 @@ mod tests {
                         operation_operands::structural_stores::StructuralWindowRoot::Parameter(
                             param_decl.clone(),
                         ),
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     field: None,
                     value: zero_place,
                     byte_offset: 0,
                     shape,
-                    indices: Vec::new(),
+                    indices: Vec::new().into(),
                 },
                 work: Vec::new(),
                 effect: EffectLink {

@@ -28,9 +28,10 @@ pub(crate) fn project<'a>(
     })?;
     let operation = source.operation;
     let row = &instruction.kind;
-    let indices = |rows: &[target_operations::TargetStructuralRuntimeIndex]| {
-        retained_operands(facts, machine, operation, rows)
-    };
+    let indices = |rows: &[target_operations::TargetStructuralRuntimeIndex]| -> Result<
+        std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]>,
+        Error,
+    > { Ok(retained_operands(facts, machine, operation, rows)?.into()) };
     let fact = |obligation| {
         crate::preparation::legalization::obligations::retained_fact(
             facts, machine, operation, obligation,
@@ -112,7 +113,7 @@ pub(crate) fn project<'a>(
             }
             let mut indices = Vec::with_capacity(selectors.len());
             for selector in selectors {
-                indices.push(retained_operands(facts, machine, operation, selector)?);
+                indices.push(retained_operands(facts, machine, operation, selector)?.into());
             }
             let call = |position: usize| {
                 let call = &calls[position];
@@ -176,8 +177,8 @@ pub(crate) fn project<'a>(
             let calls = std::sync::Arc::new([call(0)?, call(1)?]);
             Kind::InstallStaticInterrupt {
                 boundary: *boundary,
-                arguments: arguments.clone(),
-                indices,
+                arguments: std::sync::Arc::from(arguments.as_slice()),
+                indices: indices.into(),
                 calls,
             }
         }
@@ -237,7 +238,10 @@ pub(crate) fn project<'a>(
                     replacement: replacement
                         .as_ref()
                         .map(|(argument, selectors)| {
-                            Ok::<_, Error>((argument.clone(), indices(selectors)?))
+                            Ok::<_, Error>((
+                                argument.clone(),
+                                retained_operands(facts, machine, operation, selectors)?,
+                            ))
                         })
                         .transpose()?,
                     displaced: displaced.as_ref().map(result).transpose()?,
@@ -335,7 +339,7 @@ pub(crate) fn project<'a>(
         },
         Operation::ReleaseReference { source, path, .. } => Kind::ReleaseReference {
             source: *source,
-            path: path.clone(),
+            path: std::sync::Arc::from(path.as_slice()),
         },
         Operation::EstablishZeroedStructural { result_home, .. } => {
             Kind::EstablishZeroedStructural {
@@ -425,7 +429,7 @@ pub(crate) fn project<'a>(
             ..
         } => Kind::EstablishStructuralArray {
             result: result(result_home)?,
-            elements: elements.clone(),
+            elements: std::sync::Arc::from(elements.as_slice()),
             shape: result_home.layout.shape(),
         },
         Operation::EstablishActivationClaim {
@@ -543,7 +547,7 @@ pub(crate) fn project<'a>(
             ..
         } => Kind::EstablishRecord {
             result: result(result_home)?,
-            fields: fields.clone(),
+            fields: std::sync::Arc::from(fields.as_slice()),
             instantiated: instantiated.clone(),
             shape: result_home.layout.shape(),
         },
@@ -554,7 +558,7 @@ pub(crate) fn project<'a>(
             ..
         } => Kind::EstablishScalarArray {
             result: result(result_home)?,
-            elements: elements.clone(),
+            elements: std::sync::Arc::from(elements.as_slice()),
             storage: *storage,
         },
         Operation::EstablishCase {
@@ -565,7 +569,7 @@ pub(crate) fn project<'a>(
         } => Kind::EstablishCase {
             result: result(result_home)?,
             result_case: *result_case,
-            fields: fields.clone(),
+            fields: std::sync::Arc::from(fields.as_slice()),
             layout: sum(result_home)?,
         },
         Operation::EstablishPrimitiveLocal {
@@ -655,7 +659,7 @@ pub(crate) fn project<'a>(
             service: *service,
             operation: *operation,
             source: source.place,
-            path: source.path.clone(),
+            path: std::sync::Arc::from(source.path.as_slice()),
             indices: indices(selectors)?,
         },
         Operation::FxState {
@@ -666,7 +670,7 @@ pub(crate) fn project<'a>(
         } => Kind::FxState {
             operation: *operation,
             source: source.place,
-            path: source.path.clone(),
+            path: std::sync::Arc::from(source.path.as_slice()),
             indices: indices(selectors)?,
         },
         Operation::ObserveStorageLocation {
@@ -678,7 +682,7 @@ pub(crate) fn project<'a>(
         } => Kind::ObserveStorageLocation {
             query: *query,
             source: *source,
-            path: path.clone(),
+            path: std::sync::Arc::from(path.as_slice()),
             indices: indices(selectors)?,
         },
         Operation::IeeeFloatClassify {
@@ -773,7 +777,7 @@ pub(crate) fn project<'a>(
         } => Kind::EstablishByteSequenceLiteral {
             destination: *place,
             structural_type: structural_type.clone(),
-            bytes: bytes.clone(),
+            bytes: std::sync::Arc::from(bytes.as_slice()),
         },
         Operation::StructuralByteSequenceFieldByteStore {
             destination,
@@ -843,7 +847,7 @@ pub(crate) fn project<'a>(
             obligation,
             ..
         } => Kind::ElementViewWrite {
-            path: path.clone(),
+            path: std::sync::Arc::from(path.as_slice()),
             destination: destination.clone(),
             indices: indices(selectors)?,
             index: index.source_value(),
@@ -884,11 +888,11 @@ fn argument_indices<'facts, const COUNT: usize>(
     facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     operation: OperationId,
     selectors: &[Vec<target_operations::TargetStructuralRuntimeIndex>; COUNT],
-) -> Result<[Vec<legalized_operations::LegalizedRuntimeIndexOperand>; COUNT], Error> {
+) -> Result<[std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]>; COUNT], Error> {
     let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
-    let mut indices = std::array::from_fn(|_| Vec::new());
+    let mut indices = std::array::from_fn(|_| std::sync::Arc::from([]));
     for (selectors, indices) in selectors.iter().zip(&mut indices) {
-        *indices = retained_operands(facts, machine, operation, selectors)?;
+        *indices = retained_operands(facts, machine, operation, selectors)?.into();
     }
     Ok(indices)
 }
@@ -1326,7 +1330,7 @@ mod tests {
                 .kind,
             Kind::AtomicAccess {
                 location,
-                indices: Vec::new(),
+                indices: Vec::new().into(),
                 scalar_type: storage,
                 field_byte_offset: 0,
                 event,

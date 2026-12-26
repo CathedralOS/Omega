@@ -598,7 +598,7 @@ impl ByteSliceArrayAliasPlan {
                     {
                         matched.clear();
                         let mut all_found = true;
-                        for &element in elements {
+                        for &element in elements.iter() {
                             if let Some(&read) = block_reads
                                 .iter()
                                 .rev()
@@ -1357,7 +1357,7 @@ mod tests {
                         qualification_establishments: Vec::new(),
                         claims: Vec::new(),
                     },
-                    elements: vec![v0, v1],
+                    elements: vec![v0, v1].into(),
                     storage,
                 },
                 work: Vec::new(),
@@ -1580,7 +1580,7 @@ mod tests {
                         access: StructuralAccess::SharedBorrow,
                         path: Vec::new(),
                     },
-                    indices: Vec::new(),
+                    indices: Vec::new().into(),
                     length_byte_offset: 8,
                 },
                 work: Vec::new(),
@@ -1631,7 +1631,7 @@ mod tests {
                             access: StructuralAccess::SharedBorrow,
                             path: Vec::new(),
                         },
-                        indices: Vec::new(),
+                        indices: Vec::new().into(),
                         index: c_val,
                         length: len_val,
                         obligation: ObligationId::new(1 + element_index as u64).unwrap(),
@@ -1661,7 +1661,7 @@ mod tests {
                         qualification_establishments: Vec::new(),
                         claims: Vec::new(),
                     },
-                    elements: elem_vals.clone(),
+                    elements: elem_vals.clone().into(),
                     storage,
                 },
                 work: Vec::new(),
@@ -1918,7 +1918,7 @@ mod tests {
                         qualification_establishments: Vec::new(),
                         claims: Vec::new(),
                     },
-                    elements,
+                    elements: elements.into(),
                     storage,
                 },
                 work: Vec::new(),

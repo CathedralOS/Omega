@@ -46,7 +46,7 @@ fn fp_inst(
                 format: IeeeFloatFormat::Binary64,
                 x86_scalar_fma: None,
             },
-            arguments,
+            arguments: arguments.into(),
         },
         work: vec![],
         effect: EffectLink {

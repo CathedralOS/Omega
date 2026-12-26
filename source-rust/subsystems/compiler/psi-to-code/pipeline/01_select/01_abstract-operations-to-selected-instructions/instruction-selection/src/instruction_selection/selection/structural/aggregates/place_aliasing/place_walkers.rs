@@ -123,7 +123,7 @@ pub(super) fn for_each_instruction_place(
         Kind::EstablishRecord { result, fields, .. }
         | Kind::EstablishCase { result, fields, .. } => {
             visit(result.place);
-            for field in fields {
+            for field in fields.iter() {
                 if let RecordFieldValue::Structural(arg) = &field.value {
                     visit(arg.place);
                 }
@@ -133,7 +133,7 @@ pub(super) fn for_each_instruction_place(
             result, elements, ..
         } => {
             visit(result.place);
-            for arg in elements {
+            for arg in elements.iter() {
                 visit(arg.place);
             }
         }
@@ -341,7 +341,7 @@ pub(super) fn for_each_instruction_place(
         Kind::InstallStaticInterrupt {
             arguments, calls, ..
         } => {
-            for argument in arguments {
+            for argument in arguments.iter() {
                 visit(argument.place);
             }
             for call in calls.iter() {

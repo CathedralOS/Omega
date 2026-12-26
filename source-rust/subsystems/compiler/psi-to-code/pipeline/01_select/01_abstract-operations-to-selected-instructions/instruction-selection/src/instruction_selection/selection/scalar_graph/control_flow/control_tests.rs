@@ -947,7 +947,7 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
                     format: IeeeFloatFormat::Binary64,
                     x86_scalar_fma: None,
                 },
-                arguments: vec![v_lhs, v_rhs],
+                arguments: vec![v_lhs, v_rhs].into(),
             },
             work: vec![],
             effect,

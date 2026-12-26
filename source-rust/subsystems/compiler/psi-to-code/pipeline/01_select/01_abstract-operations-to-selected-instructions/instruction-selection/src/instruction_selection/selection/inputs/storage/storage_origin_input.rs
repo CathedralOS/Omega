@@ -468,7 +468,7 @@ fn access_coordinates(
             if selected.uses_borrowed_backing {
                 vec![StructuralArgument {
                     place: *source,
-                    path: path.clone(),
+                    path: path.to_vec(),
                     access: StructuralAccess::SharedBorrow,
                 }]
             } else {
@@ -496,7 +496,7 @@ fn access_coordinates(
             } else {
                 vec![StructuralArgument {
                     place: *source,
-                    path: path.clone(),
+                    path: path.to_vec(),
                     access: StructuralAccess::SharedBorrow,
                 }]
             }
@@ -973,7 +973,7 @@ fn collect_calls(
                     }
                     match coordinate.path.split_first() {
                         None => {
-                            for element in elements {
+                            for element in elements.iter() {
                                 collect_calls(geometry, element, visited, calls)?;
                             }
                         }
@@ -990,7 +990,7 @@ fn collect_calls(
                             terminal_psi::StructuralPathSegment::RuntimeIndex { .. },
                             suffix,
                         )) => {
-                            for element in elements {
+                            for element in elements.iter() {
                                 collect_calls(geometry, &rebased(element, suffix), visited, calls)?;
                             }
                         }
@@ -1324,7 +1324,7 @@ fn stored_sources(
             } => (
                 terminal_psi::StructuralArgument {
                     place: destination.place(),
-                    path: path.clone(),
+                    path: path.to_vec(),
                     access: coordinate.access,
                 },
                 *field,
