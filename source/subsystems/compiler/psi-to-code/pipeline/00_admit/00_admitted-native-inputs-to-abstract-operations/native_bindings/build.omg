@@ -7,5 +7,8 @@ machine build(
     builder.product = BuildProduct::Package { name: "admit_native_bindings" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/operation-evidence" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/abstract-operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../build/model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = builder.tests.group::<|test|::NativeBindingsTests::run, |test|::run_native_bindings_test>();
 }
