@@ -7,11 +7,13 @@ mod write_and_pointer_analysis;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-use dominators_and_pressure::solve_loop_pressure_liveness_worklist;
 use dominators_and_pressure::{
-    FlatBlockGraph, PressureScratch, compute_dominators_from_rpo, compute_dominators_if_cyclic,
-    compute_loop_peak_class_live_with_scratch, dominates, has_backedge_rpo, lookup_block_pos,
+    FlatBlockGraph, LoopPressureInputs, PressureScratch, compute_dominators_from_rpo,
+    compute_dominators_if_cyclic, dominates, has_backedge_rpo, lookup_block_pos,
+};
+#[cfg(test)]
+use dominators_and_pressure::{
+    LivenessBitsets, LocalBlockGraph, solve_loop_pressure_liveness_worklist,
 };
 #[cfg(test)]
 use write_and_pointer_analysis::analyze_loop_writes;
@@ -456,7 +458,28 @@ pub(in crate::selected_rewrites::vector_promotion::licm) struct InitialLoopCfg<'
         dominators_and_pressure::Dominators,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct HoistInputs<'a> {
+    environment: &'a ValidatedTargetRegisterEnvironment,
+    publication: Option<&'a target_vocabulary::NativePublicationFacts>,
+    vec128_class: RegisterClassId,
+    motion: Motion,
+    machine: &'a FunctionMachineContext,
+}
+
+type InitialHoistCfgData = (
+    bool,
+    usize,
+    dominators_and_pressure::Dominators,
+    Vec<PlaceId>,
+    Vec<usize>,
+    Vec<VirtualRegisterId>,
+    Vec<usize>,
+    Vec<usize>,
+    Vec<usize>,
+    Vec<usize>,
+);
+
 pub(super) fn hoist_invariants_for_machine(
     machine: &FunctionMachineContext,
     function: &mut SelectedFunction,
@@ -475,40 +498,66 @@ pub(super) fn hoist_invariants_for_machine(
         }
     };
     let publication = options.publication;
-    let mut view_places: Vec<PlaceId> = Vec::new();
-    let mut block_param_offsets: Vec<usize> = Vec::new();
-    let mut block_param_vregs: Vec<VirtualRegisterId> = Vec::new();
-    let mut in_loop_mark: Vec<u32> = Vec::new();
-    let mut worklist: Vec<usize> = Vec::new();
-    let mut succ_offsets: Vec<usize> = Vec::new();
-    let mut succ_targets: Vec<usize> = Vec::new();
-    let mut pred_offsets: Vec<usize> = Vec::new();
-    let mut pred_targets: Vec<usize> = Vec::new();
     let (outcome, initial_dom_cfg) = hoist_invariants_outcome(
         function,
-        environment,
-        publication,
-        vec128_class,
+        HoistInputs {
+            environment,
+            publication,
+            vec128_class,
+            motion: Motion::Full,
+            machine,
+        },
         &slot_size_of,
         &is_multi_def,
-        Motion::Full,
-        machine,
         scratch,
-        &mut view_places,
-        &mut block_param_offsets,
-        &mut block_param_vregs,
-        &mut in_loop_mark,
-        &mut worklist,
-        &mut succ_offsets,
-        &mut succ_targets,
-        &mut pred_offsets,
-        &mut pred_targets,
     );
     if outcome == HoistOutcome::Acyclic {
         return HoistOutcome::Acyclic;
     }
     let hoisted = outcome == HoistOutcome::Changed;
-    let mut initial_cfg = initial_dom_cfg.map(|(blocks_sorted, entry_idx, doms)| InitialLoopCfg {
+    let (
+        view_places,
+        block_param_offsets,
+        block_param_vregs,
+        succ_offsets,
+        succ_targets,
+        pred_offsets,
+        pred_targets,
+        cfg_meta,
+    ) = match initial_dom_cfg {
+        Some((
+            blocks_sorted,
+            entry_idx,
+            doms,
+            view_places,
+            block_param_offsets,
+            block_param_vregs,
+            succ_offsets,
+            succ_targets,
+            pred_offsets,
+            pred_targets,
+        )) => (
+            view_places,
+            block_param_offsets,
+            block_param_vregs,
+            succ_offsets,
+            succ_targets,
+            pred_offsets,
+            pred_targets,
+            Some((blocks_sorted, entry_idx, doms)),
+        ),
+        None => (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            None,
+        ),
+    };
+    let mut initial_cfg = cfg_meta.map(|(blocks_sorted, entry_idx, doms)| InitialLoopCfg {
         blocks_sorted,
         entry_idx,
         succs: FlatBlockGraph {
@@ -521,22 +570,22 @@ pub(super) fn hoist_invariants_for_machine(
         },
         doms,
     });
-    let promoted = loop_scalar_promotion::promote_loop_scalar_fields_with_cfg(
+    let promoted = loop_scalar_promotion::promote_loop_scalar_fields(
         function,
-        usize::from(machine.gpr_capacity()),
-        environment,
+        loop_scalar_promotion::ScalarPromotionInputs {
+            allocatable_gprs: usize::from(machine.gpr_capacity()),
+            environment,
+            initial_block_index_by_id: &scratch.block_index_by_id,
+            initial_ptr_info: (!hoisted).then_some(&scratch.ptr_info),
+            initial_view_places: Some(&view_places),
+            initial_gpr_vregs: (!hoisted).then_some((&scratch.gpr_vregs, scratch.num_gpr_vregs)),
+            initial_block_params_csr: Some((&block_param_offsets, &block_param_vregs)),
+        },
         &slot_size_of,
         &is_multi_def,
-        &scratch.block_index_by_id,
         &mut initial_cfg,
-        (!hoisted).then_some(&scratch.ptr_info),
-        Some(&view_places),
-        (!hoisted).then_some((&scratch.gpr_vregs, scratch.num_gpr_vregs)),
-        Some((&block_param_offsets, &block_param_vregs)),
         &mut scratch.pressure_scratch,
         &mut scratch.write_scratch,
-        &mut in_loop_mark,
-        &mut worklist,
     );
     if hoisted || promoted {
         HoistOutcome::Changed
@@ -597,62 +646,36 @@ fn hoist_invariants(
     machine: &FunctionMachineContext,
 ) -> bool {
     let mut scratch = LicmScratch::default();
-    let mut view_places: Vec<PlaceId> = Vec::new();
-    let mut block_param_offsets: Vec<usize> = Vec::new();
-    let mut block_param_vregs: Vec<VirtualRegisterId> = Vec::new();
-    let mut in_loop_mark: Vec<u32> = Vec::new();
-    let mut worklist: Vec<usize> = Vec::new();
-    let mut succ_offsets: Vec<usize> = Vec::new();
-    let mut succ_targets: Vec<usize> = Vec::new();
-    let mut pred_offsets: Vec<usize> = Vec::new();
-    let mut pred_targets: Vec<usize> = Vec::new();
     hoist_invariants_outcome(
         function,
-        environment,
-        None,
-        vec128_class,
+        HoistInputs {
+            environment,
+            publication: None,
+            vec128_class,
+            motion,
+            machine,
+        },
         slot_size_of,
         is_multi_def,
-        motion,
-        machine,
         &mut scratch,
-        &mut view_places,
-        &mut block_param_offsets,
-        &mut block_param_vregs,
-        &mut in_loop_mark,
-        &mut worklist,
-        &mut succ_offsets,
-        &mut succ_targets,
-        &mut pred_offsets,
-        &mut pred_targets,
     )
     .0 == HoistOutcome::Changed
 }
 
-#[allow(clippy::too_many_arguments)]
 fn hoist_invariants_outcome(
     function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    publication: Option<&target_vocabulary::NativePublicationFacts>,
-    vec128_class: RegisterClassId,
+    inputs: HoistInputs<'_>,
     slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-    motion: Motion,
-    machine: &FunctionMachineContext,
     scratch: &mut LicmScratch,
-    view_places: &mut Vec<PlaceId>,
-    block_param_offsets: &mut Vec<usize>,
-    block_param_vregs: &mut Vec<VirtualRegisterId>,
-    in_loop_mark: &mut Vec<u32>,
-    worklist: &mut Vec<usize>,
-    succ_offsets: &mut Vec<usize>,
-    succ_targets: &mut Vec<usize>,
-    pred_offsets: &mut Vec<usize>,
-    pred_targets: &mut Vec<usize>,
-) -> (
-    HoistOutcome,
-    Option<(bool, usize, dominators_and_pressure::Dominators)>,
-) {
+) -> (HoistOutcome, Option<InitialHoistCfgData>) {
+    let HoistInputs {
+        environment,
+        publication,
+        vec128_class,
+        motion,
+        machine,
+    } = inputs;
     let num_blocks = function.blocks.len();
     if num_blocks < 2 {
         return (HoistOutcome::Acyclic, None);
@@ -677,9 +700,8 @@ fn hoist_invariants_outcome(
 
     // Build flat CSR successor graph and run the RPO DAG check
     // before building predecessor arrays or allocating dominator tables.
-    succ_offsets.clear();
-    succ_offsets.reserve(num_blocks + 1);
-    succ_targets.clear();
+    let mut succ_offsets: Vec<usize> = Vec::with_capacity(num_blocks + 1);
+    let mut succ_targets: Vec<usize> = Vec::new();
     for block in &function.blocks {
         succ_offsets.push(succ_targets.len());
         for succ in terminator_successors(&block.terminator) {
@@ -695,8 +717,8 @@ fn hoist_invariants_outcome(
     }
     succ_offsets.push(succ_targets.len());
     let succs = FlatBlockGraph {
-        offsets: succ_offsets,
-        targets: succ_targets,
+        offsets: &succ_offsets,
+        targets: &succ_targets,
     };
     let mut rpo = Vec::new();
     let mut rpo_pos = Vec::new();
@@ -709,16 +731,14 @@ fn hoist_invariants_outcome(
     for &v in succs.targets {
         pred_counts[v] += 1;
     }
-    pred_offsets.clear();
-    pred_offsets.reserve(num_blocks + 1);
+    let mut pred_offsets: Vec<usize> = Vec::with_capacity(num_blocks + 1);
     let mut total_preds = 0usize;
     for &count in pred_counts.iter() {
         pred_offsets.push(total_preds);
         total_preds += count;
     }
     pred_offsets.push(total_preds);
-    pred_targets.clear();
-    pred_targets.resize(total_preds, 0usize);
+    let mut pred_targets: Vec<usize> = vec![0usize; total_preds];
     pred_counts.copy_from_slice(&pred_offsets[..num_blocks]);
     for u in 0..num_blocks {
         for &v in succs.neighbors(u) {
@@ -728,8 +748,8 @@ fn hoist_invariants_outcome(
         }
     }
     let preds = FlatBlockGraph {
-        offsets: pred_offsets,
-        targets: pred_targets,
+        offsets: &pred_offsets,
+        targets: &pred_targets,
     };
 
     let Some(doms) = compute_dominators_from_rpo(num_blocks, entry_idx, &preds, &rpo, &rpo_pos)
@@ -737,6 +757,12 @@ fn hoist_invariants_outcome(
         return (HoistOutcome::Acyclic, None);
     };
     let block_index_by_id = &scratch.block_index_by_id;
+
+    let mut view_places: Vec<PlaceId> = Vec::new();
+    let mut block_param_offsets: Vec<usize> = Vec::new();
+    let mut block_param_vregs: Vec<VirtualRegisterId> = Vec::new();
+    let mut in_loop_mark: Vec<u32> = Vec::new();
+    let mut worklist: Vec<usize> = Vec::new();
 
     // Collect natural loops keyed by header block index, ordered innermost-first.
     let mut loops_by_header: Vec<(usize, Vec<bool>, Vec<usize>)> = Vec::new();
@@ -965,7 +991,7 @@ fn hoist_invariants_outcome(
     }
 
     let mut borrowed_types: Vec<semantic_vocabulary::StructuralTypeId> = Vec::new();
-    collect_borrowed_view_places_into(function, view_places, &mut borrowed_types);
+    collect_borrowed_view_places_into(function, &mut view_places, &mut borrowed_types);
     let ptr_info = &mut scratch.ptr_info;
     build_pointer_origins_with_publication_into(
         function,
@@ -1244,33 +1270,31 @@ fn hoist_invariants_outcome(
             write_scratch,
             false,
         );
-        let peak_live_vecs = compute_loop_peak_class_live_with_scratch(
+        let peak_live_vecs = pressure_scratch.compute_loop_peak_class_live(
             function,
-            header,
-            &in_loop,
-            &ordered_blocks,
-            &doms,
-            &succs,
-            blocks_sorted,
-            block_index_by_id,
-            vec_vregs,
-            num_vec_vregs,
-            block_params_csr,
-            pressure_scratch,
+            LoopPressureInputs {
+                in_loop: &in_loop,
+                ordered: &ordered_blocks,
+                succs: &succs,
+                blocks_sorted,
+                block_index_by_id,
+                class_vreg_ordinal: vec_vregs,
+                num_class_vregs: num_vec_vregs,
+                block_params_csr,
+            },
         );
-        let peak_live_gprs = compute_loop_peak_class_live_with_scratch(
+        let peak_live_gprs = pressure_scratch.compute_loop_peak_class_live(
             function,
-            header,
-            &in_loop,
-            &ordered_blocks,
-            &doms,
-            &succs,
-            blocks_sorted,
-            block_index_by_id,
-            gpr_vregs,
-            num_gpr_vregs,
-            block_params_csr,
-            pressure_scratch,
+            LoopPressureInputs {
+                in_loop: &in_loop,
+                ordered: &ordered_blocks,
+                succs: &succs,
+                blocks_sorted,
+                block_index_by_id,
+                class_vreg_ordinal: gpr_vregs,
+                num_class_vregs: num_gpr_vregs,
+                block_params_csr,
+            },
         );
         let destination = function.blocks[preheader].id;
         let features = machine.x86_features_at_block(destination);
@@ -2352,5 +2376,19 @@ fn hoist_invariants_outcome(
     } else {
         HoistOutcome::Unchanged
     };
-    (outcome, Some((blocks_sorted, entry_idx, doms)))
+    (
+        outcome,
+        Some((
+            blocks_sorted,
+            entry_idx,
+            doms,
+            view_places,
+            block_param_offsets,
+            block_param_vregs,
+            succ_offsets,
+            succ_targets,
+            pred_offsets,
+            pred_targets,
+        )),
+    )
 }

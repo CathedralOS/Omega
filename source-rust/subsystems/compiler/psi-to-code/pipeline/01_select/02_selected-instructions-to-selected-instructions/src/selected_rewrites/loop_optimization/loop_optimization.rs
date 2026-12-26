@@ -234,12 +234,14 @@ fn optimize_with_machine(
         let (decision, emit_action) = evaluate_loop_candidate_with_versioning(
             function,
             &candidate,
-            structural,
-            environment,
-            &keys,
-            profile,
+            LoopEvalContext {
+                structural,
+                environment,
+                keys: &keys,
+                profile,
+                machine,
+            },
             feature,
-            machine,
             allow_runtime_versioning,
         );
         let emitted = match emit_action {
@@ -313,18 +315,28 @@ fn loop_legality_target(
     LoopLegalityTarget::for_block(machine, header, bank, true)
 }
 
-#[allow(clippy::too_many_arguments)]
+struct LoopEvalContext<'a> {
+    structural: Option<&'a target_vocabulary::LegalizedStructuralContract>,
+    environment: &'a ValidatedTargetRegisterEnvironment,
+    keys: &'a selected_instructions::SelectedConstraintKeys,
+    profile: &'static SimdProfile,
+    machine: &'a FunctionMachineContext,
+}
+
 fn evaluate_loop_candidate_with_versioning(
     function: &SelectedFunction,
     candidate: &CountedVectorLoop,
-    structural: Option<&target_vocabulary::LegalizedStructuralContract>,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &selected_instructions::SelectedConstraintKeys,
-    profile: &'static SimdProfile,
+    context: LoopEvalContext<'_>,
     feature: LoopFeatureAvailability,
-    machine: &FunctionMachineContext,
     allow_runtime_versioning: bool,
 ) -> (LoopOptimizationDecision, EmitAction) {
+    let LoopEvalContext {
+        structural,
+        environment,
+        keys,
+        profile,
+        machine,
+    } = context;
     let availability = machine.availability();
     if candidate.topology == LoopAccessTopology::Contiguous64
         || !allow_runtime_versioning

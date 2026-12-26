@@ -25,10 +25,9 @@
 
 use super::super::*;
 use super::{
-    FlatBlockGraph, LicmPtrRoot, LoopWriteScratch, PressureScratch, PtrOriginInfo, SmallSet,
-    VregStampMap, analyze_loop_writes_with_scratch, build_pointer_origins,
-    collect_borrowed_view_places, compute_dominators_if_cyclic,
-    compute_loop_peak_class_live_with_scratch, dominates, lookup_block_pos,
+    FlatBlockGraph, LicmPtrRoot, LoopPressureInputs, LoopWriteScratch, PressureScratch,
+    PtrOriginInfo, SmallSet, VregStampMap, analyze_loop_writes_with_scratch, build_pointer_origins,
+    collect_borrowed_view_places, compute_dominators_if_cyclic, dominates, lookup_block_pos,
 };
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
@@ -273,27 +272,38 @@ fn build_cfg_graphs_into(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ScalarPromotionInputs<'a> {
+    pub(super) allocatable_gprs: usize,
+    pub(super) environment: &'a ValidatedTargetRegisterEnvironment,
+    pub(super) initial_block_index_by_id: &'a StampMap<usize>,
+    pub(super) initial_ptr_info: Option<&'a PtrOriginInfo>,
+    pub(super) initial_view_places: Option<&'a [PlaceId]>,
+    pub(super) initial_gpr_vregs: Option<(&'a StampMap<usize>, usize)>,
+    pub(super) initial_block_params_csr: Option<(&'a [usize], &'a [VirtualRegisterId])>,
+}
+
 /// Promotes loop-carried scalar fields of non-escaping local slots and
 /// exclusively borrowed `@mutable` / owned structural parameters into scalar
 /// virtual registers across natural loops.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn promote_loop_scalar_fields_with_cfg(
+pub(super) fn promote_loop_scalar_fields(
     function: &mut SelectedFunction,
-    allocatable_gprs: usize,
-    environment: &ValidatedTargetRegisterEnvironment,
+    inputs: ScalarPromotionInputs<'_>,
     slot_size_of: &impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
-    initial_block_index_by_id: &StampMap<usize>,
     initial_cfg: &mut Option<super::InitialLoopCfg<'_>>,
-    initial_ptr_info: Option<&PtrOriginInfo>,
-    initial_view_places: Option<&[PlaceId]>,
-    initial_gpr_vregs: Option<(&StampMap<usize>, usize)>,
-    initial_block_params_csr: Option<(&[usize], &[VirtualRegisterId])>,
     pressure_scratch: &mut PressureScratch,
     write_scratch: &mut LoopWriteScratch,
-    in_loop_mark: &mut Vec<u32>,
-    worklist: &mut Vec<usize>,
 ) -> bool {
+    let ScalarPromotionInputs {
+        allocatable_gprs,
+        environment,
+        initial_block_index_by_id,
+        initial_ptr_info,
+        initial_view_places,
+        initial_gpr_vregs,
+        initial_block_params_csr,
+    } = inputs;
     let num_blocks = function.blocks.len();
     if num_blocks < 2 {
         return false;
@@ -326,6 +336,8 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
     let mut owned_succ_targets: Vec<usize> = Vec::new();
     let mut owned_pred_offsets: Vec<usize> = Vec::new();
     let mut owned_pred_targets: Vec<usize> = Vec::new();
+    let mut in_loop_mark: Vec<u32> = Vec::new();
+    let mut worklist: Vec<usize> = Vec::new();
 
     for pass in 0..8 {
         let is_multi_def_cur =
@@ -1388,19 +1400,18 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                     .then_with(|| lhs.key.width.cmp(&rhs.key.width))
             });
 
-            let peak_gpr = compute_loop_peak_class_live_with_scratch(
+            let peak_gpr = pressure_scratch.compute_loop_peak_class_live(
                 function,
-                header,
-                &in_loop,
-                &ordered_loop_blocks,
-                &doms,
-                &succs,
-                blocks_sorted,
-                block_index_by_id,
-                gpr_vregs,
-                num_gpr_vregs,
-                block_params_csr,
-                pressure_scratch,
+                LoopPressureInputs {
+                    in_loop: &in_loop,
+                    ordered: &ordered_loop_blocks,
+                    succs: &succs,
+                    blocks_sorted,
+                    block_index_by_id,
+                    class_vreg_ordinal: gpr_vregs,
+                    num_class_vregs: num_gpr_vregs,
+                    block_params_csr,
+                },
             );
             let gpr_headroom = allocatable_gprs
                 .saturating_sub(peak_gpr.saturating_add(reserve))

@@ -838,13 +838,17 @@ fn loop_pressure_liveness_worklist_handles_backedge_params_and_exit_live() {
     solve_loop_pressure_liveness_worklist(
         4,
         1,
-        &ordered,
-        &block_to_local,
-        &succs,
-        &block_params,
-        &edge_out_uses,
-        &use_sets,
-        &def_sets,
+        LocalBlockGraph {
+            ordered: &ordered,
+            block_to_local: &block_to_local,
+            succs: &succs,
+        },
+        LivenessBitsets {
+            block_params: &block_params,
+            edge_out_uses: &edge_out_uses,
+            use_sets: &use_sets,
+            def_sets: &def_sets,
+        },
         &mut live_in,
         &mut live_out,
     );
@@ -879,13 +883,17 @@ fn loop_pressure_liveness_keeps_disjoint_exit_blocks_separate() {
     solve_loop_pressure_liveness_worklist(
         4,
         1,
-        &ordered,
-        &block_to_local,
-        &succs,
-        &block_params,
-        &edge_out_uses,
-        &use_sets,
-        &def_sets,
+        LocalBlockGraph {
+            ordered: &ordered,
+            block_to_local: &block_to_local,
+            succs: &succs,
+        },
+        LivenessBitsets {
+            block_params: &block_params,
+            edge_out_uses: &edge_out_uses,
+            use_sets: &use_sets,
+            def_sets: &def_sets,
+        },
         &mut live_in,
         &mut live_out,
     );

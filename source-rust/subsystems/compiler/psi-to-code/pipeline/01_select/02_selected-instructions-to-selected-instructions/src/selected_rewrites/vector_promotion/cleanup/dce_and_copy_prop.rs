@@ -1803,15 +1803,16 @@ fn run_dce_and_copy_prop(
             if !slot_sizes.is_empty() && has_any_store_or_zero {
                 collect_const_u64_into(function, is_multi_def, const_u64);
                 if !non_escaping_slots.is_empty()
-                    && eliminate_dead_local_stores_cfg_with_scratch(
+                    && scratch.dse_scratch.eliminate_dead_local_stores(
                         function,
-                        slot_sizes,
-                        non_escaping_slots,
-                        frame_slot_ptr,
-                        structural_edge_read_slots,
-                        const_u64,
-                        protected_origin_insts,
-                        &mut scratch.dse_scratch,
+                        DseFacts {
+                            slot_sizes,
+                            local_slots: non_escaping_slots,
+                            frame_slot_ptr,
+                            structural_edge_read_slots,
+                            const_u64,
+                            protected_origin_insts,
+                        },
                     )
                 {
                     changed = true;
