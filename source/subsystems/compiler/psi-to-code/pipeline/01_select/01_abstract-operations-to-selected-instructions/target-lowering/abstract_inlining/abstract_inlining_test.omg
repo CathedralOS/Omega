@@ -392,6 +392,35 @@ public machine test_borrow_at_and_soundness_refusals()
 
     let unknown_ops: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: 250u8,.. }];
     require_true(!|compat|::callee_is_sound_to_inline(@header, @unknown_ops[..], @empty_types[..], @empty_fields[..]));
+
+    // Whole-place OP_RELEASE_REFERENCE stays eligible for inlining; case-qualified
+    // release paths fail closed because entry seeds all payloads while a spliced
+    // constructor supplies only the active case across retained edges (#29071).
+    let whole_release_op: |compat|::AbstractOpDesc = |compat|::AbstractOpDesc {
+        kind: |compat|::OP_RELEASE_REFERENCE,
+        place_a: 2u64,
+        path_is_case_copy: false,
+        ..
+    };
+    let whole_release_ops: [|compat|::AbstractOpDesc; 2] = [
+        whole_release_op,
+        |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL, .. }
+    ];
+    require_true(|compat|::operation_is_sound_to_inline(whole_release_op, @empty_types[..], @empty_fields[..]));
+    require_true(|compat|::callee_is_sound_to_inline(@header, @whole_release_ops[..], @empty_types[..], @empty_fields[..]));
+
+    let case_release_op: |compat|::AbstractOpDesc = |compat|::AbstractOpDesc {
+        kind: |compat|::OP_RELEASE_REFERENCE,
+        place_a: 2u64,
+        path_is_case_copy: true,
+        ..
+    };
+    let case_release_ops: [|compat|::AbstractOpDesc; 2] = [
+        case_release_op,
+        |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL, .. }
+    ];
+    require_true(!|compat|::operation_is_sound_to_inline(case_release_op, @empty_types[..], @empty_fields[..]));
+    require_true(!|compat|::callee_is_sound_to_inline(@header, @case_release_ops[..], @empty_types[..], @empty_fields[..]));
 }
 
 public machine test_shared_borrow_materialization_and_reference_establishment()

@@ -198,6 +198,9 @@ public data AbstractOpDesc [copy] {
     borrow_at_escapes: bool8;
     call_result_is_non_escaping_view: bool8;
     callee_local_borrow_escapes: bool8;
+    // True when the operation path contains a sum case segment (used for
+    // `OP_STRUCTURAL_LEAF_COPY` materialization and `OP_RELEASE_REFERENCE`
+    // inline soundness).
     path_is_case_copy: bool8;
     place_a: u64;
     place_b: u64;
@@ -557,7 +560,21 @@ machine op_kind_always_sound_to_inline(
         || kind == OP_PACKED_BINARY || kind == OP_PACKED_TERNARY || kind == OP_ESTABLISH_RECORD_OR_CASE || kind == OP_ESTABLISH_STRUCTURAL_ARRAY
         || kind == OP_MOVE_OR_DECOMPOSE_STRUCTURAL || kind == OP_SCALAR_FIELD_OR_CASE_READ || kind == OP_STRUCTURAL_LEAF_COPY || kind == OP_ATOMIC_EVENT
         || kind == OP_OBSERVE_OR_RELEASE_REF || kind == OP_BYTE_SEQ_OR_VIEW_READ || kind == OP_STRUCTURAL_FIELD_STORE || kind == OP_PRIMITIVE_LOCAL_STORE
-        || kind == OP_ESTABLISH_ELEMENT_VIEW || kind == OP_VIEW_OR_BYTE_WRITE || kind == OP_STRUCTURAL_CASE_MEMBERSHIP || kind == OP_RELEASE_REFERENCE
+        || kind == OP_ESTABLISH_ELEMENT_VIEW || kind == OP_VIEW_OR_BYTE_WRITE || kind == OP_STRUCTURAL_CASE_MEMBERSHIP
+}
+
+machine release_or_always_sound_to_inline(
+    operation: AbstractOpDesc
+) -> bool8 {
+    let kind: u8 = operation.kind;
+    // Entry seeds reference descriptors for every possible payload, whereas
+    // substitution after construction supplies only the active case while
+    // retaining every case edge. Keep case-qualified releases out of the
+    // inliner until every retained edge proves the path is live (#29071).
+    match kind == OP_RELEASE_REFERENCE {
+        true -> !operation.path_is_case_copy,
+        false -> op_kind_always_sound_to_inline(kind)
+    }
 }
 
 machine terminator_or_default_sound_to_inline(
@@ -575,7 +592,7 @@ machine terminator_or_default_sound_to_inline(
                         false ->
                             match kind == OP_RETURN_NORMAL || kind == OP_JUMP_OR_BRANCH || kind == OP_STRUCTURAL_CASE {
                                 true -> !operation.has_invoke_owned_cleanup,
-                                false -> op_kind_always_sound_to_inline(kind)
+                                false -> release_or_always_sound_to_inline(operation)
                             }
                     }
             }
@@ -640,7 +657,8 @@ public machine operation_is_sound_to_inline(
 // Permits `OP_BORROW_AT` when its `(origin_machine, origin_operation)` resolves
 // in `native_roots` and does not escape, and permits non-escaping `ElementView` /
 // `Reference` call returns (e.g. `DynamicBuffer::as_mut_slice`). Unresolved,
-// escaping, callee-local, and default-zero descriptors still fail closed.
+// escaping, callee-local, case-qualified `OP_RELEASE_REFERENCE`, and
+// default-zero descriptors still fail closed.
 public machine callee_is_sound_to_inline(
     header: @CalleeSoundnessHeader,
     operations: @[AbstractOpDesc],
