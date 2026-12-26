@@ -2,6 +2,7 @@
 // Only a completed interpreter observation owns streams. Publish termination
 // last so a failed write cannot leave a record claiming the run completed.
 use project_build/inputs/build_lease.omg as files;
+use filesystem_error.omg as fs_errors;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
@@ -92,16 +93,7 @@ machine publish(
     blocks?
     terminates? {
     transition blocks? create_directory(directory) {
-        |fs|::UnitResult::Error { kind } ->
-            failed(
-                directory,
-                match kind {
-                    |fs|::ErrorKind::AlreadyExists -> "File exists (os error 17)",
-                    |fs|::ErrorKind::NotFound -> "No such file or directory (os error 2)",
-                    |fs|::ErrorKind::PermissionDenied -> "Permission denied (os error 13)",
-                    _ -> "cannot create directory"
-                }
-            ),
+        |fs|::UnitResult::Error { kind } -> failed(directory, |fs_errors|::message(kind, "cannot create directory")),
         |fs|::UnitResult::Ok -> {
             transition {
                 !(blocks? write_file(directory, "/stdout", stdout)) -> failed(directory, "cannot write stdout"),
