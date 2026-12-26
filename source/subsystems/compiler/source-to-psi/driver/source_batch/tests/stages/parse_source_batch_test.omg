@@ -260,6 +260,7 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
                                     check(|packed|::read(|packed|::view(@reused), 0, @mutable page));
                                     check_small(@page, @clean);
                                     fill(large, @mutable page);
+                                    check_bulk_rows(@mutable reused, @mutable page);
                                     check(!|packed|::read(|packed|::view(@blocks), 1, @mutable page));
                                     check(page.tokens.token_len == 0 && page.roots.count == 0 && page.roots.import_count == 0);
                                     check(page.roots.tables.text.count == 0 && page.roots.tables.expressions.count == 0);
@@ -275,6 +276,61 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
             |packed|::block_release(move blocks);
         }
     };
+
+    // A nonzero directory offset and a 15-row tail exercise every transfer
+    // width. Overwrite the scratch values before reading either page back.
+    machine check_bulk_rows(
+        block: @mutable |packed|::Block,
+        page: @mutable |syntax|::ParsedText
+    )
+        crashes? Trap {
+        |packed|::block_clear(block);
+        page.roots.tables.expressions.static_count = 1u32;
+        |values|::expr_static_argument_ends_set(@mutable page.roots.tables.expressions, 0, 77u32);
+        check(|packed|::append(block, 0, file(0, 0, 0), page));
+        page.roots.tables.expressions.static_count = 15u32;
+        write_ends(@mutable page.roots.tables.expressions, 15, 10u32);
+        check(|packed|::append(block, 1, file(1, 0, 0), page));
+        write_ends(@mutable page.roots.tables.expressions, 15, 100u32);
+        check(|packed|::read(|packed|::view(block), 1, page));
+        check(page.roots.tables.expressions.static_count == 15u32);
+        verify_ends(@page.roots.tables.expressions, 15);
+        check(|packed|::read(|packed|::view(block), 0, page));
+        check(page.roots.tables.expressions.static_count == 1u32);
+        check(|values|::expr_static_argument_ends_get(@page.roots.tables.expressions, 0) == 77u32);
+    }
+
+    machine write_ends(
+        table: @mutable |values|::ExpressionTable,
+        remaining: u64,
+        base: u32
+    )
+        requires remaining <= 15 && base <= 100u32
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                |values|::expr_static_argument_ends_set(table, remaining - 1, base + (remaining as u32));
+                write_ends(table, remaining - 1, base)
+            }
+        }
+    }
+
+    machine verify_ends(
+        table: @|values|::ExpressionTable,
+        remaining: u64
+    )
+        crashes? Trap
+        requires remaining <= 15
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                check(|values|::expr_static_argument_ends_get(table, remaining - 1) == 10u32 + (remaining as u32));
+                verify_ends(table, remaining - 1)
+            }
+        }
+    }
 
     machine fill(
         source: @[u8],

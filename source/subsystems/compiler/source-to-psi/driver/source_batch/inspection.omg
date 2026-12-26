@@ -1,5 +1,7 @@
 // Inspection publishes either the checked program or one selected callable.
 // Keep the target selection and publication policy identical for all clients.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use driver/source_batch/machine_selection.omg as selection;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {compiler_foundation}/optimization-selections/selections.omg as choices;
@@ -112,4 +114,14 @@ public machine pack_display_names(
     lengths: @mutable [u64]
 ) -> bool8 {
     |selection|::pack_display_names(@checked.resolved, @checked.lowered, bytes, starts, lengths)
+}
+
+public machine pack_display_names_growing(
+    checked: @CheckedSource,
+    bytes: @mutable |dyn|::DynamicBuffer<u8>,
+    starts: @mutable |dyn|::DynamicBuffer<u64>,
+    lengths: @mutable |dyn|::DynamicBuffer<u64>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |selection|::pack_growing(@checked.resolved, @checked.lowered, bytes, starts, lengths)
 }

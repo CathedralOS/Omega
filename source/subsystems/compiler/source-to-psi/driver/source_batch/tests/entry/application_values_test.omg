@@ -1,3 +1,4 @@
+use driver/source_batch/entry/entry_policy.omg as policy;
 use {checked_program}/checked_program_verdict.omg as checks;
 use driver/source_batch/entry/application_values.omg as application;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -8,26 +9,53 @@ public trait ApplicationValueTests {
         crashes? Trap;
 }
 
+public machine test_policy_paths_grow_and_reuse_storage()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    match |policy|::create_storage() {
+        |policy|::StorageOutcome::Failed -> {
+            crash Trap;
+        },
+        |policy|::StorageOutcome::Ready { storage as owned } -> {
+            mutable storage: |policy|::EncodingStorage = move owned;
+            mutable prefix: [u8; 8193];
+            let large: |policy|::Encoded = |policy|::encode_growing(@prefix[..], "Policy", @mutable storage);
+            let complete: bool8 = large.ok && storage.proof.length > prefix.length && storage.argument.length > prefix.length && storage.applied.length > prefix.length;
+            let small: |policy|::Encoded = |policy|::encode_growing("mod::", "Policy", @mutable storage);
+            let reused: bool8 = small.ok && small.callable_length > 0 && storage.proof.length < prefix.length && storage.applied.length < prefix.length;
+            |policy|::release_storage(move storage);
+            match complete && reused {
+                false -> {
+                    crash Trap;
+                },
+                true -> {}
+            };
+        }
+    }
+}
+
 public machine test_policy_integer_local_carriers()
     satisfies ApplicationValueTests::run
     crashes? Trap {
     match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
             mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-    |types|::init_typed_side_table(@mutable typed);
-    let qualified: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I32, 7, 0);
-    let missing_domain: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I32, 0, 0);
-    let wrong_carrier: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_F32, 7, 0);
-    match |application|::local_scalar(@typed, qualified) && !|application|::local_scalar(@typed, missing_domain) && !|application|::local_scalar(
-            @typed,
-            wrong_carrier
-        ) {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    };
+            |types|::init_typed_side_table(@mutable typed);
+            let qualified: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I32, 7, 0);
+            let missing_domain: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I32, 0, 0);
+            let wrong_carrier: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_F32, 7, 0);
+            match |application|::local_scalar(@typed, qualified) && !|application|::local_scalar(@typed, missing_domain) && !|application|::local_scalar(
+                    @typed,
+                    wrong_carrier
+                ) {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            };
             |types|::typed_syntax_side_table_release(move typed);
         }
     };
@@ -38,24 +66,26 @@ machine publish(
 )
     crashes? Trap {
     match |frontend|::stage06_workspace_create() {
-        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |frontend|::Stage06Workspace = move work_init;
-    mutable application: |frontend|::ApplicationPublicationWorkspace;
-    mutable bytes: [u8; 32768];
-    match |frontend|::parse_through_check_text(source, @mutable work) {
-        |frontend|::ParseThroughCheckResult::Complete -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    let result: |frontend|::ApplicationPublication = |frontend|::publish_checked_application("main", 1, @work, @mutable application, @mutable bytes[..]);
-    match result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    };
+            mutable application: |frontend|::ApplicationPublicationWorkspace;
+            mutable bytes: [u8; 32768];
+            match |frontend|::parse_through_check_text(source, @mutable work) {
+                |frontend|::ParseThroughCheckResult::Complete -> {},
+                _ -> {
+                    crash Trap;
+                }
+            };
+            let result: |frontend|::ApplicationPublication = |frontend|::publish_checked_application("main", 1, @work, @mutable application, @mutable bytes[..]);
+            match result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            };
             |frontend|::stage06_workspace_release(move work);
         }
     };
@@ -89,16 +119,18 @@ public machine test_unequal_storage_widths_stay_distinct()
     satisfies ApplicationValueTests::run
     crashes? Trap {
     match |frontend|::stage06_workspace_create() {
-        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |frontend|::Stage06Workspace = move work_init;
-    let source: @[u8] = "machine compare(a: bool1, b: bool8) -> bool24 { a == b } machine main() {}";
-    match |frontend|::parse_through_check_text(source, @mutable work) {
-        |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+            let source: @[u8] = "machine compare(a: bool1, b: bool8) -> bool24 { a == b } machine main() {}";
+            match |frontend|::parse_through_check_text(source, @mutable work) {
+                |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> {},
+                _ -> {
+                    crash Trap;
+                }
+            };
             |frontend|::stage06_workspace_release(move work);
         }
     };
@@ -128,15 +160,17 @@ public machine test_invalid_boolean_widths_fail_during_typing()
     )
         crashes? Trap {
         match |frontend|::stage06_workspace_create() {
-            |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+            |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+                crash Trap;
+            },
             |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
                 mutable work: |frontend|::Stage06Workspace = move work_init;
-        match |frontend|::parse_through_check_text(source, @mutable work) {
-            |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> {},
-            _ -> {
-                crash Trap;
-            }
-        };
+                match |frontend|::parse_through_check_text(source, @mutable work) {
+                    |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> {},
+                    _ -> {
+                        crash Trap;
+                    }
+                };
                 |frontend|::stage06_workspace_release(move work);
             }
         };
@@ -160,15 +194,17 @@ public machine test_closed_true_guarantees_leave_no_pending_result_constraint()
     )
         crashes? Trap {
         match |frontend|::stage06_workspace_create() {
-            |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+            |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+                crash Trap;
+            },
             |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
                 mutable work: |frontend|::Stage06Workspace = move work_init;
-        match |frontend|::parse_through_check_text(source, @mutable work) {
-            |frontend|::ParseThroughCheckResult::CheckRefused { .. } -> {},
-            _ -> {
-                crash Trap;
-            }
-        };
+                match |frontend|::parse_through_check_text(source, @mutable work) {
+                    |frontend|::ParseThroughCheckResult::CheckRefused { .. } -> {},
+                    _ -> {
+                        crash Trap;
+                    }
+                };
                 |frontend|::stage06_workspace_release(move work);
             }
         };
@@ -179,33 +215,36 @@ public machine test_applied_case_constructor_requires_live_type_arguments()
     satisfies ApplicationValueTests::run
     crashes? Trap {
     match |frontend|::stage06_workspace_create() {
-        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
-        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
-            mutable work: |frontend|::Stage06Workspace = move work_init;
-    let source: @[u8] = "data Choice<T> { case Some(value: T); case Empty; } machine wrap(value: u64) -> Choice<u64> { Choice::Some { value: value } } machine main() { let choice: Choice<u64> = wrap(7); }";
-    match |frontend|::parse_through_check_text(source, @mutable work) {
-        |frontend|::ParseThroughCheckResult::Complete -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match accepts(@work) {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    };
-    work.typed.pool.args_count = 0;
-    match accepts(@work) {
-        true -> {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
         },
-        false -> {}
-    };
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |frontend|::Stage06Workspace = move work_init;
+            let source: @[u8] = "data Choice<T> { case Some(value: T); case Empty; } machine wrap(value: u64) -> Choice<u64> { Choice::Some { value: value } } machine main() { let choice: Choice<u64> = wrap(7); }";
+            match |frontend|::parse_through_check_text(source, @mutable work) {
+                |frontend|::ParseThroughCheckResult::Complete -> {},
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match accepts(@work) {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            };
+            work.typed.pool.args_count = 0;
+            match accepts(@work) {
+                true -> {
+                    crash Trap;
+                },
+                false -> {}
+            };
 
             |frontend|::stage06_workspace_release(move work);
         }
     };
+
     machine accepts(
         work: @|frontend|::Stage06Workspace
     ) -> bool8 {
@@ -228,34 +267,37 @@ public machine test_suffix_refuses_unrelated_bounds()
     satisfies ApplicationValueTests::run
     crashes? Trap {
     match |frontend|::stage06_workspace_create() {
-        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
-        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
-            mutable work: |frontend|::Stage06Workspace = move work_init;
-    let source: @[u8] = suffix_program();
-    match |frontend|::parse_through_check_text(source, @mutable work) {
-        |frontend|::ParseThroughCheckResult::Complete -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    let count: u64 = work.lowered.inst_count as u64;
-    let slot: u64 = suffix_slot(@work, count);
-    match slot < |checks|::MAX_CHECKED_VALUES {
-        false -> {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
         },
-        true -> {
-            let original: |checks|::WindowOrigin = |checks|::window_origin_at(@work.verdict, slot);
-            |checks|::set_window_origin(@mutable work.verdict, slot, |checks|::WindowOrigin { collection: 0u32, start: original.start });
-            refuse(@work);
-            |checks|::set_window_origin(@mutable work.verdict, slot, |checks|::WindowOrigin { collection: original.collection, start: 0u32 });
-            refuse(@work);
-        }
-    };
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |frontend|::Stage06Workspace = move work_init;
+            let source: @[u8] = suffix_program();
+            match |frontend|::parse_through_check_text(source, @mutable work) {
+                |frontend|::ParseThroughCheckResult::Complete -> {},
+                _ -> {
+                    crash Trap;
+                }
+            };
+            let count: u64 = work.lowered.inst_count as u64;
+            let slot: u64 = suffix_slot(@work, count);
+            match slot < |checks|::MAX_CHECKED_VALUES {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let original: |checks|::WindowOrigin = |checks|::window_origin_at(@work.verdict, slot);
+                    |checks|::set_window_origin(@mutable work.verdict, slot, |checks|::WindowOrigin { collection: 0u32, start: original.start });
+                    refuse(@work);
+                    |checks|::set_window_origin(@mutable work.verdict, slot, |checks|::WindowOrigin { collection: original.collection, start: 0u32 });
+                    refuse(@work);
+                }
+            };
 
             |frontend|::stage06_workspace_release(move work);
         }
     };
+
     machine suffix_slot(
         work: @|frontend|::Stage06Workspace,
         count: u64
@@ -299,16 +341,18 @@ public machine test_duplicate_case_numbers_are_refused_before_publication()
     satisfies ApplicationValueTests::run
     crashes? Trap {
     match |frontend|::stage06_workspace_create() {
-        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |frontend|::Stage06Workspace = move work_init;
-    let source: @[u8] = "data Choice { # 99 case Some(value: u64); # 99 case Empty; } machine main() { let choice: Choice = Choice::Some { value: 7 }; }";
-    match |frontend|::parse_through_check_text(source, @mutable work) in |frontend|::ParseThroughCheckResult::ParseFailed {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    };
+            let source: @[u8] = "data Choice { # 99 case Some(value: u64); # 99 case Empty; } machine main() { let choice: Choice = Choice::Some { value: 7 }; }";
+            match |frontend|::parse_through_check_text(source, @mutable work) in |frontend|::ParseThroughCheckResult::ParseFailed {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            };
             |frontend|::stage06_workspace_release(move work);
         }
     };
@@ -318,23 +362,25 @@ public machine test_zeroed_first_case_requires_every_active_payload_bound()
     satisfies ApplicationValueTests::run
     crashes? Trap {
     match |frontend|::stage06_workspace_create() {
-        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |frontend|::Stage06Workspace = move work_init;
-    let valid: @[u8] = "data Command [copy] requires ((self in Command::Set) && self.level >= 0 && self.level <= 100) || (self in Command::Off) { case Set(level: i32); case Off; } data State [copy] { command: Command; } machine fresh() -> State { let state: State; state }";
-    let invalid: @[u8] = "data Command [copy] requires ((self in Command::Set) && self.level > 0 && self.level <= 100) || (self in Command::Off) { case Set(level: i32); case Off; } data State [copy] { command: Command; } machine fresh() -> State { let state: State; state }";
-    match |frontend|::parse_through_check_text(valid, @mutable work) {
-        |frontend|::ParseThroughCheckResult::Complete -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |frontend|::parse_through_check_text(invalid, @mutable work) {
-        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } if refusal.kind == |checks|::CHECK_REFUSAL_UNINITIALIZED_LOCAL -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+            let valid: @[u8] = "data Command [copy] requires ((self in Command::Set) && self.level >= 0 && self.level <= 100) || (self in Command::Off) { case Set(level: i32); case Off; } data State [copy] { command: Command; } machine fresh() -> State { let state: State; state }";
+            let invalid: @[u8] = "data Command [copy] requires ((self in Command::Set) && self.level > 0 && self.level <= 100) || (self in Command::Off) { case Set(level: i32); case Off; } data State [copy] { command: Command; } machine fresh() -> State { let state: State; state }";
+            match |frontend|::parse_through_check_text(valid, @mutable work) {
+                |frontend|::ParseThroughCheckResult::Complete -> {},
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |frontend|::parse_through_check_text(invalid, @mutable work) {
+                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } if refusal.kind == |checks|::CHECK_REFUSAL_UNINITIALIZED_LOCAL -> {},
+                _ -> {
+                    crash Trap;
+                }
+            };
             |frontend|::stage06_workspace_release(move work);
         }
     };
@@ -344,23 +390,25 @@ public machine test_field_length_guard_must_select_the_required_slice()
     satisfies ApplicationValueTests::run
     crashes? Trap {
     match |frontend|::stage06_workspace_create() {
-        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |frontend|::Stage06Workspace = move work_init;
-    let valid: @[u8] = "data View<'a> { bytes: @'a [u8]; other: @'a [u8]; } machine read<'a>(view: View<'a>) -> u8 requires view.bytes.length == 3 { view.bytes[2] } machine inspect<'a>(view: View<'a>) -> u8 { transition view.bytes.length == 3 { true -> read(view), false -> 0 } }";
-    let invalid: @[u8] = "data View<'a> { bytes: @'a [u8]; other: @'a [u8]; } machine read<'a>(view: View<'a>) -> u8 requires view.bytes.length == 3 { view.bytes[2] } machine inspect<'a>(view: View<'a>) -> u8 { transition view.other.length == 3 { true -> read(view), false -> 0 } }";
-    match |frontend|::parse_through_check_text(valid, @mutable work) {
-        |frontend|::ParseThroughCheckResult::Complete -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |frontend|::parse_through_check_text(invalid, @mutable work) {
-        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } if refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+            let valid: @[u8] = "data View<'a> { bytes: @'a [u8]; other: @'a [u8]; } machine read<'a>(view: View<'a>) -> u8 requires view.bytes.length == 3 { view.bytes[2] } machine inspect<'a>(view: View<'a>) -> u8 { transition view.bytes.length == 3 { true -> read(view), false -> 0 } }";
+            let invalid: @[u8] = "data View<'a> { bytes: @'a [u8]; other: @'a [u8]; } machine read<'a>(view: View<'a>) -> u8 requires view.bytes.length == 3 { view.bytes[2] } machine inspect<'a>(view: View<'a>) -> u8 { transition view.other.length == 3 { true -> read(view), false -> 0 } }";
+            match |frontend|::parse_through_check_text(valid, @mutable work) {
+                |frontend|::ParseThroughCheckResult::Complete -> {},
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |frontend|::parse_through_check_text(invalid, @mutable work) {
+                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } if refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION -> {},
+                _ -> {
+                    crash Trap;
+                }
+            };
             |frontend|::stage06_workspace_release(move work);
         }
     };
@@ -370,23 +418,25 @@ public machine test_embedded_weight_must_cover_the_recursive_increment()
     satisfies ApplicationValueTests::run
     crashes? Trap {
     match |frontend|::stage06_workspace_create() {
-        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |frontend|::Stage06Workspace = move work_init;
-    let valid: @[u8] = "machine step(rest: u64, count: u64) -> u64 requires count <= 9 requires embed(rest) + embed(count) * 10 <= 99 terminates by rest { transition rest >= 10 { true -> step(rest - 10, count + 1), false -> count } } machine start(value: u64) -> u64 { transition value <= 99 { true -> step(value, 0), false -> 0 } }";
-    let invalid: @[u8] = "machine step(rest: u64, count: u64) -> u64 requires count <= 9 requires embed(rest) + embed(count) * 10 <= 99 terminates by rest { transition rest >= 10 { true -> step(rest - 9, count + 1), false -> count } } machine start(value: u64) -> u64 { transition value <= 99 { true -> step(value, 0), false -> 0 } }";
-    match |frontend|::parse_through_check_text(valid, @mutable work) {
-        |frontend|::ParseThroughCheckResult::Complete -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |frontend|::parse_through_check_text(invalid, @mutable work) {
-        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } if refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+            let valid: @[u8] = "machine step(rest: u64, count: u64) -> u64 requires count <= 9 requires embed(rest) + embed(count) * 10 <= 99 terminates by rest { transition rest >= 10 { true -> step(rest - 10, count + 1), false -> count } } machine start(value: u64) -> u64 { transition value <= 99 { true -> step(value, 0), false -> 0 } }";
+            let invalid: @[u8] = "machine step(rest: u64, count: u64) -> u64 requires count <= 9 requires embed(rest) + embed(count) * 10 <= 99 terminates by rest { transition rest >= 10 { true -> step(rest - 9, count + 1), false -> count } } machine start(value: u64) -> u64 { transition value <= 99 { true -> step(value, 0), false -> 0 } }";
+            match |frontend|::parse_through_check_text(valid, @mutable work) {
+                |frontend|::ParseThroughCheckResult::Complete -> {},
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |frontend|::parse_through_check_text(invalid, @mutable work) {
+                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } if refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION -> {},
+                _ -> {
+                    crash Trap;
+                }
+            };
             |frontend|::stage06_workspace_release(move work);
         }
     };
