@@ -1,0 +1,272 @@
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+data TextSpan [copy] {
+    start: u64;
+    len: u64;
+}
+data EntryImportsHeader [copy] {
+    local_count: u64;
+    used: u64;
+}
+data DynamicEntryImports [linear] {
+    header: EntryImportsHeader;
+    paths: |db|::DynamicBuffer<u8>;
+    local_paths: |db|::DynamicBuffer<TextSpan>;
+    owners: |db|::DynamicBuffer<u64>;
+}
+data SourceFile [copy] {
+    index: u64;
+    has_package_identity: bool8;
+    package_identity: u64;
+}
+data Captured {
+    used: u64;
+    files: [SourceFile; 1];
+    executable: [bool8; 1];
+}
+data Packages {
+    count: u64;
+}
+data Workspace {
+    captured: Captured;
+    packages: Packages;
+}
+data Inventory {
+    count: u64;
+}
+data Origin<'stage> [copy] {
+    case Unbound;
+    case Bound(inputs: @'stage Workspace, author: SourceFile);
+}
+data Buffers [linear] {
+    paths: |db|::DynamicBuffer<u8>;
+}
+data Supply<'packages> [copy] {
+    case Local;
+    case Registered(buffers: @'packages Buffers);
+}
+data ProductCapture<'stage, 'packages> [copy] {
+    origin: Origin<'stage>;
+    supply: Supply<'packages>;
+}
+data BatchResult [copy] {
+    case Complete(count: u64);
+    case Failed;
+}
+data BatchCause [copy] {
+    case Incomplete;
+    case Path;
+    case Capture;
+}
+
+machine source_origin<'stage>(
+    origin: Origin<'stage>
+) -> SourceFile {
+    match origin {
+        Origin::Unbound -> SourceFile { .. },
+        Origin::Bound { author,.. } -> author
+    }
+}
+
+machine owner_file(
+    file: SourceFile
+) -> SourceFile {
+    file
+}
+
+machine batch_failure(
+    workspace: @mutable Workspace,
+    cause: BatchCause,
+    index: u64,
+    path: TextSpan,
+    failed: bool8,
+    header: EntryImportsHeader
+) -> BatchResult {
+    workspace.captured.used = index;
+    BatchResult::Failed
+}
+
+machine read_selected_unbound<'stage>(
+    origin: Origin<'stage>,
+    name: @[u8],
+    owner: u64,
+    inventory: @Inventory,
+    prefix: @[u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
+    captured: @mutable Captured,
+    slot: u64,
+    member_slot: u64
+) -> bool8
+    blocks? {
+    captured.used = name.length;
+    pool.length >= captured.used && owner <= inventory.count
+}
+
+machine read_selected<'stage>(
+    origin: Origin<'stage>,
+    graph: @Packages,
+    buffers: @Buffers,
+    name: @[u8],
+    owner: u64,
+    inventory: @Inventory,
+    prefix: @[u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
+    captured: @mutable Captured,
+    slot: u64,
+    member_slot: u64
+) -> bool8
+    blocks? {
+    captured.used = name.length;
+    match origin {
+        Origin::Bound { inputs,.. } -> pool.length >= captured.used && inputs.packages.count == graph.count && graph.count < buffers.paths.length,
+        Origin::Unbound -> owner <= inventory.count
+    }
+}
+
+machine read_product(
+    capture: @ProductCapture,
+    inventory: @Inventory,
+    prefix: @[u8],
+    workspace: @mutable Workspace,
+    pool: @mutable |db|::DynamicBuffer<u8>,
+    requests: @DynamicEntryImports,
+    files: @mutable [SourceFile],
+    executable: @mutable [bool8],
+    slot: u64
+) -> BatchResult
+    blocks?
+    terminates?
+    crashes? Trap {
+    let header: EntryImportsHeader = requests.header;
+    let paths: @[u8] = |db|::as_slice::<u8>(@requests.paths);
+    let names: @[TextSpan] = |db|::as_slice::<TextSpan>(@requests.local_paths);
+    let owners: @[u64] = |db|::as_slice::<u64>(@requests.owners);
+    let index: u64 = slot +| 1;
+    transition {
+        slot == header.local_count -> BatchResult::Complete { count: index },
+        slot >= names.length || slot >= owners.length || slot >= executable.length || index >= files.length || workspace.captured.used > pool.length ->
+            batch_failure(workspace, BatchCause::Incomplete, index, TextSpan { .. }, true, header),
+        _ -> {
+            let path: TextSpan = names[slot];
+            let owner: u64 = owners[slot];
+            transition {
+                header.used > paths.length || path.start > header.used || path.len == 0 || path.len > header.used - path.start ->
+                    batch_failure(workspace, BatchCause::Path, index, path, true, header),
+                _ -> {
+                    let name: @[u8] = @paths[path.start..path.start + path.len];
+                    // The loop carries capture by address. Registered loads a
+                    // reference from its active payload for the retained call.
+                    let stored: bool8 = match capture.supply {
+                        Supply::Local ->
+                            blocks? read_selected_unbound(capture.origin, name, owner, inventory, prefix, pool, @mutable workspace.captured, 0, slot),
+                        Supply::Registered { buffers } ->
+                            blocks? read_selected(
+                                capture.origin,
+                                @workspace.packages,
+                                buffers,
+                                name,
+                                owner,
+                                inventory,
+                                prefix,
+                                pool,
+                                @mutable workspace.captured,
+                                0,
+                                slot
+                            )
+                    };
+                    transition {
+                        !stored -> batch_failure(workspace, BatchCause::Capture, index, path, true, header),
+                        _ -> {
+                            mutable file: SourceFile = workspace.captured.files[0];
+                            match owner == 0 && capture.origin in Origin::Bound {
+                                true -> {
+                                    let author: SourceFile = owner_file(source_origin(capture.origin));
+                                    file.has_package_identity = author.has_package_identity;
+                                    file.package_identity = author.package_identity;
+                                },
+                                false -> {}
+                            };
+                            file.index = index;
+                            files[index] = file;
+                            executable[slot] = workspace.captured.executable[0];
+                            blocks? read_product(capture, inventory, prefix, workspace, pool, requests, files, executable, slot + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine allocate<T [copy]>(
+) -> |db|::DynamicBuffer<T>
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |db|::allocate_zeroed::<T>(1) {
+        |db|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |db|::CreateOutcome::Ok { buffer } -> move buffer
+    }
+}
+
+machine main()
+    reaches |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap {
+    mutable pool: |db|::DynamicBuffer<u8> = allocate::<u8>();
+    mutable requests: DynamicEntryImports = DynamicEntryImports {
+        header: EntryImportsHeader { local_count: 1, used: 1 },
+        paths: allocate::<u8>(),
+        local_paths: allocate::<TextSpan>(),
+        owners: allocate::<u64>()
+    };
+    let names: @mutable [TextSpan] = |db|::as_mut_slice::<TextSpan>(@mutable requests.local_paths);
+    match names.length > 0 {
+        true -> {
+            names[0] = TextSpan { start: 0, len: 1 };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let inputs: Workspace = Workspace { .. };
+    let buffers: Buffers = Buffers { paths: allocate::<u8>() };
+    let inventory: Inventory = Inventory { .. };
+    let capture: ProductCapture = ProductCapture {
+        origin: Origin::Bound {
+            inputs: @inputs,
+            author: SourceFile { package_identity: 42, .. }
+        },
+        supply: Supply::Registered { buffers: @buffers }
+    };
+    mutable workspace: Workspace;
+    mutable files: [SourceFile; 2];
+    mutable executable: [bool8; 1];
+    let result: BatchResult = blocks? read_product(
+        @capture,
+        @inventory,
+        "",
+        @mutable workspace,
+        @mutable pool,
+        @requests,
+        @mutable files[..],
+        @mutable executable[..],
+        0
+    );
+    let { header as _, paths, local_paths, owners } = move requests;
+    let { paths as backing } = move buffers;
+    |db|::release::<u8>(move backing);
+    |db|::release::<u8>(move paths);
+    |db|::release::<TextSpan>(move local_paths);
+    |db|::release::<u64>(move owners);
+    |db|::release::<u8>(move pool);
+    transition result in BatchResult::Complete && files[1].package_identity == 42 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

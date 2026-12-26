@@ -701,12 +701,36 @@ pub(crate) fn borrowed_argument(
             }
         }
         target_vocabulary::TargetStructuralArgumentSource::BlockParameter { block, place } => {
-            let (owner, parameter) =
-                crate::instruction_selection::selection::aggregate_result_input::block_home(
-                    function,
-                    argument.place,
-                )?;
-            if owner != *block || *place != argument.place || parameter.structural_type != root {
+            use crate::instruction_selection::selection::{
+                aggregate_result_input, arrival_parameter_input, place_declaration,
+            };
+            let parameter = arrival_parameter_input::parameter(function, argument.place)?;
+            if *place != argument.place
+                || parameter.structural_type != root
+                || !place_declaration::declares_block_parameter(
+                    signature,
+                    *place,
+                    *block,
+                    parameter.position,
+                )
+            {
+                return None;
+            }
+            // A block can carry the address of the record containing the
+            // reference. Only an owned arrival has an aggregate storage home.
+            if parameter.access == StructuralAccess::Owned {
+                aggregate_result_input::block_parameter_shape(function, parameter)?;
+            } else if !structural_storage_queries::address_joins::is_address_join(
+                parameter,
+                |identity| declarations.declaration(identity).ok(),
+            ) || !terminal_semantics::reference_source_projection_accessible(
+                function.declarations(),
+                root,
+                parameter.multiplicity,
+                parameter.access,
+                &argument.path,
+                argument.access,
+            ) {
                 return None;
             }
         }

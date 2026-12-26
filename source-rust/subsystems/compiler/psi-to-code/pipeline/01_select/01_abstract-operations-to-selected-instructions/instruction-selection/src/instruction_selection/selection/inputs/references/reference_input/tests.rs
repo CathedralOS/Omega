@@ -743,3 +743,190 @@ fn resident_address_retains_indices_before_pointer_crossings() {
     assert_eq!(geometry.elements[0].stride, 16);
     assert_eq!(geometry.elements[0].extent, Some(4));
 }
+
+// The body of read_product carries @ProductCapture into a loop block. A call
+// in the Registered arm dereferences the buffers field in the case payload.
+#[test]
+fn read_product_checks_the_joined_reference_against_its_source_and_call_plan() {
+    use crate::instruction_selection::SelectedInstructionError;
+    use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometry};
+    use crate::instruction_selection::selection::scalar_call_abi::{
+        ResolvedCallValidation, function_tables::FunctionCallTables, key_index::CallKeyIndex,
+        unit_key_indexed, validate_with_resolved_key,
+    };
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
+    use legalized_operations::{
+        LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarInstructionKind,
+    };
+    use semantic_vocabulary::{MachineId, StructuralPlaceKind};
+    use target_lowering::test_support::{
+        block_id, case_id, op, parameter_at, place, reference_type, sum_type, ty,
+    };
+    use target_vocabulary::{
+        CallSiteOwner, NativeCallOrigin, NativeCallTarget, TargetStructuralArgument,
+        TargetStructuralArgumentSource,
+    };
+    use terminal_psi::{StructuralPlaceDeclaration, TerminalIdentityTableBuilder};
+
+    // Reuse the two-word, eight-aligned record from the storage fixture as
+    // the referent. Selection sees only the retained call and declarations.
+    let mut names = TerminalIdentityTableBuilder::default();
+    let buffers = reference_type(10, names.intern("BuffersRef"), ty(6));
+    let payload = field(17, StructuralFieldType::Structural(buffers.id));
+    let supply = sum_type(11, names.intern("Supply"), &mut names, &[payload]);
+    let capture = declaration(
+        12,
+        StructuralTypeShape::Record {
+            fields: vec![field(18, StructuralFieldType::Structural(supply.id))],
+            storage: StructuralRecordStorage::Packed,
+        },
+    );
+    let mut function = storage_view_function(32, false);
+    let contract = function.structural.as_mut().unwrap();
+    let mut types = contract.structural_types.to_vec();
+    types.extend([buffers, supply, capture]);
+    contract.structural_types = types.into();
+    let joined = parameter_at(3, ty(12));
+    let owner = block_id(2);
+    contract.structural_places.push(StructuralPlaceDeclaration {
+        id: joined.place,
+        kind: StructuralPlaceKind::BlockParameter {
+            block: owner,
+            position: joined.position,
+        },
+    });
+    let types = contract.structural_types.clone();
+    let mut body = function.blocks[0].clone();
+    body.id = owner;
+    body.structural_parameters = [joined].into();
+    body.instructions[0].operation = op(67);
+    function.blocks.push(body);
+
+    let target = target::NativeTarget::linux_x64();
+    let policy = CallingPolicy::native_for_target(target);
+    let geometry = NativeGeometry::new(&types, target).unwrap();
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
+    let key_index = CallKeyIndex::new(&environment);
+    let semantic = StructuralArgument {
+        place: place(3),
+        access: StructuralAccess::SharedBorrow,
+        path: vec![
+            StructuralPathSegment::Field(TerminalIdentityIndex(18)),
+            StructuralPathSegment::Case(case_id(1)),
+            StructuralPathSegment::Field(TerminalIdentityIndex(17)),
+            StructuralPathSegment::Referent,
+        ],
+    };
+    let plan = |shape| {
+        evaluate_call_plan(
+            policy,
+            &CallSignature {
+                parameters: vec![shape],
+                result: None,
+            },
+        )
+        .unwrap()
+    };
+    let shape = ValueShape::borrowed_reference(16, 8);
+    let argument = TargetStructuralArgument {
+        opened_referent: None,
+        place: semantic.place,
+        access: semantic.access,
+        path: semantic.path.clone(),
+        root_structural_type: ty(12),
+        structural_type: ty(6),
+        shape,
+        source_byte_offset: 0,
+        fixed_array_length: None,
+        element_stride: None,
+        indices: Vec::new(),
+        source: TargetStructuralArgumentSource::BlockParameter {
+            block: owner,
+            place: semantic.place,
+        },
+        destination: plan(shape).parameters[0].clone(),
+    };
+    let mut validate = |argument: TargetStructuralArgument, access| {
+        // Keep the plan and the destination consistent even in the wrong-ABI
+        // case. Only the retained source can disprove that placement.
+        let call_plan = plan(argument.destination.shape);
+        let call = LegalizedScalarCall {
+            source: NativeCallOrigin::Authored,
+            target: NativeCallTarget::Machine(MachineId::new(3).unwrap()),
+            call_plan,
+            arguments: vec![LegalizedScalarArgument::Structural {
+                semantic: semantic.clone(),
+                target: argument,
+                indices: Vec::new(),
+            }],
+            suspension_crossing: None,
+            result_placement: None,
+            structural_result: None,
+            descriptor_origins: Vec::new(),
+            access_bindings: Vec::new(),
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        };
+        assert!(call.stored_plan_placements(policy).is_some());
+        let key = unit_key_indexed(&call, &environment, &key_index).unwrap();
+        std::sync::Arc::make_mut(&mut function.blocks[1].structural_parameters)[0].access = access;
+        function.blocks[1].instructions[0].kind =
+            LegalizedScalarInstructionKind::Call(call.clone());
+        let source = NativeFunction::new(&function, &geometry);
+        validate_with_resolved_key(
+            0,
+            &source,
+            &call,
+            ResolvedCallValidation {
+                owner: CallSiteOwner::Operation(op(67)),
+                key,
+                row: environment.constraint(key).unwrap(),
+                environment: &environment,
+                key_index: &key_index,
+                call_tables: &FunctionCallTables::new(&source),
+                key_already_verified: false,
+            },
+        )
+    };
+    validate(argument.clone(), StructuralAccess::SharedBorrow).unwrap();
+    let refused = |result: Result<(), SelectedInstructionError>| {
+        let error = result.unwrap_err();
+        let SelectedInstructionError::SourceCustodyMismatch { site, reason, .. } = error else {
+            panic!("expected a custody refusal, got {error:?}");
+        };
+        assert!(site.file().ends_with("call_abi.rs"));
+        assert_eq!(
+            reason,
+            Some("borrowed call argument does not match its retained source geometry and ABI")
+        );
+    };
+    refused(validate(
+        argument.clone(),
+        StructuralAccess::WriteOnlyBorrow,
+    ));
+    let wrong_shape = ValueShape::borrowed_reference(8, 8);
+    for invalid in [
+        TargetStructuralArgument {
+            destination: plan(wrong_shape).parameters[0].clone(),
+            ..argument.clone()
+        },
+        TargetStructuralArgument {
+            source_byte_offset: 1,
+            ..argument.clone()
+        },
+        TargetStructuralArgument {
+            shape: wrong_shape,
+            ..argument.clone()
+        },
+        TargetStructuralArgument {
+            source: TargetStructuralArgumentSource::BlockParameter {
+                block: block_id(1),
+                place: semantic.place,
+            },
+            ..argument
+        },
+    ] {
+        refused(validate(invalid, StructuralAccess::SharedBorrow));
+    }
+}
