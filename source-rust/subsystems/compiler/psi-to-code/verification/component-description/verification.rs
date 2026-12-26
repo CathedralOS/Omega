@@ -96,8 +96,8 @@ pub enum ComponentVerificationRejection {
         schema: u32,
     },
     WrongSubject {
-        reconstructed: Box<TerminalPsiIdentity>,
-        expected: Box<TerminalPsiIdentity>,
+        reconstructed: std::sync::Arc<TerminalPsiIdentity>,
+        expected: std::sync::Arc<TerminalPsiIdentity>,
     },
     ArtifactInvalid(std::sync::Arc<str>),
     ProofSection(std::sync::Arc<str>),
@@ -484,8 +484,8 @@ pub fn verify_component(
     })?;
     if reconstructed != request.expected_subject {
         return Err(ComponentVerificationRejection::WrongSubject {
-            reconstructed: Box::new(reconstructed),
-            expected: Box::new(request.expected_subject),
+            reconstructed: std::sync::Arc::new(reconstructed),
+            expected: std::sync::Arc::new(request.expected_subject),
         });
     }
     if description.frontier != DescriptionFrontier::TerminalArtifactClosure {

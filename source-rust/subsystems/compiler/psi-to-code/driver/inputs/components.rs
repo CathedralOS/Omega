@@ -61,7 +61,7 @@ pub(super) fn verify(
 ) -> Result<VerifiedSuppliers, Vec<Diagnostic>> {
     enum Visit {
         Open(PackageKeyIdentity),
-        Finish(Box<ComponentSourcePublication>, Vec<PackageKeyIdentity>),
+        Finish(Arc<ComponentSourcePublication>, Vec<PackageKeyIdentity>),
     }
     let mut pending: Vec<_> = roots.into_iter().map(Visit::Open).collect();
     let mut open: Vec<PackageKeyIdentity> = Vec::new();
@@ -101,10 +101,10 @@ pub(super) fn verify(
                         )]
                     })?;
                 if dependencies.is_empty() {
-                    pending.push(Visit::Finish(Box::new(component), dependencies));
+                    pending.push(Visit::Finish(Arc::new(component), dependencies));
                 } else {
                     let children: Vec<_> = dependencies.iter().copied().map(Visit::Open).collect();
-                    pending.push(Visit::Finish(Box::new(component), dependencies));
+                    pending.push(Visit::Finish(Arc::new(component), dependencies));
                     pending.extend(children);
                 }
             }
@@ -127,7 +127,9 @@ pub(super) fn verify(
                             })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let result = verify_publication(*component, profile, descriptions)?;
+                let component = Arc::try_unwrap(component)
+                    .unwrap_or_else(|_| unreachable!("unique Visit::Finish component"));
+                let result = verify_publication(component, profile, descriptions)?;
                 match verified.binary_search_by_key(&package, |(key, _)| *key) {
                     Ok(verified_position) => verified[verified_position].1 = result,
                     Err(verified_position) => verified.insert(verified_position, (package, result)),

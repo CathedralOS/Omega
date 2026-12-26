@@ -17,12 +17,7 @@
 59 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/scalar_terms/scalar_terms.rs
 7 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
 2 source-rust/subsystems/compiler/foundation/worker-budget/worker_budget.rs
-1 source-rust/subsystems/compiler/psi-to-code/driver/image/callable_objects.rs
-1 source-rust/subsystems/compiler/psi-to-code/driver/image/callback_thunks/callback_thunks.rs
-1 source-rust/subsystems/compiler/psi-to-code/driver/image/components/components.rs
-1 source-rust/subsystems/compiler/psi-to-code/driver/inputs/components.rs
 1 source-rust/subsystems/compiler/psi-to-code/driver/inputs/published_application.rs
-2 source-rust/subsystems/compiler/psi-to-code/driver/register/compile_body.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/execution.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/target_supply/incomplete.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/scalar_graph/arithmetic/scoped_ranges.rs
@@ -31,7 +26,6 @@
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/transport/shared_parameters/shared_parameters.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/abstract_input.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/model.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/optimize_selected_instructions.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/egraph.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/rewrites/pre_allocation/execution.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/structural_rewrites/checks.rs
@@ -67,11 +61,6 @@
 3 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/foreign_calls.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/publication.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/selected_form_encoding.rs
-2 source-rust/subsystems/compiler/psi-to-code/verification/component-description/verification.rs
-1 source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/entries/static_interrupts/static_interrupts.rs
-1 source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/schemas.rs
-4 source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/verify_published_objects.rs
-1 source-rust/subsystems/compiler/psi-to-code/verification/target-providers/synchronous_invocations.rs
 1 source-rust/subsystems/compiler/psi/execution-inputs/providers/logical_reach.rs
 1 source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/conditions.rs
 1 source-rust/subsystems/compiler/psi/identities/applications/src/type_identity/framing.rs

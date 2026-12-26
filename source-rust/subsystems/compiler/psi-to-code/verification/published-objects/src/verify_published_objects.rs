@@ -43,7 +43,7 @@ use register_allocation::{RetainedAllocation, RetainedPostAllocationMachine};
 #[derive(Debug)]
 pub struct RetainedPhysicalInputs {
     pub target_operations: RetainedTargetOperations, // Stage 02/04 lowered plans and lowering facts.
-    pub selection: Box<selected_instructions::RetainedSelection>, // All five Stage 05/06 selected snapshots.
+    pub selection: std::sync::Arc<selected_instructions::RetainedSelection>, // All five Stage 05/06 selected snapshots.
     pub allocation: RetainedAllocation, // Allocator-issued homes, preservation, and publication manifest.
     pub machine: RetainedPostAllocationMachine, // Post-allocation physical machine program and phase receipts.
     pub encoding: machine_code::EncodedMachineProgram, // Pre-layout encoded machine bytes and origins.
@@ -102,12 +102,12 @@ fn missing_originals() -> diagnostics::Diagnostic {
 #[derive(Debug, Default)]
 pub struct RetainedStageInputs {
     scalar_target: Option<RetainedTargetOperations>, // Scalar-only backends (e.g. RISC-V) without an ObjectArtifact.
-    root: Option<Box<RetainedPhysicalInputs>>, // Root emitted object originals; absent fails closed.
+    root: Option<std::sync::Arc<RetainedPhysicalInputs>>, // Root emitted object originals; absent fails closed.
     private: Vec<(
         function_identity::MachineFunctionIdentity,
-        Box<RetainedPhysicalInputs>,
+        std::sync::Arc<RetainedPhysicalInputs>,
     )>, // Sorted unique by identity bytes for O(log N) lookup.
-    components: Vec<([u8; 32], Box<RetainedPhysicalInputs>)>, // Sorted by export slot; multiple receivers may share a slot.
+    components: Vec<([u8; 32], std::sync::Arc<RetainedPhysicalInputs>)>, // Sorted by export slot; multiple receivers may share a slot.
 }
 
 impl RetainedStageInputs {
@@ -124,10 +124,10 @@ impl RetainedStageInputs {
     }
 
     pub fn from_bodies(
-        root: Option<Box<RetainedPhysicalInputs>>,
+        root: Option<std::sync::Arc<RetainedPhysicalInputs>>,
         mut private: Vec<(
             function_identity::MachineFunctionIdentity,
-            Box<RetainedPhysicalInputs>,
+            std::sync::Arc<RetainedPhysicalInputs>,
         )>,
     ) -> Result<Self, diagnostics::Diagnostic> {
         if !private.is_sorted_by_key(|(key, _)| key.to_bytes()) {
@@ -153,7 +153,7 @@ impl RetainedStageInputs {
 
     pub fn with_components(
         mut self,
-        mut components: Vec<([u8; 32], Box<RetainedPhysicalInputs>)>,
+        mut components: Vec<([u8; 32], std::sync::Arc<RetainedPhysicalInputs>)>,
     ) -> Result<Self, diagnostics::Diagnostic> {
         if !components.is_sorted_by_key(|(slot, _)| *slot) {
             components.sort_unstable_by_key(|(slot, _)| *slot);
