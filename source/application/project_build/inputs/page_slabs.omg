@@ -445,46 +445,62 @@ machine allocate_buffers_dec_scratch(
 // Root and child evaluations can retry on a larger slab. A suspended Build
 // keeps its query slab for the whole invocation. Reserve the hosted tier
 // here because packed syntax columns can fill before the file directory.
+public machine allocate_root(
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    allocate(|views|::DEFAULT_PAGE_CAPACITY)
+}
+
 public machine allocate_project(
 ) -> ProjectAllocation
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate(|views|::DEFAULT_PAGE_CAPACITY) {
+    transition allocate_root() {
         Allocation::Failed -> ProjectAllocation::Failed,
-        Allocation::Ready { slabs as root } -> {
-            transition allocate(|views|::CHILD_PAGE_CAPACITY) {
+        Allocation::Ready { slabs as root } -> extend_root(move root)
+    }
+}
+
+// Keep the loaded root and its syntax handles intact across all targets.
+public machine extend_root(
+    root: PageStorage
+) -> ProjectAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate(|views|::CHILD_PAGE_CAPACITY) {
+        Allocation::Failed -> {
+            release(move root);
+            ProjectAllocation::Failed
+        },
+        Allocation::Ready { slabs as child } -> {
+            transition allocate(|views|::HOSTED_PAGE_CAPACITY) {
                 Allocation::Failed -> {
                     release(move root);
+                    release(move child);
                     ProjectAllocation::Failed
                 },
-                Allocation::Ready { slabs as child } -> {
-                    transition allocate(|views|::HOSTED_PAGE_CAPACITY) {
-                        Allocation::Failed -> {
+                Allocation::Ready { slabs as query } ->
+                    match |frontend|::stage06_workspace_create() {
+                        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
                             release(move root);
                             release(move child);
+                            release(move query);
                             ProjectAllocation::Failed
                         },
-                        Allocation::Ready { slabs as query } ->
-                            match |frontend|::stage06_workspace_create() {
-                                |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
-                                    release(move root);
-                                    release(move child);
-                                    release(move query);
-                                    ProjectAllocation::Failed
-                                },
-                                |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as bound_checked } ->
-                                    ProjectAllocation::Ready {
-                                        slabs: ProjectStorage {
-                                            root: move root,
-                                            child: move child,
-                                            query: move query,
-                                            bound_checked: move bound_checked
-                                        }
-                                    }
+                        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as bound_checked } ->
+                            ProjectAllocation::Ready {
+                                slabs: ProjectStorage {
+                                    root: move root,
+                                    child: move child,
+                                    query: move query,
+                                    bound_checked: move bound_checked
+                                }
                             }
                     }
-                }
             }
         }
     }
