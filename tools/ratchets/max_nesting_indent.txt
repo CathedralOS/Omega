@@ -71,7 +71,6 @@
 68 source/subsystems/compiler/build/inputs/build_handoffs.omg
 76 source/subsystems/compiler/build/inputs/declarations/build-declarations-and-library/build_declarations.omg
 64 source/subsystems/compiler/build/inputs/dependency_graph.omg
-68 source/subsystems/compiler/build/inputs/package/bundled-record/bundled_record_codec.omg
 60 source/subsystems/compiler/build/inputs/package/entries-and-bindings/package_build_entries.omg
 56 source/subsystems/compiler/build/inputs/package/provider-and-native-bindings/provider_selections.omg
 72 source/subsystems/compiler/build/inputs/package/selection-and-generated/generated_files_mount.omg

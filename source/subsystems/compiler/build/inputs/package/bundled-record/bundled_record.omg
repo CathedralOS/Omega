@@ -2,19 +2,9 @@
 //
 // Directory map (`source/subsystems/compiler/build/inputs/package/bundled-record/`):
 // - `bundled_record.omg` (this file) — package entry point
-// - `bundled_record_codec.omg` — bundled package record wire encoding and decoding
 // - `package_input_errors.omg` — package input error codes and validation
 // - `package_bundled_record_test.omg` — package tests
-use bundled_record_codec.omg;
 use package_input_errors.omg;
-
-public machine decode_option_tag(
-    buffer: @[u8],
-    position: u64
-) -> |bundled_record_codec|::TagDecodeOutcome
-    requires position <= buffer.length {
-    |bundled_record_codec|::decode_option_tag(buffer, position)
-}
 
 public machine error_code_is_valid(
     code: u8
