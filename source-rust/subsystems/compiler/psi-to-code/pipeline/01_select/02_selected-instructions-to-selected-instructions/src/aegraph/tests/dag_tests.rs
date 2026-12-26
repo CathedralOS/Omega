@@ -35,27 +35,29 @@ fn consumers_read_the_live_copy_after_its_input_can_be_overwritten() {
             )
             .unwrap(),
         ];
-        let (output, _) = optimize_pure_region(
-            &region,
-            None,
-            5,
-            &[1, 1, 1, 2, 1],
-            &[None; 5],
-            &[None; 5],
-            &[false; 5],
-            &rows,
-            &TargetCostModel::for_architecture(target.architecture),
-            register_class,
-            &mut 3,
-            &mut 5,
-            &mut Vec::new(),
-            &mut RegionScratch::new(5),
-            #[cfg(feature = "dag-profile")]
-            None,
-            #[cfg(feature = "dag-bytes")]
-            None,
-        )
-        .unwrap();
+        let (output, _) = RegionScratch::new(5)
+            .optimize_pure_region(
+                &region,
+                RegionContext {
+                    known_flags: None,
+                    virtual_register_capacity: 5,
+                    total_uses: &[1, 1, 1, 2, 1],
+                    known_consts: &[None; 5],
+                    entry_ranges: &[None; 5],
+                    entry_range_lanes: None,
+                    is_vec128: &[false; 5],
+                    emit_rows: &rows,
+                    model: &TargetCostModel::for_architecture(target.architecture),
+                    gpr64_class: register_class,
+                },
+                (&mut 3, &mut 5),
+                &mut Vec::new(),
+                #[cfg(feature = "dag-profile")]
+                None,
+                #[cfg(feature = "dag-bytes")]
+                None,
+            )
+            .unwrap();
         assert_eq!(output.len(), 2);
         assert_eq!(output[0].kind, SelectedInstructionKind::CopyI64);
         assert_eq!(output[0].operands[0].virtual_register, VirtualRegisterId(0));
@@ -92,21 +94,22 @@ fn overlapping_inputs_can_use_a_proved_literal_or_keep_the_preservation_move() {
             )
         });
         let optimize = |literal| {
-            optimize_pure_region(
+            RegionScratch::new(5).optimize_pure_region(
                 &region,
-                None,
-                5,
-                &[1; 5],
-                &[literal, None, None, None, None],
-                &[None; 5],
-                &[false; 5],
-                &rows,
-                &TargetCostModel::for_architecture(target.architecture),
-                register_class,
-                &mut 3,
-                &mut 5,
+                RegionContext {
+                    known_flags: None,
+                    virtual_register_capacity: 5,
+                    total_uses: &[1; 5],
+                    known_consts: &[literal, None, None, None, None],
+                    entry_ranges: &[None; 5],
+                    entry_range_lanes: None,
+                    is_vec128: &[false; 5],
+                    emit_rows: &rows,
+                    model: &TargetCostModel::for_architecture(target.architecture),
+                    gpr64_class: register_class,
+                },
+                (&mut 3, &mut 5),
                 &mut Vec::new(),
-                &mut RegionScratch::new(5),
                 #[cfg(feature = "dag-profile")]
                 None,
                 #[cfg(feature = "dag-bytes")]
@@ -162,27 +165,29 @@ fn a_shared_internal_literal_does_not_prevent_a_shorter_subtraction() {
         )
         .unwrap()
     });
-    let (output, _) = optimize_pure_region(
-        &region,
-        None,
-        5,
-        &[1, 1, 2, 1, 1],
-        &[None; 5],
-        &[None; 5],
-        &[false; 5],
-        &rows,
-        &TargetCostModel::for_architecture(target.architecture),
-        register_class,
-        &mut 3,
-        &mut 5,
-        &mut Vec::new(),
-        &mut RegionScratch::new(5),
-        #[cfg(feature = "dag-profile")]
-        None,
-        #[cfg(feature = "dag-bytes")]
-        None,
-    )
-    .unwrap();
+    let (output, _) = RegionScratch::new(5)
+        .optimize_pure_region(
+            &region,
+            RegionContext {
+                known_flags: None,
+                virtual_register_capacity: 5,
+                total_uses: &[1, 1, 2, 1, 1],
+                known_consts: &[None; 5],
+                entry_ranges: &[None; 5],
+                entry_range_lanes: None,
+                is_vec128: &[false; 5],
+                emit_rows: &rows,
+                model: &TargetCostModel::for_architecture(target.architecture),
+                gpr64_class: register_class,
+            },
+            (&mut 3, &mut 5),
+            &mut Vec::new(),
+            #[cfg(feature = "dag-profile")]
+            None,
+            #[cfg(feature = "dag-bytes")]
+            None,
+        )
+        .unwrap();
     // Both consumers can encode the literal directly. Neither needs a
     // register holding one, even though the original region shared it.
     assert_eq!(output.len(), 2);
@@ -221,27 +226,29 @@ fn repeated_small_literals_can_copy_the_first_destination_on_x86() {
         )
         .unwrap()
     });
-    let (output, _) = optimize_pure_region(
-        &region,
-        None,
-        3,
-        &[1; 3],
-        &[None; 3],
-        &[None; 3],
-        &[false; 3],
-        &rows,
-        &TargetCostModel::for_architecture(target.architecture),
-        register_class,
-        &mut 3,
-        &mut 3,
-        &mut Vec::new(),
-        &mut RegionScratch::new(3),
-        #[cfg(feature = "dag-profile")]
-        None,
-        #[cfg(feature = "dag-bytes")]
-        None,
-    )
-    .unwrap();
+    let (output, _) = RegionScratch::new(3)
+        .optimize_pure_region(
+            &region,
+            RegionContext {
+                known_flags: None,
+                virtual_register_capacity: 3,
+                total_uses: &[1; 3],
+                known_consts: &[None; 3],
+                entry_ranges: &[None; 3],
+                entry_range_lanes: None,
+                is_vec128: &[false; 3],
+                emit_rows: &rows,
+                model: &TargetCostModel::for_architecture(target.architecture),
+                gpr64_class: register_class,
+            },
+            (&mut 3, &mut 3),
+            &mut Vec::new(),
+            #[cfg(feature = "dag-profile")]
+            None,
+            #[cfg(feature = "dag-bytes")]
+            None,
+        )
+        .unwrap();
     assert_eq!(output.len(), 3);
     assert_eq!(output[0].kind, region[0].kind);
     for (row, destination) in output[1..].iter().zip([1, 2]) {
@@ -276,21 +283,22 @@ fn repeated_live_outputs_charge_the_preservation_copy() {
         // The schedule has one free input. Issuing the two output copies
         // through a scratch would turn two instructions into three.
         let mut registers = Vec::new();
-        let proposal = optimize_pure_region(
+        let proposal = RegionScratch::new(3).optimize_pure_region(
             &region,
-            None,
-            3,
-            &[2, 1, 1],
-            &[None; 3],
-            &[None; 3],
-            &[false; 3],
-            &rows,
-            &TargetCostModel::for_architecture(target.architecture),
-            class,
-            &mut 2,
-            &mut 3,
+            RegionContext {
+                known_flags: None,
+                virtual_register_capacity: 3,
+                total_uses: &[2, 1, 1],
+                known_consts: &[None; 3],
+                entry_ranges: &[None; 3],
+                entry_range_lanes: None,
+                is_vec128: &[false; 3],
+                emit_rows: &rows,
+                model: &TargetCostModel::for_architecture(target.architecture),
+                gpr64_class: class,
+            },
+            (&mut 2, &mut 3),
             &mut registers,
-            &mut RegionScratch::new(3),
             #[cfg(feature = "dag-profile")]
             None,
             #[cfg(feature = "dag-bytes")]

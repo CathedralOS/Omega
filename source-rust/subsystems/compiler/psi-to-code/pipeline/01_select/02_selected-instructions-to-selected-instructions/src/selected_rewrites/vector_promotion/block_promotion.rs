@@ -685,15 +685,17 @@ pub(super) fn promote_function(
     });
     let mut has_packed_op = function_has_packed_op(function);
     if has_foreign_call && !has_packed_op {
-        let changed = crate::aegraph::optimize_function_aegraph_with_scratch(
+        let model = crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
+        let changed = aegraph_scratch.optimize_function(
             function,
-            environment,
-            keys,
-            gpr64_class,
-            proved_value_ranges,
-            &crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target()),
-            machine,
-            aegraph_scratch,
+            crate::aegraph::AeGraphTarget {
+                environment,
+                keys,
+                gpr64_class,
+                proved_value_ranges,
+                model: &model,
+                machine,
+            },
         );
         if changed {
             prune_dead_metadata(function);
@@ -1499,15 +1501,17 @@ pub(super) fn promote_function(
     if let Some(policy) = search_policy {
         model.search = policy.resolved();
     }
-    let aeg_changed = crate::aegraph::optimize_function_aegraph_with_scratch(
+    let aeg_changed = aegraph_scratch.optimize_function(
         function,
-        environment,
-        keys,
-        gpr64_class,
-        proved_value_ranges.and_then(|ranges| ranges.with_remapped_parameters(remapped.as_ref())),
-        &model,
-        machine,
-        aegraph_scratch,
+        crate::aegraph::AeGraphTarget {
+            environment,
+            keys,
+            gpr64_class,
+            proved_value_ranges: proved_value_ranges
+                .and_then(|ranges| ranges.with_remapped_parameters(remapped.as_ref())),
+            model: &model,
+            machine,
+        },
     );
     let strength_reduced = aeg_changed
         | strength_reduce::strength_reduce_constant_multiplies(

@@ -8,7 +8,7 @@ use super::egraph::{self, VectorLaneWidth};
 use super::emit_rows::{EmitRows, integer_value_to_u64};
 use super::entry_ranges::EntryRanges;
 use super::liveness::{FunctionImplicitLiveness, LiveImplicitUnits};
-use super::region::{RegionScratch, optimize_pure_region_with_lanes};
+use super::region::{RegionContext, RegionScratch};
 #[cfg(feature = "dag-trial")]
 use super::trial;
 use super::visibility;
@@ -67,489 +67,465 @@ pub(crate) struct AeGraphBodyScratch {
     live_implicit: LiveImplicitUnits,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct AeGraphTarget<'a> {
+    pub(crate) environment: &'a ValidatedTargetRegisterEnvironment,
+    pub(crate) keys: &'a SelectedConstraintKeys,
+    pub(crate) gpr64_class: RegisterClassId,
+    pub(crate) proved_value_ranges: Option<EntryRanges<'a>>,
+    pub(crate) model: &'a TargetCostModel,
+    pub(crate) machine: &'a selected_instruction_analyses::FunctionMachineContext,
+}
+
 #[cfg(any(test, feature = "dag-trial"))]
 pub(super) fn optimize_graph_body(
     function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
-    gpr64_class: RegisterClassId,
-    proved_value_ranges: Option<EntryRanges<'_>>,
-    model: &TargetCostModel,
-    machine: &selected_instruction_analyses::FunctionMachineContext,
+    target: AeGraphTarget<'_>,
 ) -> bool {
-    let mut scratch = AeGraphBodyScratch::default();
-    optimize_graph_body_with_scratch(
-        function,
-        environment,
-        keys,
-        gpr64_class,
-        proved_value_ranges,
-        model,
-        machine,
-        &mut scratch,
-    )
+    AeGraphBodyScratch::default().optimize_graph_body(function, target)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn optimize_graph_body_with_scratch(
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
-    gpr64_class: RegisterClassId,
-    proved_value_ranges: Option<EntryRanges<'_>>,
-    model: &TargetCostModel,
-    machine: &selected_instruction_analyses::FunctionMachineContext,
-    body_scratch: &mut AeGraphBodyScratch,
-) -> bool {
-    let _scope = GraphScope(GRAPH_MACHINE.replace(Some(function.machine.get())));
-    graph_event(format_args!(
-        "graph exact={} revisit={} extended={} lookback={}",
-        model.search.exact, model.search.revisit, model.search.extended, model.search.lookback
-    ));
-    let arch = model.arch;
-    if !matches!(arch, Architecture::Aarch64 | Architecture::X86_64) {
-        return false;
-    }
-    let Some(emit_rows) = EmitRows::resolve(environment, keys, arch) else {
-        #[cfg(feature = "dag-bytes")]
-        byte_sites::bypass(arch, function, 'u');
-        return false;
-    };
-
-    let vreg_cap = function
-        .virtual_registers
-        .iter()
-        .map(|r| r.id.0 as usize + 1)
-        .max()
-        .unwrap_or(0);
-    if vreg_cap == 0 {
-        #[cfg(feature = "dag-bytes")]
-        byte_sites::bypass(arch, function, 'n');
-        return false;
-    }
-
-    // Dense per-vreg tables (zero HashMap/BTreeMap).
-    let vec128_class = emit_rows.vec128_class;
-    let mut def_count_buf: Vec<u32> = vec![0u32; vreg_cap];
-    let def_count = &mut def_count_buf;
-    let mut is_gpr64_buf: Vec<bool> = vec![false; vreg_cap];
-    let is_gpr64 = &mut is_gpr64_buf;
-    let mut is_vec128_buf: Vec<bool> = vec![false; vreg_cap];
-    let is_vec128 = &mut is_vec128_buf;
-    let mut known_consts_buf: Vec<Option<u64>> = vec![None; vreg_cap];
-    let known_consts = &mut known_consts_buf;
-    let mut entry_ranges_buf: Vec<Option<operation_evidence::value_ranges::ValueRange>> =
-        vec![None; vreg_cap];
-    let entry_ranges = &mut entry_ranges_buf;
-
-    for vr in &function.virtual_registers {
-        let idx = vr.id.0 as usize;
-        is_gpr64[idx] = vr.class == gpr64_class;
-        is_vec128[idx] = vec128_class.is_some_and(|vc| vr.class == vc);
-        if vr.origin.is_entry_defined()
-            || vr.entry_fixed_view.is_some()
-            || matches!(vr.origin, VirtualRegisterOrigin::BlockParameter { .. })
-        {
-            def_count[idx] = def_count[idx].saturating_add(1);
+impl AeGraphBodyScratch {
+    pub(super) fn optimize_graph_body(
+        &mut self,
+        function: &mut SelectedFunction,
+        target: AeGraphTarget<'_>,
+    ) -> bool {
+        let body_scratch = self;
+        let AeGraphTarget {
+            environment,
+            keys,
+            gpr64_class,
+            proved_value_ranges,
+            model,
+            machine,
+        } = target;
+        let _scope = GraphScope(GRAPH_MACHINE.replace(Some(function.machine.get())));
+        graph_event(format_args!(
+            "graph exact={} revisit={} extended={} lookback={}",
+            model.search.exact, model.search.revisit, model.search.extended, model.search.lookback
+        ));
+        let arch = model.arch;
+        if !matches!(arch, Architecture::Aarch64 | Architecture::X86_64) {
+            return false;
         }
-        if let Some(ranges) = proved_value_ranges
-            && let VirtualRegisterOrigin::EntryParameter { source_value, .. } = vr.origin
-        {
-            // A packed range bounds each lane, independently of the scalar ABI word.
-            entry_ranges[idx] = if is_vec128[idx] {
-                ranges
-                    .checked
-                    .and_then(|checked| checked.parameter(source_value))
-            } else {
-                ranges.incoming(vr)
-            };
-        }
-    }
+        let Some(emit_rows) = EmitRows::resolve(environment, keys, arch) else {
+            #[cfg(feature = "dag-bytes")]
+            byte_sites::bypass(arch, function, 'u');
+            return false;
+        };
 
-    let mut total_uses_buf: Vec<u32> = vec![0u32; vreg_cap];
-    let total_uses = &mut total_uses_buf;
-    for vr in &function.virtual_registers {
-        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vr.origin {
-            let vr_idx = vr.id.0 as usize;
-            if vr_idx < vreg_cap {
-                total_uses[vr_idx] = total_uses[vr_idx].saturating_add(1);
-            }
-            let target_idx = register.0 as usize;
-            if target_idx < vreg_cap {
-                total_uses[target_idx] = total_uses[target_idx].saturating_add(1);
-            }
+        let vreg_cap = function
+            .virtual_registers
+            .iter()
+            .map(|r| r.id.0 as usize + 1)
+            .max()
+            .unwrap_or(0);
+        if vreg_cap == 0 {
+            #[cfg(feature = "dag-bytes")]
+            byte_sites::bypass(arch, function, 'n');
+            return false;
         }
-    }
-    for slot in &function.local_storage_slots {
-        if let LocalStorageSlotId::Spill { register } = slot.id {
-            let idx = register.0 as usize;
-            if idx < vreg_cap {
-                total_uses[idx] = total_uses[idx].saturating_add(1);
-            }
-        }
-    }
-    for access in &function.memory_accesses {
-        if let Some(register) = spill_register_of_memory_access(access.role) {
-            let idx = register.0 as usize;
-            if idx < vreg_cap {
-                total_uses[idx] = total_uses[idx].saturating_add(1);
-            }
-        }
-    }
-    let mut is_edge_transfer_arg_buf: Vec<bool> = vec![false; vreg_cap];
-    let is_edge_transfer_arg = &mut is_edge_transfer_arg_buf;
-    let mut initial_def_inst_buf: Vec<Option<SelectedInstructionId>> = vec![None; vreg_cap];
-    let initial_def_inst = &mut initial_def_inst_buf;
-    let mut next_inst_id = 0u32;
-    let mut has_foreign_call = false;
 
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            next_inst_id = next_inst_id.max(inst.id.0.saturating_add(1));
-            if matches!(
-                inst.kind,
-                SelectedInstructionKind::NormalizedForeignCall { .. }
-            ) {
-                has_foreign_call = true;
-            }
-            for op in &inst.operands {
-                let idx = op.virtual_register.0 as usize;
-                if idx >= vreg_cap {
-                    continue;
-                }
-                if op.access.writes() {
-                    def_count[idx] = def_count[idx].saturating_add(1);
-                    initial_def_inst[idx] = Some(inst.id);
-                }
-                if op.access.reads() {
-                    total_uses[idx] = total_uses[idx].saturating_add(1);
-                }
-            }
-            if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
-                && inst.operands.len() == 1
-                && inst.operands[0].access == RegisterOperandAccess::Def
-                && let Some(c) = integer_value_to_u64(value)
+        // Dense per-vreg tables (zero HashMap/BTreeMap).
+        let vec128_class = emit_rows.vec128_class;
+        let mut def_count_buf: Vec<u32> = vec![0u32; vreg_cap];
+        let def_count = &mut def_count_buf;
+        let mut is_gpr64_buf: Vec<bool> = vec![false; vreg_cap];
+        let is_gpr64 = &mut is_gpr64_buf;
+        let mut is_vec128_buf: Vec<bool> = vec![false; vreg_cap];
+        let is_vec128 = &mut is_vec128_buf;
+        let mut known_consts_buf: Vec<Option<u64>> = vec![None; vreg_cap];
+        let known_consts = &mut known_consts_buf;
+        let mut entry_ranges_buf: Vec<Option<operation_evidence::value_ranges::ValueRange>> =
+            vec![None; vreg_cap];
+        let entry_ranges = &mut entry_ranges_buf;
+
+        for vr in &function.virtual_registers {
+            let idx = vr.id.0 as usize;
+            is_gpr64[idx] = vr.class == gpr64_class;
+            is_vec128[idx] = vec128_class.is_some_and(|vc| vr.class == vc);
+            if vr.origin.is_entry_defined()
+                || vr.entry_fixed_view.is_some()
+                || matches!(vr.origin, VirtualRegisterOrigin::BlockParameter { .. })
             {
-                let idx = inst.operands[0].virtual_register.0 as usize;
-                if idx < vreg_cap {
-                    known_consts[idx] = Some(c);
+                def_count[idx] = def_count[idx].saturating_add(1);
+            }
+            if let Some(ranges) = proved_value_ranges
+                && let VirtualRegisterOrigin::EntryParameter { source_value, .. } = vr.origin
+            {
+                // A packed range bounds each lane, independently of the scalar ABI word.
+                entry_ranges[idx] = if is_vec128[idx] {
+                    ranges
+                        .checked
+                        .and_then(|checked| checked.parameter(source_value))
+                } else {
+                    ranges.incoming(vr)
+                };
+            }
+        }
+
+        let mut total_uses_buf: Vec<u32> = vec![0u32; vreg_cap];
+        let total_uses = &mut total_uses_buf;
+        for vr in &function.virtual_registers {
+            if let VirtualRegisterOrigin::SpillAddress { register, .. } = vr.origin {
+                let vr_idx = vr.id.0 as usize;
+                if vr_idx < vreg_cap {
+                    total_uses[vr_idx] = total_uses[vr_idx].saturating_add(1);
+                }
+                let target_idx = register.0 as usize;
+                if target_idx < vreg_cap {
+                    total_uses[target_idx] = total_uses[target_idx].saturating_add(1);
                 }
             }
         }
-        let term = terminator_instruction(&block.terminator);
-        next_inst_id = next_inst_id.max(term.id.0.saturating_add(1));
-        for op in &term.operands {
-            let idx = op.virtual_register.0 as usize;
-            if idx < vreg_cap {
-                if op.access.writes() {
-                    def_count[idx] = def_count[idx].saturating_add(1);
-                }
-                if op.access.reads() {
+        for slot in &function.local_storage_slots {
+            if let LocalStorageSlotId::Spill { register } = slot.id {
+                let idx = register.0 as usize;
+                if idx < vreg_cap {
                     total_uses[idx] = total_uses[idx].saturating_add(1);
                 }
             }
         }
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, r| {
-                let idx = r.0 as usize;
+        for access in &function.memory_accesses {
+            if let Some(register) = spill_register_of_memory_access(access.role) {
+                let idx = register.0 as usize;
                 if idx < vreg_cap {
-                    match role {
-                        EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
-                            def_count[idx] = def_count[idx].saturating_add(1);
-                        }
-                        EdgeRegister::Argument | EdgeRegister::Case => {
-                            total_uses[idx] = total_uses[idx].saturating_add(1);
-                            is_edge_transfer_arg[idx] = true;
-                        }
-                        EdgeRegister::Structural => {
-                            total_uses[idx] = total_uses[idx].saturating_add(1);
-                        }
+                    total_uses[idx] = total_uses[idx].saturating_add(1);
+                }
+            }
+        }
+        let mut is_edge_transfer_arg_buf: Vec<bool> = vec![false; vreg_cap];
+        let is_edge_transfer_arg = &mut is_edge_transfer_arg_buf;
+        let mut initial_def_inst_buf: Vec<Option<SelectedInstructionId>> = vec![None; vreg_cap];
+        let initial_def_inst = &mut initial_def_inst_buf;
+        let mut next_inst_id = 0u32;
+        let mut has_foreign_call = false;
+
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                next_inst_id = next_inst_id.max(inst.id.0.saturating_add(1));
+                if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                ) {
+                    has_foreign_call = true;
+                }
+                for op in &inst.operands {
+                    let idx = op.virtual_register.0 as usize;
+                    if idx >= vreg_cap {
+                        continue;
+                    }
+                    if op.access.writes() {
+                        def_count[idx] = def_count[idx].saturating_add(1);
+                        initial_def_inst[idx] = Some(inst.id);
+                    }
+                    if op.access.reads() {
+                        total_uses[idx] = total_uses[idx].saturating_add(1);
                     }
                 }
-            });
-        }
-    }
-
-    // Clear constant/range facts for any multi-def virtual register.
-    for idx in 0..vreg_cap {
-        if def_count[idx] != 1 {
-            known_consts[idx] = None;
-            entry_ranges[idx] = None;
-        }
-    }
-
-    if let Some(ranges) = proved_value_ranges {
-        ranges.normalized(function, |source, destination, range| {
-            if def_count[source.0 as usize] == 1 && def_count[destination.0 as usize] == 1 {
-                entry_ranges[destination.0 as usize] = Some(range);
+                if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
+                    && inst.operands.len() == 1
+                    && inst.operands[0].access == RegisterOperandAccess::Def
+                    && let Some(c) = integer_value_to_u64(value)
+                {
+                    let idx = inst.operands[0].virtual_register.0 as usize;
+                    if idx < vreg_cap {
+                        known_consts[idx] = Some(c);
+                    }
+                }
             }
-        });
-        if let Some(selected_ranges) = ranges.selected() {
-            for &(vreg, range) in selected_ranges.register_ranges.iter() {
-                let idx = vreg.0 as usize;
-                if idx < vreg_cap && def_count[idx] == 1 {
-                    entry_ranges[idx] = Some(match entry_ranges[idx] {
-                        Some(existing) => {
-                            if is_vec128[idx] {
-                                egraph::refine_unknown_vector_lane_range(existing, range)
-                            } else {
-                                egraph::refine_word_range(existing, range)
+            let term = terminator_instruction(&block.terminator);
+            next_inst_id = next_inst_id.max(term.id.0.saturating_add(1));
+            for op in &term.operands {
+                let idx = op.virtual_register.0 as usize;
+                if idx < vreg_cap {
+                    if op.access.writes() {
+                        def_count[idx] = def_count[idx].saturating_add(1);
+                    }
+                    if op.access.reads() {
+                        total_uses[idx] = total_uses[idx].saturating_add(1);
+                    }
+                }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                successor_registers(succ, |role, r| {
+                    let idx = r.0 as usize;
+                    if idx < vreg_cap {
+                        match role {
+                            EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
+                                def_count[idx] = def_count[idx].saturating_add(1);
+                            }
+                            EdgeRegister::Argument | EdgeRegister::Case => {
+                                total_uses[idx] = total_uses[idx].saturating_add(1);
+                                is_edge_transfer_arg[idx] = true;
+                            }
+                            EdgeRegister::Structural => {
+                                total_uses[idx] = total_uses[idx].saturating_add(1);
                             }
                         }
-                        None => range,
-                    });
+                    }
+                });
+            }
+        }
+
+        // Clear constant/range facts for any multi-def virtual register.
+        for idx in 0..vreg_cap {
+            if def_count[idx] != 1 {
+                known_consts[idx] = None;
+                entry_ranges[idx] = None;
+            }
+        }
+
+        if let Some(ranges) = proved_value_ranges {
+            ranges.normalized(function, |source, destination, range| {
+                if def_count[source.0 as usize] == 1 && def_count[destination.0 as usize] == 1 {
+                    entry_ranges[destination.0 as usize] = Some(range);
+                }
+            });
+            if let Some(selected_ranges) = ranges.selected() {
+                for &(vreg, range) in selected_ranges.register_ranges.iter() {
+                    let idx = vreg.0 as usize;
+                    if idx < vreg_cap && def_count[idx] == 1 {
+                        entry_ranges[idx] = Some(match entry_ranges[idx] {
+                            Some(existing) => {
+                                if is_vec128[idx] {
+                                    egraph::refine_unknown_vector_lane_range(existing, range)
+                                } else {
+                                    egraph::refine_word_range(existing, range)
+                                }
+                            }
+                            None => range,
+                        });
+                    }
                 }
             }
         }
-    }
 
-    // Forward single-def SSA interval propagation across blocks and pure-region
-    // barriers so loop bodies and multi-region blocks preserve proved scalar and
-    // SIMD lane ranges on `External` / `ExternalVec` leaves.
-    let mut entry_range_lanes_buf: Vec<VectorLaneWidth> = vec![VectorLaneWidth::Any; vreg_cap];
-    let entry_range_lanes = &mut entry_range_lanes_buf;
-    propagate_function_vreg_ranges(
-        function,
-        def_count,
-        is_vec128,
-        entry_ranges,
-        entry_range_lanes,
-    );
-
-    // Sorted barrier instruction IDs from memory_accesses, boundary_settlements,
-    // normalized_foreign_calls, and non-entry-live-in virtual registers whose
-    // origin anchors an unrelated instruction (so rewriting a pure region never
-    // orphans their origin).
-    let mut protected_foreign_ops_buf: Vec<semantic_vocabulary::OperationId> = Vec::new();
-    let protected_foreign_ops = &mut protected_foreign_ops_buf;
-    if has_foreign_call || !function.normalized_foreign_calls.is_empty() {
-        crate::selected_rewrites::vector_promotion::cleanup::collect_protected_foreign_ops_into(
+        // Forward single-def SSA interval propagation across blocks and pure-region
+        // barriers so loop bodies and multi-region blocks preserve proved scalar and
+        // SIMD lane ranges on `External` / `ExternalVec` leaves.
+        let mut entry_range_lanes_buf: Vec<VectorLaneWidth> = vec![VectorLaneWidth::Any; vreg_cap];
+        let entry_range_lanes = &mut entry_range_lanes_buf;
+        propagate_function_vreg_ranges(
             function,
-            protected_foreign_ops,
+            def_count,
+            is_vec128,
+            entry_ranges,
+            entry_range_lanes,
         );
-    }
-    let mut mem_inst_ids_buf: Vec<SelectedInstructionId> = Vec::new();
-    let mem_inst_ids = &mut mem_inst_ids_buf;
-    mem_inst_ids.extend(function.memory_accesses.iter().map(|a| a.instruction));
-    for vr in &function.virtual_registers {
-        if vr.entry_fixed_view.is_none()
-            && let Some(anchor) = vr.origin.origin_instruction()
-            && initial_def_inst.get(vr.id.0 as usize).copied().flatten() != Some(anchor)
-        {
-            mem_inst_ids.push(anchor);
+
+        // Sorted barrier instruction IDs from memory_accesses, boundary_settlements,
+        // normalized_foreign_calls, and non-entry-live-in virtual registers whose
+        // origin anchors an unrelated instruction (so rewriting a pure region never
+        // orphans their origin).
+        let mut protected_foreign_ops_buf: Vec<semantic_vocabulary::OperationId> = Vec::new();
+        let protected_foreign_ops = &mut protected_foreign_ops_buf;
+        if has_foreign_call || !function.normalized_foreign_calls.is_empty() {
+            crate::selected_rewrites::vector_promotion::cleanup::collect_protected_foreign_ops_into(
+                function,
+                protected_foreign_ops,
+            );
         }
-    }
-    if !function.normalized_foreign_calls.is_empty() {
-        mem_inst_ids.extend(
+        let mut mem_inst_ids_buf: Vec<SelectedInstructionId> = Vec::new();
+        let mem_inst_ids = &mut mem_inst_ids_buf;
+        mem_inst_ids.extend(function.memory_accesses.iter().map(|a| a.instruction));
+        for vr in &function.virtual_registers {
+            if vr.entry_fixed_view.is_none()
+                && let Some(anchor) = vr.origin.origin_instruction()
+                && initial_def_inst.get(vr.id.0 as usize).copied().flatten() != Some(anchor)
+            {
+                mem_inst_ids.push(anchor);
+            }
+        }
+        if !function.normalized_foreign_calls.is_empty() {
+            mem_inst_ids.extend(
             crate::selected_rewrites::vector_promotion::cleanup::collect_protected_foreign_return_transport_inst_ids(
                 function,
             ),
         );
-    }
-    if mem_inst_ids.len() > 1 && !mem_inst_ids.is_sorted() {
-        mem_inst_ids.sort_unstable();
-    }
-    mem_inst_ids.dedup();
-
-    let has_settlements = !function.boundary_settlements.is_empty();
-
-    #[cfg(feature = "dag-bytes")]
-    let visit = byte_sites::inventory(
-        arch,
-        function,
-        proved_value_ranges.and_then(|ranges| ranges.checked),
-        |instruction| {
-            is_pure_aegraph_inst(
-                instruction,
-                &def_count,
-                &is_gpr64,
-                &is_vec128,
-                &is_edge_transfer_arg,
-                &mem_inst_ids,
-                protected_foreign_ops,
-                &emit_rows,
-            )
-        },
-    );
-
-    let mut next_vreg_id = vreg_cap as u32;
-    let mut new_scratch_vregs_buf: Vec<VirtualRegister> = Vec::new();
-    let new_scratch_vregs = &mut new_scratch_vregs_buf;
-    let region_scratch = &mut body_scratch.region_scratch;
-    let mut fn_implicit_liveness: Option<FunctionImplicitLiveness> = None;
-    let live_implicit = &mut body_scratch.live_implicit;
-    let mut saved_ranges_buf: Vec<(
-        usize,
-        Option<operation_evidence::value_ranges::ValueRange>,
-        VectorLaneWidth,
-    )> = Vec::new();
-    let saved_ranges = &mut saved_ranges_buf;
-    let mut any_changed = false;
-
-    for block_idx in 0..function.blocks.len() {
-        let model = &model.at_block(machine, function.blocks[block_idx].id);
-        #[cfg(feature = "dag-profile")]
-        let mut profile = dag_profile::Block::default();
-        if has_settlements
-            && function
-                .boundary_settlements
-                .iter()
-                .any(|bs| bs.block == function.blocks[block_idx].id)
-        {
-            #[cfg(feature = "dag-profile")]
-            eprintln!(
-                "DAG settlement {}",
-                function.blocks[block_idx].instructions.len()
-            );
-            continue;
         }
-        if arch == Architecture::X86_64 {
-            use super::dp_extract::bitwise;
-            use crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op;
-            let block = &function.blocks[block_idx];
-            let features = machine.x86_features_at_block(block.id);
-            if block
-                .instructions
-                .iter()
-                .skip(1)
-                .any(|row| bitwise::eligible_root(row.kind, features))
-            {
-                live_implicit.populate(
-                    block,
-                    fn_implicit_liveness
-                        .get_or_insert_with(|| FunctionImplicitLiveness::compute(&function.blocks)),
-                );
-                let facts = bitwise::Facts {
-                    features,
-                    uses: total_uses,
-                    definitions: def_count,
-                    constants: known_consts,
-                    ranges: entry_ranges,
-                    live: live_implicit,
-                    environment,
-                };
-                if let Some(replacement) = facts.extract(&block.instructions, |row| {
-                    is_edge_transfer_arg[row.operands.last().unwrap().virtual_register.0 as usize]
-                        || mem_inst_ids.binary_search(&row.id).is_ok()
-                        || has_protected_foreign_op(row, protected_foreign_ops)
-                }) {
-                    function.blocks[block_idx].instructions = replacement;
-                    any_changed = true;
-                }
-            }
+        if mem_inst_ids.len() > 1 && !mem_inst_ids.is_sorted() {
+            mem_inst_ids.sort_unstable();
         }
-        let block_len = function.blocks[block_idx].instructions.len();
-        if block_len == 0 {
-            continue;
-        }
+        mem_inst_ids.dedup();
 
-        // Skip blocks that contain no pure aegraph instructions before computing
-        // implicit-unit liveness or allocating region scratch.
-        let Some(first_pure) = function.blocks[block_idx]
-            .instructions
-            .iter()
-            .position(|inst| {
+        let has_settlements = !function.boundary_settlements.is_empty();
+
+        #[cfg(feature = "dag-bytes")]
+        let visit = byte_sites::inventory(
+            arch,
+            function,
+            proved_value_ranges.and_then(|ranges| ranges.checked),
+            |instruction| {
                 is_pure_aegraph_inst(
-                    inst,
-                    def_count,
-                    is_gpr64,
-                    is_vec128,
-                    is_edge_transfer_arg,
-                    mem_inst_ids,
+                    instruction,
+                    &def_count,
+                    &is_gpr64,
+                    &is_vec128,
+                    &is_edge_transfer_arg,
+                    &mem_inst_ids,
                     protected_foreign_ops,
                     &emit_rows,
                 )
-            })
-        else {
-            #[cfg(feature = "dag-profile")]
-            profile.report(
-                &function.blocks[block_idx].instructions,
-                mem_inst_ids,
-                is_edge_transfer_arg,
-                def_count,
-            );
-            continue;
-        };
+            },
+        );
 
-        // Apply the selector's guard facts only after function-wide propagation.
-        // The graph may combine regions within this block. No other block can
-        // use these refinements, even if it reads the same single-def register.
-        if let Some(selected) = proved_value_ranges.and_then(EntryRanges::selected) {
-            for &(register, bound) in selected.block_refinements(function.blocks[block_idx].id) {
-                let index = register.0 as usize;
-                if def_count.get(index) != Some(&1) {
-                    continue;
-                }
-                let previous = entry_ranges[index];
-                let previous_lane = entry_range_lanes[index];
-                let (refined, refined_lane) = if is_vec128[index] {
-                    egraph::merge_lane_tagged_range(
-                        previous,
-                        previous_lane,
-                        bound,
-                        VectorLaneWidth::Any,
-                        None,
-                    )
-                } else {
-                    let merged = match previous {
-                        Some(existing) => Some(egraph::refine_word_range(existing, bound)),
-                        None => Some(bound),
+        let mut next_vreg_id = vreg_cap as u32;
+        let mut new_scratch_vregs_buf: Vec<VirtualRegister> = Vec::new();
+        let new_scratch_vregs = &mut new_scratch_vregs_buf;
+        let region_scratch = &mut body_scratch.region_scratch;
+        let mut fn_implicit_liveness: Option<FunctionImplicitLiveness> = None;
+        let live_implicit = &mut body_scratch.live_implicit;
+        let mut saved_ranges_buf: Vec<(
+            usize,
+            Option<operation_evidence::value_ranges::ValueRange>,
+            VectorLaneWidth,
+        )> = Vec::new();
+        let saved_ranges = &mut saved_ranges_buf;
+        let mut any_changed = false;
+
+        for block_idx in 0..function.blocks.len() {
+            let model = &model.at_block(machine, function.blocks[block_idx].id);
+            #[cfg(feature = "dag-profile")]
+            let mut profile = dag_profile::Block::default();
+            if has_settlements
+                && function
+                    .boundary_settlements
+                    .iter()
+                    .any(|bs| bs.block == function.blocks[block_idx].id)
+            {
+                #[cfg(feature = "dag-profile")]
+                eprintln!(
+                    "DAG settlement {}",
+                    function.blocks[block_idx].instructions.len()
+                );
+                continue;
+            }
+            if arch == Architecture::X86_64 {
+                use super::dp_extract::bitwise;
+                use crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op;
+                let block = &function.blocks[block_idx];
+                let features = machine.x86_features_at_block(block.id);
+                if block
+                    .instructions
+                    .iter()
+                    .skip(1)
+                    .any(|row| bitwise::eligible_root(row.kind, features))
+                {
+                    live_implicit.populate(
+                        block,
+                        fn_implicit_liveness.get_or_insert_with(|| {
+                            FunctionImplicitLiveness::compute(&function.blocks)
+                        }),
+                    );
+                    let facts = bitwise::Facts {
+                        features,
+                        uses: total_uses,
+                        definitions: def_count,
+                        constants: known_consts,
+                        ranges: entry_ranges,
+                        live: live_implicit,
+                        environment,
                     };
-                    (merged, VectorLaneWidth::Any)
-                };
-                if refined != previous || refined_lane != previous_lane {
-                    saved_ranges.push((index, previous, previous_lane));
-                    entry_ranges[index] = refined;
-                    entry_range_lanes[index] = refined_lane;
+                    if let Some(replacement) = facts.extract(&block.instructions, |row| {
+                        is_edge_transfer_arg
+                            [row.operands.last().unwrap().virtual_register.0 as usize]
+                            || mem_inst_ids.binary_search(&row.id).is_ok()
+                            || has_protected_foreign_op(row, protected_foreign_ops)
+                    }) {
+                        function.blocks[block_idx].instructions = replacement;
+                        any_changed = true;
+                    }
                 }
             }
-        }
-
-        let scratch = region_scratch.get_or_insert_with(|| RegionScratch::new(vreg_cap));
-        scratch.prepare(vreg_cap);
-
-        // Backward scan for live implicit register units (e.g. NZCV / RFLAGS /
-        // ABI-preserved units) across successor blocks and within this block.
-        let fn_liveness = fn_implicit_liveness
-            .get_or_insert_with(|| FunctionImplicitLiveness::compute(&function.blocks));
-        live_implicit.populate(&function.blocks[block_idx], fn_liveness);
-
-        // Partition block into maximal pure regions separated by barriers.
-        // Allocate `new_block_insts` lazily on the first rewritten region so
-        // unchanged blocks incur zero instruction clones or Vec allocations.
-        let mut new_block_insts: Option<Vec<SelectedInstruction>> = None;
-        let mut previous_end = 0;
-        let mut i = first_pure;
-
-        while i < block_len {
-            if !is_pure_aegraph_inst(
-                &function.blocks[block_idx].instructions[i],
-                def_count,
-                is_gpr64,
-                is_vec128,
-                is_edge_transfer_arg,
-                mem_inst_ids,
-                protected_foreign_ops,
-                &emit_rows,
-            ) {
-                if let Some(out) = &mut new_block_insts {
-                    out.push(function.blocks[block_idx].instructions[i].clone());
-                }
-                i += 1;
+            let block_len = function.blocks[block_idx].instructions.len();
+            if block_len == 0 {
                 continue;
             }
 
-            let start = i;
-            let mut region_has_select = matches!(
-                function.blocks[block_idx].instructions[i].kind,
-                SelectedInstructionKind::SelectI64 { .. }
-            );
-            let mut region_has_clobber = !function.blocks[block_idx].instructions[i]
-                .clobbers
-                .is_empty();
-            i += 1;
-            while i < block_len
-                && is_pure_aegraph_inst(
+            // Skip blocks that contain no pure aegraph instructions before computing
+            // implicit-unit liveness or allocating region scratch.
+            let Some(first_pure) =
+                function.blocks[block_idx]
+                    .instructions
+                    .iter()
+                    .position(|inst| {
+                        is_pure_aegraph_inst(
+                            inst,
+                            def_count,
+                            is_gpr64,
+                            is_vec128,
+                            is_edge_transfer_arg,
+                            mem_inst_ids,
+                            protected_foreign_ops,
+                            &emit_rows,
+                        )
+                    })
+            else {
+                #[cfg(feature = "dag-profile")]
+                profile.report(
+                    &function.blocks[block_idx].instructions,
+                    mem_inst_ids,
+                    is_edge_transfer_arg,
+                    def_count,
+                );
+                continue;
+            };
+
+            // Apply the selector's guard facts only after function-wide propagation.
+            // The graph may combine regions within this block. No other block can
+            // use these refinements, even if it reads the same single-def register.
+            if let Some(selected) = proved_value_ranges.and_then(EntryRanges::selected) {
+                for &(register, bound) in selected.block_refinements(function.blocks[block_idx].id)
+                {
+                    let index = register.0 as usize;
+                    if def_count.get(index) != Some(&1) {
+                        continue;
+                    }
+                    let previous = entry_ranges[index];
+                    let previous_lane = entry_range_lanes[index];
+                    let (refined, refined_lane) = if is_vec128[index] {
+                        egraph::merge_lane_tagged_range(
+                            previous,
+                            previous_lane,
+                            bound,
+                            VectorLaneWidth::Any,
+                            None,
+                        )
+                    } else {
+                        let merged = match previous {
+                            Some(existing) => Some(egraph::refine_word_range(existing, bound)),
+                            None => Some(bound),
+                        };
+                        (merged, VectorLaneWidth::Any)
+                    };
+                    if refined != previous || refined_lane != previous_lane {
+                        saved_ranges.push((index, previous, previous_lane));
+                        entry_ranges[index] = refined;
+                        entry_range_lanes[index] = refined_lane;
+                    }
+                }
+            }
+
+            let scratch = region_scratch.get_or_insert_with(|| RegionScratch::new(vreg_cap));
+            scratch.prepare(vreg_cap);
+
+            // Backward scan for live implicit register units (e.g. NZCV / RFLAGS /
+            // ABI-preserved units) across successor blocks and within this block.
+            let fn_liveness = fn_implicit_liveness
+                .get_or_insert_with(|| FunctionImplicitLiveness::compute(&function.blocks));
+            live_implicit.populate(&function.blocks[block_idx], fn_liveness);
+
+            // Partition block into maximal pure regions separated by barriers.
+            // Allocate `new_block_insts` lazily on the first rewritten region so
+            // unchanged blocks incur zero instruction clones or Vec allocations.
+            let mut new_block_insts: Option<Vec<SelectedInstruction>> = None;
+            let mut previous_end = 0;
+            let mut i = first_pure;
+
+            while i < block_len {
+                if !is_pure_aegraph_inst(
                     &function.blocks[block_idx].instructions[i],
                     def_count,
                     is_gpr64,
@@ -558,307 +534,341 @@ pub(super) fn optimize_graph_body_with_scratch(
                     mem_inst_ids,
                     protected_foreign_ops,
                     &emit_rows,
-                )
-            {
-                let next_is_select = matches!(
+                ) {
+                    if let Some(out) = &mut new_block_insts {
+                        out.push(function.blocks[block_idx].instructions[i].clone());
+                    }
+                    i += 1;
+                    continue;
+                }
+
+                let start = i;
+                let mut region_has_select = matches!(
                     function.blocks[block_idx].instructions[i].kind,
                     SelectedInstructionKind::SelectI64 { .. }
                 );
-                let next_clobbers = !function.blocks[block_idx].instructions[i]
+                let mut region_has_clobber = !function.blocks[block_idx].instructions[i]
                     .clobbers
                     .is_empty();
-                // Never mix flag-reading SelectI64 with flag-clobbering instructions
-                // in the same region so scheduling can never reorder across a clobber.
-                if (region_has_select && next_clobbers) || (region_has_clobber && next_is_select) {
-                    break;
-                }
-                region_has_select |= next_is_select;
-                region_has_clobber |= next_clobbers;
                 i += 1;
-            }
-            let end = i;
-
-            #[cfg(feature = "dag-profile")]
-            profile.start(start..end);
-            let region_slice = &function.blocks[block_idx].instructions[start..end];
-            live_implicit.collect_region_units(
-                start,
-                end,
-                region_slice,
-                &mut scratch.region_live_units,
-            );
-            let known_flags = if region_has_select
-                && start > 0
-                && let Some((_, select_row)) = emit_rows.select_key
-            {
-                known_flag_outcome_from_compare(
-                    &function.blocks[block_idx].instructions[start - 1],
-                    known_consts,
-                    def_count,
-                    &select_row.implicit_uses,
-                )
-            } else {
-                None
-            };
-
-            #[cfg(feature = "dag-bytes")]
-            let mut capture = byte_capture::Capture::default();
-            #[cfg(feature = "dag-bytes")]
-            capture.begin(
-                arch,
-                region_slice,
-                total_uses,
-                known_consts,
-                &scratch.region_live_units,
-                gpr64_class,
-            );
-            #[cfg(feature = "dag-trial")]
-            {
-                scratch.decision =
-                    trial::Decision::begin(function.machine.get(), block_idx, start, region_slice);
-            }
-            #[cfg(feature = "dag-trial")]
-            let trial_model = scratch
-                .decision
-                .as_ref()
-                .map(|control| control.model(*model));
-            #[cfg(feature = "dag-trial")]
-            let model = trial_model.as_ref().unwrap_or(model);
-            let mut solve =
-                |input: &[SelectedInstruction],
-                 instruction_id: &mut u32,
-                 register_id: &mut u32,
-                 registers: &mut Vec<VirtualRegister>,
-                 #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))] trace: bool| {
-                    optimize_pure_region_with_lanes(
-                        input,
-                        known_flags,
-                        vreg_cap,
-                        total_uses,
-                        known_consts,
-                        entry_ranges,
-                        Some(entry_range_lanes),
+                while i < block_len
+                    && is_pure_aegraph_inst(
+                        &function.blocks[block_idx].instructions[i],
+                        def_count,
+                        is_gpr64,
                         is_vec128,
+                        is_edge_transfer_arg,
+                        mem_inst_ids,
+                        protected_foreign_ops,
                         &emit_rows,
-                        model,
-                        gpr64_class,
-                        instruction_id,
-                        register_id,
+                    )
+                {
+                    let next_is_select = matches!(
+                        function.blocks[block_idx].instructions[i].kind,
+                        SelectedInstructionKind::SelectI64 { .. }
+                    );
+                    let next_clobbers = !function.blocks[block_idx].instructions[i]
+                        .clobbers
+                        .is_empty();
+                    // Never mix flag-reading SelectI64 with flag-clobbering instructions
+                    // in the same region so scheduling can never reorder across a clobber.
+                    if (region_has_select && next_clobbers)
+                        || (region_has_clobber && next_is_select)
+                    {
+                        break;
+                    }
+                    region_has_select |= next_is_select;
+                    region_has_clobber |= next_clobbers;
+                    i += 1;
+                }
+                let end = i;
+
+                #[cfg(feature = "dag-profile")]
+                profile.start(start..end);
+                let region_slice = &function.blocks[block_idx].instructions[start..end];
+                live_implicit.collect_region_units(
+                    start,
+                    end,
+                    region_slice,
+                    &mut scratch.region_live_units,
+                );
+                let known_flags = if region_has_select
+                    && start > 0
+                    && let Some((_, select_row)) = emit_rows.select_key
+                {
+                    known_flag_outcome_from_compare(
+                        &function.blocks[block_idx].instructions[start - 1],
+                        known_consts,
+                        def_count,
+                        &select_row.implicit_uses,
+                    )
+                } else {
+                    None
+                };
+
+                #[cfg(feature = "dag-bytes")]
+                let mut capture = byte_capture::Capture::default();
+                #[cfg(feature = "dag-bytes")]
+                capture.begin(
+                    arch,
+                    region_slice,
+                    total_uses,
+                    known_consts,
+                    &scratch.region_live_units,
+                    gpr64_class,
+                );
+                #[cfg(feature = "dag-trial")]
+                {
+                    scratch.decision = trial::Decision::begin(
+                        function.machine.get(),
+                        block_idx,
+                        start,
+                        region_slice,
+                    );
+                }
+                #[cfg(feature = "dag-trial")]
+                let trial_model = scratch
+                    .decision
+                    .as_ref()
+                    .map(|control| control.model(*model));
+                #[cfg(feature = "dag-trial")]
+                let model = trial_model.as_ref().unwrap_or(model);
+                let mut solve = |input: &[SelectedInstruction],
+                                 instruction_id: &mut u32,
+                                 register_id: &mut u32,
+                                 registers: &mut Vec<VirtualRegister>,
+                                 #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))]
+                                 trace: bool| {
+                    scratch.optimize_pure_region(
+                        input,
+                        RegionContext {
+                            known_flags,
+                            virtual_register_capacity: vreg_cap,
+                            total_uses,
+                            known_consts,
+                            entry_ranges,
+                            entry_range_lanes: Some(entry_range_lanes),
+                            is_vec128,
+                            emit_rows: &emit_rows,
+                            model,
+                            gpr64_class,
+                        },
+                        (instruction_id, register_id),
                         registers,
-                        scratch,
                         #[cfg(feature = "dag-profile")]
                         trace.then_some(&mut profile),
                         #[cfg(feature = "dag-bytes")]
                         trace.then_some(&mut capture),
                     )
                 };
-            // Charge the fallback after local optimization. A fold must save
-            // a real instruction even if the local plan already simplified.
-            let mut trial_instruction = next_inst_id;
-            let mut trial_register = next_vreg_id;
-            let register_start = new_scratch_vregs.len();
-            let mut selected = solve(
-                region_slice,
-                &mut next_inst_id,
-                &mut next_vreg_id,
-                new_scratch_vregs,
-                #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))]
-                true,
-            );
-            if model.search.lookback && !region_has_select {
-                graph_event(format_args!("lookback eligible"));
-            }
-            if model.search.lookback
-                && !region_has_select
-                && let Some(position) = visibility::foldable_tail(
-                    &function.blocks[block_idx].instructions,
-                    previous_end,
-                    start,
+                // Charge the fallback after local optimization. A fold must save
+                // a real instruction even if the local plan already simplified.
+                let mut trial_instruction = next_inst_id;
+                let mut trial_register = next_vreg_id;
+                let register_start = new_scratch_vregs.len();
+                let mut selected = solve(
                     region_slice,
-                    new_block_insts.as_deref(),
-                    def_count,
-                    total_uses,
-                    is_edge_transfer_arg,
-                    live_implicit,
-                    protected_foreign_ops,
-                )
-            {
-                let instructions = &function.blocks[block_idx].instructions;
-                graph_event(format_args!("lookback candidate"));
-                let mut combined = Vec::with_capacity(region_slice.len() + 1);
-                combined.push(instructions[position].clone());
-                combined.extend_from_slice(region_slice);
-                let mut trial_registers = Vec::new();
-                let (local_count, local_saving) = selected
-                    .as_ref()
-                    .map_or((region_slice.len(), 0), |(plan, saved)| {
-                        (plan.len(), *saved)
-                    });
-                if let Some((folded, saving)) = solve(
-                    &combined,
-                    &mut trial_instruction,
-                    &mut trial_register,
-                    &mut trial_registers,
+                    &mut next_inst_id,
+                    &mut next_vreg_id,
+                    new_scratch_vregs,
                     #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))]
-                    false,
-                ) && folded.len() <= local_count
-                    && saving >= local_saving
-                    && trial_register <= next_vreg_id
-                {
-                    // Commit only the winner. The original producer is removed
-                    // from the prefix, leaving every separator where it was.
-                    let prefix =
-                        new_block_insts.get_or_insert_with(|| instructions[..start].to_vec());
-                    prefix.remove(prefix.len() - (start - position));
-                    new_scratch_vregs.truncate(register_start);
-                    new_scratch_vregs.extend(trial_registers);
-                    next_inst_id = trial_instruction;
-                    next_vreg_id = trial_register;
-                    #[cfg(feature = "dag-profile")]
-                    eprintln!(
-                        "DAG fold {:?} {}",
-                        instructions[position].kind,
-                        local_count + 1 - folded.len()
-                    );
-                    #[cfg(feature = "dag-bytes")]
-                    {
-                        capture.joined = true;
-                    }
-                    graph_event(format_args!("lookback improved"));
-                    selected = Some((folded, saving));
-                }
-            }
-            #[cfg(feature = "dag-trial")]
-            if let Some(control) = scratch.decision.as_ref() {
-                let chosen = selected.as_ref().map(|(rows, _)| rows.as_slice());
-                control.screen(model.arch, region_slice, chosen);
-                control.outcome(chosen);
-            }
-            previous_end = end;
-            #[cfg(feature = "dag-bytes")]
-            capture.finish(
-                model.arch,
-                (visit, block_idx, start),
-                region_slice,
-                selected.as_ref().map(|(rows, _)| rows.as_slice()),
-            );
-            if let Some((rewritten, _)) = selected {
-                #[cfg(feature = "dag-profile")]
-                {
-                    profile.emitted += 1;
-                }
-                let out = new_block_insts.get_or_insert_with(|| {
-                    let mut v = Vec::with_capacity(block_len);
-                    v.extend_from_slice(&function.blocks[block_idx].instructions[..start]);
-                    v
-                });
-                out.extend(rewritten);
-            } else if let Some(out) = &mut new_block_insts {
-                out.extend(region_slice.iter().cloned());
-            }
-        }
-
-        #[cfg(feature = "dag-profile")]
-        if let Some(joined) = profile.report(
-            &function.blocks[block_idx].instructions,
-            &mem_inst_ids,
-            &is_edge_transfer_arg,
-            &def_count,
-        ) {
-            // Private scratch and an early return before emission. The replay
-            // is solely a comparison of graph costs, never a legal schedule.
-            let _ = optimize_pure_region_with_lanes(
-                &joined,
-                None,
-                vreg_cap,
-                &total_uses,
-                &known_consts,
-                &entry_ranges,
-                Some(&entry_range_lanes),
-                &is_vec128,
-                &emit_rows,
-                model,
-                gpr64_class,
-                &mut 0,
-                &mut 0,
-                &mut Vec::new(),
-                &mut RegionScratch::new(vreg_cap),
-                Some(&mut profile),
-                #[cfg(feature = "dag-bytes")]
-                None,
-            );
-        }
-        for (index, previous, previous_lane) in saved_ranges.drain(..).rev() {
-            entry_ranges[index] = previous;
-            entry_range_lanes[index] = previous_lane;
-        }
-        if let Some(insts) = new_block_insts {
-            function.blocks[block_idx].instructions = insts;
-            any_changed = true;
-        }
-    }
-
-    if any_changed {
-        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
-        if !new_scratch_vregs.is_empty() {
-            contracts.virtual_registers.append(new_scratch_vregs);
-        }
-        // Sync every instruction-origin virtual register to its surviving defining
-        // instruction ID so downstream compaction (`prune_dead_metadata` /
-        // `renumber_function`) never drops a live virtual register whose original
-        // instruction was rewritten or replaced. Entry live-in registers
-        // (`entry_fixed_view.is_some()`, such as indirect aggregate-return
-        // `AbiTransport` pointers) have no defining instruction in the body; if
-        // their anchor instruction was folded away, re-anchor them to the entry
-        // block's first surviving instruction.
-        let total_vregs = next_vreg_id as usize;
-        let mut defining_inst_buf: Vec<Option<(SelectedInstructionId, Option<u16>)>> =
-            vec![None; total_vregs];
-        let defining_inst = &mut defining_inst_buf;
-        let mut surviving_insts_buf: Vec<bool> = vec![false; next_inst_id as usize];
-        let surviving_insts = &mut surviving_insts_buf;
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                if let Some(slot) = surviving_insts.get_mut(inst.id.0 as usize) {
-                    *slot = true;
-                }
-                let sync_operand = !matches!(
-                    inst.kind,
-                    SelectedInstructionKind::CallAggregate { .. }
-                        | SelectedInstructionKind::CallScalar { .. }
-                        | SelectedInstructionKind::CallUnit { .. }
-                        | SelectedInstructionKind::NormalizedForeignCall { .. }
+                    true,
                 );
-                for op in &inst.operands {
-                    if op.access.writes() {
-                        let idx = op.virtual_register.0 as usize;
-                        if idx < total_vregs {
-                            defining_inst[idx] =
-                                Some((inst.id, sync_operand.then_some(op.operand)));
+                if model.search.lookback && !region_has_select {
+                    graph_event(format_args!("lookback eligible"));
+                }
+                if model.search.lookback
+                    && !region_has_select
+                    && let Some(position) = visibility::foldable_tail(
+                        &function.blocks[block_idx].instructions,
+                        previous_end,
+                        start,
+                        region_slice,
+                        new_block_insts.as_deref(),
+                        def_count,
+                        total_uses,
+                        is_edge_transfer_arg,
+                        live_implicit,
+                        protected_foreign_ops,
+                    )
+                {
+                    let instructions = &function.blocks[block_idx].instructions;
+                    graph_event(format_args!("lookback candidate"));
+                    let mut combined = Vec::with_capacity(region_slice.len() + 1);
+                    combined.push(instructions[position].clone());
+                    combined.extend_from_slice(region_slice);
+                    let mut trial_registers = Vec::new();
+                    let (local_count, local_saving) = selected
+                        .as_ref()
+                        .map_or((region_slice.len(), 0), |(plan, saved)| {
+                            (plan.len(), *saved)
+                        });
+                    if let Some((folded, saving)) = solve(
+                        &combined,
+                        &mut trial_instruction,
+                        &mut trial_register,
+                        &mut trial_registers,
+                        #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))]
+                        false,
+                    ) && folded.len() <= local_count
+                        && saving >= local_saving
+                        && trial_register <= next_vreg_id
+                    {
+                        // Commit only the winner. The original producer is removed
+                        // from the prefix, leaving every separator where it was.
+                        let prefix =
+                            new_block_insts.get_or_insert_with(|| instructions[..start].to_vec());
+                        prefix.remove(prefix.len() - (start - position));
+                        new_scratch_vregs.truncate(register_start);
+                        new_scratch_vregs.extend(trial_registers);
+                        next_inst_id = trial_instruction;
+                        next_vreg_id = trial_register;
+                        #[cfg(feature = "dag-profile")]
+                        eprintln!(
+                            "DAG fold {:?} {}",
+                            instructions[position].kind,
+                            local_count + 1 - folded.len()
+                        );
+                        #[cfg(feature = "dag-bytes")]
+                        {
+                            capture.joined = true;
+                        }
+                        graph_event(format_args!("lookback improved"));
+                        selected = Some((folded, saving));
+                    }
+                }
+                #[cfg(feature = "dag-trial")]
+                if let Some(control) = scratch.decision.as_ref() {
+                    let chosen = selected.as_ref().map(|(rows, _)| rows.as_slice());
+                    control.screen(model.arch, region_slice, chosen);
+                    control.outcome(chosen);
+                }
+                previous_end = end;
+                #[cfg(feature = "dag-bytes")]
+                capture.finish(
+                    model.arch,
+                    (visit, block_idx, start),
+                    region_slice,
+                    selected.as_ref().map(|(rows, _)| rows.as_slice()),
+                );
+                if let Some((rewritten, _)) = selected {
+                    #[cfg(feature = "dag-profile")]
+                    {
+                        profile.emitted += 1;
+                    }
+                    let out = new_block_insts.get_or_insert_with(|| {
+                        let mut v = Vec::with_capacity(block_len);
+                        v.extend_from_slice(&function.blocks[block_idx].instructions[..start]);
+                        v
+                    });
+                    out.extend(rewritten);
+                } else if let Some(out) = &mut new_block_insts {
+                    out.extend(region_slice.iter().cloned());
+                }
+            }
+
+            #[cfg(feature = "dag-profile")]
+            if let Some(joined) = profile.report(
+                &function.blocks[block_idx].instructions,
+                &mem_inst_ids,
+                &is_edge_transfer_arg,
+                &def_count,
+            ) {
+                // Private scratch and an early return before emission. The replay
+                // is solely a comparison of graph costs, never a legal schedule.
+                let _ = RegionScratch::new(vreg_cap).optimize_pure_region(
+                    &joined,
+                    RegionContext {
+                        known_flags: None,
+                        virtual_register_capacity: vreg_cap,
+                        total_uses: &total_uses,
+                        known_consts: &known_consts,
+                        entry_ranges: &entry_ranges,
+                        entry_range_lanes: Some(&entry_range_lanes),
+                        is_vec128: &is_vec128,
+                        emit_rows: &emit_rows,
+                        model,
+                        gpr64_class,
+                    },
+                    (&mut 0, &mut 0),
+                    &mut Vec::new(),
+                    Some(&mut profile),
+                    #[cfg(feature = "dag-bytes")]
+                    None,
+                );
+            }
+            for (index, previous, previous_lane) in saved_ranges.drain(..).rev() {
+                entry_ranges[index] = previous;
+                entry_range_lanes[index] = previous_lane;
+            }
+            if let Some(insts) = new_block_insts {
+                function.blocks[block_idx].instructions = insts;
+                any_changed = true;
+            }
+        }
+
+        if any_changed {
+            let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+            if !new_scratch_vregs.is_empty() {
+                contracts.virtual_registers.append(new_scratch_vregs);
+            }
+            // Sync every instruction-origin virtual register to its surviving defining
+            // instruction ID so downstream compaction (`prune_dead_metadata` /
+            // `renumber_function`) never drops a live virtual register whose original
+            // instruction was rewritten or replaced. Entry live-in registers
+            // (`entry_fixed_view.is_some()`, such as indirect aggregate-return
+            // `AbiTransport` pointers) have no defining instruction in the body; if
+            // their anchor instruction was folded away, re-anchor them to the entry
+            // block's first surviving instruction.
+            let total_vregs = next_vreg_id as usize;
+            let mut defining_inst_buf: Vec<Option<(SelectedInstructionId, Option<u16>)>> =
+                vec![None; total_vregs];
+            let defining_inst = &mut defining_inst_buf;
+            let mut surviving_insts_buf: Vec<bool> = vec![false; next_inst_id as usize];
+            let surviving_insts = &mut surviving_insts_buf;
+            for block in &function.blocks {
+                for inst in &block.instructions {
+                    if let Some(slot) = surviving_insts.get_mut(inst.id.0 as usize) {
+                        *slot = true;
+                    }
+                    let sync_operand = !matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CallAggregate { .. }
+                            | SelectedInstructionKind::CallScalar { .. }
+                            | SelectedInstructionKind::CallUnit { .. }
+                            | SelectedInstructionKind::NormalizedForeignCall { .. }
+                    );
+                    for op in &inst.operands {
+                        if op.access.writes() {
+                            let idx = op.virtual_register.0 as usize;
+                            if idx < total_vregs {
+                                defining_inst[idx] =
+                                    Some((inst.id, sync_operand.then_some(op.operand)));
+                            }
                         }
                     }
                 }
+                let term = terminator_instruction(&block.terminator);
+                if let Some(slot) = surviving_insts.get_mut(term.id.0 as usize) {
+                    *slot = true;
+                }
             }
-            let term = terminator_instruction(&block.terminator);
-            if let Some(slot) = surviving_insts.get_mut(term.id.0 as usize) {
-                *slot = true;
-            }
-        }
-        let entry_anchor_inst = function
-            .blocks
-            .iter()
-            .find(|block| block.id == function.entry_block)
-            .or_else(|| function.blocks.first())
-            .map(|block| {
-                block.instructions.first().map_or_else(
-                    || terminator_instruction(&block.terminator).id,
-                    |inst| inst.id,
-                )
-            });
-        for vr in &mut contracts.virtual_registers {
-            let idx = vr.id.0 as usize;
-            let replacement =
-                if let Some((def_id, def_operand)) = defining_inst.get(idx).copied().flatten() {
+            let entry_anchor_inst = function
+                .blocks
+                .iter()
+                .find(|block| block.id == function.entry_block)
+                .or_else(|| function.blocks.first())
+                .map(|block| {
+                    block.instructions.first().map_or_else(
+                        || terminator_instruction(&block.terminator).id,
+                        |inst| inst.id,
+                    )
+                });
+            for vr in &mut contracts.virtual_registers {
+                let idx = vr.id.0 as usize;
+                let replacement = if let Some((def_id, def_operand)) =
+                    defining_inst.get(idx).copied().flatten()
+                {
                     Some((def_id, def_operand))
                 } else if vr.entry_fixed_view.is_some()
                     && let Some(old_anchor) = vr.origin.origin_instruction()
@@ -871,33 +881,34 @@ pub(super) fn optimize_graph_body_with_scratch(
                 } else {
                     None
                 };
-            if let Some((new_inst_id, new_operand)) = replacement {
-                match &mut vr.origin {
-                    VirtualRegisterOrigin::InstructionScratch {
-                        instruction,
-                        operand,
-                    } => {
-                        *instruction = new_inst_id;
-                        if let Some(op_index) = new_operand {
-                            *operand = op_index;
+                if let Some((new_inst_id, new_operand)) = replacement {
+                    match &mut vr.origin {
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction,
+                            operand,
+                        } => {
+                            *instruction = new_inst_id;
+                            if let Some(op_index) = new_operand {
+                                *operand = op_index;
+                            }
                         }
+                        VirtualRegisterOrigin::InstructionResult { instruction, .. }
+                        | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
+                        | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
+                        | VirtualRegisterOrigin::SpillAddress { instruction, .. }
+                        | VirtualRegisterOrigin::AbiTransport { instruction, .. } => {
+                            *instruction = new_inst_id;
+                        }
+                        VirtualRegisterOrigin::ActivationOwner
+                        | VirtualRegisterOrigin::StructuralParameter { .. }
+                        | VirtualRegisterOrigin::EntryParameter { .. }
+                        | VirtualRegisterOrigin::BlockParameter { .. } => {}
                     }
-                    VirtualRegisterOrigin::InstructionResult { instruction, .. }
-                    | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
-                    | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
-                    | VirtualRegisterOrigin::SpillAddress { instruction, .. }
-                    | VirtualRegisterOrigin::AbiTransport { instruction, .. } => {
-                        *instruction = new_inst_id;
-                    }
-                    VirtualRegisterOrigin::ActivationOwner
-                    | VirtualRegisterOrigin::StructuralParameter { .. }
-                    | VirtualRegisterOrigin::EntryParameter { .. }
-                    | VirtualRegisterOrigin::BlockParameter { .. } => {}
                 }
             }
         }
+        any_changed
     }
-    any_changed
 }
 
 thread_local! { static GRAPH_MACHINE: std::cell::Cell<Option<u64>> = const {std::cell::Cell::new(None)}; }
@@ -1035,46 +1046,30 @@ mod tests {
         let mut dead_plain = build(false, false);
         let machine =
             selected_instruction_analyses::FunctionMachineContext::baseline(&dead_plain, &env);
+        let aegraph_target = AeGraphTarget {
+            environment: &env,
+            keys: &keys,
+            gpr64_class: gpr_class,
+            proved_value_ranges: None,
+            model: &model,
+            machine: &machine,
+        };
         assert!(
-            optimize_graph_body(
-                &mut dead_plain,
-                &env,
-                &keys,
-                gpr_class,
-                None,
-                &model,
-                &machine
-            ),
+            optimize_graph_body(&mut dead_plain, aegraph_target),
             "unreferenced dead pure instruction with empty provenance should be eliminated"
         );
         assert!(dead_plain.blocks[0].instructions.is_empty());
 
         let mut spill_pinned = build(true, false);
         assert!(
-            !optimize_graph_body(
-                &mut spill_pinned,
-                &env,
-                &keys,
-                gpr_class,
-                None,
-                &model,
-                &machine
-            ),
+            !optimize_graph_body(&mut spill_pinned, aegraph_target),
             "register referenced by LocalStorageSlotId::Spill must not be treated as dead"
         );
         assert_eq!(spill_pinned.blocks[0].instructions.len(), 1);
 
         let mut with_work = build(false, true);
         assert!(
-            !optimize_graph_body(
-                &mut with_work,
-                &env,
-                &keys,
-                gpr_class,
-                None,
-                &model,
-                &machine
-            ),
+            !optimize_graph_body(&mut with_work, aegraph_target),
             "dead pure region carrying work/operation provenance must not be silently dropped"
         );
         assert_eq!(with_work.blocks[0].instructions.len(), 1);
@@ -1236,7 +1231,15 @@ mod tests {
 
         let machine = selected_instruction_analyses::FunctionMachineContext::baseline(&func, &env);
         assert!(optimize_graph_body(
-            &mut func, &env, &keys, gpr_class, None, &model, &machine
+            &mut func,
+            AeGraphTarget {
+                environment: &env,
+                keys: &keys,
+                gpr64_class: gpr_class,
+                proved_value_ranges: None,
+                model: &model,
+                machine: &machine,
+            },
         ));
         assert_eq!(func.blocks[0].instructions.len(), 1);
         let rewritten = &func.blocks[0].instructions[0];
@@ -1478,7 +1481,15 @@ mod tests {
 
         let machine = selected_instruction_analyses::FunctionMachineContext::baseline(&func, &env);
         assert!(optimize_graph_body(
-            &mut func, &env, &keys, gpr_class, None, &model, &machine
+            &mut func,
+            AeGraphTarget {
+                environment: &env,
+                keys: &keys,
+                gpr64_class: gpr_class,
+                proved_value_ranges: None,
+                model: &model,
+                machine: &machine,
+            },
         ));
         assert_eq!(
             func.virtual_registers[2].origin,

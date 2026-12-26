@@ -108,43 +108,44 @@ mod visibility;
 #[path = "analysis/vreg_ranges.rs"]
 mod vreg_ranges;
 
-pub(crate) use self::body::AeGraphBodyScratch;
+pub(crate) use self::body::{AeGraphBodyScratch, AeGraphTarget};
 pub(crate) use entry_ranges::EntryRanges;
 
 #[cfg(test)]
 use self::admission::is_pure_aegraph_inst;
+use self::body::graph_event;
 #[cfg(feature = "dag-trial")]
 use self::body::optimize_graph_body;
-use self::body::{graph_event, optimize_graph_body_with_scratch};
-use self::dp_extract::{DpExtraction, TargetCostModel};
+use self::dp_extract::DpExtraction;
+#[cfg(any(test, feature = "dag-bytes"))]
+use self::dp_extract::TargetCostModel;
 use self::egraph::{AeGraph, EClassId, ENode, RegFileClass};
 use self::emit_rows::{EmitRows, integer_value_to_u64};
 #[cfg(test)]
 use self::emit_rows::{checked_arithmetic_kind, make_operands, merge_provenance_into};
 use self::liveness::LiveImplicitUnits;
-#[cfg(any(test, feature = "dag-bytes"))]
-use self::region::RegionScratch;
-#[cfg(test)]
-use self::region::optimize_pure_region;
 #[cfg(feature = "dag-profile")]
 use self::region::schedule_peak_live_regs;
 #[cfg(any(test, feature = "dag-bytes"))]
+use self::region::{RegionContext, RegionScratch};
+#[cfg(any(test, feature = "dag-bytes"))]
 use operation_evidence::value_ranges::MachineValueRanges;
+#[cfg(test)]
 use register_environment::ValidatedTargetRegisterEnvironment;
 #[cfg(feature = "dag-bytes")]
 use register_model::RegisterUnitId;
 use register_model::{RegisterClassId, RegisterOperandAccess};
 #[cfg(test)]
 use register_model::{RegisterConstraintKey, RegisterInstructionConstraint};
-#[cfg(test)]
-use selected_instructions::VirtualRegister;
 #[cfg(any(test, feature = "dag-bytes"))]
 use selected_instructions::VirtualRegisterOrigin;
 #[cfg(feature = "dag-bytes")]
 use selected_instructions::compaction::{EdgeRegister, successor_registers};
+#[cfg(test)]
+use selected_instructions::{SelectedConstraintKeys, VirtualRegister};
 use selected_instructions::{
-    SelectedConstraintKeys, SelectedFunction, SelectedInstruction, SelectedInstructionId,
-    SelectedInstructionKind, SelectedInstructionProvenance, VirtualRegisterId,
+    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedInstructionProvenance, VirtualRegisterId,
 };
 #[cfg(feature = "dag-bytes")]
 use selected_instructions::{terminator_instruction, terminator_successors};
@@ -196,61 +197,38 @@ pub(crate) fn optimize_function_aegraph_with_model(
     model: &TargetCostModel,
     machine: &selected_instruction_analyses::FunctionMachineContext,
 ) -> bool {
-    let mut scratch = AeGraphBodyScratch::default();
-    optimize_function_aegraph_with_scratch(
+    AeGraphBodyScratch::default().optimize_function(
         function,
-        environment,
-        keys,
-        gpr64_class,
-        proved_value_ranges,
-        model,
-        machine,
-        &mut scratch,
+        AeGraphTarget {
+            environment,
+            keys,
+            gpr64_class,
+            proved_value_ranges,
+            model,
+            machine,
+        },
     )
 }
 
-/// Variant taking both an explicit [`TargetCostModel`] and recycled per-worker
-/// [`AeGraphBodyScratch`] buffers.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn optimize_function_aegraph_with_scratch(
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
-    gpr64_class: RegisterClassId,
-    proved_value_ranges: Option<EntryRanges<'_>>,
-    model: &TargetCostModel,
-    machine: &selected_instruction_analyses::FunctionMachineContext,
-    scratch: &mut AeGraphBodyScratch,
-) -> bool {
-    #[cfg(feature = "dag-trial")]
-    return trial::reuse::optimize(
-        function,
-        environment,
-        keys,
-        gpr64_class,
-        proved_value_ranges,
-        model,
-        |function| {
-            optimize_graph_body(
-                function,
-                environment,
-                keys,
-                gpr64_class,
-                proved_value_ranges,
-                model,
-                machine,
-            )
-        },
-    );
-    #[cfg(not(feature = "dag-trial"))]
-    optimize_graph_body_with_scratch(
-        function,
-        environment,
-        keys,
-        gpr64_class,
-        proved_value_ranges,
-        model,
-        machine,
-        scratch,
-    )
+impl AeGraphBodyScratch {
+    /// Optimizes pure basic-block expression DAGs in `function` reusing `self`'s
+    /// per-worker scratch buffers.
+    pub(crate) fn optimize_function(
+        &mut self,
+        function: &mut SelectedFunction,
+        target: AeGraphTarget<'_>,
+    ) -> bool {
+        #[cfg(feature = "dag-trial")]
+        return trial::reuse::optimize(
+            function,
+            target.environment,
+            target.keys,
+            target.gpr64_class,
+            target.proved_value_ranges,
+            target.model,
+            |function| optimize_graph_body(function, target),
+        );
+        #[cfg(not(feature = "dag-trial"))]
+        self.optimize_graph_body(function, target)
+    }
 }

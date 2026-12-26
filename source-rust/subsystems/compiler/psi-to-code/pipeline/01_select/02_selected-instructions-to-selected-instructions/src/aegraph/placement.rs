@@ -1028,27 +1028,29 @@ mod tests {
                 row(constant, 7),
             ];
             let mut temporary = Vec::new();
-            let (output, _) = optimize_pure_region(
-                &region,
-                None,
-                8,
-                &[1, 1, 1, 2, 1, 1, 1, 1],
-                &[None; 8],
-                &[None; 8],
-                &[false; 8],
-                &rows,
-                &TargetCostModel::for_architecture(target.architecture),
-                register_class,
-                &mut 6,
-                &mut 8,
-                &mut temporary,
-                &mut RegionScratch::new(8),
-                #[cfg(feature = "dag-profile")]
-                None,
-                #[cfg(feature = "dag-bytes")]
-                None,
-            )
-            .unwrap();
+            let (output, _) = RegionScratch::new(8)
+                .optimize_pure_region(
+                    &region,
+                    RegionContext {
+                        known_flags: None,
+                        virtual_register_capacity: 8,
+                        total_uses: &[1, 1, 1, 2, 1, 1, 1, 1],
+                        known_consts: &[None; 8],
+                        entry_ranges: &[None; 8],
+                        entry_range_lanes: None,
+                        is_vec128: &[false; 8],
+                        emit_rows: &rows,
+                        model: &TargetCostModel::for_architecture(target.architecture),
+                        gpr64_class: register_class,
+                    },
+                    (&mut 6, &mut 8),
+                    &mut temporary,
+                    #[cfg(feature = "dag-profile")]
+                    None,
+                    #[cfg(feature = "dag-bytes")]
+                    None,
+                )
+                .unwrap();
             assert_eq!(output.len(), 4);
             assert_eq!(temporary.len(), 1);
             assert_eq!(output[0].kind, SelectedInstructionKind::CopyI64);
@@ -1125,36 +1127,38 @@ mod tests {
             ];
             for from_range in [false, true] {
                 let mut capture = byte_capture::Capture::default();
-                let (output, _) = optimize_pure_region(
-                    &region,
-                    None,
-                    5,
-                    &[1, 1, 1, 2, 1],
-                    &[(!from_range).then_some(65536), None, None, None, None],
-                    &[
-                        if from_range {
-                            operation_evidence::value_ranges::ValueRange::new(65536, 65536)
-                        } else {
-                            None
+                let (output, _) = RegionScratch::new(5)
+                    .optimize_pure_region(
+                        &region,
+                        RegionContext {
+                            known_flags: None,
+                            virtual_register_capacity: 5,
+                            total_uses: &[1, 1, 1, 2, 1],
+                            known_consts: &[(!from_range).then_some(65536), None, None, None, None],
+                            entry_ranges: &[
+                                if from_range {
+                                    operation_evidence::value_ranges::ValueRange::new(65536, 65536)
+                                } else {
+                                    None
+                                },
+                                None,
+                                None,
+                                None,
+                                None,
+                            ],
+                            entry_range_lanes: None,
+                            is_vec128: &[false; 5],
+                            emit_rows: &rows,
+                            model: &TargetCostModel::for_architecture(target.architecture),
+                            gpr64_class: register_class,
                         },
+                        (&mut 3, &mut 5),
+                        &mut Vec::new(),
+                        #[cfg(feature = "dag-profile")]
                         None,
-                        None,
-                        None,
-                        None,
-                    ],
-                    &[false; 5],
-                    &rows,
-                    &TargetCostModel::for_architecture(target.architecture),
-                    register_class,
-                    &mut 3,
-                    &mut 5,
-                    &mut Vec::new(),
-                    &mut RegionScratch::new(5),
-                    #[cfg(feature = "dag-profile")]
-                    None,
-                    Some(&mut capture),
-                )
-                .unwrap();
+                        Some(&mut capture),
+                    )
+                    .unwrap();
                 assert_eq!(output.len(), 2);
                 assert!(matches!(
                     output[0].kind,
@@ -1224,21 +1228,22 @@ mod tests {
                     .unwrap(),
                 ];
                 let optimize = |known| {
-                    optimize_pure_region(
+                    RegionScratch::new(5).optimize_pure_region(
                         &region,
-                        None,
-                        5,
-                        &[1; 5],
-                        &[None, known, None, None, None],
-                        &[None; 5],
-                        &[false; 5],
-                        &rows,
-                        &TargetCostModel::for_architecture(target.architecture),
-                        register_class,
-                        &mut 3,
-                        &mut 5,
+                        RegionContext {
+                            known_flags: None,
+                            virtual_register_capacity: 5,
+                            total_uses: &[1; 5],
+                            known_consts: &[None, known, None, None, None],
+                            entry_ranges: &[None; 5],
+                            entry_range_lanes: None,
+                            is_vec128: &[false; 5],
+                            emit_rows: &rows,
+                            model: &TargetCostModel::for_architecture(target.architecture),
+                            gpr64_class: register_class,
+                        },
+                        (&mut 3, &mut 5),
                         &mut Vec::new(),
-                        &mut RegionScratch::new(5),
                         #[cfg(feature = "dag-profile")]
                         None,
                         #[cfg(feature = "dag-bytes")]
@@ -1312,27 +1317,29 @@ mod tests {
                     row(ENode::Const(255), 6),
                 ];
                 let mut scratch_registers = Vec::new();
-                let (output, _) = optimize_pure_region(
-                    &region,
-                    None,
-                    7,
-                    &[1, 1, 1, 1, 2, 1, 1],
-                    &[None, known, None, None, None, None, None],
-                    &[None; 7],
-                    &[false; 7],
-                    &rows,
-                    &TargetCostModel::for_architecture(target.architecture),
-                    register_class,
-                    &mut 5,
-                    &mut 7,
-                    &mut scratch_registers,
-                    &mut RegionScratch::new(7),
-                    #[cfg(feature = "dag-profile")]
-                    None,
-                    #[cfg(feature = "dag-bytes")]
-                    None,
-                )
-                .unwrap();
+                let (output, _) = RegionScratch::new(7)
+                    .optimize_pure_region(
+                        &region,
+                        RegionContext {
+                            known_flags: None,
+                            virtual_register_capacity: 7,
+                            total_uses: &[1, 1, 1, 1, 2, 1, 1],
+                            known_consts: &[None, known, None, None, None, None, None],
+                            entry_ranges: &[None; 7],
+                            entry_range_lanes: None,
+                            is_vec128: &[false; 7],
+                            emit_rows: &rows,
+                            model: &TargetCostModel::for_architecture(target.architecture),
+                            gpr64_class: register_class,
+                        },
+                        (&mut 5, &mut 7),
+                        &mut scratch_registers,
+                        #[cfg(feature = "dag-profile")]
+                        None,
+                        #[cfg(feature = "dag-bytes")]
+                        None,
+                    )
+                    .unwrap();
                 assert!(
                     scratch_registers.is_empty(),
                     "{:?} {offset}",
@@ -1676,21 +1683,22 @@ mod tests {
             // Previously `total_new_insts` undercounted those two copies (`1` vs `3`),
             // panicking `debug_assert_eq!(emitted.len(), total_new_insts)` in debug
             // builds and mis-scoring the tie-breaker in release builds.
-            let proposal = optimize_pure_region(
+            let proposal = RegionScratch::new(5).optimize_pure_region(
                 &region,
-                None,
-                5,
-                &[1, 1, 1, 1, 1],
-                &[None; 5],
-                &[None; 5],
-                &[false; 5],
-                &rows,
-                &TargetCostModel::for_architecture(target.architecture),
-                register_class,
-                &mut 3,
-                &mut 5,
+                RegionContext {
+                    known_flags: None,
+                    virtual_register_capacity: 5,
+                    total_uses: &[1, 1, 1, 1, 1],
+                    known_consts: &[None; 5],
+                    entry_ranges: &[None; 5],
+                    entry_range_lanes: None,
+                    is_vec128: &[false; 5],
+                    emit_rows: &rows,
+                    model: &TargetCostModel::for_architecture(target.architecture),
+                    gpr64_class: register_class,
+                },
+                (&mut 3, &mut 5),
                 &mut temporary,
-                &mut RegionScratch::new(5),
                 #[cfg(feature = "dag-profile")]
                 None,
                 #[cfg(feature = "dag-bytes")]

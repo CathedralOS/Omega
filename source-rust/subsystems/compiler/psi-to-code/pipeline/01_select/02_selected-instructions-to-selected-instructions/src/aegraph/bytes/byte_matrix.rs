@@ -490,21 +490,22 @@ pub(super) fn generate(
         let mut capture = byte_capture::Capture::default();
         let mut next_instruction = region.len() as u32;
         let mut next_register = INPUTS as u32 + next_instruction;
-        let proposal = optimize_pure_region(
+        let proposal = scratch.optimize_pure_region(
             &region,
-            None,
-            REGISTERS,
-            &uses,
-            &[None; REGISTERS],
-            &[None; REGISTERS],
-            &[false; REGISTERS],
-            &rows,
-            &model,
-            rows.mat_row.operands[0].class,
-            &mut next_instruction,
-            &mut next_register,
+            RegionContext {
+                known_flags: None,
+                virtual_register_capacity: REGISTERS,
+                total_uses: &uses,
+                known_consts: &[None; REGISTERS],
+                entry_ranges: &[None; REGISTERS],
+                entry_range_lanes: None,
+                is_vec128: &[false; REGISTERS],
+                emit_rows: &rows,
+                model: &model,
+                gpr64_class: rows.mat_row.operands[0].class,
+            },
+            (&mut next_instruction, &mut next_register),
             &mut temporaries,
-            &mut scratch,
             #[cfg(feature = "dag-profile")]
             None,
             Some(&mut capture),

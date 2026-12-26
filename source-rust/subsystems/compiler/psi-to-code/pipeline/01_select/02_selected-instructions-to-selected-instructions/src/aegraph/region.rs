@@ -169,194 +169,167 @@ impl RegionScratch {
     }
 }
 
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn optimize_pure_region(
-    region: &[SelectedInstruction],
-    known_flags: Option<KnownFlagOutcome>,
-    virtual_register_capacity: usize,
-    total_uses: &[u32],
-    known_consts: &[Option<u64>],
-    entry_ranges: &[Option<operation_evidence::value_ranges::ValueRange>],
-    is_vec128: &[bool],
-    emit_rows: &EmitRows<'_>,
-    model: &TargetCostModel,
-    gpr64_class: RegisterClassId,
-    next_inst_id: &mut u32,
-    next_vreg_id: &mut u32,
-    new_scratch_vregs: &mut Vec<VirtualRegister>,
-    scratch: &mut RegionScratch,
-    #[cfg(feature = "dag-profile")] profile: Option<&mut dag_profile::Block>,
-    #[cfg(feature = "dag-bytes")] capture: Option<&mut byte_capture::Capture>,
-) -> Option<(Vec<SelectedInstruction>, i64)> {
-    optimize_pure_region_with_lanes(
-        region,
-        known_flags,
-        virtual_register_capacity,
-        total_uses,
-        known_consts,
-        entry_ranges,
-        None,
-        is_vec128,
-        emit_rows,
-        model,
-        gpr64_class,
-        next_inst_id,
-        next_vreg_id,
-        new_scratch_vregs,
-        scratch,
-        #[cfg(feature = "dag-profile")]
-        profile,
-        #[cfg(feature = "dag-bytes")]
-        capture,
-    )
+#[derive(Clone, Copy)]
+pub(super) struct RegionContext<'a> {
+    pub(super) known_flags: Option<KnownFlagOutcome>,
+    pub(super) virtual_register_capacity: usize,
+    pub(super) total_uses: &'a [u32],
+    pub(super) known_consts: &'a [Option<u64>],
+    pub(super) entry_ranges: &'a [Option<operation_evidence::value_ranges::ValueRange>],
+    pub(super) entry_range_lanes: Option<&'a [super::egraph::VectorLaneWidth]>,
+    pub(super) is_vec128: &'a [bool],
+    pub(super) emit_rows: &'a EmitRows<'a>,
+    pub(super) model: &'a TargetCostModel,
+    pub(super) gpr64_class: RegisterClassId,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn optimize_pure_region_with_lanes(
-    region: &[SelectedInstruction],
-    known_flags: Option<KnownFlagOutcome>,
-    virtual_register_capacity: usize,
-    total_uses: &[u32],
-    known_consts: &[Option<u64>],
-    entry_ranges: &[Option<operation_evidence::value_ranges::ValueRange>],
-    entry_range_lanes: Option<&[super::egraph::VectorLaneWidth]>,
-    is_vec128: &[bool],
-    emit_rows: &EmitRows<'_>,
-    model: &TargetCostModel,
-    gpr64_class: RegisterClassId,
-    next_inst_id: &mut u32,
-    next_vreg_id: &mut u32,
-    new_scratch_vregs: &mut Vec<VirtualRegister>,
-    scratch: &mut RegionScratch,
-    #[cfg(feature = "dag-profile")] profile: Option<&mut dag_profile::Block>,
-    #[cfg(feature = "dag-bytes")] mut capture: Option<&mut byte_capture::Capture>,
-) -> Option<(Vec<SelectedInstruction>, i64)> {
-    if region.len() >= NO_REGION_POS as usize {
-        return None;
-    }
-    scratch.reset_touched();
-
-    // Count uses internal to this region so we know which defs are live-out.
-    for inst in region {
-        let destination = inst.operands[inst.operands.len() - 1].virtual_register;
-        let destination_index = destination.0 as usize;
-        if destination_index < virtual_register_capacity {
-            scratch.touched_vregs.push(destination.0);
-            scratch.vregs[destination_index].defined_in_region = true;
+impl RegionScratch {
+    pub(super) fn optimize_pure_region(
+        &mut self,
+        region: &[SelectedInstruction],
+        context: RegionContext<'_>,
+        (next_inst_id, next_vreg_id): (&mut u32, &mut u32),
+        new_scratch_vregs: &mut Vec<VirtualRegister>,
+        #[cfg(feature = "dag-profile")] profile: Option<&mut dag_profile::Block>,
+        #[cfg(feature = "dag-bytes")] mut capture: Option<&mut byte_capture::Capture>,
+    ) -> Option<(Vec<SelectedInstruction>, i64)> {
+        let scratch = self;
+        let RegionContext {
+            known_flags,
+            virtual_register_capacity,
+            total_uses,
+            known_consts,
+            entry_ranges,
+            entry_range_lanes,
+            is_vec128,
+            emit_rows,
+            model,
+            gpr64_class,
+        } = context;
+        if region.len() >= NO_REGION_POS as usize {
+            return None;
         }
-        for operand in &inst.operands[..inst.operands.len() - 1] {
-            let operand_index = operand.virtual_register.0 as usize;
-            if operand_index < virtual_register_capacity {
-                scratch.touched_vregs.push(operand.virtual_register.0);
-                scratch.vregs[operand_index].internal_uses =
-                    scratch.vregs[operand_index].internal_uses.saturating_add(1);
-            }
-        }
-    }
+        scratch.reset_touched();
 
-    // Identify live-out roots (defined in region, used outside region).
-    for (position, inst) in region.iter().enumerate() {
-        let destination = inst.operands[inst.operands.len() - 1].virtual_register;
-        let destination_index = destination.0 as usize;
-        if total_uses[destination_index] > scratch.vregs[destination_index].internal_uses {
-            scratch.live_out_vregs.push((destination, position));
-        }
-    }
-    if scratch.live_out_vregs.is_empty() {
-        // Only a pure region with no live clobbers, provenance obligations/work,
-        // or demanded results can be replaced by the empty sequence. Edge and
-        // memory operations have already been excluded by the region boundary.
-        if region.iter().all(|row| {
-            row.provenance.work.is_empty()
-                && row.provenance.obligations.is_empty()
-                && row.provenance.operations.is_empty()
-                && row.provenance.edges.is_empty()
-                && row.provenance.inlined_obligations().is_empty()
-                && row
-                    .clobbers
-                    .iter()
-                    .all(|unit| !scratch.region_live_units.contains(unit))
-        }) {
-            #[cfg(feature = "dag-bytes")]
-            if let Some(capture) = capture {
-                capture.empty();
-            }
-            #[cfg(feature = "dag-trial")]
-            if scratch
-                .decision
-                .as_ref()
-                .is_some_and(|control| !control.inspect(model.arch, region, &[], true))
-            {
-                return None;
-            }
-            copy_validation::check(region, &[], total_uses, known_consts, emit_rows)?;
-            return Some((Vec::new(), 0));
-        }
-        return None;
-    }
-
-    // Recycle AeGraph across pure regions so steady-state regions make zero heap allocs.
-    let estimated_nodes = region.len().saturating_mul(2).max(16);
-    let mut graph = std::mem::replace(&mut scratch.egraph, AeGraph::empty());
-    graph.reset_for(estimated_nodes);
-    let mut saturate_scratch_slot = std::mem::take(&mut scratch.saturate_scratch);
-    let mut dp_scratch_slot = std::mem::take(&mut scratch.dp_scratch);
-    let mut dp_schedule_slot = std::mem::take(&mut scratch.dp_schedule);
-    let mut dp_emitted_slot = std::mem::take(&mut scratch.dp_emitted);
-    let mut classes_slot = std::mem::take(&mut scratch.classes);
-    let result = (|| -> Option<(Vec<SelectedInstruction>, i64)> {
-        let register_to_class = &mut scratch.vregs;
-
-        let get_or_external = |graph: &mut AeGraph,
-                               register_to_class: &mut [RegionVregSlot],
-                               register: VirtualRegisterId|
-         -> EClassId {
-            let register_index = register.0 as usize;
-            if register_to_class[register_index].register_to_class != NO_REGION_POS {
-                return graph.find(EClassId(
-                    register_to_class[register_index].register_to_class,
-                ));
-            }
-            let leaf = if is_vec128[register_index] {
-                ENode::ExternalVec(register)
-            } else {
-                ENode::External(register)
-            };
-            let class = graph.add(leaf);
-            if !is_vec128[register_index]
-                && let Some(value) = known_consts[register_index]
-            {
-                graph.add_equivalent(class, ENode::Const(value));
-            }
-            if let Some(range) = entry_ranges[register_index] {
-                let lane = entry_range_lanes
-                    .and_then(|lanes| lanes.get(register_index).copied())
-                    .unwrap_or(super::egraph::VectorLaneWidth::Any);
-                graph.refine_value_range_with_lane(class, range, lane);
-            }
-            let canon = graph.find(class);
-            register_to_class[register_index].register_to_class = canon.0;
-            canon
-        };
-
-        // Baseline cost of the unoptimized region (sum of latencies of instructions
-        // currently in the region).
-        let mut baseline_cycles: u32 = 0;
-        let mut checked_arithmetic = Vec::new();
-        // Price regions made entirely of untied Vec128 rows. Destructive
-        // SSE operands and wider registers remain graph boundaries.
-        let vector_region = model.prices_simd()
-            && region.iter().all(|instruction| {
-                instruction
-                    .operands
-                    .last()
-                    .is_some_and(|destination| is_vec128[destination.virtual_register.0 as usize])
-            });
-
-        for (original_position, inst) in region.iter().enumerate() {
+        // Count uses internal to this region so we know which defs are live-out.
+        for inst in region {
             let destination = inst.operands[inst.operands.len() - 1].virtual_register;
-            #[allow(clippy::wildcard_enum_match_arm)]
+            let destination_index = destination.0 as usize;
+            if destination_index < virtual_register_capacity {
+                scratch.touched_vregs.push(destination.0);
+                scratch.vregs[destination_index].defined_in_region = true;
+            }
+            for operand in &inst.operands[..inst.operands.len() - 1] {
+                let operand_index = operand.virtual_register.0 as usize;
+                if operand_index < virtual_register_capacity {
+                    scratch.touched_vregs.push(operand.virtual_register.0);
+                    scratch.vregs[operand_index].internal_uses =
+                        scratch.vregs[operand_index].internal_uses.saturating_add(1);
+                }
+            }
+        }
+
+        // Identify live-out roots (defined in region, used outside region).
+        for (position, inst) in region.iter().enumerate() {
+            let destination = inst.operands[inst.operands.len() - 1].virtual_register;
+            let destination_index = destination.0 as usize;
+            if total_uses[destination_index] > scratch.vregs[destination_index].internal_uses {
+                scratch.live_out_vregs.push((destination, position));
+            }
+        }
+        if scratch.live_out_vregs.is_empty() {
+            // Only a pure region with no live clobbers, provenance obligations/work,
+            // or demanded results can be replaced by the empty sequence. Edge and
+            // memory operations have already been excluded by the region boundary.
+            if region.iter().all(|row| {
+                row.provenance.work.is_empty()
+                    && row.provenance.obligations.is_empty()
+                    && row.provenance.operations.is_empty()
+                    && row.provenance.edges.is_empty()
+                    && row.provenance.inlined_obligations().is_empty()
+                    && row
+                        .clobbers
+                        .iter()
+                        .all(|unit| !scratch.region_live_units.contains(unit))
+            }) {
+                #[cfg(feature = "dag-bytes")]
+                if let Some(capture) = capture {
+                    capture.empty();
+                }
+                #[cfg(feature = "dag-trial")]
+                if scratch
+                    .decision
+                    .as_ref()
+                    .is_some_and(|control| !control.inspect(model.arch, region, &[], true))
+                {
+                    return None;
+                }
+                copy_validation::check(region, &[], total_uses, known_consts, emit_rows)?;
+                return Some((Vec::new(), 0));
+            }
+            return None;
+        }
+
+        // Recycle AeGraph across pure regions so steady-state regions make zero heap allocs.
+        let estimated_nodes = region.len().saturating_mul(2).max(16);
+        let mut graph = std::mem::replace(&mut scratch.egraph, AeGraph::empty());
+        graph.reset_for(estimated_nodes);
+        let mut saturate_scratch_slot = std::mem::take(&mut scratch.saturate_scratch);
+        let mut dp_scratch_slot = std::mem::take(&mut scratch.dp_scratch);
+        let mut dp_schedule_slot = std::mem::take(&mut scratch.dp_schedule);
+        let mut dp_emitted_slot = std::mem::take(&mut scratch.dp_emitted);
+        let mut classes_slot = std::mem::take(&mut scratch.classes);
+        let result = (|| -> Option<(Vec<SelectedInstruction>, i64)> {
+            let register_to_class = &mut scratch.vregs;
+
+            let get_or_external = |graph: &mut AeGraph,
+                                   register_to_class: &mut [RegionVregSlot],
+                                   register: VirtualRegisterId|
+             -> EClassId {
+                let register_index = register.0 as usize;
+                if register_to_class[register_index].register_to_class != NO_REGION_POS {
+                    return graph.find(EClassId(
+                        register_to_class[register_index].register_to_class,
+                    ));
+                }
+                let leaf = if is_vec128[register_index] {
+                    ENode::ExternalVec(register)
+                } else {
+                    ENode::External(register)
+                };
+                let class = graph.add(leaf);
+                if !is_vec128[register_index]
+                    && let Some(value) = known_consts[register_index]
+                {
+                    graph.add_equivalent(class, ENode::Const(value));
+                }
+                if let Some(range) = entry_ranges[register_index] {
+                    let lane = entry_range_lanes
+                        .and_then(|lanes| lanes.get(register_index).copied())
+                        .unwrap_or(super::egraph::VectorLaneWidth::Any);
+                    graph.refine_value_range_with_lane(class, range, lane);
+                }
+                let canon = graph.find(class);
+                register_to_class[register_index].register_to_class = canon.0;
+                canon
+            };
+
+            // Baseline cost of the unoptimized region (sum of latencies of instructions
+            // currently in the region).
+            let mut baseline_cycles: u32 = 0;
+            let mut checked_arithmetic = Vec::new();
+            // Price regions made entirely of untied Vec128 rows. Destructive
+            // SSE operands and wider registers remain graph boundaries.
+            let vector_region = model.prices_simd()
+                && region.iter().all(|instruction| {
+                    instruction.operands.last().is_some_and(|destination| {
+                        is_vec128[destination.virtual_register.0 as usize]
+                    })
+                });
+
+            for (original_position, inst) in region.iter().enumerate() {
+                let destination = inst.operands[inst.operands.len() - 1].virtual_register;
+                #[allow(clippy::wildcard_enum_match_arm)]
         // Only instructions admitted by `is_pure_aegraph_inst` enter this loop.
         let class = match inst.kind {
             SelectedInstructionKind::MaterializeI64 { value } => {
@@ -870,874 +843,906 @@ pub(super) fn optimize_pure_region_with_lanes(
             }
             _ => return None,
         };
-            // A single-definition word can first acquire a bound inside this
-            // region. Refine its result class even when a bit-for-bit copy reuses
-            // an existing class. Extensions have their own class, so their bounds
-            // never transfer back to an unnormalized input. Packed facts bound lanes.
-            let destination_index = destination.0 as usize;
-            if vector_region && inst.kind != SelectedInstructionKind::PackedCopy128Reg {
-                // Before saturation each vector producer has exactly one form.
-                // Reuse its target price instead of decoding the selected row again.
-                let [original] = graph.class_nodes(class) else {
-                    return None;
-                };
-                scratch
-                    .simd_costs
-                    .push(model.node_cost(graph.node(*original)));
-            }
-            if !is_vec128[destination_index]
-                && let Some(range) = entry_ranges[destination_index]
-            {
-                graph.refine_value_range(class, range);
-            }
-            register_to_class[destination_index].register_to_class = class.0;
-        }
-
-        let caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);
-        let pre_saturation_nodes = graph.node_count();
-        let saturation_changed = rewrites::saturate_with_scratch(
-            &mut graph,
-            caps,
-            MAX_SATURATION_ITERS,
-            &mut saturate_scratch_slot,
-        );
-        #[cfg(all(
-            not(feature = "dag-bytes"),
-            not(feature = "dag-profile"),
-            not(feature = "dag-trial")
-        ))]
-        if region.len() == 1
-            && !saturation_changed
-            && graph.node_count() == pre_saturation_nodes
-            && graph.all_canonical()
-            && scratch.live_out_vregs.len() == 1
-        {
-            let root_raw = scratch.vregs[scratch.live_out_vregs[0].0.0 as usize].register_to_class;
-            if root_raw != NO_REGION_POS {
-                let root_class = EClassId(root_raw);
-                if graph.class_nodes(root_class).len() == 1 && graph.const_val(root_class).is_none()
+                // A single-definition word can first acquire a bound inside this
+                // region. Refine its result class even when a bit-for-bit copy reuses
+                // an existing class. Extensions have their own class, so their bounds
+                // never transfer back to an unnormalized input. Packed facts bound lanes.
+                let destination_index = destination.0 as usize;
+                if vector_region && inst.kind != SelectedInstructionKind::PackedCopy128Reg {
+                    // Before saturation each vector producer has exactly one form.
+                    // Reuse its target price instead of decoding the selected row again.
+                    let [original] = graph.class_nodes(class) else {
+                        return None;
+                    };
+                    scratch
+                        .simd_costs
+                        .push(model.node_cost(graph.node(*original)));
+                }
+                if !is_vec128[destination_index]
+                    && let Some(range) = entry_ranges[destination_index]
                 {
-                    return None;
+                    graph.refine_value_range(class, range);
+                }
+                register_to_class[destination_index].register_to_class = class.0;
+            }
+
+            let caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);
+            let pre_saturation_nodes = graph.node_count();
+            let saturation_changed =
+                saturate_scratch_slot.saturate(&mut graph, caps, MAX_SATURATION_ITERS);
+            #[cfg(all(
+                not(feature = "dag-bytes"),
+                not(feature = "dag-profile"),
+                not(feature = "dag-trial")
+            ))]
+            if region.len() == 1
+                && !saturation_changed
+                && graph.node_count() == pre_saturation_nodes
+                && graph.all_canonical()
+                && scratch.live_out_vregs.len() == 1
+            {
+                let root_raw =
+                    scratch.vregs[scratch.live_out_vregs[0].0.0 as usize].register_to_class;
+                if root_raw != NO_REGION_POS {
+                    let root_class = EClassId(root_raw);
+                    if graph.class_nodes(root_class).len() == 1
+                        && graph.const_val(root_class).is_none()
+                    {
+                        return None;
+                    }
                 }
             }
-        }
-        let _ = (pre_saturation_nodes, saturation_changed);
-        #[cfg(feature = "dag-bytes")]
-        if let Some(capture) = capture.as_deref_mut() {
-            capture
-                .exact_positions
-                .extend(checked_arithmetic.iter().map(|entry| entry.1));
-        }
-        for (result, ..) in &mut checked_arithmetic {
-            *result = graph.find_const(*result);
-        }
-        checked_arithmetic
-            .sort_unstable_by_key(|&(result, original_position, ..)| (result.0, original_position));
+            let _ = (pre_saturation_nodes, saturation_changed);
+            #[cfg(feature = "dag-bytes")]
+            if let Some(capture) = capture.as_deref_mut() {
+                capture
+                    .exact_positions
+                    .extend(checked_arithmetic.iter().map(|entry| entry.1));
+            }
+            for (result, ..) in &mut checked_arithmetic {
+                *result = graph.find_const(*result);
+            }
+            checked_arithmetic.sort_unstable_by_key(|&(result, original_position, ..)| {
+                (result.0, original_position)
+            });
 
-        scratch
-            .root_classes
-            .extend(scratch.live_out_vregs.iter().map(|&(register, _)| {
-                let raw = scratch.vregs[register.0 as usize].register_to_class;
-                debug_assert_ne!(raw, NO_REGION_POS, "root defined");
-                graph.find_const(EClassId(raw))
-            }));
-        let mut prices = std::cell::RefCell::new(byte_cost::RegionPrices::default());
-        let dp = DpExtraction::solve_legal_roots_in(
-            &graph,
-            model,
-            &scratch.root_classes,
-            super::dp_extract::DpSolveCallbacks {
-                can_emit: |node| emit_rows.can_emit_node(node, &scratch.region_live_units),
-                price: |node| prices.borrow_mut().node_bytes(&graph, emit_rows, node),
-                preserves_exact: |class: EClassId, node| {
-                    if checked_arithmetic.is_empty() {
-                        return true;
-                    }
-                    let start =
-                        checked_arithmetic.partition_point(|(result, ..)| result.0 < class.0);
-                    let mut has_exact_entry = false;
-                    for &(result, _, checked, obligation, accepted_fact) in
-                        &checked_arithmetic[start..]
-                    {
-                        if result != class {
-                            break;
-                        }
-                        has_exact_entry = true;
-                        if checked_arithmetic_kind(&graph, checked, node, obligation, accepted_fact)
-                            .is_some()
-                        {
+            scratch
+                .root_classes
+                .extend(scratch.live_out_vregs.iter().map(|&(register, _)| {
+                    let raw = scratch.vregs[register.0 as usize].register_to_class;
+                    debug_assert_ne!(raw, NO_REGION_POS, "root defined");
+                    graph.find_const(EClassId(raw))
+                }));
+            let mut prices = std::cell::RefCell::new(byte_cost::RegionPrices::default());
+            let dp = DpExtraction::solve_legal_roots_in(
+                &graph,
+                model,
+                &scratch.root_classes,
+                super::dp_extract::DpSolveCallbacks {
+                    can_emit: |node| emit_rows.can_emit_node(node, &scratch.region_live_units),
+                    price: |node| prices.borrow_mut().node_bytes(&graph, emit_rows, node),
+                    preserves_exact: |class: EClassId, node| {
+                        if checked_arithmetic.is_empty() {
                             return true;
                         }
-                    }
-                    !has_exact_entry
+                        let start =
+                            checked_arithmetic.partition_point(|(result, ..)| result.0 < class.0);
+                        let mut has_exact_entry = false;
+                        for &(result, _, checked, obligation, accepted_fact) in
+                            &checked_arithmetic[start..]
+                        {
+                            if result != class {
+                                break;
+                            }
+                            has_exact_entry = true;
+                            if checked_arithmetic_kind(
+                                &graph,
+                                checked,
+                                node,
+                                obligation,
+                                accepted_fact,
+                            )
+                            .is_some()
+                            {
+                                return true;
+                            }
+                        }
+                        !has_exact_entry
+                    },
                 },
-            },
-            &mut dp_scratch_slot,
-        )?;
-        let schedule = dp.schedule_roots_into(
-            &graph,
-            &scratch.root_classes,
-            &mut dp_schedule_slot,
-            &mut dp_emitted_slot,
-        );
-        #[cfg(feature = "dag-profile")]
-        if let Some(profile) = profile {
-            if profile.record(&graph, model, &scratch.root_classes, &dp, schedule) {
+                &mut dp_scratch_slot,
+            )?;
+            let schedule = dp.schedule_roots_into(
+                &graph,
+                &scratch.root_classes,
+                &mut dp_schedule_slot,
+                &mut dp_emitted_slot,
+            );
+            #[cfg(feature = "dag-profile")]
+            if let Some(profile) = profile {
+                if profile.record(&graph, model, &scratch.root_classes, &dp, schedule) {
+                    return None;
+                }
+                if model.arch == Architecture::Aarch64 && schedule_oracle::enabled() {
+                    if checked_arithmetic.is_empty() {
+                        schedule_oracle::report(
+                            &graph,
+                            model,
+                            &scratch.root_classes,
+                            &dp,
+                            &schedule,
+                            emit_rows,
+                            &scratch.region_live_units,
+                        );
+                    } else {
+                        eprintln!("DAG schedule skipped checked_arithmetic");
+                    }
+                }
+            }
+
+            // Track original last use of external virtual registers so we never define a
+            // live-out root early in the schedule while an external register that
+            // originally died at or before that root's definition is still live.
+            if schedule.len() >= NO_REGION_POS as usize {
                 return None;
             }
-            if model.arch == Architecture::Aarch64 && schedule_oracle::enabled() {
-                if checked_arithmetic.is_empty() {
-                    schedule_oracle::report(
-                        &graph,
-                        model,
-                        &scratch.root_classes,
-                        &dp,
-                        &schedule,
-                        emit_rows,
-                        &scratch.region_live_units,
-                    );
-                } else {
-                    eprintln!("DAG schedule skipped checked_arithmetic");
-                }
-            }
-        }
-
-        // Track original last use of external virtual registers so we never define a
-        // live-out root early in the schedule while an external register that
-        // originally died at or before that root's definition is still live.
-        if schedule.len() >= NO_REGION_POS as usize {
-            return None;
-        }
-        for (original_position, inst) in region.iter().enumerate() {
-            for operand in &inst.operands {
-                if operand.access == RegisterOperandAccess::Def {
-                    continue;
-                }
-                let operand_index = operand.virtual_register.0 as usize;
-                if operand_index < virtual_register_capacity
-                    && !scratch.vregs[operand_index].defined_in_region
-                {
-                    if scratch.vregs[operand_index].original_last_external_use == NO_REGION_POS {
-                        scratch
-                            .used_external_registers
-                            .push(operand.virtual_register);
+            for (original_position, inst) in region.iter().enumerate() {
+                for operand in &inst.operands {
+                    if operand.access == RegisterOperandAccess::Def {
+                        continue;
                     }
-                    scratch.vregs[operand_index].original_last_external_use =
-                        original_position as u32;
+                    let operand_index = operand.virtual_register.0 as usize;
+                    if operand_index < virtual_register_capacity
+                        && !scratch.vregs[operand_index].defined_in_region
+                    {
+                        if scratch.vregs[operand_index].original_last_external_use == NO_REGION_POS
+                        {
+                            scratch
+                                .used_external_registers
+                                .push(operand.virtual_register);
+                        }
+                        scratch.vregs[operand_index].original_last_external_use =
+                            original_position as u32;
+                    }
                 }
             }
-        }
-        #[cfg(feature = "dag-bytes")]
-        if let Some(capture) = capture.as_deref_mut() {
-            capture.record(&graph, model, &dp, schedule, emit_rows, scratch);
-        }
-        let class_count = graph.class_count();
-        let classes = &mut classes_slot;
-        classes.clear();
-        classes.resize(class_count, RegionClassSlot::default());
-        for (schedule_index, &class) in schedule.iter().enumerate() {
-            let root = graph.find_const(class);
-            classes[root.0 as usize].schedule_position = schedule_index as u32;
-            let cost = dp.class_cost(&graph, root)?;
-            let node = graph.node(cost.best_node);
-            let (children, child_count) = node.children();
-            for &child in &children[..child_count] {
-                let child_root = graph.find_const(child);
-                if let Some(child_cost) = dp.class_cost(&graph, child_root)
-                    && let ENode::External(register) | ENode::ExternalVec(register) =
-                        graph.node(child_cost.best_node)
+            #[cfg(feature = "dag-bytes")]
+            if let Some(capture) = capture.as_deref_mut() {
+                capture.record(&graph, model, &dp, schedule, emit_rows, scratch);
+            }
+            let class_count = graph.class_count();
+            let classes = &mut classes_slot;
+            classes.clear();
+            classes.resize(class_count, RegionClassSlot::default());
+            for (schedule_index, &class) in schedule.iter().enumerate() {
+                let root = graph.find_const(class);
+                classes[root.0 as usize].schedule_position = schedule_index as u32;
+                let cost = dp.class_cost(&graph, root)?;
+                let node = graph.node(cost.best_node);
+                let (children, child_count) = node.children();
+                for &child in &children[..child_count] {
+                    let child_root = graph.find_const(child);
+                    if let Some(child_cost) = dp.class_cost(&graph, child_root)
+                        && let ENode::External(register) | ENode::ExternalVec(register) =
+                            graph.node(child_cost.best_node)
+                        && (register.0 as usize) < virtual_register_capacity
+                    {
+                        scratch.vregs[register.0 as usize].new_last_external_use =
+                            schedule_index as u32;
+                    }
+                }
+            }
+            for &(destination_register, _) in &scratch.live_out_vregs {
+                let root_class =
+                    graph.find_const(scratch.vreg_class_at(destination_register.0 as usize)?);
+                let cost = dp.class_cost(&graph, root_class)?;
+                if let ENode::External(register) | ENode::ExternalVec(register) =
+                    graph.node(cost.best_node)
                     && (register.0 as usize) < virtual_register_capacity
                 {
                     scratch.vregs[register.0 as usize].new_last_external_use =
-                        schedule_index as u32;
+                        schedule.len() as u32;
                 }
             }
-        }
-        for &(destination_register, _) in &scratch.live_out_vregs {
-            let root_class =
-                graph.find_const(scratch.vreg_class_at(destination_register.0 as usize)?);
-            let cost = dp.class_cost(&graph, root_class)?;
-            if let ENode::External(register) | ENode::ExternalVec(register) =
-                graph.node(cost.best_node)
-                && (register.0 as usize) < virtual_register_capacity
-            {
-                scratch.vregs[register.0 as usize].new_last_external_use = schedule.len() as u32;
-            }
-        }
 
-        // Account for any CopyI64 / PackedCopy128Reg needed when a live-out root
-        // simplifies to an External vreg or shares an e-class with an earlier live-out root.
-        let mut external_copies = Vec::new();
-        let mut internal_outputs = Vec::new();
-        for &(destination_register, original_position) in &scratch.live_out_vregs {
-            let root_class =
-                graph.find_const(scratch.vreg_class_at(destination_register.0 as usize)?);
-            let cost = dp.class_cost(&graph, root_class)?;
-            if let ENode::External(source) | ENode::ExternalVec(source) = graph.node(cost.best_node)
-            {
-                if is_vec128[destination_register.0 as usize] && emit_rows.vec.copy_128.is_none() {
-                    return None;
-                }
-                if source != destination_register {
-                    external_copies.push((source, destination_register, original_position));
-                }
-            } else if classes[root_class.0 as usize].primary_root.is_none()
-                && classes[root_class.0 as usize].schedule_position != NO_REGION_POS
-                && {
-                    let schedule_index = classes[root_class.0 as usize].schedule_position as usize;
-                    !scratch.used_external_registers.iter().any(|&register| {
-                        let register_index = register.0 as usize;
-                        scratch
-                            .orig_last_ext_use_at(register_index)
-                            .is_some_and(|last_use| last_use <= original_position)
-                            && scratch
-                                .new_last_ext_use_at(register_index)
-                                .is_some_and(|last_use| last_use > schedule_index)
-                    })
-                }
-            {
-                classes[root_class.0 as usize].primary_root =
-                    Some((destination_register, original_position));
-            } else {
-                if is_vec128[destination_register.0 as usize] && emit_rows.vec.copy_128.is_none() {
-                    return None;
-                }
-                internal_outputs.push((root_class, destination_register, original_position));
-            }
-        }
-
-        // A later external source can overlap an earlier output. Preserve the
-        // sources before writing any such outputs. A repeated input also needs
-        // one preservation copy, shared across all its destinations.
-        let needs_ext_scratch =
-            external_copies
-                .iter()
-                .enumerate()
-                .any(|(index, &(_, _, position))| {
-                    external_copies[index + 1..].iter().any(|&(source, _, _)| {
-                        scratch
-                            .orig_last_ext_use_at(source.0 as usize)
-                            .is_some_and(|last| last <= position)
-                    })
-                });
-        let mut preserved = Vec::new();
-        for (index, &(source, _, _)) in external_copies.iter().enumerate() {
-            if (needs_ext_scratch
-                || external_copies[index + 1..]
-                    .iter()
-                    .any(|&(later, _, _)| later == source))
-                && !preserved.iter().any(|&(prior, _)| prior == source)
-            {
-                preserved.push((source, None));
-            }
-        }
-        // Only search for a new order if the current one needs a temporary.
-        // Materialize each class in its first output and fan out from there.
-        // Defer cyclic writes. Oversized regions keep the plan above.
-        let mut direct = if !preserved.is_empty()
-            || internal_outputs
-                .iter()
-                .any(|&(class, _, _)| classes[class.0 as usize].primary_root.is_none())
-        {
-            placement::schedule_with_policy(
-                model.search,
-                &graph,
-                &dp,
-                schedule,
-                &scratch.live_out_vregs,
-                &scratch.root_classes,
-                model.arch,
-                |node| {
-                    if !emit_rows.can_emit_node(node, &scratch.region_live_units) {
+            // Account for any CopyI64 / PackedCopy128Reg needed when a live-out root
+            // simplifies to an External vreg or shares an e-class with an earlier live-out root.
+            let mut external_copies = Vec::new();
+            let mut internal_outputs = Vec::new();
+            for &(destination_register, original_position) in &scratch.live_out_vregs {
+                let root_class =
+                    graph.find_const(scratch.vreg_class_at(destination_register.0 as usize)?);
+                let cost = dp.class_cost(&graph, root_class)?;
+                if let ENode::External(source) | ENode::ExternalVec(source) =
+                    graph.node(cost.best_node)
+                {
+                    if is_vec128[destination_register.0 as usize]
+                        && emit_rows.vec.copy_128.is_none()
+                    {
                         return None;
                     }
-                    prices.borrow_mut().node_bytes(&graph, emit_rows, node)
-                },
-                |class, source| {
-                    let last_use = scratch.orig_last_ext_use_at(source.0 as usize)?;
-                    // The class also carries singleton ranges and folded facts
-                    // proved during saturation, beyond literal producers.
-                    let literal = graph.const_val(class).filter(|&value| {
-                        let node = ENode::Const(value);
-                        // A larger encoding costs at least as much as saving
-                        // the input. Use the encoder for shifted and inverted
-                        // immediates too, independent of the source width.
-                        let bytes = match model.arch {
-                            Architecture::X86_64 => 5,
-                            Architecture::Aarch64 => 4,
-                            Architecture::Alpha
-                            | Architecture::Riscv64
-                            | Architecture::Wasm32
-                            | Architecture::Wasm64 => {
-                                return false;
-                            }
-                        };
-                        model.node_latency(node) == 1
-                            && emit_rows.can_emit_node(node, &scratch.region_live_units)
-                            && prices.borrow_mut().node_bytes(&graph, emit_rows, node)
-                                == Some(bytes)
-                    });
-                    Some((last_use, literal))
-                },
-            )
-        } else {
-            None
-        };
-        // Placement can replace a computation (or an external input via a
-        // rematerialized literal) and discard private producers. Charge just
-        // the surviving work.
-        let mut new_cycles: u32 = 0;
-        let mut new_inst_count: usize = 0;
-        let original_cost_count = scratch.simd_costs.len();
-        for &class in direct
-            .as_ref()
-            .map_or(schedule, |plan| plan.order.as_slice())
-        {
-            let best = graph.node(dp.class_cost(&graph, class)?.best_node);
-            let emitted_node = direct
-                .as_ref()
-                .and_then(|plan| plan.replacement(&graph, class))
-                .unwrap_or(best);
-            if matches!(emitted_node, ENode::External(_) | ENode::ExternalVec(_)) {
-                continue;
-            }
-            let operation = model.node_cost(emitted_node);
-            new_cycles = new_cycles.saturating_add(operation.latency);
-            if vector_region {
-                scratch.simd_costs.push(operation);
-            }
-            new_inst_count += 1;
-        }
-        if let Some(placement) = &direct {
-            external_copies.clear();
-            internal_outputs.clear();
-            preserved.clear();
-            for slot in classes.iter_mut() {
-                slot.primary_root = None;
-            }
-            for (&class, &(destination, position)) in
-                scratch.root_classes.iter().zip(&scratch.live_out_vregs)
-            {
-                let primary = &mut classes[class.0 as usize].primary_root;
-                if placement.deferred[class.0 as usize] || primary.is_some() {
-                    internal_outputs.push((class, destination, position));
-                } else {
-                    *primary = Some((destination, position));
-                }
-            }
-        }
-        // Preserve the original virtual register, instruction ID, and provenance for
-        // any region-internal operand of a checked-arithmetic instruction so
-        // `FactTransportAccounting` can verify both operands against Stage 04.
-        if !checked_arithmetic.is_empty() {
-            for &(_, original_position, ..) in &checked_arithmetic {
-                for operand_reg in region[original_position].vreg_uses() {
-                    let raw_class = scratch.vregs[operand_reg.0 as usize].register_to_class;
-                    if raw_class == NO_REGION_POS {
-                        continue;
+                    if source != destination_register {
+                        external_copies.push((source, destination_register, original_position));
                     }
-                    let operand_class = graph.find_const(EClassId(raw_class));
-                    if classes[operand_class.0 as usize].primary_root.is_some()
-                        || classes[operand_class.0 as usize].checked_operand.is_some()
-                    {
-                        continue;
-                    }
-                    if let Some(def_position) =
-                        region[..original_position].iter().rposition(|inst| {
-                            inst.operands.last().is_some_and(|operand| {
-                                operand.access.writes() && operand.virtual_register == operand_reg
-                            })
+                } else if classes[root_class.0 as usize].primary_root.is_none()
+                    && classes[root_class.0 as usize].schedule_position != NO_REGION_POS
+                    && {
+                        let schedule_index =
+                            classes[root_class.0 as usize].schedule_position as usize;
+                        !scratch.used_external_registers.iter().any(|&register| {
+                            let register_index = register.0 as usize;
+                            scratch
+                                .orig_last_ext_use_at(register_index)
+                                .is_some_and(|last_use| last_use <= original_position)
+                                && scratch
+                                    .new_last_ext_use_at(register_index)
+                                    .is_some_and(|last_use| last_use > schedule_index)
                         })
+                    }
+                {
+                    classes[root_class.0 as usize].primary_root =
+                        Some((destination_register, original_position));
+                } else {
+                    if is_vec128[destination_register.0 as usize]
+                        && emit_rows.vec.copy_128.is_none()
                     {
-                        classes[operand_class.0 as usize].checked_operand =
-                            Some((operand_reg, def_position));
+                        return None;
+                    }
+                    internal_outputs.push((root_class, destination_register, original_position));
+                }
+            }
+
+            // A later external source can overlap an earlier output. Preserve the
+            // sources before writing any such outputs. A repeated input also needs
+            // one preservation copy, shared across all its destinations.
+            let needs_ext_scratch =
+                external_copies
+                    .iter()
+                    .enumerate()
+                    .any(|(index, &(_, _, position))| {
+                        external_copies[index + 1..].iter().any(|&(source, _, _)| {
+                            scratch
+                                .orig_last_ext_use_at(source.0 as usize)
+                                .is_some_and(|last| last <= position)
+                        })
+                    });
+            let mut preserved = Vec::new();
+            for (index, &(source, _, _)) in external_copies.iter().enumerate() {
+                if (needs_ext_scratch
+                    || external_copies[index + 1..]
+                        .iter()
+                        .any(|&(later, _, _)| later == source))
+                    && !preserved.iter().any(|&(prior, _)| prior == source)
+                {
+                    preserved.push((source, None));
+                }
+            }
+            // Only search for a new order if the current one needs a temporary.
+            // Materialize each class in its first output and fan out from there.
+            // Defer cyclic writes. Oversized regions keep the plan above.
+            let mut direct = if !preserved.is_empty()
+                || internal_outputs
+                    .iter()
+                    .any(|&(class, _, _)| classes[class.0 as usize].primary_root.is_none())
+            {
+                placement::schedule_with_policy(
+                    model.search,
+                    &graph,
+                    &dp,
+                    schedule,
+                    &scratch.live_out_vregs,
+                    &scratch.root_classes,
+                    model.arch,
+                    |node| {
+                        if !emit_rows.can_emit_node(node, &scratch.region_live_units) {
+                            return None;
+                        }
+                        prices.borrow_mut().node_bytes(&graph, emit_rows, node)
+                    },
+                    |class, source| {
+                        let last_use = scratch.orig_last_ext_use_at(source.0 as usize)?;
+                        // The class also carries singleton ranges and folded facts
+                        // proved during saturation, beyond literal producers.
+                        let literal = graph.const_val(class).filter(|&value| {
+                            let node = ENode::Const(value);
+                            // A larger encoding costs at least as much as saving
+                            // the input. Use the encoder for shifted and inverted
+                            // immediates too, independent of the source width.
+                            let bytes = match model.arch {
+                                Architecture::X86_64 => 5,
+                                Architecture::Aarch64 => 4,
+                                Architecture::Alpha
+                                | Architecture::Riscv64
+                                | Architecture::Wasm32
+                                | Architecture::Wasm64 => {
+                                    return false;
+                                }
+                            };
+                            model.node_latency(node) == 1
+                                && emit_rows.can_emit_node(node, &scratch.region_live_units)
+                                && prices.borrow_mut().node_bytes(&graph, emit_rows, node)
+                                    == Some(bytes)
+                        });
+                        Some((last_use, literal))
+                    },
+                )
+            } else {
+                None
+            };
+            // Placement can replace a computation (or an external input via a
+            // rematerialized literal) and discard private producers. Charge just
+            // the surviving work.
+            let mut new_cycles: u32 = 0;
+            let mut new_inst_count: usize = 0;
+            let original_cost_count = scratch.simd_costs.len();
+            for &class in direct
+                .as_ref()
+                .map_or(schedule, |plan| plan.order.as_slice())
+            {
+                let best = graph.node(dp.class_cost(&graph, class)?.best_node);
+                let emitted_node = direct
+                    .as_ref()
+                    .and_then(|plan| plan.replacement(&graph, class))
+                    .unwrap_or(best);
+                if matches!(emitted_node, ENode::External(_) | ENode::ExternalVec(_)) {
+                    continue;
+                }
+                let operation = model.node_cost(emitted_node);
+                new_cycles = new_cycles.saturating_add(operation.latency);
+                if vector_region {
+                    scratch.simd_costs.push(operation);
+                }
+                new_inst_count += 1;
+            }
+            if let Some(placement) = &direct {
+                external_copies.clear();
+                internal_outputs.clear();
+                preserved.clear();
+                for slot in classes.iter_mut() {
+                    slot.primary_root = None;
+                }
+                for (&class, &(destination, position)) in
+                    scratch.root_classes.iter().zip(&scratch.live_out_vregs)
+                {
+                    let primary = &mut classes[class.0 as usize].primary_root;
+                    if placement.deferred[class.0 as usize] || primary.is_some() {
+                        internal_outputs.push((class, destination, position));
+                    } else {
+                        *primary = Some((destination, position));
                     }
                 }
             }
-        }
-        // Count every copy emitted directly in the schedule loop below,
-        // including deferred saves, primary outputs, and checked-arithmetic
-        // operand restorations.
-        let mut direct_copies = 0usize;
-        for &class in direct
-            .as_ref()
-            .map_or(schedule, |plan| plan.order.as_slice())
-        {
-            let root = graph.find_const(class);
-            let best = graph.node(dp.class_cost(&graph, root)?.best_node);
-            let node = direct
-                .as_ref()
-                .and_then(|plan| plan.replacement(&graph, root))
-                .unwrap_or(best);
-            if let ENode::External(source) | ENode::ExternalVec(source) = node {
-                let register = direct
-                    .as_ref()
-                    .and_then(|plan| plan.inputs[root.0 as usize])
-                    .unwrap_or(source);
-                if direct
-                    .as_ref()
-                    .is_some_and(|plan| plan.deferred[root.0 as usize])
-                    || classes[root.0 as usize]
-                        .primary_root
-                        .or(classes[root.0 as usize].checked_operand)
-                        .is_some_and(|(destination, _)| destination != register)
-                {
-                    direct_copies += 1;
+            // Preserve the original virtual register, instruction ID, and provenance for
+            // any region-internal operand of a checked-arithmetic instruction so
+            // `FactTransportAccounting` can verify both operands against Stage 04.
+            if !checked_arithmetic.is_empty() {
+                for &(_, original_position, ..) in &checked_arithmetic {
+                    for operand_reg in region[original_position].vreg_uses() {
+                        let raw_class = scratch.vregs[operand_reg.0 as usize].register_to_class;
+                        if raw_class == NO_REGION_POS {
+                            continue;
+                        }
+                        let operand_class = graph.find_const(EClassId(raw_class));
+                        if classes[operand_class.0 as usize].primary_root.is_some()
+                            || classes[operand_class.0 as usize].checked_operand.is_some()
+                        {
+                            continue;
+                        }
+                        if let Some(def_position) =
+                            region[..original_position].iter().rposition(|inst| {
+                                inst.operands.last().is_some_and(|operand| {
+                                    operand.access.writes()
+                                        && operand.virtual_register == operand_reg
+                                })
+                            })
+                        {
+                            classes[operand_class.0 as usize].checked_operand =
+                                Some((operand_reg, def_position));
+                        }
+                    }
                 }
             }
-        }
-        let extra_copies =
-            external_copies.len() + internal_outputs.len() + preserved.len() + direct_copies;
-        let total_new_insts = new_inst_count + extra_copies;
-        // A region can mix scalar and SIMD outputs. Charge each actual copy
-        // in its own register bank, including temporary saves and late copies.
-        let mut copy_cycles = 0u32;
-        let mut build_copy = |vector: bool, source, destination, id, provenance| {
-            if vector {
-                copy_cycles = copy_cycles.saturating_add(model.table.simd.copy.latency);
-                emit_rows.build_vec_copy(source, destination, id, provenance)
-            } else {
-                copy_cycles = copy_cycles.saturating_add(1);
-                Some(emit_rows.build_copy(source, destination, id, provenance))
-            }
-        };
-
-        // Pricing the emitted rows includes deferred copies, rematerialized
-        // literals and temporary saves. Keep the proposal private until it wins.
-        let mut proposed_instruction = *next_inst_id;
-        let mut proposed_register = *next_vreg_id;
-        let mut proposed_registers = Vec::new();
-
-        // Track which original region instructions have already had their
-        // provenance carried onto an emitted instruction so folded-away
-        // instructions are merged exactly once without double-counting work
-        // settlements from preserved live-out instructions.
-        // Reuses `dp_emitted_slot` now that DP extraction has finished.
-        dp_emitted_slot.clear();
-        dp_emitted_slot.resize(region.len(), false);
-        let preserved_original_position = &mut dp_emitted_slot;
-
-        // Emit instructions in Sethi-Ullman schedule order!
-        // The same selected home serves early users and the first output
-        // copy. Once materialized, later users read that destination.
-        let mut class_vreg = direct.as_mut().map_or_else(
-            || {
-                scratch.class_register_buffer.clear();
-                scratch.class_register_buffer.resize(class_count, None);
-                std::mem::take(&mut scratch.class_register_buffer)
-            },
-            |placement| std::mem::take(&mut placement.inputs),
-        );
-
-        let mut emitted: Vec<SelectedInstruction> = Vec::with_capacity(total_new_insts);
-
-        for &class in direct
-            .as_ref()
-            .map_or(schedule, |placement| placement.order.as_slice())
-        {
-            let root = graph.find_const(class);
-            let cost = dp.class_cost(&graph, root)?;
-            // Emit the same alternatives whose dependencies and write
-            // hazards determined the order.
-            let node = direct
+            // Count every copy emitted directly in the schedule loop below,
+            // including deferred saves, primary outputs, and checked-arithmetic
+            // operand restorations.
+            let mut direct_copies = 0usize;
+            for &class in direct
                 .as_ref()
-                .and_then(|placement| placement.replacement(&graph, root))
-                .unwrap_or_else(|| graph.node(cost.best_node));
-            if let ENode::External(source) | ENode::ExternalVec(source) = node {
-                let register = class_vreg[root.0 as usize].unwrap_or(source);
-                class_vreg[root.0 as usize] = Some(register);
-                if direct
+                .map_or(schedule, |plan| plan.order.as_slice())
+            {
+                let root = graph.find_const(class);
+                let best = graph.node(dp.class_cost(&graph, root)?.best_node);
+                let node = direct
                     .as_ref()
-                    .is_some_and(|placement| placement.deferred[root.0 as usize])
-                {
-                    let id = alloc_inst_id(&mut proposed_instruction);
-                    let vector = is_vec128[register.0 as usize];
-                    let register_class = if vector {
-                        emit_rows.vec128_class?
-                    } else {
-                        gpr64_class
-                    };
-                    let temporary = alloc_scratch_vreg(
-                        &mut proposed_register,
-                        register_class,
-                        vector,
-                        id,
-                        &mut proposed_registers,
-                    );
-                    let provenance = SelectedInstructionProvenance::default();
-                    emitted.push(build_copy(vector, register, temporary, id, provenance)?);
-                    class_vreg[root.0 as usize] = Some(temporary);
-                } else if let Some((destination, position)) = classes[root.0 as usize]
-                    .primary_root
-                    .or(classes[root.0 as usize].checked_operand)
-                    && destination != register
-                {
-                    let original = &region[position];
-                    let provenance = original.provenance.clone();
-                    emitted.push(build_copy(
-                        is_vec128[destination.0 as usize],
-                        register,
-                        destination,
-                        original.id,
-                        provenance,
-                    )?);
-                    preserved_original_position[position] = true;
-                    class_vreg[root.0 as usize] = Some(destination);
+                    .and_then(|plan| plan.replacement(&graph, root))
+                    .unwrap_or(best);
+                if let ENode::External(source) | ENode::ExternalVec(source) = node {
+                    let register = direct
+                        .as_ref()
+                        .and_then(|plan| plan.inputs[root.0 as usize])
+                        .unwrap_or(source);
+                    if direct
+                        .as_ref()
+                        .is_some_and(|plan| plan.deferred[root.0 as usize])
+                        || classes[root.0 as usize]
+                            .primary_root
+                            .or(classes[root.0 as usize].checked_operand)
+                            .is_some_and(|(destination, _)| destination != register)
+                    {
+                        direct_copies += 1;
+                    }
                 }
-                continue;
             }
-
-            let (destination_register, inst_id, provenance, original_position_option) =
-                if let Some((root_vreg, original_position)) = classes[root.0 as usize].primary_root
-                {
-                    let original = &region[original_position];
-                    (
-                        root_vreg,
-                        original.id,
-                        original.provenance.clone(),
-                        Some(original_position),
-                    )
-                } else if let Some((operand_vreg, original_position)) =
-                    classes[root.0 as usize].checked_operand
-                {
-                    let original = &region[original_position];
-                    (
-                        operand_vreg,
-                        original.id,
-                        original.provenance.clone(),
-                        Some(original_position),
-                    )
+            let extra_copies =
+                external_copies.len() + internal_outputs.len() + preserved.len() + direct_copies;
+            let total_new_insts = new_inst_count + extra_copies;
+            // A region can mix scalar and SIMD outputs. Charge each actual copy
+            // in its own register bank, including temporary saves and late copies.
+            let mut copy_cycles = 0u32;
+            let mut build_copy = |vector: bool, source, destination, id, provenance| {
+                if vector {
+                    copy_cycles = copy_cycles.saturating_add(model.table.simd.copy.latency);
+                    emit_rows.build_vec_copy(source, destination, id, provenance)
                 } else {
-                    let id = alloc_inst_id(&mut proposed_instruction);
-                    let register = match node.reg_class() {
-                        RegFileClass::Gpr => alloc_scratch_vreg(
+                    copy_cycles = copy_cycles.saturating_add(1);
+                    Some(emit_rows.build_copy(source, destination, id, provenance))
+                }
+            };
+
+            // Pricing the emitted rows includes deferred copies, rematerialized
+            // literals and temporary saves. Keep the proposal private until it wins.
+            let mut proposed_instruction = *next_inst_id;
+            let mut proposed_register = *next_vreg_id;
+            let mut proposed_registers = Vec::new();
+
+            // Track which original region instructions have already had their
+            // provenance carried onto an emitted instruction so folded-away
+            // instructions are merged exactly once without double-counting work
+            // settlements from preserved live-out instructions.
+            // Reuses `dp_emitted_slot` now that DP extraction has finished.
+            dp_emitted_slot.clear();
+            dp_emitted_slot.resize(region.len(), false);
+            let preserved_original_position = &mut dp_emitted_slot;
+
+            // Emit instructions in Sethi-Ullman schedule order!
+            // The same selected home serves early users and the first output
+            // copy. Once materialized, later users read that destination.
+            let mut class_vreg = direct.as_mut().map_or_else(
+                || {
+                    scratch.class_register_buffer.clear();
+                    scratch.class_register_buffer.resize(class_count, None);
+                    std::mem::take(&mut scratch.class_register_buffer)
+                },
+                |placement| std::mem::take(&mut placement.inputs),
+            );
+
+            let mut emitted: Vec<SelectedInstruction> = Vec::with_capacity(total_new_insts);
+
+            for &class in direct
+                .as_ref()
+                .map_or(schedule, |placement| placement.order.as_slice())
+            {
+                let root = graph.find_const(class);
+                let cost = dp.class_cost(&graph, root)?;
+                // Emit the same alternatives whose dependencies and write
+                // hazards determined the order.
+                let node = direct
+                    .as_ref()
+                    .and_then(|placement| placement.replacement(&graph, root))
+                    .unwrap_or_else(|| graph.node(cost.best_node));
+                if let ENode::External(source) | ENode::ExternalVec(source) = node {
+                    let register = class_vreg[root.0 as usize].unwrap_or(source);
+                    class_vreg[root.0 as usize] = Some(register);
+                    if direct
+                        .as_ref()
+                        .is_some_and(|placement| placement.deferred[root.0 as usize])
+                    {
+                        let id = alloc_inst_id(&mut proposed_instruction);
+                        let vector = is_vec128[register.0 as usize];
+                        let register_class = if vector {
+                            emit_rows.vec128_class?
+                        } else {
+                            gpr64_class
+                        };
+                        let temporary = alloc_scratch_vreg(
                             &mut proposed_register,
-                            gpr64_class,
-                            false,
+                            register_class,
+                            vector,
                             id,
                             &mut proposed_registers,
-                        ),
-                        RegFileClass::Vec128 => alloc_scratch_vreg(
+                        );
+                        let provenance = SelectedInstructionProvenance::default();
+                        emitted.push(build_copy(vector, register, temporary, id, provenance)?);
+                        class_vreg[root.0 as usize] = Some(temporary);
+                    } else if let Some((destination, position)) = classes[root.0 as usize]
+                        .primary_root
+                        .or(classes[root.0 as usize].checked_operand)
+                        && destination != register
+                    {
+                        let original = &region[position];
+                        let provenance = original.provenance.clone();
+                        emitted.push(build_copy(
+                            is_vec128[destination.0 as usize],
+                            register,
+                            destination,
+                            original.id,
+                            provenance,
+                        )?);
+                        preserved_original_position[position] = true;
+                        class_vreg[root.0 as usize] = Some(destination);
+                    }
+                    continue;
+                }
+
+                let (destination_register, inst_id, provenance, original_position_option) =
+                    if let Some((root_vreg, original_position)) =
+                        classes[root.0 as usize].primary_root
+                    {
+                        let original = &region[original_position];
+                        (
+                            root_vreg,
+                            original.id,
+                            original.provenance.clone(),
+                            Some(original_position),
+                        )
+                    } else if let Some((operand_vreg, original_position)) =
+                        classes[root.0 as usize].checked_operand
+                    {
+                        let original = &region[original_position];
+                        (
+                            operand_vreg,
+                            original.id,
+                            original.provenance.clone(),
+                            Some(original_position),
+                        )
+                    } else {
+                        let id = alloc_inst_id(&mut proposed_instruction);
+                        let register = match node.reg_class() {
+                            RegFileClass::Gpr => alloc_scratch_vreg(
+                                &mut proposed_register,
+                                gpr64_class,
+                                false,
+                                id,
+                                &mut proposed_registers,
+                            ),
+                            RegFileClass::Vec128 => alloc_scratch_vreg(
+                                &mut proposed_register,
+                                emit_rows.vec128_class?,
+                                true,
+                                id,
+                                &mut proposed_registers,
+                            ),
+                        };
+                        (register, id, SelectedInstructionProvenance::default(), None)
+                    };
+
+                let mut inst = emit_rows.build_instruction(
+                    node,
+                    destination_register,
+                    inst_id,
+                    provenance,
+                    |child| class_vreg[graph.find_const(child).0 as usize],
+                )?;
+                if let Some(original_position) = original_position_option {
+                    preserved_original_position[original_position] = true;
+                }
+                if !checked_arithmetic.is_empty() {
+                    let start =
+                        checked_arithmetic.partition_point(|(result, ..)| result.0 < root.0);
+                    let primary_position = classes[root.0 as usize]
+                        .primary_root
+                        .map(|(_, position)| position);
+                    // Reserve each deferred output's proof for its own emission.
+                    // A scratch computation must never spend that occurrence twice.
+                    let mut preferred = None;
+                    for &(result, position, checked, obligation, accepted_fact) in
+                        &checked_arithmetic[start..]
+                    {
+                        if result != root {
+                            break;
+                        }
+                        let destination =
+                            region[position].operands.last()?.virtual_register.0 as usize;
+                        if primary_position != Some(position)
+                            && (preferred.is_some()
+                                || total_uses[destination]
+                                    > scratch.vregs[destination].internal_uses)
+                        {
+                            continue;
+                        }
+                        if let Some(kind) = checked_arithmetic_kind(
+                            &graph,
+                            checked,
+                            node,
+                            obligation,
+                            accepted_fact,
+                        ) {
+                            preferred = Some((position, kind));
+                            if primary_position == Some(position) {
+                                break;
+                            }
+                        }
+                    }
+                    if let Some((position, kind)) = preferred {
+                        inst.kind = kind;
+                        let source_provenance = &region[position].provenance;
+                        if !preserved_original_position[position] {
+                            merge_provenance_into(&mut inst.provenance, source_provenance);
+                            preserved_original_position[position] = true;
+                        }
+                        if let Some(inlined_machine) = source_provenance.inlined_machine() {
+                            inst.provenance.set_inlined_machine(inlined_machine);
+                            inst.provenance.set_inlined_call_chain(
+                                source_provenance.inlined_call_chain().to_vec(),
+                            );
+                        } else if inst.provenance.inlined_machine().is_some()
+                            || !inst.provenance.inlined_call_chain().is_empty()
+                        {
+                            let inlined_obligations =
+                                inst.provenance.inlined_obligations().to_vec();
+                            let mut cleared = SelectedInstructionProvenance::from_data(
+                                inst.provenance.as_data().clone(),
+                            );
+                            cleared.extend_inlined_obligations(inlined_obligations);
+                            inst.provenance = cleared;
+                        }
+                        #[cfg(feature = "dag-bytes")]
+                        if let Some(capture) = capture.as_deref_mut() {
+                            capture.transport(position);
+                        }
+                    }
+                }
+                class_vreg[root.0 as usize] = Some(destination_register);
+                emitted.push(inst);
+            }
+
+            // Emit CopyI64 for any live-out root that simplified to an external vreg
+            // or shares its canonical e-class with another live-out root.
+            // Emit copies reading external vregs first (using a scratch if an external
+            // vreg is copied to multiple live-out roots or an earlier live-out copy
+            // would overlap a later external source) so no live-out root overlaps an
+            // external register that died earlier in the original region.
+            let mut deferred_ext_copies: Vec<(VirtualRegisterId, VirtualRegisterId, usize)> =
+                Vec::new();
+            for (source_register, destination_register, original_position) in external_copies {
+                let slot = preserved
+                    .iter_mut()
+                    .find(|(source, _)| *source == source_register);
+                let mut actual_source = slot.as_ref().and_then(|entry| entry.1);
+                if let Some((_, register)) = slot
+                    && actual_source.is_none()
+                {
+                    let id = alloc_inst_id(&mut proposed_instruction);
+                    let scratch = if is_vec128[destination_register.0 as usize] {
+                        alloc_scratch_vreg(
                             &mut proposed_register,
                             emit_rows.vec128_class?,
                             true,
                             id,
                             &mut proposed_registers,
-                        ),
+                        )
+                    } else {
+                        alloc_scratch_vreg(
+                            &mut proposed_register,
+                            gpr64_class,
+                            false,
+                            id,
+                            &mut proposed_registers,
+                        )
                     };
-                    (register, id, SelectedInstructionProvenance::default(), None)
-                };
-
-            let mut inst = emit_rows.build_instruction(
-                node,
-                destination_register,
-                inst_id,
-                provenance,
-                |child| class_vreg[graph.find_const(child).0 as usize],
-            )?;
-            if let Some(original_position) = original_position_option {
+                    emitted.push(build_copy(
+                        is_vec128[destination_register.0 as usize],
+                        source_register,
+                        scratch,
+                        id,
+                        SelectedInstructionProvenance::default(),
+                    )?);
+                    *register = Some(scratch);
+                    actual_source = Some(scratch);
+                }
+                if let Some(scratch) = actual_source
+                    && needs_ext_scratch
+                {
+                    deferred_ext_copies.push((scratch, destination_register, original_position));
+                    continue;
+                }
+                let resolved_source = actual_source.unwrap_or(source_register);
+                let original = &region[original_position];
+                let provenance = original.provenance.clone();
+                emitted.push(build_copy(
+                    is_vec128[destination_register.0 as usize],
+                    resolved_source,
+                    destination_register,
+                    original.id,
+                    provenance,
+                )?);
                 preserved_original_position[original_position] = true;
             }
-            if !checked_arithmetic.is_empty() {
-                let start = checked_arithmetic.partition_point(|(result, ..)| result.0 < root.0);
-                let primary_position = classes[root.0 as usize]
-                    .primary_root
-                    .map(|(_, position)| position);
-                // Reserve each deferred output's proof for its own emission.
-                // A scratch computation must never spend that occurrence twice.
-                let mut preferred = None;
-                for &(result, position, checked, obligation, accepted_fact) in
-                    &checked_arithmetic[start..]
+            for (class, destination, position) in internal_outputs {
+                let mut emitted_exact = false;
+                if !checked_arithmetic.is_empty()
+                    && let Some(class_cost) = dp.class_cost(&graph, class)
                 {
-                    if result != root {
-                        break;
-                    }
-                    let destination = region[position].operands.last()?.virtual_register.0 as usize;
-                    if primary_position != Some(position)
-                        && (preferred.is_some()
-                            || total_uses[destination] > scratch.vregs[destination].internal_uses)
+                    let selected_node = graph.node(class_cost.best_node);
+                    let start =
+                        checked_arithmetic.partition_point(|(result, ..)| result.0 < class.0);
+                    for &(result, entry_pos, checked, obligation, accepted_fact) in
+                        &checked_arithmetic[start..]
                     {
-                        continue;
-                    }
-                    if let Some(kind) =
-                        checked_arithmetic_kind(&graph, checked, node, obligation, accepted_fact)
-                    {
-                        preferred = Some((position, kind));
-                        if primary_position == Some(position) {
+                        if result != class {
                             break;
+                        }
+                        if entry_pos != position {
+                            continue;
+                        }
+                        if let Some(kind) = checked_arithmetic_kind(
+                            &graph,
+                            checked,
+                            selected_node,
+                            obligation,
+                            accepted_fact,
+                        ) {
+                            let original = &region[position];
+                            let provenance = original.provenance.clone();
+                            if let Some(mut exact_inst) = emit_rows.build_instruction(
+                                selected_node,
+                                destination,
+                                original.id,
+                                provenance,
+                                |child| class_vreg[graph.find_const(child).0 as usize],
+                            ) {
+                                exact_inst.kind = kind;
+                                #[cfg(feature = "dag-bytes")]
+                                if let Some(capture) = capture.as_deref_mut() {
+                                    capture.transport(position);
+                                }
+                                // Keep the existing scalar rematerialization charge.
+                                new_cycles = new_cycles.saturating_add(1);
+                                emitted.push(exact_inst);
+                                preserved_original_position[position] = true;
+                                emitted_exact = true;
+                                break;
+                            }
                         }
                     }
                 }
-                if let Some((position, kind)) = preferred {
-                    inst.kind = kind;
-                    let source_provenance = &region[position].provenance;
-                    if !preserved_original_position[position] {
-                        merge_provenance_into(&mut inst.provenance, source_provenance);
-                        preserved_original_position[position] = true;
-                    }
-                    if let Some(inlined_machine) = source_provenance.inlined_machine() {
-                        inst.provenance.set_inlined_machine(inlined_machine);
-                        inst.provenance.set_inlined_call_chain(
-                            source_provenance.inlined_call_chain().to_vec(),
-                        );
-                    } else if inst.provenance.inlined_machine().is_some()
-                        || !inst.provenance.inlined_call_chain().is_empty()
-                    {
-                        let inlined_obligations = inst.provenance.inlined_obligations().to_vec();
-                        let mut cleared = SelectedInstructionProvenance::from_data(
-                            inst.provenance.as_data().clone(),
-                        );
-                        cleared.extend_inlined_obligations(inlined_obligations);
-                        inst.provenance = cleared;
-                    }
-                    #[cfg(feature = "dag-bytes")]
-                    if let Some(capture) = capture.as_deref_mut() {
-                        capture.transport(position);
-                    }
+                if !emitted_exact {
+                    deferred_ext_copies.push((
+                        class_vreg[class.0 as usize]?,
+                        destination,
+                        position,
+                    ));
                 }
             }
-            class_vreg[root.0 as usize] = Some(destination_register);
-            emitted.push(inst);
-        }
-
-        // Emit CopyI64 for any live-out root that simplified to an external vreg
-        // or shares its canonical e-class with another live-out root.
-        // Emit copies reading external vregs first (using a scratch if an external
-        // vreg is copied to multiple live-out roots or an earlier live-out copy
-        // would overlap a later external source) so no live-out root overlaps an
-        // external register that died earlier in the original region.
-        let mut deferred_ext_copies: Vec<(VirtualRegisterId, VirtualRegisterId, usize)> =
-            Vec::new();
-        for (source_register, destination_register, original_position) in external_copies {
-            let slot = preserved
-                .iter_mut()
-                .find(|(source, _)| *source == source_register);
-            let mut actual_source = slot.as_ref().and_then(|entry| entry.1);
-            if let Some((_, register)) = slot
-                && actual_source.is_none()
-            {
-                let id = alloc_inst_id(&mut proposed_instruction);
-                let scratch = if is_vec128[destination_register.0 as usize] {
-                    alloc_scratch_vreg(
-                        &mut proposed_register,
-                        emit_rows.vec128_class?,
-                        true,
-                        id,
-                        &mut proposed_registers,
-                    )
-                } else {
-                    alloc_scratch_vreg(
-                        &mut proposed_register,
-                        gpr64_class,
-                        false,
-                        id,
-                        &mut proposed_registers,
-                    )
-                };
+            for (source_register, destination_register, original_position) in deferred_ext_copies {
+                let original = &region[original_position];
+                let provenance = original.provenance.clone();
                 emitted.push(build_copy(
                     is_vec128[destination_register.0 as usize],
                     source_register,
-                    scratch,
-                    id,
-                    SelectedInstructionProvenance::default(),
+                    destination_register,
+                    original.id,
+                    provenance,
                 )?);
-                *register = Some(scratch);
-                actual_source = Some(scratch);
+                preserved_original_position[original_position] = true;
             }
-            if let Some(scratch) = actual_source
-                && needs_ext_scratch
-            {
-                deferred_ext_copies.push((scratch, destination_register, original_position));
-                continue;
-            }
-            let resolved_source = actual_source.unwrap_or(source_register);
-            let original = &region[original_position];
-            let provenance = original.provenance.clone();
-            emitted.push(build_copy(
-                is_vec128[destination_register.0 as usize],
-                resolved_source,
-                destination_register,
-                original.id,
-                provenance,
-            )?);
-            preserved_original_position[original_position] = true;
-        }
-        for (class, destination, position) in internal_outputs {
-            let mut emitted_exact = false;
-            if !checked_arithmetic.is_empty()
-                && let Some(class_cost) = dp.class_cost(&graph, class)
-            {
-                let selected_node = graph.node(class_cost.best_node);
-                let start = checked_arithmetic.partition_point(|(result, ..)| result.0 < class.0);
-                for &(result, entry_pos, checked, obligation, accepted_fact) in
-                    &checked_arithmetic[start..]
-                {
-                    if result != class {
-                        break;
-                    }
-                    if entry_pos != position {
-                        continue;
-                    }
-                    if let Some(kind) = checked_arithmetic_kind(
-                        &graph,
-                        checked,
-                        selected_node,
-                        obligation,
-                        accepted_fact,
-                    ) {
-                        let original = &region[position];
-                        let provenance = original.provenance.clone();
-                        if let Some(mut exact_inst) = emit_rows.build_instruction(
-                            selected_node,
-                            destination,
-                            original.id,
-                            provenance,
-                            |child| class_vreg[graph.find_const(child).0 as usize],
-                        ) {
-                            exact_inst.kind = kind;
-                            #[cfg(feature = "dag-bytes")]
-                            if let Some(capture) = capture.as_deref_mut() {
-                                capture.transport(position);
-                            }
-                            // Keep the existing scalar rematerialization charge.
-                            new_cycles = new_cycles.saturating_add(1);
-                            emitted.push(exact_inst);
-                            preserved_original_position[position] = true;
-                            emitted_exact = true;
-                            break;
-                        }
-                    }
+            for (position, inst) in region.iter().enumerate() {
+                if preserved_original_position[position] || inst.provenance.is_empty() {
+                    continue;
                 }
+                let host = emitted.first_mut()?;
+                merge_provenance_into(&mut host.provenance, &inst.provenance);
             }
-            if !emitted_exact {
-                deferred_ext_copies.push((class_vreg[class.0 as usize]?, destination, position));
-            }
-        }
-        for (source_register, destination_register, original_position) in deferred_ext_copies {
-            let original = &region[original_position];
-            let provenance = original.provenance.clone();
-            emitted.push(build_copy(
-                is_vec128[destination_register.0 as usize],
-                source_register,
-                destination_register,
-                original.id,
-                provenance,
-            )?);
-            preserved_original_position[original_position] = true;
-        }
-        for (position, inst) in region.iter().enumerate() {
-            if preserved_original_position[position] || inst.provenance.is_empty() {
-                continue;
-            }
-            let host = emitted.first_mut()?;
-            merge_provenance_into(&mut host.provenance, &inst.provenance);
-        }
 
-        let new_cycles = new_cycles.saturating_add(copy_cycles);
-        debug_assert_eq!(emitted.len(), total_new_insts);
-        // Use real placements on both sides. The schedule before placement
-        // cannot account for all copies or their additional live ranges.
-        let bottleneck = if vector_region {
-            let needed = virtual_register_capacity.max(proposed_register as usize);
-            if scratch.peak_remaining_uses.len() < needed {
-                scratch.peak_remaining_uses.resize(needed, 0);
-            }
-            let (original, proposed) = scratch.simd_costs.split_at(original_cost_count);
-            let mut score = |instructions: &[SelectedInstruction], costs: &[dp_extract::OpCost]| {
-                dp_extract::placed_score(
-                    model,
-                    instructions,
-                    costs,
+            let new_cycles = new_cycles.saturating_add(copy_cycles);
+            debug_assert_eq!(emitted.len(), total_new_insts);
+            // Use real placements on both sides. The schedule before placement
+            // cannot account for all copies or their additional live ranges.
+            let bottleneck = if vector_region {
+                let needed = virtual_register_capacity.max(proposed_register as usize);
+                if scratch.peak_remaining_uses.len() < needed {
+                    scratch.peak_remaining_uses.resize(needed, 0);
+                }
+                let (original, proposed) = scratch.simd_costs.split_at(original_cost_count);
+                let mut score = |instructions: &[SelectedInstruction],
+                                 costs: &[dp_extract::OpCost]| {
+                    dp_extract::placed_score(
+                        model,
+                        instructions,
+                        costs,
+                        &scratch.live_out_vregs,
+                        &mut scratch.peak_remaining_uses,
+                    )
+                };
+                score(&emitted, proposed)?.cmp(&score(region, original)?)
+            } else if model.arch == Architecture::X86_64
+                && scratch.touched_vregs.len() + proposed_registers.len()
+                    > usize::from(model.target_reg_budget)
+                && scratch
+                    .touched_vregs
+                    .iter()
+                    .all(|&register| !is_vec128[register as usize])
+            {
+                let needed = virtual_register_capacity.max(proposed_register as usize);
+                if scratch.peak_remaining_uses.len() < needed {
+                    scratch.peak_remaining_uses.resize(needed, 0);
+                }
+                let mut pressure = |instructions: &[SelectedInstruction]| {
+                    dp_extract::placed_gpr_pressure(
+                        model,
+                        instructions,
+                        &scratch.live_out_vregs,
+                        &mut scratch.peak_remaining_uses,
+                    )
+                };
+                pressure(&emitted)?.cmp(&pressure(region)?)
+            } else {
+                std::cmp::Ordering::Equal
+            };
+            let mut wins_tie = || {
+                if new_cycles != baseline_cycles {
+                    return new_cycles < baseline_cycles;
+                }
+                if total_new_insts != region.len() {
+                    return total_new_insts < region.len();
+                }
+                if !preserved.is_empty() || direct.is_some() || direct_copies > 0 {
+                    return false;
+                }
+                // The graph peak does not account for scratch or direct-copy lifetimes.
+                let old_peak = region_peak_live_regs(
+                    region,
+                    virtual_register_capacity,
+                    &mut scratch.vregs,
                     &scratch.live_out_vregs,
                     &mut scratch.peak_remaining_uses,
-                )
+                );
+                schedule_peak_live_regs(&graph, &dp, schedule, &scratch.root_classes) < old_peak
             };
-            score(&emitted, proposed)?.cmp(&score(region, original)?)
-        } else if model.arch == Architecture::X86_64
-            && scratch.touched_vregs.len() + proposed_registers.len()
-                > usize::from(model.target_reg_budget)
-            && scratch
-                .touched_vregs
-                .iter()
-                .all(|&register| !is_vec128[register as usize])
-        {
-            let needed = virtual_register_capacity.max(proposed_register as usize);
-            if scratch.peak_remaining_uses.len() < needed {
-                scratch.peak_remaining_uses.resize(needed, 0);
-            }
-            let mut pressure = |instructions: &[SelectedInstruction]| {
-                dp_extract::placed_gpr_pressure(
-                    model,
-                    instructions,
-                    &scratch.live_out_vregs,
-                    &mut scratch.peak_remaining_uses,
+            let lowered_bool_select = region.len() == 1
+                && emitted.len() == 1
+                && matches!(region[0].kind, SelectedInstructionKind::SelectI64 { .. })
+                && selected_instructions::SelectI64Condition::from_materialize_boolean(
+                    emitted[0].kind,
                 )
-            };
-            pressure(&emitted)?.cmp(&pressure(region)?)
-        } else {
-            std::cmp::Ordering::Equal
-        };
-        let mut wins_tie = || {
-            if new_cycles != baseline_cycles {
-                return new_cycles < baseline_cycles;
-            }
-            if total_new_insts != region.len() {
-                return total_new_insts < region.len();
-            }
-            if !preserved.is_empty() || direct.is_some() || direct_copies > 0 {
-                return false;
-            }
-            // The graph peak does not account for scratch or direct-copy lifetimes.
-            let old_peak = region_peak_live_regs(
-                region,
-                virtual_register_capacity,
-                &mut scratch.vregs,
-                &scratch.live_out_vregs,
-                &mut scratch.peak_remaining_uses,
-            );
-            schedule_peak_live_regs(&graph, &dp, schedule, &scratch.root_classes) < old_peak
-        };
-        let lowered_bool_select = region.len() == 1
-            && emitted.len() == 1
-            && matches!(region[0].kind, SelectedInstructionKind::SelectI64 { .. })
-            && selected_instructions::SelectI64Condition::from_materialize_boolean(emitted[0].kind)
                 .is_some();
-        let improved = if lowered_bool_select {
-            true
-        } else {
-            match bottleneck {
-                std::cmp::Ordering::Less => true,
-                std::cmp::Ordering::Greater => false,
-                std::cmp::Ordering::Equal => match prices
-                    .get_mut()
-                    .sequence_bytes(model.arch, region)
-                    .zip(prices.get_mut().sequence_bytes(model.arch, &emitted))
-                {
-                    Some((before, after)) if before != after => after < before,
-                    _ => wins_tie(),
-                },
+            let improved = if lowered_bool_select {
+                true
+            } else {
+                match bottleneck {
+                    std::cmp::Ordering::Less => true,
+                    std::cmp::Ordering::Greater => false,
+                    std::cmp::Ordering::Equal => match prices
+                        .get_mut()
+                        .sequence_bytes(model.arch, region)
+                        .zip(prices.get_mut().sequence_bytes(model.arch, &emitted))
+                    {
+                        Some((before, after)) if before != after => after < before,
+                        _ => wins_tie(),
+                    },
+                }
+            };
+            #[cfg(feature = "dag-trial")]
+            let improved = scratch.decision.as_ref().map_or(improved, |control| {
+                control.inspect(model.arch, region, &emitted, improved)
+            });
+            if !improved {
+                return None;
             }
-        };
-        #[cfg(feature = "dag-trial")]
-        let improved = scratch.decision.as_ref().map_or(improved, |control| {
-            control.inspect(model.arch, region, &emitted, improved)
-        });
-        if !improved {
-            return None;
-        }
-        copy_validation::check(region, &emitted, total_uses, known_consts, emit_rows)?;
-        *next_inst_id = proposed_instruction;
-        *next_vreg_id = proposed_register;
-        new_scratch_vregs.extend(proposed_registers);
-        Some((emitted, i64::from(baseline_cycles) - i64::from(new_cycles)))
-    })();
-    scratch.egraph = graph;
-    scratch.saturate_scratch = saturate_scratch_slot;
-    scratch.dp_scratch = dp_scratch_slot;
-    scratch.dp_schedule = dp_schedule_slot;
-    scratch.dp_emitted = dp_emitted_slot;
-    scratch.classes = classes_slot;
-    result
+            copy_validation::check(region, &emitted, total_uses, known_consts, emit_rows)?;
+            *next_inst_id = proposed_instruction;
+            *next_vreg_id = proposed_register;
+            new_scratch_vregs.extend(proposed_registers);
+            Some((emitted, i64::from(baseline_cycles) - i64::from(new_cycles)))
+        })();
+        scratch.egraph = graph;
+        scratch.saturate_scratch = saturate_scratch_slot;
+        scratch.dp_scratch = dp_scratch_slot;
+        scratch.dp_schedule = dp_schedule_slot;
+        scratch.dp_emitted = dp_emitted_slot;
+        scratch.classes = classes_slot;
+        result
+    }
 }
 
 /// Measures peak live registers inside the original instruction sequence of a pure region.
