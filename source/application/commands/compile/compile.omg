@@ -20,6 +20,7 @@ use {backend_target}/explicit_target_set.omg as sets;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {compiler_facade}/consent/request_outcome.omg as req_outcome;
+use {cli_command_policies}/policy.omg as command_policies;
 use {system}/console/stderr.omg as err;
 
 use project_build/inputs/host_target.omg as hosted;
@@ -262,9 +263,14 @@ machine write_compile_report(
                         true -> |profile|::profile_target_name(rows[0u64].target),
                         false -> "host default"
                     };
+                    let halt_code: i32 = |command_policies|::compiler_refusal_halt_code(
+                        outcome.kind != |req_outcome|::OUTCOME_COMPLETE,
+                        outcome.kind == |req_outcome|::OUTCOME_INTERNAL_FAILURE,
+                        outcome.kind == |req_outcome|::OUTCOME_INCOMPLETE
+                    );
                     let failure_reason: @[u8] = match {
-                        outcome.kind == |req_outcome|::OUTCOME_INCOMPLETE -> "compilation incomplete",
-                        outcome.kind == |req_outcome|::OUTCOME_INTERNAL_FAILURE -> "internal compilation failure",
+                        halt_code == |command_policies|::COMPILER_HALT_INCOMPLETE -> "compilation incomplete",
+                        halt_code == |command_policies|::COMPILER_HALT_INTERNAL_FAILURE -> "internal compilation failure",
                         _ -> "compilation failed"
                     };
                     _ = blocks? |report|::write_failure(report_arg_index, failed_target, failure_reason, windows);
