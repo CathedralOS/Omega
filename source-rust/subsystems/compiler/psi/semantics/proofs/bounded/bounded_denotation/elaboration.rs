@@ -1026,9 +1026,9 @@ impl<'a> Elaboration<'a> {
             ProofRule::IntegerFloatExact => {
                 crate::check_integer_float_exact(self.context, &proof.conclusion).map_err(
                     |expected| {
-                        proof_evidence_error!(ProofError::FloatIntegerConversion(Box::new(
-                            expected
-                        )))
+                        proof_evidence_error!(ProofError::FloatIntegerConversion(
+                            std::sync::Arc::new(expected)
+                        ))
                     },
                 )?;
                 let Proposition::IntegerIeeeFloatExact { source, target } = &proof.conclusion
@@ -1051,7 +1051,9 @@ impl<'a> Elaboration<'a> {
                     computed.as_ref().map(|premise| &premise.conclusion),
                 )
                 .map_err(|expected| {
-                    proof_evidence_error!(ProofError::FloatIntegerConversion(Box::new(expected)))
+                    proof_evidence_error!(ProofError::FloatIntegerConversion(std::sync::Arc::new(
+                        expected
+                    )))
                 })?;
                 let prem_ev = ops.take(premise);
                 let comp_ev = computed
@@ -1072,7 +1074,9 @@ impl<'a> Elaboration<'a> {
                     ps.iter().map(|premise| &premise.conclusion),
                 )
                 .map_err(|expected| {
-                    proof_evidence_error!(ProofError::FloatMeaningNormalization(Box::new(expected)))
+                    proof_evidence_error!(ProofError::FloatMeaningNormalization(
+                        std::sync::Arc::new(expected)
+                    ))
                 })?;
                 let term = if ps.len() <= 3 {
                     let mut inline = [self.denotation.two_zero; 3];

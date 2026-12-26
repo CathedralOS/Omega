@@ -440,7 +440,7 @@ pub fn accept_proof_evidence_over_data(
         proof,
         &mut Budget::default(),
     )
-    .map_err(|error| ProofError::MathematicalCore(Box::new(error)))?;
+    .map_err(|error| ProofError::MathematicalCore(std::sync::Arc::new(error)))?;
     Ok(acceptance.finish(MathematicalCoreDecision::Judged(denoted.receipt())))
 }
 
@@ -534,7 +534,7 @@ fn re_decide_in_mathematical_core(
         true,
     )
     .map(MathematicalCoreDecision::Judged)
-    .map_err(|error| ProofError::MathematicalCore(Box::new(error)))
+    .map_err(|error| ProofError::MathematicalCore(std::sync::Arc::new(error)))
 }
 
 #[path = "integer_order/add.rs"]
@@ -836,7 +836,7 @@ fn check_node_locally(
         }
         ProofRule::IntegerFloatExact => {
             crate::check_integer_float_exact(context, &proof.conclusion)
-                .map_err(|error| ProofError::FloatIntegerConversion(Box::new(error)))?;
+                .map_err(|error| ProofError::FloatIntegerConversion(std::sync::Arc::new(error)))?;
             acceptance
                 .rules
                 .insert(AcceptedProofRule::IntegerFloatExact);
@@ -849,7 +849,7 @@ fn check_node_locally(
                 &premise.conclusion,
                 computed.as_ref().map(|proof| &proof.conclusion),
             )
-            .map_err(|error| ProofError::FloatIntegerConversion(Box::new(error)))?;
+            .map_err(|error| ProofError::FloatIntegerConversion(std::sync::Arc::new(error)))?;
             acceptance
                 .rules
                 .insert(AcceptedProofRule::FloatIntegerConversion);
@@ -860,7 +860,7 @@ fn check_node_locally(
                 &proof.conclusion,
                 premises.iter().map(|premise| &premise.conclusion),
             )
-            .map_err(|error| ProofError::FloatMeaningNormalization(Box::new(error)))?;
+            .map_err(|error| ProofError::FloatMeaningNormalization(std::sync::Arc::new(error)))?;
             acceptance
                 .rules
                 .insert(AcceptedProofRule::FloatMeaningNormalization);
@@ -964,9 +964,9 @@ pub enum ProofError {
     MalformedProposition(semantic_vocabulary::PropositionError),
     PrimitiveJudgment(KernelError),
     UnknownSemanticAxiom(usize),
-    SemanticAxiomConclusionMismatch(usize, Box<crate::StatementMismatch>),
+    SemanticAxiomConclusionMismatch(usize, std::sync::Arc<crate::StatementMismatch>),
     UnknownAssumption(usize),
-    AssumptionConclusionMismatch(usize, Box<crate::StatementMismatch>),
+    AssumptionConclusionMismatch(usize, std::sync::Arc<crate::StatementMismatch>),
     UnknownConjunct(usize),
     UnknownDisjunct(usize),
     ConjunctionArityMismatch,
@@ -979,12 +979,12 @@ pub enum ProofError {
     EqualityMiddleMismatch,
     EqualityAlgebraMismatch,
     EqualityConclusionMismatch,
-    PredicateDenotation(Box<crate::PredicateDenotationError>),
+    PredicateDenotation(std::sync::Arc<crate::PredicateDenotationError>),
     IntegerOrderMiddleMismatch,
     IntegerOrderConclusionMismatch,
     IeeeFloatOrderMismatch(&'static str),
-    FloatMeaningNormalization(Box<crate::FloatMeaningNormalizationError>),
-    FloatIntegerConversion(Box<crate::FloatIntegerError>),
+    FloatMeaningNormalization(std::sync::Arc<crate::FloatMeaningNormalizationError>),
+    FloatIntegerConversion(std::sync::Arc<crate::FloatIntegerError>),
     UnknownIntegerOrderEndpoint(usize),
     IntegerOrderUnchangedEndpointMismatch,
     IntegerOrderSubstitutionMismatch,
@@ -996,10 +996,10 @@ pub enum ProofError {
     IntegerCorrelatedForbiddenRootRequirementBoundary,
     IntegerCorrelatedForbiddenRootWitness(IntegerCorrelatedForbiddenRootWitnessError),
     IntegerCorrelatedForbiddenRootConversion(IntegerCorrelatedForbiddenRootConversionError),
-    ProofEvidenceConclusionMismatch(Box<crate::StatementMismatch>),
+    ProofEvidenceConclusionMismatch(std::sync::Arc<crate::StatementMismatch>),
     RuleConclusionMismatch(&'static str),
     RulePremiseMismatch(&'static str),
-    MathematicalCore(Box<BoundedDenotationError>),
+    MathematicalCore(std::sync::Arc<BoundedDenotationError>),
 }
 
 impl std::fmt::Display for ProofError {

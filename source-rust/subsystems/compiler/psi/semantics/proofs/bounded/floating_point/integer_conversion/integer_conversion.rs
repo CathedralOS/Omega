@@ -32,7 +32,7 @@ use semantic_vocabulary::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FloatIntegerError {
-    Malformed(Box<PropositionError>),
+    Malformed(std::sync::Arc<PropositionError>),
     Semantic(FloatSemanticEvaluationError),
     Transport(crate::PredicateDenotationError),
     Unsupported(&'static str),
@@ -54,7 +54,7 @@ fn closed_with_endpoint_budget(
 ) -> Result<Option<bool>, FloatIntegerError> {
     proposition
         .validate()
-        .map_err(|error| FloatIntegerError::Malformed(Box::new(error)))?;
+        .map_err(|error| FloatIntegerError::Malformed(std::sync::Arc::new(error)))?;
     match proposition {
         Proposition::IeeeFloatIntegerExact { source, target } => {
             let ScalarTerm::IeeeFloatLiteral(source) = source else {
@@ -154,7 +154,7 @@ pub fn float_integer_conversion_substitution(
     }
     context
         .validate(equality)
-        .map_err(|error| FloatIntegerError::Malformed(Box::new(error)))?;
+        .map_err(|error| FloatIntegerError::Malformed(std::sync::Arc::new(error)))?;
     let (subject, literal) =
         finite_literal_equality(equality).ok_or(FloatIntegerError::Unsupported(
             "integer conversion needs an IEEE equality to a finite nonzero literal",
@@ -183,10 +183,10 @@ pub fn check_float_integer_conversion(
     if computed.is_none() {
         context
             .validate(premise)
-            .map_err(|error| FloatIntegerError::Malformed(Box::new(error)))?;
+            .map_err(|error| FloatIntegerError::Malformed(std::sync::Arc::new(error)))?;
         context
             .validate(goal)
-            .map_err(|error| FloatIntegerError::Malformed(Box::new(error)))?;
+            .map_err(|error| FloatIntegerError::Malformed(std::sync::Arc::new(error)))?;
         let Proposition::IeeeFloatIntegerExact { source, target } = premise else {
             return Err(FloatIntegerError::NotEstablished);
         };
@@ -228,7 +228,7 @@ pub fn check_integer_float_exact(
 ) -> Result<(), FloatIntegerError> {
     context
         .validate(goal)
-        .map_err(|error| FloatIntegerError::Malformed(Box::new(error)))?;
+        .map_err(|error| FloatIntegerError::Malformed(std::sync::Arc::new(error)))?;
     let Proposition::IntegerIeeeFloatExact { source, target } = goal else {
         return Err(FloatIntegerError::NotEstablished);
     };

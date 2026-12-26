@@ -85,9 +85,9 @@ pub(crate) fn predicate_denotation_relation<'a>(
     conclusion: &'a Proposition,
 ) -> Result<Option<IntegerComparisonBridge<'a>>, ProofError> {
     let original = crate::check_predicate_denotations(context, premise, &[], &[])
-        .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?;
+        .map_err(|error| ProofError::PredicateDenotation(std::sync::Arc::new(error)))?;
     let converted = crate::check_predicate_denotations(context, conclusion, &[], &[])
-        .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?;
+        .map_err(|error| ProofError::PredicateDenotation(std::sync::Arc::new(error)))?;
     if original.goal() == converted.goal() {
         return Ok(None);
     }
@@ -221,17 +221,17 @@ pub(crate) fn value_equality_transport_relation<'a>(
         ));
     }
     let checked = crate::CheckedValueEquations::check(context, equalities)
-        .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?;
+        .map_err(|error| ProofError::PredicateDenotation(std::sync::Arc::new(error)))?;
     let original = if matches!(premise, Proposition::Truth) {
         Proposition::Truth
     } else {
         checked
             .denotation(premise)
-            .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?
+            .map_err(|error| ProofError::PredicateDenotation(std::sync::Arc::new(error)))?
     };
     let transported = checked
         .denotation(conclusion)
-        .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?;
+        .map_err(|error| ProofError::PredicateDenotation(std::sync::Arc::new(error)))?;
     if original != transported {
         return Err(ProofError::RuleConclusionMismatch(
             "value equality transport",

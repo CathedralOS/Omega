@@ -127,12 +127,12 @@ pub(super) struct ValueEqualities<'input> {
 /// Owned, pre-indexed equation table for callers that reuse a fixed set of
 /// checked equations across many queries without re-validating or re-indexing.
 pub(super) struct OwnedValueEqualities {
-    equations: Box<[Proposition]>, // Caller's checked `Equal(subject, rhs)` propositions.
-    def_eq_indices: Box<[usize]>,  // Maps dense definition `pos` -> index in `equations`.
-    value_defs: Box<[(ValueId, usize)]>, // `(id, pos)` into `def_eq_indices`; sorted iff `needs_sorted_value_defs`.
-    value_dense: Box<[u32]>,             // :ValueDenseFallback
-    needs_sorted_value_defs: bool,       // :ValueDenseFallback
-    other_defs: Box<[usize]>,            // Positions of non-`Value` subjects in `def_eq_indices`.
+    equations: std::sync::Arc<[Proposition]>, // Caller's checked `Equal(subject, rhs)` propositions.
+    def_eq_indices: std::sync::Arc<[usize]>, // Maps dense definition `pos` -> index in `equations`.
+    value_defs: std::sync::Arc<[(ValueId, usize)]>, // `(id, pos)` into `def_eq_indices`; sorted iff `needs_sorted_value_defs`.
+    value_dense: std::sync::Arc<[u32]>,             // :ValueDenseFallback
+    needs_sorted_value_defs: bool,                  // :ValueDenseFallback
+    other_defs: std::sync::Arc<[usize]>, // Positions of non-`Value` subjects in `def_eq_indices`.
     other_index: ScalarTermIndex, // Activated once `other_defs.len() >= HASH_INDEX_THRESHOLD`.
 }
 
@@ -201,7 +201,7 @@ fn build_dense_value_slots(
 
 impl OwnedValueEqualities {
     pub(super) fn from_checked_equations(equations: Vec<Proposition>) -> Self {
-        let equations = equations.into_boxed_slice();
+        let equations: std::sync::Arc<[Proposition]> = std::sync::Arc::from(equations);
         let mut def_eq_indices: Vec<usize> = Vec::new();
         let mut value_defs: Vec<(ValueId, usize)> = Vec::new();
         let mut value_dense: Vec<u32> = Vec::new();
@@ -316,11 +316,11 @@ impl OwnedValueEqualities {
         }
         Self {
             equations,
-            def_eq_indices: def_eq_indices.into_boxed_slice(),
-            value_defs: value_defs.into_boxed_slice(),
-            value_dense: value_dense.into_boxed_slice(),
+            def_eq_indices: std::sync::Arc::from(def_eq_indices),
+            value_defs: std::sync::Arc::from(value_defs),
+            value_dense: std::sync::Arc::from(value_dense),
             needs_sorted_value_defs,
-            other_defs: other_defs.into_boxed_slice(),
+            other_defs: std::sync::Arc::from(other_defs),
             other_index,
         }
     }
@@ -376,7 +376,7 @@ impl EqualityLookup for OwnedValueEqualities {
                     return None;
                 }
             } else if !self.needs_sorted_value_defs {
-                for &(seen, entry_position) in &self.value_defs {
+                for &(seen, entry_position) in self.value_defs.iter() {
                     if seen == id
                         && let Some((subject, def)) =
                             self.equations[self.def_eq_indices[entry_position]].as_equal()
@@ -415,7 +415,7 @@ impl EqualityLookup for OwnedValueEqualities {
             let (_, def) = self.equations[self.def_eq_indices[entry_position]].as_equal()?;
             return Some((entry_position, def));
         }
-        for &entry_position in &self.other_defs {
+        for &entry_position in self.other_defs.iter() {
             if let Some((subject, def)) =
                 self.equations[self.def_eq_indices[entry_position]].as_equal()
                 && subject == original
