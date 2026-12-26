@@ -94,9 +94,7 @@ impl TargetRewriteCaps {
 /// so `saturate` avoids per-class and per-node `Vec` heap allocations.
 #[derive(Default)]
 struct RewriteScratch {
-    class_nodes: Vec<ENodeId>, // Snapshot of current class's nodes so rewrites can mutate `eg`.
-    operand_nodes: Vec<ENodeId>, // Snapshot of first operand class's nodes during nested-pattern checks.
-    other_nodes: Vec<ENodeId>, // Snapshot of second operand class's nodes during nested-pattern checks.
+    nodes: Vec<ENodeId>, // Shared snapshot stack for current class, first operand, and second operand nodes so rewrites can mutate `eg`.
     known_bits: super::known_bits::KnownBitsScratch, // Reusable known-zero/one bit analysis scratch.
 }
 
@@ -140,20 +138,23 @@ pub(crate) fn saturate_with_scratch(
             if !graph.is_canonical(class) {
                 continue;
             }
-            scratch.rewrite.class_nodes.clear();
+            scratch.rewrite.nodes.clear();
             scratch
                 .rewrite
-                .class_nodes
+                .nodes
                 .extend_from_slice(graph.class_nodes(class));
-            for &node_id in &scratch.rewrite.class_nodes {
+            let class_end = scratch.rewrite.nodes.len();
+            for index in 0..class_end {
+                let node_id = scratch.rewrite.nodes[index];
                 let node = graph.node(node_id);
+                scratch.rewrite.nodes.truncate(class_end);
                 collect_node_rewrites(
                     graph,
                     class,
                     node,
                     caps,
-                    &mut scratch.rewrite.operand_nodes,
-                    &mut scratch.rewrite.other_nodes,
+                    &mut scratch.rewrite.nodes,
+                    class_end,
                     &mut scratch.pending_equivs,
                     &mut scratch.pending_unions,
                 );
@@ -221,13 +222,14 @@ fn bypass_inner_extension(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_node_rewrites(
     graph: &mut AeGraph,
     class: EClassId,
     node: ENode,
     caps: TargetRewriteCaps,
-    operand_scratch: &mut Vec<ENodeId>,
-    other_scratch: &mut Vec<ENodeId>,
+    node_scratch: &mut Vec<ENodeId>,
+    scratch_base: usize,
     equivs: &mut Vec<(EClassId, ENode)>,
     unions: &mut Vec<(EClassId, EClassId)>,
 ) {
@@ -347,9 +349,11 @@ fn collect_node_rewrites(
                     }
                     continue;
                 }
-                operand_scratch.clear();
-                operand_scratch.extend_from_slice(graph.class_nodes(operand));
-                for &child_node_id in &*operand_scratch {
+                node_scratch.truncate(scratch_base);
+                node_scratch.extend_from_slice(graph.class_nodes(operand));
+                let operand_end = node_scratch.len();
+                for op_idx in scratch_base..operand_end {
+                    let child_node_id = node_scratch[op_idx];
                     #[allow(clippy::wildcard_enum_match_arm)]
                     // Targeted fusion patterns for Add operands; other nodes do not fuse here.
                     match graph.node(child_node_id) {
@@ -364,9 +368,9 @@ fn collect_node_rewrites(
                                     shift,
                                 },
                             ));
-                            other_scratch.clear();
-                            other_scratch.extend_from_slice(graph.class_nodes(other));
-                            for &other_node_id in &*other_scratch {
+                            node_scratch.truncate(operand_end);
+                            node_scratch.extend_from_slice(graph.class_nodes(other));
+                            for &other_node_id in &node_scratch[operand_end..] {
                                 if let ENode::AddImm(base_inner, disp) = graph.node(other_node_id) {
                                     let scaled = graph.add(ENode::AddShiftedLeft {
                                         base: base_inner,
@@ -385,9 +389,9 @@ fn collect_node_rewrites(
                                 equivs.push((class, ENode::AddImm(inner, sum)));
                             }
                             if other > operand {
-                                other_scratch.clear();
-                                other_scratch.extend_from_slice(graph.class_nodes(other));
-                                for &other_node_id in &*other_scratch {
+                                node_scratch.truncate(operand_end);
+                                node_scratch.extend_from_slice(graph.class_nodes(other));
+                                for &other_node_id in &node_scratch[operand_end..] {
                                     if let ENode::AddImm(other_inner, other_offset) =
                                         graph.node(other_node_id)
                                         && let Some(sum) = inner_offset.checked_add(other_offset)
@@ -477,9 +481,9 @@ fn collect_node_rewrites(
             }
             // Constant-factor `a - (x * C)` -> `Madd(x, Const(-C), a)` on AArch64.
             if caps.has_madd {
-                operand_scratch.clear();
-                operand_scratch.extend_from_slice(graph.class_nodes(right));
-                for &child_node_id in &*operand_scratch {
+                node_scratch.truncate(scratch_base);
+                node_scratch.extend_from_slice(graph.class_nodes(right));
+                for &child_node_id in &node_scratch[scratch_base..] {
                     if let ENode::Mul(mul_left, mul_right) = graph.node(child_node_id) {
                         let pairs = [(mul_left, mul_right), (mul_right, mul_left)];
                         let active = if mul_left == mul_right {
@@ -949,9 +953,9 @@ fn collect_node_rewrites(
                             }
                         }
                         // Redundant double mask: `(x & C1) & C2 -> x & (C1 & C2)`.
-                        operand_scratch.clear();
-                        operand_scratch.extend_from_slice(graph.class_nodes(var));
-                        for &child_node_id in &*operand_scratch {
+                        node_scratch.truncate(scratch_base);
+                        node_scratch.extend_from_slice(graph.class_nodes(var));
+                        for &child_node_id in &node_scratch[scratch_base..] {
                             let child = graph.node(child_node_id);
                             let inner_masked = if let ENode::And(inner_left, inner_right) = child {
                                 if let Some(inner_const) = graph.const_val(inner_right) {
@@ -1022,9 +1026,9 @@ fn collect_node_rewrites(
                     && outer_mask != 0
                     && outer_mask != u64::MAX
                 {
-                    operand_scratch.clear();
-                    operand_scratch.extend_from_slice(graph.class_nodes(var));
-                    for &child_node_id in &*operand_scratch {
+                    node_scratch.truncate(scratch_base);
+                    node_scratch.extend_from_slice(graph.class_nodes(var));
+                    for &child_node_id in &node_scratch[scratch_base..] {
                         if let ENode::Or(inner_left, inner_right) = graph.node(child_node_id) {
                             let inner_or = if let Some(inner_mask) = graph.const_val(inner_right) {
                                 Some((inner_left, inner_mask))
@@ -1077,9 +1081,9 @@ fn collect_node_rewrites(
                     Some(u64::MAX) => equivs.push((class, ENode::Not(source))),
                     Some(outer_mask) => {
                         // Associative constant fold: `(x ^ C1) ^ C2 -> x ^ (C1 ^ C2)`.
-                        operand_scratch.clear();
-                        operand_scratch.extend_from_slice(graph.class_nodes(source));
-                        for &child_node_id in &*operand_scratch {
+                        node_scratch.truncate(scratch_base);
+                        node_scratch.extend_from_slice(graph.class_nodes(source));
+                        for &child_node_id in &node_scratch[scratch_base..] {
                             if let ENode::Xor(inner_left, inner_right) = graph.node(child_node_id) {
                                 let inner_xor =
                                     if let Some(inner_mask) = graph.const_val(inner_right) {
@@ -1597,13 +1601,13 @@ fn collect_node_rewrites(
             if !class_fits_in_i16(graph, low) || !class_fits_in_i16(graph, high) {
                 return;
             }
-            operand_scratch.clear();
-            operand_scratch.extend_from_slice(graph.class_nodes(low));
-            other_scratch.clear();
-            other_scratch.extend_from_slice(graph.class_nodes(high));
-            for &low_node_id in &*operand_scratch {
+            node_scratch.truncate(scratch_base);
+            node_scratch.extend_from_slice(graph.class_nodes(low));
+            let low_end = node_scratch.len();
+            node_scratch.extend_from_slice(graph.class_nodes(high));
+            for &low_node_id in &node_scratch[scratch_base..low_end] {
                 let low_node = graph.node(low_node_id);
-                for &high_node_id in &*other_scratch {
+                for &high_node_id in &node_scratch[low_end..] {
                     let high_node = graph.node(high_node_id);
                     // Only matching i32x4 arithmetic pairs narrow to 2x-throughput i16x8.
                     match (low_node, high_node) {
@@ -1864,7 +1868,7 @@ mod tests {
                         node,
                         caps,
                         &mut Vec::new(),
-                        &mut Vec::new(),
+                        0,
                         &mut alternatives,
                         &mut unions,
                     );
@@ -1941,7 +1945,7 @@ mod tests {
                         node,
                         caps,
                         &mut Vec::new(),
-                        &mut Vec::new(),
+                        0,
                         &mut equivalents,
                         &mut unions,
                     );
@@ -2043,7 +2047,7 @@ mod tests {
                     node,
                     caps,
                     &mut Vec::new(),
-                    &mut Vec::new(),
+                    0,
                     &mut equivalents,
                     &mut unions,
                 );

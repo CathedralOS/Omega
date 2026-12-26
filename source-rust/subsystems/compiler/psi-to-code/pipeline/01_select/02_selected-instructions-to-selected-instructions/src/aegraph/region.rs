@@ -32,18 +32,53 @@ use target::Architecture;
 /// the region was improved.
 const NO_REGION_POS: u32 = u32::MAX;
 
+#[derive(Clone, Copy)]
+struct RegionVregSlot {
+    internal_uses: u32,
+    defined_in_region: bool,
+    register_to_class: u32,
+    original_last_external_use: u32,
+    new_last_external_use: u32,
+    peak_live: bool,
+}
+
+impl Default for RegionVregSlot {
+    fn default() -> Self {
+        Self {
+            internal_uses: 0,
+            defined_in_region: false,
+            register_to_class: NO_REGION_POS,
+            original_last_external_use: NO_REGION_POS,
+            new_last_external_use: NO_REGION_POS,
+            peak_live: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RegionClassSlot {
+    schedule_position: u32,
+    primary_root: Option<(VirtualRegisterId, usize)>,
+    checked_operand: Option<(VirtualRegisterId, usize)>,
+}
+
+impl Default for RegionClassSlot {
+    fn default() -> Self {
+        Self {
+            schedule_position: NO_REGION_POS,
+            primary_root: None,
+            checked_operand: None,
+        }
+    }
+}
+
 /// Hoisted per-function scratch buffers reused across all pure regions, resetting
 /// only the `touched_vregs` indices in O(|region|) instead of O(virtual_register_capacity) per region.
 pub(super) struct RegionScratch {
     #[cfg(feature = "dag-trial")]
     pub(super) decision: Option<trial::Decision>, // Optional trial-mode acceptance filter.
-    internal_uses: Vec<u32>,      // Region-internal read count per vreg ID.
-    defined_in_region: Vec<bool>, // True for vregs defined inside the current pure region.
-    register_to_class: Vec<u32>,  // Canonical `EClassId.0` per vreg ID, or `NO_REGION_POS`.
-    original_last_external_use: Vec<u32>, // Last region index reading each external vreg in the input.
-    new_last_external_use: Vec<u32>, // Last schedule index reading each external vreg in the proposal.
+    vregs: Vec<RegionVregSlot>, // Per-vreg region tracking, class map, external last-use, and peak-liveness flags.
     peak_remaining_uses: Vec<u32>, // Scratch remaining-use / SIMD tail buffer reused across regions.
-    peak_live: Vec<bool>,          // Scratch liveness flags for `region_peak_live_regs`.
     simd_costs: Vec<dp_extract::OpCost>, // Original followed by proposed arithmetic `OpCost`s for `placed_score`.
     touched_vregs: Vec<u32>, // Vregs dirtied in this region so `reset_touched` stays O(|region|).
     pub(super) live_out_vregs: Vec<(VirtualRegisterId, usize)>, // `(dst_vreg, orig_pos)` pairs live past the region.
@@ -55,11 +90,8 @@ pub(super) struct RegionScratch {
     dp_scratch: dp_extract::DpScratch,
     dp_schedule: Vec<EClassId>,
     dp_emitted: Vec<bool>,
-    class_schedule_position: Vec<u32>,
-    primary_root_for_class: Vec<Option<(VirtualRegisterId, usize)>>,
-    preserved_original_position: Vec<bool>,
+    classes: Vec<RegionClassSlot>,
     class_register_buffer: Vec<Option<VirtualRegisterId>>,
-    checked_operand_for_class: Vec<Option<(VirtualRegisterId, usize)>>,
 }
 
 impl RegionScratch {
@@ -67,13 +99,8 @@ impl RegionScratch {
         Self {
             #[cfg(feature = "dag-trial")]
             decision: None,
-            internal_uses: vec![0u32; virtual_register_capacity],
-            defined_in_region: vec![false; virtual_register_capacity],
-            register_to_class: vec![NO_REGION_POS; virtual_register_capacity],
-            original_last_external_use: vec![NO_REGION_POS; virtual_register_capacity],
-            new_last_external_use: vec![NO_REGION_POS; virtual_register_capacity],
+            vregs: vec![RegionVregSlot::default(); virtual_register_capacity],
             peak_remaining_uses: vec![0u32; virtual_register_capacity],
-            peak_live: vec![false; virtual_register_capacity],
             simd_costs: Vec::new(),
             touched_vregs: Vec::new(),
             live_out_vregs: Vec::new(),
@@ -85,26 +112,15 @@ impl RegionScratch {
             dp_scratch: dp_extract::DpScratch::default(),
             dp_schedule: Vec::new(),
             dp_emitted: Vec::new(),
-            class_schedule_position: Vec::new(),
-            primary_root_for_class: Vec::new(),
-            preserved_original_position: Vec::new(),
+            classes: Vec::new(),
             class_register_buffer: Vec::new(),
-            checked_operand_for_class: Vec::new(),
         }
     }
 
     pub(super) fn prepare(&mut self, virtual_register_capacity: usize) {
-        if self.internal_uses.len() < virtual_register_capacity {
-            self.internal_uses.resize(virtual_register_capacity, 0u32);
-            self.defined_in_region
-                .resize(virtual_register_capacity, false);
-            self.register_to_class
-                .resize(virtual_register_capacity, NO_REGION_POS);
-            self.original_last_external_use
-                .resize(virtual_register_capacity, NO_REGION_POS);
-            self.new_last_external_use
-                .resize(virtual_register_capacity, NO_REGION_POS);
-            self.peak_live.resize(virtual_register_capacity, false);
+        if self.vregs.len() < virtual_register_capacity {
+            self.vregs
+                .resize(virtual_register_capacity, RegionVregSlot::default());
         }
         if self.peak_remaining_uses.len() < virtual_register_capacity {
             self.peak_remaining_uses
@@ -115,27 +131,27 @@ impl RegionScratch {
 
     #[inline]
     fn vreg_class_at(&self, index: usize) -> Option<EClassId> {
-        self.register_to_class
+        self.vregs
             .get(index)
-            .copied()
+            .map(|slot| slot.register_to_class)
             .filter(|&id| id != NO_REGION_POS)
             .map(EClassId)
     }
 
     #[inline]
     pub(super) fn orig_last_ext_use_at(&self, index: usize) -> Option<usize> {
-        self.original_last_external_use
+        self.vregs
             .get(index)
-            .copied()
+            .map(|slot| slot.original_last_external_use)
             .filter(|&position| position != NO_REGION_POS)
             .map(|position| position as usize)
     }
 
     #[inline]
     fn new_last_ext_use_at(&self, index: usize) -> Option<usize> {
-        self.new_last_external_use
+        self.vregs
             .get(index)
-            .copied()
+            .map(|slot| slot.new_last_external_use)
             .filter(|&position| position != NO_REGION_POS)
             .map(|position| position as usize)
     }
@@ -143,13 +159,8 @@ impl RegionScratch {
     fn reset_touched(&mut self) {
         for raw in self.touched_vregs.drain(..) {
             let register_index = raw as usize;
-            self.internal_uses[register_index] = 0;
-            self.defined_in_region[register_index] = false;
-            self.register_to_class[register_index] = NO_REGION_POS;
-            self.original_last_external_use[register_index] = NO_REGION_POS;
-            self.new_last_external_use[register_index] = NO_REGION_POS;
+            self.vregs[register_index] = RegionVregSlot::default();
             self.peak_remaining_uses[register_index] = 0;
-            self.peak_live[register_index] = false;
         }
         self.live_out_vregs.clear();
         self.used_external_registers.clear();
@@ -232,14 +243,14 @@ pub(super) fn optimize_pure_region_with_lanes(
         let destination_index = destination.0 as usize;
         if destination_index < virtual_register_capacity {
             scratch.touched_vregs.push(destination.0);
-            scratch.defined_in_region[destination_index] = true;
+            scratch.vregs[destination_index].defined_in_region = true;
         }
         for operand in &inst.operands[..inst.operands.len() - 1] {
             let operand_index = operand.virtual_register.0 as usize;
             if operand_index < virtual_register_capacity {
                 scratch.touched_vregs.push(operand.virtual_register.0);
-                scratch.internal_uses[operand_index] =
-                    scratch.internal_uses[operand_index].saturating_add(1);
+                scratch.vregs[operand_index].internal_uses =
+                    scratch.vregs[operand_index].internal_uses.saturating_add(1);
             }
         }
     }
@@ -248,7 +259,7 @@ pub(super) fn optimize_pure_region_with_lanes(
     for (position, inst) in region.iter().enumerate() {
         let destination = inst.operands[inst.operands.len() - 1].virtual_register;
         let destination_index = destination.0 as usize;
-        if total_uses[destination_index] > scratch.internal_uses[destination_index] {
+        if total_uses[destination_index] > scratch.vregs[destination_index].internal_uses {
             scratch.live_out_vregs.push((destination, position));
         }
     }
@@ -293,18 +304,19 @@ pub(super) fn optimize_pure_region_with_lanes(
     let mut dp_scratch_slot = std::mem::take(&mut scratch.dp_scratch);
     let mut dp_schedule_slot = std::mem::take(&mut scratch.dp_schedule);
     let mut dp_emitted_slot = std::mem::take(&mut scratch.dp_emitted);
-    let mut class_schedule_position_slot = std::mem::take(&mut scratch.class_schedule_position);
-    let mut primary_root_slot = std::mem::take(&mut scratch.primary_root_for_class);
+    let mut classes_slot = std::mem::take(&mut scratch.classes);
     let result = (|| -> Option<(Vec<SelectedInstruction>, i64)> {
-        let register_to_class = &mut scratch.register_to_class;
+        let register_to_class = &mut scratch.vregs;
 
         let get_or_external = |graph: &mut AeGraph,
-                               register_to_class: &mut [u32],
+                               register_to_class: &mut [RegionVregSlot],
                                register: VirtualRegisterId|
          -> EClassId {
             let register_index = register.0 as usize;
-            if register_to_class[register_index] != NO_REGION_POS {
-                return graph.find(EClassId(register_to_class[register_index]));
+            if register_to_class[register_index].register_to_class != NO_REGION_POS {
+                return graph.find(EClassId(
+                    register_to_class[register_index].register_to_class,
+                ));
             }
             let leaf = if is_vec128[register_index] {
                 ENode::ExternalVec(register)
@@ -324,7 +336,7 @@ pub(super) fn optimize_pure_region_with_lanes(
                 graph.refine_value_range_with_lane(class, range, lane);
             }
             let canon = graph.find(class);
-            register_to_class[register_index] = canon.0;
+            register_to_class[register_index].register_to_class = canon.0;
             canon
         };
 
@@ -878,7 +890,7 @@ pub(super) fn optimize_pure_region_with_lanes(
             {
                 graph.refine_value_range(class, range);
             }
-            register_to_class[destination_index] = class.0;
+            register_to_class[destination_index].register_to_class = class.0;
         }
 
         let caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);
@@ -900,7 +912,7 @@ pub(super) fn optimize_pure_region_with_lanes(
             && graph.all_canonical()
             && scratch.live_out_vregs.len() == 1
         {
-            let root_raw = scratch.register_to_class[scratch.live_out_vregs[0].0.0 as usize];
+            let root_raw = scratch.vregs[scratch.live_out_vregs[0].0.0 as usize].register_to_class;
             if root_raw != NO_REGION_POS {
                 let root_class = EClassId(root_raw);
                 if graph.class_nodes(root_class).len() == 1 && graph.const_val(root_class).is_none()
@@ -925,7 +937,7 @@ pub(super) fn optimize_pure_region_with_lanes(
         scratch
             .root_classes
             .extend(scratch.live_out_vregs.iter().map(|&(register, _)| {
-                let raw = scratch.register_to_class[register.0 as usize];
+                let raw = scratch.vregs[register.0 as usize].register_to_class;
                 debug_assert_ne!(raw, NO_REGION_POS, "root defined");
                 graph.find_const(EClassId(raw))
             }));
@@ -1003,14 +1015,15 @@ pub(super) fn optimize_pure_region_with_lanes(
                 }
                 let operand_index = operand.virtual_register.0 as usize;
                 if operand_index < virtual_register_capacity
-                    && !scratch.defined_in_region[operand_index]
+                    && !scratch.vregs[operand_index].defined_in_region
                 {
-                    if scratch.original_last_external_use[operand_index] == NO_REGION_POS {
+                    if scratch.vregs[operand_index].original_last_external_use == NO_REGION_POS {
                         scratch
                             .used_external_registers
                             .push(operand.virtual_register);
                     }
-                    scratch.original_last_external_use[operand_index] = original_position as u32;
+                    scratch.vregs[operand_index].original_last_external_use =
+                        original_position as u32;
                 }
             }
         }
@@ -1019,12 +1032,12 @@ pub(super) fn optimize_pure_region_with_lanes(
             capture.record(&graph, model, &dp, schedule, emit_rows, scratch);
         }
         let class_count = graph.class_count();
-        let class_schedule_position = &mut class_schedule_position_slot;
-        class_schedule_position.clear();
-        class_schedule_position.resize(class_count, NO_REGION_POS);
+        let classes = &mut classes_slot;
+        classes.clear();
+        classes.resize(class_count, RegionClassSlot::default());
         for (schedule_index, &class) in schedule.iter().enumerate() {
             let root = graph.find_const(class);
-            class_schedule_position[root.0 as usize] = schedule_index as u32;
+            classes[root.0 as usize].schedule_position = schedule_index as u32;
             let cost = dp.class_cost(&graph, root)?;
             let node = graph.node(cost.best_node);
             let (children, child_count) = node.children();
@@ -1035,7 +1048,8 @@ pub(super) fn optimize_pure_region_with_lanes(
                         graph.node(child_cost.best_node)
                     && (register.0 as usize) < virtual_register_capacity
                 {
-                    scratch.new_last_external_use[register.0 as usize] = schedule_index as u32;
+                    scratch.vregs[register.0 as usize].new_last_external_use =
+                        schedule_index as u32;
                 }
             }
         }
@@ -1047,15 +1061,12 @@ pub(super) fn optimize_pure_region_with_lanes(
                 graph.node(cost.best_node)
                 && (register.0 as usize) < virtual_register_capacity
             {
-                scratch.new_last_external_use[register.0 as usize] = schedule.len() as u32;
+                scratch.vregs[register.0 as usize].new_last_external_use = schedule.len() as u32;
             }
         }
 
         // Account for any CopyI64 / PackedCopy128Reg needed when a live-out root
         // simplifies to an External vreg or shares an e-class with an earlier live-out root.
-        let primary_root_for_class = &mut primary_root_slot;
-        primary_root_for_class.clear();
-        primary_root_for_class.resize(class_count, None);
         let mut external_copies = Vec::new();
         let mut internal_outputs = Vec::new();
         for &(destination_register, original_position) in &scratch.live_out_vregs {
@@ -1070,10 +1081,10 @@ pub(super) fn optimize_pure_region_with_lanes(
                 if source != destination_register {
                     external_copies.push((source, destination_register, original_position));
                 }
-            } else if primary_root_for_class[root_class.0 as usize].is_none()
-                && class_schedule_position[root_class.0 as usize] != NO_REGION_POS
+            } else if classes[root_class.0 as usize].primary_root.is_none()
+                && classes[root_class.0 as usize].schedule_position != NO_REGION_POS
                 && {
-                    let schedule_index = class_schedule_position[root_class.0 as usize] as usize;
+                    let schedule_index = classes[root_class.0 as usize].schedule_position as usize;
                     !scratch.used_external_registers.iter().any(|&register| {
                         let register_index = register.0 as usize;
                         scratch
@@ -1085,7 +1096,7 @@ pub(super) fn optimize_pure_region_with_lanes(
                     })
                 }
             {
-                primary_root_for_class[root_class.0 as usize] =
+                classes[root_class.0 as usize].primary_root =
                     Some((destination_register, original_position));
             } else {
                 if is_vec128[destination_register.0 as usize] && emit_rows.vec.copy_128.is_none() {
@@ -1126,7 +1137,7 @@ pub(super) fn optimize_pure_region_with_lanes(
         let mut direct = if !preserved.is_empty()
             || internal_outputs
                 .iter()
-                .any(|&(class, _, _)| primary_root_for_class[class.0 as usize].is_none())
+                .any(|&(class, _, _)| classes[class.0 as usize].primary_root.is_none())
         {
             placement::schedule_with_policy(
                 model.search,
@@ -1201,11 +1212,13 @@ pub(super) fn optimize_pure_region_with_lanes(
             external_copies.clear();
             internal_outputs.clear();
             preserved.clear();
-            primary_root_for_class.fill(None);
+            for slot in classes.iter_mut() {
+                slot.primary_root = None;
+            }
             for (&class, &(destination, position)) in
                 scratch.root_classes.iter().zip(&scratch.live_out_vregs)
             {
-                let primary = &mut primary_root_for_class[class.0 as usize];
+                let primary = &mut classes[class.0 as usize].primary_root;
                 if placement.deferred[class.0 as usize] || primary.is_some() {
                     internal_outputs.push((class, destination, position));
                 } else {
@@ -1216,19 +1229,16 @@ pub(super) fn optimize_pure_region_with_lanes(
         // Preserve the original virtual register, instruction ID, and provenance for
         // any region-internal operand of a checked-arithmetic instruction so
         // `FactTransportAccounting` can verify both operands against Stage 04.
-        scratch.checked_operand_for_class.clear();
-        scratch.checked_operand_for_class.resize(class_count, None);
-        let checked_operand_for_class = &mut scratch.checked_operand_for_class;
         if !checked_arithmetic.is_empty() {
             for &(_, original_position, ..) in &checked_arithmetic {
                 for operand_reg in region[original_position].vreg_uses() {
-                    let raw_class = scratch.register_to_class[operand_reg.0 as usize];
+                    let raw_class = scratch.vregs[operand_reg.0 as usize].register_to_class;
                     if raw_class == NO_REGION_POS {
                         continue;
                     }
                     let operand_class = graph.find_const(EClassId(raw_class));
-                    if primary_root_for_class[operand_class.0 as usize].is_some()
-                        || checked_operand_for_class[operand_class.0 as usize].is_some()
+                    if classes[operand_class.0 as usize].primary_root.is_some()
+                        || classes[operand_class.0 as usize].checked_operand.is_some()
                     {
                         continue;
                     }
@@ -1239,7 +1249,7 @@ pub(super) fn optimize_pure_region_with_lanes(
                             })
                         })
                     {
-                        checked_operand_for_class[operand_class.0 as usize] =
+                        classes[operand_class.0 as usize].checked_operand =
                             Some((operand_reg, def_position));
                     }
                 }
@@ -1267,8 +1277,9 @@ pub(super) fn optimize_pure_region_with_lanes(
                 if direct
                     .as_ref()
                     .is_some_and(|plan| plan.deferred[root.0 as usize])
-                    || primary_root_for_class[root.0 as usize]
-                        .or(checked_operand_for_class[root.0 as usize])
+                    || classes[root.0 as usize]
+                        .primary_root
+                        .or(classes[root.0 as usize].checked_operand)
                         .is_some_and(|(destination, _)| destination != register)
                 {
                     direct_copies += 1;
@@ -1301,11 +1312,10 @@ pub(super) fn optimize_pure_region_with_lanes(
         // provenance carried onto an emitted instruction so folded-away
         // instructions are merged exactly once without double-counting work
         // settlements from preserved live-out instructions.
-        scratch.preserved_original_position.clear();
-        scratch
-            .preserved_original_position
-            .resize(region.len(), false);
-        let preserved_original_position = &mut scratch.preserved_original_position;
+        // Reuses `dp_emitted_slot` now that DP extraction has finished.
+        dp_emitted_slot.clear();
+        dp_emitted_slot.resize(region.len(), false);
+        let preserved_original_position = &mut dp_emitted_slot;
 
         // Emit instructions in Sethi-Ullman schedule order!
         // The same selected home serves early users and the first output
@@ -1357,9 +1367,9 @@ pub(super) fn optimize_pure_region_with_lanes(
                     let provenance = SelectedInstructionProvenance::default();
                     emitted.push(build_copy(vector, register, temporary, id, provenance)?);
                     class_vreg[root.0 as usize] = Some(temporary);
-                } else if let Some((destination, position)) = primary_root_for_class
-                    [root.0 as usize]
-                    .or(checked_operand_for_class[root.0 as usize])
+                } else if let Some((destination, position)) = classes[root.0 as usize]
+                    .primary_root
+                    .or(classes[root.0 as usize].checked_operand)
                     && destination != register
                 {
                     let original = &region[position];
@@ -1378,8 +1388,7 @@ pub(super) fn optimize_pure_region_with_lanes(
             }
 
             let (destination_register, inst_id, provenance, original_position_option) =
-                if let Some((root_vreg, original_position)) =
-                    primary_root_for_class[root.0 as usize]
+                if let Some((root_vreg, original_position)) = classes[root.0 as usize].primary_root
                 {
                     let original = &region[original_position];
                     (
@@ -1389,7 +1398,7 @@ pub(super) fn optimize_pure_region_with_lanes(
                         Some(original_position),
                     )
                 } else if let Some((operand_vreg, original_position)) =
-                    checked_operand_for_class[root.0 as usize]
+                    classes[root.0 as usize].checked_operand
                 {
                     let original = &region[original_position];
                     (
@@ -1431,8 +1440,9 @@ pub(super) fn optimize_pure_region_with_lanes(
             }
             if !checked_arithmetic.is_empty() {
                 let start = checked_arithmetic.partition_point(|(result, ..)| result.0 < root.0);
-                let primary_position =
-                    primary_root_for_class[root.0 as usize].map(|(_, position)| position);
+                let primary_position = classes[root.0 as usize]
+                    .primary_root
+                    .map(|(_, position)| position);
                 // Reserve each deferred output's proof for its own emission.
                 // A scratch computation must never spend that occurrence twice.
                 let mut preferred = None;
@@ -1445,7 +1455,7 @@ pub(super) fn optimize_pure_region_with_lanes(
                     let destination = region[position].operands.last()?.virtual_register.0 as usize;
                     if primary_position != Some(position)
                         && (preferred.is_some()
-                            || total_uses[destination] > scratch.internal_uses[destination])
+                            || total_uses[destination] > scratch.vregs[destination].internal_uses)
                     {
                         continue;
                     }
@@ -1681,10 +1691,9 @@ pub(super) fn optimize_pure_region_with_lanes(
             let old_peak = region_peak_live_regs(
                 region,
                 virtual_register_capacity,
-                &scratch.defined_in_region,
+                &mut scratch.vregs,
                 &scratch.live_out_vregs,
                 &mut scratch.peak_remaining_uses,
-                &mut scratch.peak_live,
             );
             schedule_peak_live_regs(&graph, &dp, schedule, &scratch.root_classes) < old_peak
         };
@@ -1727,8 +1736,7 @@ pub(super) fn optimize_pure_region_with_lanes(
     scratch.dp_scratch = dp_scratch_slot;
     scratch.dp_schedule = dp_schedule_slot;
     scratch.dp_emitted = dp_emitted_slot;
-    scratch.class_schedule_position = class_schedule_position_slot;
-    scratch.primary_root_for_class = primary_root_slot;
+    scratch.classes = classes_slot;
     result
 }
 
@@ -1736,15 +1744,15 @@ pub(super) fn optimize_pure_region_with_lanes(
 fn region_peak_live_regs(
     region: &[SelectedInstruction],
     virtual_register_capacity: usize,
-    defined_in_region: &[bool],
+    vregs: &mut [RegionVregSlot],
     live_out_vregs: &[(VirtualRegisterId, usize)],
     remaining_uses: &mut [u32],
-    live: &mut [bool],
 ) -> usize {
     for inst in region {
         for operand in &inst.operands[..inst.operands.len() - 1] {
             let register_index = operand.virtual_register.0 as usize;
-            if register_index < virtual_register_capacity && defined_in_region[register_index] {
+            if register_index < virtual_register_capacity && vregs[register_index].defined_in_region
+            {
                 remaining_uses[register_index] += 1;
             }
         }
@@ -1758,19 +1766,19 @@ fn region_peak_live_regs(
         for operand in &inst.operands[..inst.operands.len() - 1] {
             let register_index = operand.virtual_register.0 as usize;
             if register_index < virtual_register_capacity
-                && live[register_index]
+                && vregs[register_index].peak_live
                 && remaining_uses[register_index] > 0
             {
                 remaining_uses[register_index] -= 1;
                 if remaining_uses[register_index] == 0 {
-                    live[register_index] = false;
+                    vregs[register_index].peak_live = false;
                     current_live -= 1;
                 }
             }
         }
         let destination = inst.operands[inst.operands.len() - 1].virtual_register.0 as usize;
-        if remaining_uses[destination] > 0 && !live[destination] {
-            live[destination] = true;
+        if remaining_uses[destination] > 0 && !vregs[destination].peak_live {
+            vregs[destination].peak_live = true;
             current_live += 1;
             peak = peak.max(current_live);
         }
