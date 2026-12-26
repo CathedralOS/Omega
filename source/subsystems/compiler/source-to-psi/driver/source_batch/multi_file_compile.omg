@@ -477,22 +477,27 @@ machine load_pages(
     transition {
         slot == catalog.length -> MULTI_FILE_OK,
         slot >= catalog.length || slot >= files.length -> MULTI_FILE_ERR_CAPACITY,
-        catalog[slot] >= files.length -> MULTI_FILE_ERR_IMPORT,
         _ -> {
-            let file: MultiFileEntry = files[catalog[slot]];
-            let owner: u64 = file.package_index as u64;
-            transition owner < keys.length {
+            let file_index: u64 = catalog[slot];
+            transition file_index < files.length {
                 false -> MULTI_FILE_ERR_IMPORT,
                 true -> {
-                    let key: [u8; 32] = keys[owner];
-                    let status: u8 = match slot == 0 {
-                        true -> parse_page(bytes, files, edges, slot, file, entry, parse_scratch, queue),
-                        false -> parse_page(bytes, files, edges, slot, file, scratch, parse_scratch, queue)
-                    };
-                    transition {
-                        status != MULTI_FILE_OK -> status,
-                        slot > 0 && !|packed|::append(additional, slot - 1, make_source_file(file, key, slot), scratch) -> MULTI_FILE_ERR_CAPACITY,
-                        _ -> load_pages(bytes, files, keys, edges, queue, slot + 1, entry, additional, scratch, parse_scratch)
+                    let file: MultiFileEntry = files[file_index];
+                    let owner: u64 = file.package_index as u64;
+                    transition owner < keys.length {
+                        false -> MULTI_FILE_ERR_IMPORT,
+                        true -> {
+                            let key: [u8; 32] = keys[owner];
+                            let status: u8 = match slot == 0 {
+                                true -> parse_page(bytes, files, edges, slot, file, entry, parse_scratch, queue),
+                                false -> parse_page(bytes, files, edges, slot, file, scratch, parse_scratch, queue)
+                            };
+                            transition {
+                                status != MULTI_FILE_OK -> status,
+                                slot > 0 && !|packed|::append(additional, slot - 1, make_source_file(file, key, slot), scratch) -> MULTI_FILE_ERR_CAPACITY,
+                                _ -> load_pages(bytes, files, keys, edges, queue, slot + 1, entry, additional, scratch, parse_scratch)
+                            }
+                        }
                     }
                 }
             }
@@ -622,22 +627,18 @@ public machine compile_multi_file(
                 |packed|::block_clear(@mutable workspace.additional);
                 |dyn|::clear::<u64>(@mutable workspace.queue.catalog);
                 |dyn|::clear::<|sources|::SourceImportBinding>(@mutable workspace.queue.bindings);
-                let status: u8 = match |dyn|::push_in_place::<u64>(@mutable workspace.queue.catalog, entry_index) {
-                    false -> MULTI_FILE_ERR_CAPACITY,
-                    true ->
-                        load_pages(
-                            bytes,
-                            files,
-                            keys,
-                            edges,
-                            @mutable workspace.queue,
-                            0,
-                            @mutable workspace.entry_parsed,
-                            @mutable workspace.additional,
-                            scratch,
-                            @mutable parse_scratch
-                        )
-                };
+                let status: u8 = start_load(
+                    bytes,
+                    files,
+                    keys,
+                    edges,
+                    @mutable workspace.queue,
+                    entry_index,
+                    @mutable workspace.entry_parsed,
+                    @mutable workspace.additional,
+                    scratch,
+                    @mutable parse_scratch
+                );
                 |parser|::parse_scratch_release(move parse_scratch);
                 let count: u64 = workspace.queue.catalog.length;
                 let imports: u64 = workspace.queue.bindings.length;
@@ -938,5 +939,25 @@ machine publish_loaded(
                 import_count: imports
             },
         false -> failed_result(MULTI_FILE_ERR_PUBLISH)
+    }
+}
+
+machine start_load(
+    bytes: @[u8],
+    files: @[MultiFileEntry],
+    keys: @[[u8; 32]],
+    edges: @[MultiFileProductEdge],
+    queue: @mutable ImportQueue,
+    entry_index: u64,
+    entry: @mutable |syntax|::ParsedText,
+    additional: @mutable |batch|::ParsedSource,
+    scratch: @mutable |syntax|::ParsedText,
+    parse_scratch: @mutable |syntax|::ParseScratch
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |dyn|::push_in_place::<u64>(@mutable queue.catalog, entry_index) {
+        false -> MULTI_FILE_ERR_CAPACITY,
+        true -> load_pages(bytes, files, keys, edges, queue, 0, entry, additional, scratch, parse_scratch)
     }
 }
