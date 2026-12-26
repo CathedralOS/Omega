@@ -251,20 +251,17 @@ impl FinishedPreludeKey {
             })
             .map(|representation| {
                 let mut cloned = representation.clone();
-                let mut identity_texts = Vec::with_capacity(2);
-                take_identity(
-                    &module.identities,
-                    &mut cloned.opaque_storage_identity,
-                    &mut identity_texts,
-                );
-                take_identity(
-                    &module.identities,
-                    &mut cloned.carrier_storage_identity,
-                    &mut identity_texts,
-                );
+                let opaque_text =
+                    identity_text_at(&module.identities, cloned.opaque_storage_identity)
+                        .map(std::sync::Arc::from);
+                cloned.opaque_storage_identity = TerminalIdentityIndex::ABSENT;
+                let carrier_text =
+                    identity_text_at(&module.identities, cloned.carrier_storage_identity)
+                        .map(std::sync::Arc::from);
+                cloned.carrier_storage_identity = TerminalIdentityIndex::ABSENT;
                 NormalizedOpaqueRepresentation {
                     representation: cloned,
-                    identity_texts,
+                    identity_texts: [opaque_text, carrier_text],
                 }
             })
             .collect();
@@ -542,7 +539,6 @@ impl FinishedPreludeKey {
             if stored.representation.opaque != live.opaque
                 || stored.representation.carrier != live.carrier
                 || stored.representation.application != live.application
-                || stored.identity_texts.len() != 2
                 || identity_text_at(&module.identities, live.opaque_storage_identity)
                     != stored.identity_texts[0].as_deref()
                 || identity_text_at(&module.identities, live.carrier_storage_identity)

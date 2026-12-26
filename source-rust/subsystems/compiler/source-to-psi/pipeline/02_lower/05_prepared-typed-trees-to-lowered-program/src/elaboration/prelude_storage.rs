@@ -36,30 +36,17 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, RwLock};
 
-use semantic_vocabulary::{
-    BlockId, BoundaryMachineId, MachineId, OperationId, PlaceId, Proposition, StructuralTypeId,
-};
+use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, StructuralTypeId};
 use source_symbol_table::source_inputs::SourceMap;
-use terminal_check_tables::bindings::PlaceRow;
-use terminal_check_tables::contracts::CollectionOperationContract;
-use terminal_check_tables::edges::{EdgeRow, InvocationRow};
-use terminal_check_tables::obligations::ObligationRow;
-use terminal_check_tables::program::{
-    Branch, Elaboration, EstablishedCondition, MachineSources, SourceOrigin, Unreachable,
-};
-use terminal_check_tables::values::{KnowledgeRow, ValueRow};
-use terminal_check_tables::{
-    AppliedOperation, ErasedFieldTerm, ExactPlaceId, MachineTables, QuotientSoundness,
-    RealizedGuarantee,
-};
+use terminal_check_tables::MachineTables;
+use terminal_check_tables::program::{Elaboration, MachineSources};
 use terminal_psi::generic_calls::{CallTypePosition, NominalCallType};
 use terminal_psi::{
-    BoundaryMachineDeclaration, BoundaryMachineResult, CallSite, CrashRouteBucket,
-    NominalDeclarationIdentity, ServiceDeclaration, StructuralDomainDeclaration,
-    StructuralEstablishmentRoute, StructuralFieldDeclaration, StructuralFieldType,
-    StructuralReferentIdentity, StructuralTypeDeclaration, StructuralTypeShape,
-    TerminalIdentityIndex, TerminalIdentityTable, TerminalMachine, TerminalModule,
-    TerminalOpaqueRepresentation,
+    BoundaryMachineDeclaration, BoundaryMachineResult, CallSite, NominalDeclarationIdentity,
+    ServiceDeclaration, StructuralDomainDeclaration, StructuralEstablishmentRoute,
+    StructuralFieldDeclaration, StructuralFieldType, StructuralReferentIdentity,
+    StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex, TerminalIdentityTable,
+    TerminalMachine, TerminalModule, TerminalOpaqueRepresentation,
 };
 
 const BUCKET_COUNT: usize = 64;
@@ -69,7 +56,7 @@ const MAX_ENTRIES_PER_BUCKET: usize = 16;
 /// Build activations that reuse the same immutable `BuildPrelude`.
 #[derive(Debug)]
 pub struct FinishedPreludeStorageLedger {
-    buckets: Vec<RwLock<Vec<StoredFinishedPreludeMachine>>>,
+    buckets: [RwLock<Vec<StoredFinishedPreludeMachine>>; BUCKET_COUNT],
     module_envs: RwLock<Vec<Arc<NormalizedPreludeModuleEnv>>>,
     published_boundaries: RwLock<Vec<StoredPublishedBoundaries>>,
 }
@@ -82,12 +69,8 @@ impl Default for FinishedPreludeStorageLedger {
 
 impl FinishedPreludeStorageLedger {
     pub fn new() -> Self {
-        let mut buckets = Vec::with_capacity(BUCKET_COUNT);
-        for _ in 0..BUCKET_COUNT {
-            buckets.push(RwLock::new(Vec::new()));
-        }
         Self {
-            buckets,
+            buckets: std::array::from_fn(|_| RwLock::new(Vec::new())),
             module_envs: RwLock::new(Vec::new()),
             published_boundaries: RwLock::new(Vec::new()),
         }
@@ -479,7 +462,6 @@ mod snapshots;
 use key::{collect_referenced_ids, compute_live_fingerprint};
 use normalization::{
     identity_text_at, normalize_boundary, normalize_domain, normalize_structural_type,
-    take_identity,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -515,19 +497,8 @@ struct FinishedPreludeKey {
 }
 
 /// Exhaustive structural snapshot of `MachineSources` for one machine.
-#[derive(Debug, PartialEq, Eq)]
-struct MachineSourcesSnapshot {
-    blocks: Vec<SourceOrigin>,
-    operations: Vec<SourceOrigin>,
-    edges: Vec<SourceOrigin>,
-    obligations: Vec<SourceOrigin>,
-    call_targets: Vec<(CallSite, source_text::SourceSpan)>,
-    heads: Vec<(BlockId, MachineId)>,
-    predicate_establishments: Vec<(BlockId, EstablishedCondition)>,
-    unreachable: Vec<Unreachable>,
-    branches: Vec<Branch>,
-    dead_wildcards: Vec<SourceOrigin>,
-}
+#[derive(Debug)]
+struct MachineSourcesSnapshot(MachineSources);
 
 #[derive(Debug, PartialEq, Eq)]
 struct NormalizedNominalCall {
@@ -547,27 +518,20 @@ struct NormalizedNominalCall {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct NormalizedStructuralType {
-    declaration: StructuralTypeDeclaration,
+struct WithIdentityTexts<T> {
+    item: T,
     identity_texts: Vec<Option<std::sync::Arc<str>>>,
 }
+
+type NormalizedStructuralType = WithIdentityTexts<StructuralTypeDeclaration>;
+type NormalizedStructuralDomain = WithIdentityTexts<StructuralDomainDeclaration>;
+type NormalizedBoundaryMachine = WithIdentityTexts<BoundaryMachineDeclaration>;
+type NormalizedScalarQualifications = WithIdentityTexts<terminal_psi::ScalarQualificationCatalog>;
 
 #[derive(Debug, PartialEq, Eq)]
 struct NormalizedReferent {
     referent: StructuralReferentIdentity,
     identity_text: Option<std::sync::Arc<str>>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct NormalizedStructuralDomain {
-    declaration: StructuralDomainDeclaration,
-    identity_texts: Vec<Option<std::sync::Arc<str>>>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct NormalizedBoundaryMachine {
-    declaration: BoundaryMachineDeclaration,
-    identity_texts: Vec<Option<std::sync::Arc<str>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -577,59 +541,16 @@ struct NormalizedService {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct NormalizedScalarQualifications {
-    catalog: terminal_psi::ScalarQualificationCatalog,
-    domain_identity_texts: Vec<Option<std::sync::Arc<str>>>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
 struct NormalizedOpaqueRepresentation {
     representation: TerminalOpaqueRepresentation,
-    identity_texts: Vec<Option<std::sync::Arc<str>>>,
+    identity_texts: [Option<std::sync::Arc<str>>; 2],
 }
 
 /// Exhaustive structural snapshot of `MachineTables` for one machine.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 struct MachineTablesSnapshot {
-    cpu_obligations: Vec<(
-        semantic_vocabulary::OperationId,
-        language_core::cpu_features::CpuFeature,
-        language_core::cpu_features::CpuFeaturePolicy,
-    )>,
-    has_body_law_contract: bool,
-    values: Vec<ValueRow>,
-    knowledge: Vec<(KnowledgeRow, Option<Proposition>)>,
-    places: Vec<PlaceRow>,
-    roots: Vec<ExactPlaceId>,
-    obligations: Vec<ObligationRow>,
-    edges: Vec<EdgeRow>,
-    invocations: Vec<InvocationRow>,
-    collection_contracts: Vec<CollectionOperationContract>,
-    erased_field_terms: Vec<ErasedFieldTerm>,
-    mutable_omission_constructions: Vec<semantic_vocabulary::OperationId>,
-    mutable_omission_stores: Vec<(
-        semantic_vocabulary::OperationId,
-        semantic_vocabulary::OperationId,
-    )>,
-    omitted_field_initializations: Vec<(
-        semantic_vocabulary::OperationId,
-        semantic_vocabulary::OperationId,
-        semantic_vocabulary::StructuralFieldId,
-    )>,
-    omission_scope_exits: Vec<(semantic_vocabulary::BlockId, PlaceId)>,
-    quotient_soundness: Vec<QuotientSoundness>,
-    applied_operations: Vec<AppliedOperation>,
-    restated_ensures: Vec<(u32, u32)>,
-    realized_guarantees: Vec<RealizedGuarantee>,
-    record_index_equalities: Vec<Proposition>,
-    index_arguments_scalars: Vec<(symbols::SymbolHandle, semantic_vocabulary::ScalarTerm)>,
-    index_arguments_operations: Vec<(
-        semantic_vocabulary::ClauseDeclaration,
-        semantic_vocabulary::ClauseDeclaration,
-    )>,
-    has_index_arguments: bool,
-    crash_summaries: Vec<(MachineId, Vec<CrashRouteBucket>)>,
-    forwarded_suppliers: Vec<(semantic_vocabulary::InvocationSite, (u32, u32), (u32, u32))>,
+    tables: MachineTables,
+    crash_summary_ids: Vec<MachineId>,
 }
 
 #[cfg(test)]
