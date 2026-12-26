@@ -34,6 +34,25 @@ pub enum CheckedProductMember {
     Case(CaseInfoDescription),       // Closed sum variant case.
 }
 
+#[derive(Clone, Copy, Default)]
+struct StaticTypeEnv<'a> {
+    selecting_machine_def: Option<&'a syntax_trees::item::Machine>,
+    static_environment: Option<&'a ProductStaticEnvironment>,
+}
+
+#[derive(Clone, Copy)]
+struct ProductMemberTarget<'a> {
+    owner: ItemHandle,
+    target_source: SourceId,
+    supplier: PackageKeyIdentity,
+    full_path: &'a str,
+    app_info: Option<(
+        &'a ProductStaticOperandGraph,
+        &'a crate::declaration_selection::product_operands::ProductStaticApplication,
+    )>,
+    static_environment: Option<&'a ProductStaticEnvironment>,
+}
+
 /// Pre-indexed Product query mount retained across repeated member queries
 /// within a single Build activation so syntax materialization and Stage 02
 /// declaration indexing run once per distinct query frontier.
@@ -561,30 +580,20 @@ impl MemberFrontier<'_> {
                 _ => "Product declaration is not visible from this Build occurrence".to_owned(),
             });
         }
+        let target = ProductMemberTarget {
+            owner,
+            target_source,
+            supplier,
+            full_path,
+            app_info,
+            static_environment,
+        };
         match (operation, requirement_name) {
             (BuildOperation::ParameterDescription, Some(requirement)) => {
                 Self::parameter(syntax, owner, target_source, requirement, leaf_member)
             }
-            (BuildOperation::CaseDescription, None) => self.case(
-                syntax,
-                owner,
-                target_source,
-                supplier,
-                full_path,
-                leaf_member,
-                app_info,
-                static_environment,
-            ),
-            (BuildOperation::FieldDescription, None) => self.field(
-                syntax,
-                owner,
-                target_source,
-                supplier,
-                full_path,
-                &member_chain,
-                app_info,
-                static_environment,
-            ),
+            (BuildOperation::CaseDescription, None) => self.case(syntax, target, leaf_member),
+            (BuildOperation::FieldDescription, None) => self.field(syntax, target, &member_chain),
             _ => Err("Product description lost its member kind".into()),
         }
     }
@@ -676,32 +685,27 @@ impl MemberFrontier<'_> {
             );
         }
 
+        let static_type_env = StaticTypeEnv {
+            selecting_machine_def,
+            static_environment,
+        };
         let mut encoded_types = Vec::with_capacity(supplied_type_handles.len());
         for &arg_handle in supplied_type_handles {
             let arg = graph.operands.get(arg_handle);
-            let encoded = self.encode_static_type_operand(
-                syntax,
-                supplier,
-                graph,
-                arg,
-                selecting_machine_def,
-                static_environment,
-                0,
-            )?;
+            let encoded =
+                self.encode_static_type_operand(syntax, supplier, graph, arg, static_type_env, 0)?;
             encoded_types.push(encoded.into_boxed_str());
         }
         Ok((encoded_lifetimes, encoded_types))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn encode_static_type_operand(
         &self,
         syntax: &SyntaxTrees,
         supplier: PackageKeyIdentity,
         graph: &ProductStaticOperandGraph,
         operand: &ProductStaticOperand,
-        selecting_machine_def: Option<&syntax_trees::item::Machine>,
-        static_environment: Option<&ProductStaticEnvironment>,
+        env: StaticTypeEnv<'_>,
         depth: usize,
     ) -> Result<String, String> {
         if depth > 16 {
@@ -730,8 +734,8 @@ impl MemberFrontier<'_> {
 
         // Substitute a type parameter of the enclosing generic Build helper (e.g. `Payload` -> `u64`).
         if path_names.len() == 1
-            && let Some(env) = static_environment
-            && let Some(machine) = selecting_machine_def
+            && let Some(static_env) = env.static_environment
+            && let Some(machine) = env.selecting_machine_def
             && let Some(param) = syntax
                 .items
                 .type_parameters(machine.type_parameters)
@@ -739,19 +743,18 @@ impl MemberFrontier<'_> {
                 .find(|param| param.name.as_str(syntax) == raw_text)
         {
             let param_span = param.name.source_span();
-            if let Some((_, binding)) = env
+            if let Some((_, binding)) = static_env
                 .bindings
                 .iter()
                 .find(|(_, entry)| entry.parameter == param_span)
             {
-                let bound = env.graph.operands.get(binding.argument);
+                let bound = static_env.graph.operands.get(binding.argument);
                 return self.encode_static_type_operand(
                     syntax,
                     supplier,
-                    &env.graph,
+                    &static_env.graph,
                     bound,
-                    None,
-                    None,
+                    StaticTypeEnv::default(),
                     depth + 1,
                 );
             }
@@ -916,21 +919,20 @@ impl MemberFrontier<'_> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn case(
         &self,
         syntax: &SyntaxTrees,
-        owner: ItemHandle,
-        target_source: SourceId,
-        supplier: PackageKeyIdentity,
-        full_path: &str,
+        target: ProductMemberTarget<'_>,
         case_name: &str,
-        app_info: Option<(
-            &ProductStaticOperandGraph,
-            &crate::declaration_selection::product_operands::ProductStaticApplication,
-        )>,
-        static_environment: Option<&ProductStaticEnvironment>,
     ) -> Result<SelectedMember, String> {
+        let ProductMemberTarget {
+            owner,
+            target_source,
+            supplier,
+            full_path,
+            app_info,
+            static_environment,
+        } = target;
         let Item::Data(declaration) = syntax.root_item(owner) else {
             return Err(format!(
                 "product case `{full_path}` names no case in this build occurrence's package"
@@ -973,21 +975,20 @@ impl MemberFrontier<'_> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn field(
         &self,
         syntax: &SyntaxTrees,
-        owner: ItemHandle,
-        target_source: SourceId,
-        supplier: PackageKeyIdentity,
-        full_path: &str,
+        target: ProductMemberTarget<'_>,
         member_chain: &[Box<str>],
-        app_info: Option<(
-            &ProductStaticOperandGraph,
-            &crate::declaration_selection::product_operands::ProductStaticApplication,
-        )>,
-        static_environment: Option<&ProductStaticEnvironment>,
     ) -> Result<SelectedMember, String> {
+        let ProductMemberTarget {
+            owner,
+            target_source,
+            supplier,
+            full_path,
+            app_info,
+            static_environment,
+        } = target;
         let Item::Data(declaration) = syntax.root_item(owner) else {
             return Err("Product field needs a data declaration".into());
         };
