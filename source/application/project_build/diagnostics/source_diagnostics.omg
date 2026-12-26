@@ -555,7 +555,6 @@ machine report_refinement(
 }
 
 // Use the failing argument pair, not the first parameter with a bound.
-// The other operand can be substituted only for a literal call argument.
 machine bound_detail(
     workspace: @|frontend|::Stage06Workspace,
     refusal: |verdict|::CheckRefusal,
@@ -567,16 +566,19 @@ machine bound_detail(
     let owner: u64 = refusal.machine_index as u64;
     let actual: u64 = refusal.related_id as u64;
     transition {
-        owner == 0 || owner > program.machines.length || |ir|::machines_at(program, owner - 1).entry_block != refusal.block_index -> 0,
+        owner == 0 || owner > program.machine_count as u64 || owner > program.machines.length || |ir|::machines_at(program, owner - 1).entry_block != refusal.block_index ->
+            0,
         formal == 0 || formal > program.local_count as u64 || formal > program.locals.length -> 0,
         actual == 0 || actual > program.inst_count as u64 || actual > program.insts.length || actual > |verdict|::MAX_CHECKED_VALUES -> 0,
         _ -> {
             let local: |ir|::LoweredLocal = |ir|::locals_at(program, formal - 1);
             let argument: |verdict|::Interval = |verdict|::value_range_at(@workspace.verdict, actual - 1);
-            let operation: u8 = |ir|::insts_at(program, actual - 1).op;
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, actual - 1);
             transition {
-                !local.is_param || !argument.known || argument.minimum != argument.maximum -> 0,
-                operation != |ir|::OP_CONST_UINT && operation != |ir|::OP_CONST_INT -> 0,
+                !local.is_param -> 0,
+                inst.op == |ir|::OP_LOAD_LOCAL -> local_bound_detail(workspace, |ir|::machines_at(program, owner - 1), inst, formal, argument, output),
+                !argument.known || argument.minimum != argument.maximum -> 0,
+                inst.op != |ir|::OP_CONST_UINT && inst.op != |ir|::OP_CONST_INT -> 0,
                 _ ->
                     match |ir|::local_entry_range_at(program, formal - 1u64) {
                         |ir|::EntryRange::Bounded { minimum, maximum } -> {
@@ -596,6 +598,136 @@ machine bound_detail(
                         },
                         _ -> 0
                     }
+            }
+        }
+    }
+}
+
+// The refusal identifies both operands. Render only a direct integer
+// load from the caller. A collection range constrains its length.
+machine local_bound_detail(
+    workspace: @|frontend|::Stage06Workspace,
+    caller: |ir|::LoweredMachine,
+    inst: |ir|::LoweredInst,
+    formal: u64,
+    interval: |verdict|::Interval,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length {
+    let program: @|ir|::LoweredProgram = @workspace.lowered;
+    let start: u64 = caller.local_start as u64;
+    let id: u64 = inst.arg_a as u64;
+    transition {
+        inst.type_id < |types|::TYPE_U8 || inst.type_id > |types|::TYPE_I64 -> 0,
+        id <= start || id > start + caller.local_count as u64 || id > program.local_count as u64 || id > program.locals.length -> 0,
+        formal == 0 || formal > program.locals.length -> 0,
+        _ -> {
+            let operand: |ir|::LoweredLocal = |ir|::locals_at(program, id - 1);
+            let parameter: |ir|::LoweredLocal = |ir|::locals_at(program, formal - 1);
+            let argument: @[u8] = symbol_text(@workspace.resolved, operand.sym_id);
+            let name: @[u8] = symbol_text(@workspace.resolved, parameter.sym_id);
+            transition {
+                operand.type_id != inst.type_id || parameter.type_id != inst.type_id -> 0,
+                argument.length == 0 || name.length == 0 || output.length < 512 || argument.length +| name.length >(output.length - 512) / 2 -> 0,
+                _ ->
+                    match |ir|::local_entry_range_at(program, formal - 1) {
+                        |ir|::EntryRange::Bounded { minimum, maximum } ->
+                            match {
+                                parameter.minimum_op == |ir|::OP_NONE && interval.known && interval.maximum <= maximum -> 0,
+                                parameter.maximum_op == |ir|::OP_NONE && interval.known && interval.minimum >= minimum -> 0,
+                                _ -> render(output, argument, name, parameter.minimum_op, parameter.maximum_op, minimum, maximum)
+                            },
+                        _ -> 0
+                    }
+            }
+        }
+    }
+
+    // Lowering retains a comparison only while its endpoint survives.
+    // Never print an implicit carrier limit as a declared constraint.
+    machine render(
+        bytes: @mutable [u8],
+        argument: @[u8],
+        name: @[u8],
+        lower: u8,
+        upper: u8,
+        minimum: i128,
+        maximum: i128
+    ) -> u64
+        ensures result <= bytes.length {
+        let equal: bool8 = lower == |ir|::OP_EQ && upper == |ir|::OP_EQ && minimum == maximum;
+        transition {
+            minimum > maximum || (lower == |ir|::OP_NONE && upper == |ir|::OP_NONE) -> 0,
+            !equal && lower != |ir|::OP_NONE && lower != |ir|::OP_GT && lower != |ir|::OP_GE -> 0,
+            !equal && upper != |ir|::OP_NONE && upper != |ir|::OP_LT && upper != |ir|::OP_LE -> 0,
+            _ -> {
+                let start: u64 = |src|::append_bytes(bytes, 0, ": ");
+                let actual: u64 = condition(bytes, start, argument, lower, upper, minimum, maximum);
+                let fact: u64 = |src|::append_bytes(bytes, actual, " (needs fact `");
+                let end: u64 = condition(bytes, fact, name, lower, upper, minimum, maximum);
+                transition actual == 0 || end == 0 {
+                    true -> 0,
+                    false ->
+                        |src|::append_bytes(
+                            bytes,
+                            end,
+                            "` here; establish it before the call via a prior contract guarantee, domain membership, or guard) in state `entry`."
+                        )
+                }
+            }
+        }
+    }
+
+    machine condition(
+        bytes: @mutable [u8],
+        start: u64,
+        name: @[u8],
+        lower_op: u8,
+        upper_op: u8,
+        low: i128,
+        high: i128
+    ) -> u64
+        requires start <= bytes.length
+        ensures result <= bytes.length {
+        let first: u64 = |src|::append_bytes(bytes, start, name);
+        let relation: @[u8] = match lower_op {
+            |ir|::OP_GT -> " > ",
+            |ir|::OP_GE -> " >= ",
+            |ir|::OP_EQ -> " == ",
+            _ -> ""
+        };
+        let through_lower: u64 = match relation.length == 0 {
+            true -> first,
+            false -> {
+                let sign: u64 = |src|::append_bytes(bytes, first, relation);
+                let endpoint: i128 = match lower_op == |ir|::OP_GT {
+                    true -> low -% 1,
+                    false -> low
+                };
+                decimal(bytes, sign, endpoint)
+            }
+        };
+        transition {
+            through_lower == 0 || lower_op == |ir|::OP_EQ || upper_op == |ir|::OP_NONE -> through_lower,
+            _ -> {
+                let second: u64 = match lower_op == |ir|::OP_NONE {
+                    true -> first,
+                    false -> {
+                        let mark: u64 = |src|::append_bytes(bytes, through_lower, " && ");
+                        |src|::append_bytes(bytes, mark, name)
+                    }
+                };
+                let strict: bool8 = upper_op == |ir|::OP_LT;
+                let sign_text: @[u8] = match strict {
+                    true -> " < ",
+                    false -> " <= "
+                };
+                let sign: u64 = |src|::append_bytes(bytes, second, sign_text);
+                let endpoint: i128 = match strict {
+                    true -> high +% 1,
+                    false -> high
+                };
+                decimal(bytes, sign, endpoint)
             }
         }
     }
@@ -639,27 +771,27 @@ machine format_bound(
             }
         }
     }
+}
 
-    machine decimal(
-        buffer: @mutable [u8],
-        cursor: u64,
-        number: i128
-    ) -> u64
-        requires cursor <= buffer.length
-        ensures result <= buffer.length {
-        let magnitude: i128 = match number < 0 {
-            true -> 0i128 -% number,
-            false -> number
-        };
-        transition magnitude < 0 || magnitude > 18446744073709551615i128 {
-            true -> 0,
-            false -> {
-                let first: u64 = match number < 0 {
-                    true -> |src|::append_bytes(buffer, cursor, "-"),
-                    false -> cursor
-                };
-                |src|::append_u64_decimal(buffer, first, magnitude as u64)
-            }
+machine decimal(
+    buffer: @mutable [u8],
+    cursor: u64,
+    number: i128
+) -> u64
+    requires cursor <= buffer.length
+    ensures result <= buffer.length {
+    let magnitude: i128 = match number < 0 {
+        true -> 0i128 -% number,
+        false -> number
+    };
+    transition magnitude < 0 || magnitude > 18446744073709551615i128 {
+        true -> 0,
+        false -> {
+            let first: u64 = match number < 0 {
+                true -> |src|::append_bytes(buffer, cursor, "-"),
+                false -> cursor
+            };
+            |src|::append_u64_decimal(buffer, first, magnitude as u64)
         }
     }
 }
