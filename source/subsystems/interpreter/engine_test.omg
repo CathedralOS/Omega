@@ -44,6 +44,7 @@ use engine.omg as eng;
 use installed_providers.omg as providers;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use engine/indexing.omg as eng_idx;
+use engine/descriptor_io.omg as descriptor;
 use engine/paths_and_views.omg as eng_paths;
 use engine/scalar_and_atomic_ops.omg as eng_scalar;
 use memory/storage.omg as st;
@@ -8032,6 +8033,81 @@ public machine test_external_completion_and_eliminate_empty(
     _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
     register_entry_machine(bufs, empty_params_off, empty_blocks, writer.offset);
     require_ok(is_malformed(run_module(bufs, writer.offset, 0u64, 0u64)));
+}
+
+machine counted_call(
+    vm: @mutable |st|::InterpreterState,
+    kind: u8,
+    fd: u64,
+    count: u64
+) -> |eng|::OpOutcome
+    crashes? Trap {
+    require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 0, |vals|::int_val_from_type(scalar_i32_type(), fd, 0)));
+    require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 1, |vals|::u64_val(count)));
+    |descriptor|::execute("", vm, kind, 2, 1, true, 9, scalar_i64_type())
+}
+
+public machine test_counted_descriptor_transfers(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    check_counted_transfers(@mutable bufs.vm);
+}
+
+machine check_counted_transfers(
+    vm: @mutable |st|::InterpreterState
+)
+    crashes? Trap {
+    |st|::reset_interpreter_state(vm);
+    vm.frame_depth = 1;
+    set_vm_frame(vm, 0, |st|::CallFrame { .. });
+    let root: u64 = |st|::fresh_root_id(vm);
+    let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 4);
+    mutable place: |st|::PlaceBinding = |st|::PlaceBinding {
+        root_id: root,
+        kind: |st|::PLACE_HOME,
+        path: path,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    let read: u8 = |bounds|::HOST_BOUNDARY_POSIX_READ_FD;
+    let write: u8 = |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD;
+    require_ok(|st|::cell_set(vm, root, path, |vals|::int_val_from_type(scalar_i32_type(), 0x7f030201, 0)));
+    require_ok(|st|::opt_ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 2));
+    require_ok(|st|::opt_ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, 1));
+    require_ok(|st|::opt_set_at::<|st|::PlaceBinding>(@mutable vm.tmp_places, 0, place));
+    let input: [u8; 7] = [0u8, 10u8, 65u8, 255u8, 0u8, 10u8, 66u8];
+    require_ok(|st|::set_stdin_bytes(vm, @input[..]));
+    require_ok(is_malformed(counted_call(vm, read, 0, 5).event));
+    require_ok(is_unavailable(counted_call(vm, read, 1, 1).event));
+    require_ok(counted_call(vm, read, 0, 0).kind == 0);
+    require_ok(vm.stdin_pos == 0 && |st|::cell_get(vm, root, path).val.lo == 0x7f030201);
+    require_ok(counted_call(vm, read, 0, 4).kind == 0);
+    require_ok(vm.stdin_pos == 4 && |st|::frame_get_scalar(vm, 9).val.lo == 4);
+    let full: |vals|::ScalarVal = |st|::cell_get(vm, root, path).val;
+    require_ok(full.lo == 0xffffffffff410a00 && full.hi == 0xffffffffffffffff);
+    require_ok(counted_call(vm, read, 0, 4).kind == 0);
+    require_ok(vm.stdin_pos == 7 && |st|::frame_get_scalar(vm, 9).val.lo == 3);
+    require_ok(counted_call(vm, read, 0, 1).kind == 0);
+    require_ok(vm.stdin_pos == 7 && |st|::frame_get_scalar(vm, 9).val.lo == 0);
+    require_ok(|st|::cell_get(vm, root, path).val.lo == 0xffffffffff420a00);
+    place.access = |tags|::ACCESS_SHARED_BORROW;
+    require_ok(|st|::opt_set_at::<|st|::PlaceBinding>(@mutable vm.tmp_places, 0, place));
+    require_ok(|st|::set_stdin_bytes(vm, @input[..]));
+    require_ok(is_malformed(counted_call(vm, read, 0, 1).event));
+    require_ok(vm.stdin_pos == 0);
+    require_ok(is_malformed(counted_call(vm, write, 1, 5).event));
+    require_ok(is_unavailable(counted_call(vm, write, 0, 1).event));
+    require_ok(vm.stdout_bytes_written == 0 && vm.stderr_bytes_written == 0);
+    match counted_call(vm, write, 2, 3).event {
+        |eng|::RunEvent::WriteStderr { length } -> require_ok(length == 3),
+        _ -> { crash Trap; }
+    };
+    require_ok(vm.stderr_bytes_written == 3 && |st|::frame_get_scalar(vm, 9).val.lo == 3);
+    let out: @[u8] = |st|::opt_as_slice::<u8>(@vm.out_buf);
+    require_ok(vm.out_len == 3 && out.length >= 3 && out[0] == 0 && out[1] == 10 && out[2] == 66);
 }
 
 machine run_posix_write_fixture(
