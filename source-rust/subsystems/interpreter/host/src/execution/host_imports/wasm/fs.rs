@@ -98,17 +98,28 @@ fn host_meta_to_wasi(meta: &std::fs::Metadata) -> WasiStat {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PathOpenOptions {
+    pub(super) oflags: u16,
+    pub(super) read: bool,
+    pub(super) write: bool,
+    pub(super) append: bool,
+    pub(super) follow_symlinks: bool,
+}
+
 pub(super) fn path_open(
     state: &mut WasmHostState<'_>,
     dir_fd: u32,
     path: &str,
-    oflags: u16,
-    read: bool,
-    write: bool,
-    append: bool,
-    follow_symlinks: bool,
+    options: PathOpenOptions,
 ) -> Result<u32, i32> {
+    let PathOpenOptions {
+        oflags,
+        read,
+        write,
+        append,
+        follow_symlinks,
+    } = options;
     let wants_create = (oflags & 1) != 0;
     let wants_dir = (oflags & 2) != 0;
     let wants_excl = (oflags & 4) != 0;

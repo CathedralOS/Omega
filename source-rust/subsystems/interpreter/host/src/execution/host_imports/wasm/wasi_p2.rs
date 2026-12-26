@@ -342,11 +342,13 @@ impl WasiP2Op {
                         state,
                         dir_desc,
                         &path,
-                        open_flags,
-                        read,
-                        write,
-                        false,
-                        follow_symlinks,
+                        fs::PathOpenOptions {
+                            oflags: open_flags,
+                            read,
+                            write,
+                            append: false,
+                            follow_symlinks,
+                        },
                     )
                 }) {
                     Ok(fd) => {

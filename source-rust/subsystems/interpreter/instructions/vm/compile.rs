@@ -1080,18 +1080,22 @@ pub(super) fn compile_op(
             ..
         } => {
             if let Some(fast) = compile_fast_borrowed_call(
-                operation,
-                machine,
-                module,
-                types,
-                *callee,
-                arguments,
-                structural_arguments,
-                claim_transfers,
-                crash_continuations,
-                program,
-                compiled_program,
-                lookup_machine,
+                FastBorrowedCallEnv {
+                    operation,
+                    machine,
+                    module,
+                    types,
+                    program,
+                    compiled_program,
+                    lookup_machine,
+                },
+                FastBorrowedCallArgs {
+                    callee: *callee,
+                    arguments,
+                    structural_arguments,
+                    claim_transfers,
+                    crash_continuations,
+                },
                 pools,
             ) {
                 return fast;
@@ -1105,18 +1109,22 @@ pub(super) fn compile_op(
             ..
         } => {
             if let Some(fast) = compile_fast_borrowed_call(
-                operation,
-                machine,
-                module,
-                types,
-                *callee,
-                &[],
-                structural_arguments,
-                claim_transfers,
-                crash_continuations,
-                program,
-                compiled_program,
-                lookup_machine,
+                FastBorrowedCallEnv {
+                    operation,
+                    machine,
+                    module,
+                    types,
+                    program,
+                    compiled_program,
+                    lookup_machine,
+                },
+                FastBorrowedCallArgs {
+                    callee: *callee,
+                    arguments: &[],
+                    structural_arguments,
+                    claim_transfers,
+                    crash_continuations,
+                },
                 pools,
             ) {
                 return fast;
@@ -2222,25 +2230,49 @@ pub(super) fn compile_op(
     CompiledOp::Generic
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn compile_fast_borrowed_call(
-    operation: &Operation,
-    machine: &terminal_psi::TerminalMachine,
-    module: &terminal_psi::TerminalModule,
-    types: &crate::embedding::program::ProgramDeclarations<
-        '_,
+pub(super) struct FastBorrowedCallEnv<'a, F> {
+    pub(super) operation: &'a Operation,
+    pub(super) machine: &'a terminal_psi::TerminalMachine,
+    pub(super) module: &'a terminal_psi::TerminalModule,
+    pub(super) types: &'a crate::embedding::program::ProgramDeclarations<
+        'a,
         terminal_psi::StructuralTypeDeclaration,
     >,
-    callee: MachineId,
-    arguments: &[ValueId],
-    structural_arguments: &[terminal_psi::StructuralArgument],
-    claim_transfers: &[terminal_psi::ClaimTransfer],
-    crash_continuations: &[terminal_psi::CrashRouteBucket],
-    program: &AdmittedTerminalProgram<'_>,
-    compiled_program: &CompiledProgram,
-    lookup_machine: &impl Fn(MachineId) -> Option<usize>,
+    pub(super) program: &'a AdmittedTerminalProgram<'a>,
+    pub(super) compiled_program: &'a CompiledProgram,
+    pub(super) lookup_machine: &'a F,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FastBorrowedCallArgs<'a> {
+    pub(super) callee: MachineId,
+    pub(super) arguments: &'a [ValueId],
+    pub(super) structural_arguments: &'a [terminal_psi::StructuralArgument],
+    pub(super) claim_transfers: &'a [terminal_psi::ClaimTransfer],
+    pub(super) crash_continuations: &'a [terminal_psi::CrashRouteBucket],
+}
+
+pub(super) fn compile_fast_borrowed_call<F: Fn(MachineId) -> Option<usize>>(
+    env: FastBorrowedCallEnv<'_, F>,
+    args: FastBorrowedCallArgs<'_>,
     pools: &mut CompiledMachinePoolsBuilder,
 ) -> Option<CompiledOp> {
+    let FastBorrowedCallEnv {
+        operation,
+        machine,
+        module,
+        types,
+        program,
+        compiled_program,
+        lookup_machine,
+    } = env;
+    let FastBorrowedCallArgs {
+        callee,
+        arguments,
+        structural_arguments,
+        claim_transfers,
+        crash_continuations,
+    } = args;
     if !claim_transfers.is_empty()
         || !crash_continuations.is_empty()
         || machine

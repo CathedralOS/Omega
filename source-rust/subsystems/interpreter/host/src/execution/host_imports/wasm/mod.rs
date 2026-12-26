@@ -1098,14 +1098,38 @@ mod tests {
         let mut state = private_wasm_state();
         fs::path_create_directory(&state, 3, "sub").unwrap();
         for name in ["sub/a.txt", "sub/b.txt"] {
-            let fd = fs::path_open(&mut state, 3, name, 1, false, true, false, true).unwrap();
+            let fd = fs::path_open(
+                &mut state,
+                3,
+                name,
+                fs::PathOpenOptions {
+                    oflags: 1,
+                    read: false,
+                    write: true,
+                    append: false,
+                    follow_symlinks: true,
+                },
+            )
+            .unwrap();
             fs::fd_write(&mut state, fd, b"hi", None).unwrap();
             fs::fd_close(&mut state, fd).unwrap();
         }
 
         // Opening a subdirectory and calling `list_directory` repeatedly must
         // rewind the private directory descriptor so pagination never loses entries.
-        let dir_fd = fs::path_open(&mut state, 3, "sub", 2, true, false, false, true).unwrap();
+        let dir_fd = fs::path_open(
+            &mut state,
+            3,
+            "sub",
+            fs::PathOpenOptions {
+                oflags: 2,
+                read: true,
+                write: false,
+                append: false,
+                follow_symlinks: true,
+            },
+        )
+        .unwrap();
         let expected = vec![
             ("a.txt".to_owned(), wasi_p1::WASI_FILETYPE_REGULAR_FILE),
             ("b.txt".to_owned(), wasi_p1::WASI_FILETYPE_REGULAR_FILE),
@@ -1118,10 +1142,33 @@ mod tests {
         // (`ELOOP`) and follow when `follow_symlinks = true`.
         fs::path_symlink(&state, "sub/a.txt", 3, "alias").unwrap();
         assert_eq!(
-            fs::path_open(&mut state, 3, "alias", 0, true, false, false, false),
+            fs::path_open(
+                &mut state,
+                3,
+                "alias",
+                fs::PathOpenOptions {
+                    oflags: 0,
+                    read: true,
+                    write: false,
+                    append: false,
+                    follow_symlinks: false,
+                },
+            ),
             Err(wasi_p1::WASI_ELOOP)
         );
-        let followed = fs::path_open(&mut state, 3, "alias", 0, true, false, false, true).unwrap();
+        let followed = fs::path_open(
+            &mut state,
+            3,
+            "alias",
+            fs::PathOpenOptions {
+                oflags: 0,
+                read: true,
+                write: false,
+                append: false,
+                follow_symlinks: true,
+            },
+        )
+        .unwrap();
         let mut buf = [0u8; 8];
         assert_eq!(
             fs::fd_read(&mut state, followed, &mut buf, None).unwrap(),
@@ -1146,12 +1193,36 @@ mod tests {
     #[test]
     fn wasi_handle_tables_reuse_freed_slots_and_enforce_caps() {
         let mut state = private_wasm_state();
-        let seed = fs::path_open(&mut state, 3, "seed.txt", 1, false, true, false, true).unwrap();
+        let seed = fs::path_open(
+            &mut state,
+            3,
+            "seed.txt",
+            fs::PathOpenOptions {
+                oflags: 1,
+                read: false,
+                write: true,
+                append: false,
+                follow_symlinks: true,
+            },
+        )
+        .unwrap();
         assert_eq!(seed, 4);
         fs::fd_close(&mut state, seed).unwrap();
 
         // Closing fd 4 must return slot 4 on the next open instead of growing unboundedly.
-        let reused = fs::path_open(&mut state, 3, "seed.txt", 0, true, false, false, true).unwrap();
+        let reused = fs::path_open(
+            &mut state,
+            3,
+            "seed.txt",
+            fs::PathOpenOptions {
+                oflags: 0,
+                read: true,
+                write: false,
+                append: false,
+                follow_symlinks: true,
+            },
+        )
+        .unwrap();
         assert_eq!(reused, 4);
         fs::fd_close(&mut state, reused).unwrap();
 
@@ -1200,13 +1271,36 @@ mod tests {
             Arc::new(Mutex::new(AllocationValues::default())),
         );
 
-        let dir_fd = fs::path_open(&mut state, 3, "sub", 2, true, false, false, true).unwrap();
+        let dir_fd = fs::path_open(
+            &mut state,
+            3,
+            "sub",
+            fs::PathOpenOptions {
+                oflags: 2,
+                read: true,
+                write: false,
+                append: false,
+                follow_symlinks: true,
+            },
+        )
+        .unwrap();
         let stat = fs::fd_stat(&state, dir_fd).unwrap();
         assert_eq!(stat.filetype, wasi_p1::WASI_FILETYPE_DIRECTORY);
         fs::fd_close(&mut state, dir_fd).unwrap();
 
-        let ro_fd =
-            fs::path_open(&mut state, 3, "sub/note.txt", 0, true, false, false, true).unwrap();
+        let ro_fd = fs::path_open(
+            &mut state,
+            3,
+            "sub/note.txt",
+            fs::PathOpenOptions {
+                oflags: 0,
+                read: true,
+                write: false,
+                append: false,
+                follow_symlinks: true,
+            },
+        )
+        .unwrap();
         assert_eq!(
             fs::fd_write(&mut state, ro_fd, b"x", None),
             Err(wasi_p1::WASI_EBADF)
@@ -1221,8 +1315,19 @@ mod tests {
         );
         fs::fd_close(&mut state, ro_fd).unwrap();
 
-        let wo_fd =
-            fs::path_open(&mut state, 3, "sub/out.txt", 1, false, true, true, true).unwrap();
+        let wo_fd = fs::path_open(
+            &mut state,
+            3,
+            "sub/out.txt",
+            fs::PathOpenOptions {
+                oflags: 1,
+                read: false,
+                write: true,
+                append: true,
+                follow_symlinks: true,
+            },
+        )
+        .unwrap();
         let mut buf = [0u8; 4];
         assert_eq!(
             fs::fd_read(&mut state, wo_fd, &mut buf, None),

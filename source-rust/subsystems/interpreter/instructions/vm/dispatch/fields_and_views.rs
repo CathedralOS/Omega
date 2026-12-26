@@ -3,6 +3,50 @@
 
 use super::super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct FastByteSequenceReadOp {
+    pub(super) dst: usize,
+    pub(super) source: PlaceId,
+    pub(super) expected_type: StructuralTypeId,
+    pub(super) index_slot: usize,
+    pub(super) length_slot: usize,
+    pub(super) result_int_type: IntegerType,
+    pub(super) width: u8,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FastRecordFixedArrayReadOp<'a> {
+    pub(super) dst: usize,
+    pub(super) source: PlaceId,
+    pub(super) expected_type: StructuralTypeId,
+    pub(super) field_identity: terminal_psi::TerminalIdentityIndex,
+    pub(super) index_slot: usize,
+    pub(super) array_len: u64,
+    pub(super) scalar_type: &'a ScalarType,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FastRecordFixedArrayStoreOp<'a> {
+    pub(super) destination: PlaceId,
+    pub(super) expected_type: StructuralTypeId,
+    pub(super) field_identity: terminal_psi::TerminalIdentityIndex,
+    pub(super) index_slot: usize,
+    pub(super) value_slot: usize,
+    pub(super) array_len: u64,
+    pub(super) scalar_type: &'a ScalarType,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FastStorePlainInlineOp<'a> {
+    pub(super) destination: PlaceId,
+    pub(super) expected_destination_type: StructuralTypeId,
+    pub(super) steps: &'a [FastStorePathStep],
+    pub(super) source: PlaceId,
+    pub(super) expected_source_type: StructuralTypeId,
+    pub(super) is_vacant: bool,
+    pub(super) source_is_affine: bool,
+}
+
 impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_byte_sequence_length(
@@ -51,17 +95,17 @@ impl TerminalExecution<'_> {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_fast_byte_sequence_read(
         &mut self,
-        dst: &usize,
-        source: &PlaceId,
-        expected_type: &StructuralTypeId,
-        index_slot: &usize,
-        length_slot: &usize,
-        result_int_type: &IntegerType,
-        width: &u8,
+        op: FastByteSequenceReadOp,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        let dst = &op.dst;
+        let source = &op.source;
+        let expected_type = &op.expected_type;
+        let index_slot = &op.index_slot;
+        let length_slot = &op.length_slot;
+        let result_int_type = &op.result_int_type;
+        let width = &op.width;
         let Some(selected) = self.structural_values.get(source) else {
             return Ok(None);
         };
@@ -345,17 +389,17 @@ impl TerminalExecution<'_> {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_fast_record_fixed_array_read(
         &mut self,
-        dst: &usize,
-        source: &PlaceId,
-        expected_type: &StructuralTypeId,
-        field_identity: &terminal_psi::TerminalIdentityIndex,
-        index_slot: &usize,
-        array_len: &u64,
-        scalar_type: &ScalarType,
+        op: FastRecordFixedArrayReadOp<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        let dst = &op.dst;
+        let source = &op.source;
+        let expected_type = &op.expected_type;
+        let field_identity = &op.field_identity;
+        let index_slot = &op.index_slot;
+        let array_len = &op.array_len;
+        let scalar_type = op.scalar_type;
         let is_u8 = scalar_type.as_integer().is_some_and(|int_ty| {
             int_ty.sign() == IntegerSign::Unsigned && int_ty.bits() == Some(8)
         });
@@ -447,17 +491,17 @@ impl TerminalExecution<'_> {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_fast_record_fixed_array_store(
         &mut self,
-        destination: &PlaceId,
-        expected_type: &StructuralTypeId,
-        field_identity: &terminal_psi::TerminalIdentityIndex,
-        index_slot: &usize,
-        value_slot: &usize,
-        array_len: &u64,
-        scalar_type: &ScalarType,
+        op: FastRecordFixedArrayStoreOp<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        let destination = &op.destination;
+        let expected_type = &op.expected_type;
+        let field_identity = &op.field_identity;
+        let index_slot = &op.index_slot;
+        let value_slot = &op.value_slot;
+        let array_len = &op.array_len;
+        let scalar_type = op.scalar_type;
         let is_u8 = scalar_type.as_integer().is_some_and(|int_ty| {
             int_ty.sign() == IntegerSign::Unsigned && int_ty.bits() == Some(8)
         });
@@ -652,17 +696,17 @@ impl TerminalExecution<'_> {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_fast_store_plain_inline(
         &mut self,
-        destination: &PlaceId,
-        expected_destination_type: &StructuralTypeId,
-        steps: &[FastStorePathStep],
-        source: &PlaceId,
-        expected_source_type: &StructuralTypeId,
-        is_vacant: &bool,
-        source_is_affine: &bool,
+        op: FastStorePlainInlineOp<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        let destination = &op.destination;
+        let expected_destination_type = &op.expected_destination_type;
+        let steps = op.steps;
+        let source = &op.source;
+        let expected_source_type = &op.expected_source_type;
+        let is_vacant = &op.is_vacant;
+        let source_is_affine = &op.source_is_affine;
         if !self.live_claims.is_empty()
             || !self.linear_homes.is_empty()
             || self.may_have_descriptor_cells()

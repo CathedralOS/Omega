@@ -30,6 +30,16 @@ const GUEST_MACHINE_LIMIT: u32 = 0x000F_FFFF;
 const GUEST_STORAGE_BASE: u32 = 0x1000_0000;
 const GUEST_STORAGE_LIMIT: u32 = 0x3FFF_FFFF;
 
+#[derive(Clone, Copy)]
+struct ScalarArrayTarget<'a> {
+    depth: usize,
+    expected_machine: MachineId,
+    place: PlaceId,
+    path: &'a [StructuralPathSegment],
+    structural_type: Option<StructuralTypeId>,
+    pointer_bytes: u64,
+}
+
 #[derive(Clone)]
 pub(crate) struct GuestExposedSpan {
     pub(crate) base: u32,
@@ -706,12 +716,14 @@ impl TerminalExecution<'_> {
         let span = &self.guest_address_table.spans[span_index];
         if let Some(place) = span.scalar_array_place {
             self.read_scalar_array_range(
-                span.frame_depth,
-                span.frame_machine,
-                place,
-                &span.scalar_array_path,
-                span.structural_type,
-                span.pointer_bytes,
+                ScalarArrayTarget {
+                    depth: span.frame_depth,
+                    expected_machine: span.frame_machine,
+                    place,
+                    path: &span.scalar_array_path,
+                    structural_type: span.structural_type,
+                    pointer_bytes: span.pointer_bytes,
+                },
                 offset,
                 &mut output,
             )?;
@@ -750,12 +762,14 @@ impl TerminalExecution<'_> {
         let span = self.guest_address_table.spans[span_index].clone();
         if let Some(place) = span.scalar_array_place {
             return self.write_scalar_array_range(
-                span.frame_depth,
-                span.frame_machine,
-                place,
-                &span.scalar_array_path,
-                span.structural_type,
-                span.pointer_bytes,
+                ScalarArrayTarget {
+                    depth: span.frame_depth,
+                    expected_machine: span.frame_machine,
+                    place,
+                    path: &span.scalar_array_path,
+                    structural_type: span.structural_type,
+                    pointer_bytes: span.pointer_bytes,
+                },
                 offset,
                 bytes,
             );
@@ -821,18 +835,20 @@ impl TerminalExecution<'_> {
         Ok((start, total, leaf_scalar, elem_size))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn read_scalar_array_range(
         &self,
-        depth: usize,
-        expected_machine: MachineId,
-        place: PlaceId,
-        path: &[StructuralPathSegment],
-        structural_type: Option<StructuralTypeId>,
-        pointer_bytes: u64,
+        target: ScalarArrayTarget<'_>,
         offset: usize,
         output: &mut [u8],
     ) -> Result<(), TerminalInterpretError> {
+        let ScalarArrayTarget {
+            depth,
+            expected_machine,
+            place,
+            path,
+            structural_type,
+            pointer_bytes,
+        } = target;
         let (base_index, elem_count, leaf_scalar, elem_size) = self
             .scalar_array_base_index_stride(
                 depth,
@@ -874,18 +890,20 @@ impl TerminalExecution<'_> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn write_scalar_array_range(
         &mut self,
-        depth: usize,
-        expected_machine: MachineId,
-        place: PlaceId,
-        path: &[StructuralPathSegment],
-        structural_type: Option<StructuralTypeId>,
-        pointer_bytes: u64,
+        target: ScalarArrayTarget<'_>,
         offset: usize,
         bytes: &[u8],
     ) -> Result<(), TerminalInterpretError> {
+        let ScalarArrayTarget {
+            depth,
+            expected_machine,
+            place,
+            path,
+            structural_type,
+            pointer_bytes,
+        } = target;
         let (base_index, elem_count, leaf_scalar, elem_size) = self
             .scalar_array_base_index_stride(
                 depth,

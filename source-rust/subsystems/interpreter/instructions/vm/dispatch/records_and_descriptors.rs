@@ -2,6 +2,54 @@
 
 use super::super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct FastSharedDescriptorCopyOp<'a> {
+    pub(super) source: PlaceId,
+    pub(super) expected_source_type: StructuralTypeId,
+    pub(super) field: Option<terminal_psi::TerminalIdentityIndex>,
+    pub(super) result_place: PlaceId,
+    pub(super) result_type: StructuralTypeId,
+    pub(super) result_qualifications: &'a [semantic_vocabulary::StructuralDomainId],
+    pub(super) is_affine: bool,
+    pub(super) kind: FastDescriptorKind,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FastCopyScalarRecordOp<'a> {
+    pub(super) source: PlaceId,
+    pub(super) expected_source_type: StructuralTypeId,
+    pub(super) parent_field: Option<terminal_psi::TerminalIdentityIndex>,
+    pub(super) result_place: PlaceId,
+    pub(super) result_type: StructuralTypeId,
+    pub(super) is_affine: bool,
+    pub(super) fields: &'a [StructuralFieldId],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FastStoreScalarRecordOp<'a> {
+    pub(super) destination: PlaceId,
+    pub(super) expected_destination_type: StructuralTypeId,
+    pub(super) parent_field: Option<terminal_psi::TerminalIdentityIndex>,
+    pub(super) source: PlaceId,
+    pub(super) expected_source_type: StructuralTypeId,
+    pub(super) is_vacant: bool,
+    pub(super) destination_is_affine: bool,
+    pub(super) source_is_affine: bool,
+    pub(super) fields: &'a [StructuralFieldId],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FastByteSequenceSubsliceOp {
+    pub(super) source: PlaceId,
+    pub(super) expected_source_type: StructuralTypeId,
+    pub(super) start_slot: usize,
+    pub(super) end_slot: usize,
+    pub(super) length_slot: usize,
+    pub(super) result_place: PlaceId,
+    pub(super) result_type: StructuralTypeId,
+    pub(super) is_affine: bool,
+}
+
 impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_establish_scalar_record(
@@ -87,18 +135,18 @@ impl TerminalExecution<'_> {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_fast_shared_descriptor_copy(
         &mut self,
-        source: &PlaceId,
-        expected_source_type: &StructuralTypeId,
-        field: &Option<terminal_psi::TerminalIdentityIndex>,
-        result_place: &PlaceId,
-        result_type: &StructuralTypeId,
-        result_qualifications: &[semantic_vocabulary::StructuralDomainId],
-        is_affine: &bool,
-        kind: &FastDescriptorKind,
+        op: FastSharedDescriptorCopyOp<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        let source = &op.source;
+        let expected_source_type = &op.expected_source_type;
+        let field = &op.field;
+        let result_place = &op.result_place;
+        let result_type = &op.result_type;
+        let result_qualifications = op.result_qualifications;
+        let is_affine = &op.is_affine;
+        let kind = &op.kind;
         if self.structural_values.contains_key(result_place)
             || !crate::engine::custody::frontier_place_range(
                 &self.live_affine_frontier,
@@ -234,17 +282,17 @@ impl TerminalExecution<'_> {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_fast_copy_scalar_record(
         &mut self,
-        source: &PlaceId,
-        expected_source_type: &StructuralTypeId,
-        parent_field: &Option<terminal_psi::TerminalIdentityIndex>,
-        result_place: &PlaceId,
-        result_type: &StructuralTypeId,
-        is_affine: &bool,
-        fields: &[StructuralFieldId],
+        op: FastCopyScalarRecordOp<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        let source = &op.source;
+        let expected_source_type = &op.expected_source_type;
+        let parent_field = &op.parent_field;
+        let result_place = &op.result_place;
+        let result_type = &op.result_type;
+        let is_affine = &op.is_affine;
+        let fields = op.fields;
         if self.may_have_descriptor_cells()
             || !self.original_storage_roots.is_empty()
             || !self.structural_primitive_entry_places.is_empty()
@@ -354,19 +402,19 @@ impl TerminalExecution<'_> {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_fast_store_scalar_record(
         &mut self,
-        destination: &PlaceId,
-        expected_destination_type: &StructuralTypeId,
-        parent_field: &Option<terminal_psi::TerminalIdentityIndex>,
-        source: &PlaceId,
-        expected_source_type: &StructuralTypeId,
-        is_vacant: &bool,
-        destination_is_affine: &bool,
-        source_is_affine: &bool,
-        fields: &[StructuralFieldId],
+        op: FastStoreScalarRecordOp<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        let destination = &op.destination;
+        let expected_destination_type = &op.expected_destination_type;
+        let parent_field = &op.parent_field;
+        let source = &op.source;
+        let expected_source_type = &op.expected_source_type;
+        let is_vacant = &op.is_vacant;
+        let destination_is_affine = &op.destination_is_affine;
+        let source_is_affine = &op.source_is_affine;
+        let fields = op.fields;
         if !self.live_claims.is_empty()
             || !self.linear_homes.is_empty()
             || self.may_have_descriptor_cells()
@@ -572,18 +620,18 @@ impl TerminalExecution<'_> {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_fast_byte_sequence_subslice(
         &mut self,
-        source: &PlaceId,
-        expected_source_type: &StructuralTypeId,
-        start_slot: &usize,
-        end_slot: &usize,
-        length_slot: &usize,
-        result_place: &PlaceId,
-        result_type: &StructuralTypeId,
-        is_affine: &bool,
+        op: FastByteSequenceSubsliceOp,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        let source = &op.source;
+        let expected_source_type = &op.expected_source_type;
+        let start_slot = &op.start_slot;
+        let end_slot = &op.end_slot;
+        let length_slot = &op.length_slot;
+        let result_place = &op.result_place;
+        let result_type = &op.result_type;
+        let is_affine = &op.is_affine;
         if crate::engine::custody::place_is_claimed(&self.live_claims, *source)
             || crate::engine::custody::place_is_claimed(&self.live_claims, *result_place)
             || !crate::engine::custody::frontier_place_range(

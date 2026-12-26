@@ -141,19 +141,23 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         }
         let entry = self.selected.candidate();
         super::classify_synchronization_rows(
-            &self.program,
-            entry,
-            &self.required_imports,
-            &[],
-            &self.bindings,
-            &self.components,
-            |boundary| self.supplies.supplies.get(&boundary).copied(),
-            |_| false,
-            |_| false,
-            descriptors,
-            numeric,
-            timers,
-            synchronous,
+            super::SynchronizationRowContext {
+                program: &self.program,
+                entry_machine: entry,
+                required_imports: &self.required_imports,
+                required_external_completions: &[],
+                bindings: &self.bindings,
+                components: &self.components,
+                boundary_supply: |boundary| self.supplies.supplies.get(&boundary).copied(),
+                external_bindings_contains: |_| false,
+                admits_external_completion: |_| false,
+            },
+            super::AdapterBoundarySets {
+                descriptors,
+                numeric,
+                timers,
+                synchronous,
+            },
             record,
         );
         Some(entry)
