@@ -511,7 +511,7 @@ pub(super) fn catalog(
     } else {
         None
     };
-    use optimization_unit_semantics::descriptor_results::optimized_reference_catalog_graph_with_boundary_preservation_tracked;
+    use optimization_unit_semantics::descriptor_results::optimized_reference_catalog_graph_tracked;
     let preserves_boundary =
         |function: &optimization_unit::PsiOptimizationFunction,
          node: &optimization_unit::OptimizationNode| {
@@ -551,7 +551,7 @@ pub(super) fn catalog(
         Some(true)
     };
     let Some(reusable_graph) = (match scoped_functions.as_deref() {
-        Some(subset) => optimized_reference_catalog_graph_with_boundary_preservation_tracked(
+        Some(subset) => optimized_reference_catalog_graph_tracked(
             subset.iter().copied(),
             boundaries,
             types.catalog,
@@ -573,7 +573,7 @@ pub(super) fn catalog(
             preserves_boundary,
             known_native_address_effects,
         ),
-        None => optimized_reference_catalog_graph_with_boundary_preservation_tracked(
+        None => optimized_reference_catalog_graph_tracked(
             unit.functions.iter(),
             boundaries,
             types.catalog,

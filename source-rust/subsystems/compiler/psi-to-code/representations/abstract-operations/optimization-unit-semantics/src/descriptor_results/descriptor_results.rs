@@ -57,27 +57,43 @@ pub(crate) mod scalar_expressions;
 
 pub(crate) use calls::scalar_call_guarantees;
 
+struct CohortAdaptation<'a> {
+    slot_kind: kernel::DescriptorSlotKind,
+    known_native_address_effects: Option<bool>,
+    reusable: Option<ReusableReferenceGraph>,
+    invalidated_machines: &'a [MachineId],
+    minimal_for_callable_free: bool,
+}
+
+impl CohortAdaptation<'_> {
+    fn references() -> Self {
+        Self {
+            slot_kind: kernel::DescriptorSlotKind::References,
+            known_native_address_effects: None,
+            reusable: None,
+            invalidated_machines: &[],
+            minimal_for_callable_free: false,
+        }
+    }
+
+    fn borrowed_storage(known_native_address_effects: Option<bool>) -> Self {
+        Self {
+            // Match DescriptorAnalysis::for_native_returned_views. A later
+            // view may be drawn from an earlier call's returned reference.
+            slot_kind: kernel::DescriptorSlotKind::BorrowedStorage,
+            known_native_address_effects,
+            reusable: None,
+            invalidated_machines: &[],
+            minimal_for_callable_free: false,
+        }
+    }
+}
+
 pub fn abstract_reference_catalog_graph<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function AbstractFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
     callables: &terminal_psi::TerminalCallableCatalog,
-) -> Option<Vec<DescriptorMachine>> {
-    abstract_graph_with_slots(
-        functions,
-        boundaries,
-        types,
-        callables,
-        kernel::DescriptorSlotKind::References,
-    )
-}
-
-fn abstract_graph_with_slots<'function, 'boundary>(
-    functions: impl IntoIterator<Item = &'function AbstractFunction>,
-    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
-    types: &[StructuralTypeDeclaration],
-    callables: &terminal_psi::TerminalCallableCatalog,
-    slot_kind: kernel::DescriptorSlotKind,
 ) -> Option<Vec<DescriptorMachine>> {
     let raw_functions = functions.into_iter().collect::<Vec<_>>();
     let functions = raw_functions
@@ -85,37 +101,22 @@ fn abstract_graph_with_slots<'function, 'boundary>(
         .map(reconstruct_psi_optimization_function_seed)
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
-    catalog_graph(
+    let (machines, _, _) = adapt_catalog_cohort(
         functions.iter(),
         boundaries,
         types,
         callables,
         |_, node| Some(Cow::Borrowed(&node.operation)),
-        slot_kind,
         |_, _| false,
-    )
+        CohortAdaptation::references(),
+    )?;
+    Some(machines)
 }
 
+/// Build the borrowed-storage descriptor graph. Callers that already scanned
+/// for `BorrowAt` may pass `Some(track_native_address_effects)` to skip a
+/// redundant whole-unit scan.
 pub fn optimized_catalog_graph<'function, 'boundary>(
-    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
-    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
-    types: &[StructuralTypeDeclaration],
-    callables: &terminal_psi::TerminalCallableCatalog,
-    operation: impl for<'node> Fn(
-        &PsiOptimizationFunction,
-        &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>
-    + Sync,
-) -> Option<Vec<DescriptorMachine>> {
-    optimized_catalog_graph_with_address_effects(
-        functions, boundaries, types, callables, operation, None,
-    )
-}
-
-/// Like `optimized_catalog_graph`, but lets callers that already scanned for
-/// `BorrowAt` pass `Some(track_native_address_effects)` to skip a redundant
-/// whole-unit scan.
-pub fn optimized_catalog_graph_with_address_effects<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
@@ -127,18 +128,16 @@ pub fn optimized_catalog_graph_with_address_effects<'function, 'boundary>(
     + Sync,
     known_native_address_effects: Option<bool>,
 ) -> Option<Vec<DescriptorMachine>> {
-    catalog_graph_with_address_effects(
+    let (machines, _, _) = adapt_catalog_cohort(
         functions,
         boundaries,
         types,
         callables,
         operation,
-        // Match DescriptorAnalysis::for_native_returned_views. A later
-        // view may be drawn from an earlier call's returned reference.
-        kernel::DescriptorSlotKind::BorrowedStorage,
         |_, _| false,
-        known_native_address_effects,
-    )
+        CohortAdaptation::borrowed_storage(known_native_address_effects),
+    )?;
+    Some(machines)
 }
 
 pub fn optimized_reference_catalog_graph<'function, 'boundary>(
@@ -152,14 +151,16 @@ pub fn optimized_reference_catalog_graph<'function, 'boundary>(
     ) -> Option<Cow<'node, O>>
     + Sync,
 ) -> Option<Vec<DescriptorMachine>> {
-    optimized_reference_catalog_graph_with_boundary_preservation(
+    let (machines, _, _) = adapt_catalog_cohort(
         functions,
         boundaries,
         types,
         callables,
         operation,
         |_, _| false,
-    )
+        CohortAdaptation::references(),
+    )?;
+    Some(machines)
 }
 
 /// Tracks whether each adapted `DescriptorMachine` had a custom `operation_projection`
@@ -177,10 +178,7 @@ impl ReusableReferenceGraph {
     }
 }
 
-pub fn optimized_reference_catalog_graph_with_boundary_preservation_tracked<
-    'function,
-    'boundary,
->(
+pub fn optimized_reference_catalog_graph_tracked<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
@@ -193,19 +191,18 @@ pub fn optimized_reference_catalog_graph_with_boundary_preservation_tracked<
     preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
     known_native_address_effects: Option<bool>,
 ) -> Option<ReusableReferenceGraph> {
-    let (machines, boundary_adjusted, has_native_address_effects) =
-        catalog_graph_with_address_effects_and_tracking(
-            functions,
-            boundaries,
-            types,
-            callables,
-            operation,
-            kernel::DescriptorSlotKind::References,
-            preserves_boundary,
+    let (machines, boundary_adjusted, has_native_address_effects) = adapt_catalog_cohort(
+        functions,
+        boundaries,
+        types,
+        callables,
+        operation,
+        preserves_boundary,
+        CohortAdaptation {
             known_native_address_effects,
-            None,
-            &[],
-        )?;
+            ..CohortAdaptation::references()
+        },
+    )?;
     Some(ReusableReferenceGraph {
         machines: machines.into_boxed_slice(),
         boundary_adjusted: boundary_adjusted.into_boxed_slice(),
@@ -213,7 +210,6 @@ pub fn optimized_reference_catalog_graph_with_boundary_preservation_tracked<
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn adapt_catalog_cohort<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
@@ -224,13 +220,16 @@ fn adapt_catalog_cohort<'function, 'boundary>(
         &'node OptimizationNode,
     ) -> Option<Cow<'node, O>>
     + Sync,
-    slot_kind: kernel::DescriptorSlotKind,
     preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
-    known_native_address_effects: Option<bool>,
-    reusable: Option<ReusableReferenceGraph>,
-    invalidated_machines: &[MachineId],
-    minimal_for_callable_free: bool,
+    adaptation: CohortAdaptation<'_>,
 ) -> Option<(Vec<DescriptorMachine>, Vec<bool>, bool)> {
+    let CohortAdaptation {
+        slot_kind,
+        known_native_address_effects,
+        reusable,
+        invalidated_machines,
+        minimal_for_callable_free,
+    } = adaptation;
     let functions = functions.into_iter().collect::<Vec<_>>();
     let boundaries = boundaries.into_iter().collect::<Vec<_>>();
     let boundaries_strictly_sorted = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
@@ -396,12 +395,13 @@ pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'bound
         types,
         callables,
         operation,
-        kernel::DescriptorSlotKind::References,
         |_, _| false,
-        None,
-        reusable,
-        invalidated_machines,
-        true,
+        CohortAdaptation {
+            reusable,
+            invalidated_machines,
+            minimal_for_callable_free: true,
+            ..CohortAdaptation::references()
+        },
     )?;
     Some((machines, minimal_flags))
 }
@@ -899,143 +899,6 @@ fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<Des
         }
     }
     Some(graph)
-}
-
-pub fn optimized_reference_catalog_graph_reusing<'function, 'boundary>(
-    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
-    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
-    types: &[StructuralTypeDeclaration],
-    callables: &terminal_psi::TerminalCallableCatalog,
-    operation: impl for<'node> Fn(
-        &PsiOptimizationFunction,
-        &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>
-    + Sync,
-    reusable: Option<ReusableReferenceGraph>,
-    invalidated_machines: &[MachineId],
-) -> Option<Vec<DescriptorMachine>> {
-    let (machines, _, _) = catalog_graph_with_address_effects_and_tracking(
-        functions,
-        boundaries,
-        types,
-        callables,
-        operation,
-        kernel::DescriptorSlotKind::References,
-        |_, _| false,
-        None,
-        reusable,
-        invalidated_machines,
-    )?;
-    Some(machines)
-}
-
-pub fn optimized_reference_catalog_graph_with_boundary_preservation<'function, 'boundary>(
-    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
-    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
-    types: &[StructuralTypeDeclaration],
-    callables: &terminal_psi::TerminalCallableCatalog,
-    operation: impl for<'node> Fn(
-        &PsiOptimizationFunction,
-        &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>
-    + Sync,
-    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
-) -> Option<Vec<DescriptorMachine>> {
-    catalog_graph(
-        functions,
-        boundaries,
-        types,
-        callables,
-        operation,
-        kernel::DescriptorSlotKind::References,
-        preserves_boundary,
-    )
-}
-
-fn catalog_graph<'function, 'boundary>(
-    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
-    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
-    types: &[StructuralTypeDeclaration],
-    callables: &terminal_psi::TerminalCallableCatalog,
-    operation: impl for<'node> Fn(
-        &PsiOptimizationFunction,
-        &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>
-    + Sync,
-    slot_kind: kernel::DescriptorSlotKind,
-    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
-) -> Option<Vec<DescriptorMachine>> {
-    catalog_graph_with_address_effects(
-        functions,
-        boundaries,
-        types,
-        callables,
-        operation,
-        slot_kind,
-        preserves_boundary,
-        None,
-    )
-}
-
-fn catalog_graph_with_address_effects<'function, 'boundary>(
-    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
-    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
-    types: &[StructuralTypeDeclaration],
-    callables: &terminal_psi::TerminalCallableCatalog,
-    operation: impl for<'node> Fn(
-        &PsiOptimizationFunction,
-        &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>
-    + Sync,
-    slot_kind: kernel::DescriptorSlotKind,
-    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
-    known_native_address_effects: Option<bool>,
-) -> Option<Vec<DescriptorMachine>> {
-    let (machines, _, _) = catalog_graph_with_address_effects_and_tracking(
-        functions,
-        boundaries,
-        types,
-        callables,
-        operation,
-        slot_kind,
-        preserves_boundary,
-        known_native_address_effects,
-        None,
-        &[],
-    )?;
-    Some(machines)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn catalog_graph_with_address_effects_and_tracking<'function, 'boundary>(
-    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
-    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
-    types: &[StructuralTypeDeclaration],
-    callables: &terminal_psi::TerminalCallableCatalog,
-    operation: impl for<'node> Fn(
-        &PsiOptimizationFunction,
-        &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>
-    + Sync,
-    slot_kind: kernel::DescriptorSlotKind,
-    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
-    known_native_address_effects: Option<bool>,
-    reusable: Option<ReusableReferenceGraph>,
-    invalidated_machines: &[MachineId],
-) -> Option<(Vec<DescriptorMachine>, Vec<bool>, bool)> {
-    adapt_catalog_cohort(
-        functions,
-        boundaries,
-        types,
-        callables,
-        operation,
-        slot_kind,
-        preserves_boundary,
-        known_native_address_effects,
-        reusable,
-        invalidated_machines,
-        false,
-    )
 }
 
 // :DenseIdFastPath

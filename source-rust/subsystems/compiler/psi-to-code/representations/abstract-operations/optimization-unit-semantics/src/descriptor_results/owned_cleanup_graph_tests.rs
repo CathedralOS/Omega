@@ -565,6 +565,7 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
         &catalog,
         &Default::default(),
         |_, node| Some(Cow::Borrowed(&node.operation)),
+        None,
     )
     .expect("resident-slice catalog graph");
     let mut analysis = DescriptorAnalysis::for_native_returned_views(&catalog, &graphs);
@@ -586,6 +587,7 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
         &catalog,
         &Default::default(),
         |_, node| Some(Cow::Borrowed(&node.operation)),
+        None,
     )
     .and_then(|provider_graphs| {
         let mut provider_analysis =
