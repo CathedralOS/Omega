@@ -444,7 +444,7 @@ impl SyntaxCopy<'_> {
                         .materialized_initializer
                         .map(|handle| self.copy_expression_handle(other, handle));
                     let value = materialized_initializer.unwrap_or(initializer);
-                    Box::new(crate::item::ConstPreparation {
+                    std::sync::Arc::new(crate::item::ConstPreparation {
                         materialized_initializer,
                         pending_target_observation: prepared.pending_target_observation,
                         normalization: prepared.normalization.as_ref().map(|normalization| {

@@ -19,9 +19,9 @@ enum FloatSpellingRepr {
         start: u32,
         end: u32,
     },
-    /// Cold boxed representation for owned/negated spellings, materialized NaN/float
+    /// Cold shared representation for owned/negated spellings, materialized NaN/float
     /// payloads, or spans exceeding `u32::MAX`.
-    Heap(Box<HeapFloatSpelling>),
+    Heap(std::sync::Arc<HeapFloatSpelling>),
 }
 
 #[derive(Clone)]
@@ -32,7 +32,7 @@ struct HeapFloatSpelling {
 
 #[derive(Clone)]
 enum FloatSpellingText {
-    Owned(Box<str>),
+    Owned(std::sync::Arc<str>),
     SourceBacked(Handle<RetainedSource>),
     Materialized(numeric_literals::FloatLiteral),
 }
@@ -53,7 +53,7 @@ impl record_storage::Record for FloatSpelling {
                 FloatSpellingRepr::Heap(heap) => match &heap.text {
                     FloatSpellingText::Owned(text) => {
                         0u8.write(output)?;
-                        text.write(output)?;
+                        std::borrow::Cow::Borrowed(text.as_ref()).write(output)?;
                     }
                     FloatSpellingText::SourceBacked(source) => {
                         1u8.write(output)?;
@@ -76,10 +76,10 @@ impl record_storage::Record for FloatSpelling {
             let tag = u8::read(input)?;
             match tag {
                 0 => {
-                    let text = Box::<str>::read(input)?;
+                    let text = std::sync::Arc::<str>::from(String::read(input)?);
                     let source_span = SourceSpan::read(input)?;
                     Ok(Self {
-                        repr: FloatSpellingRepr::Heap(Box::new(HeapFloatSpelling {
+                        repr: FloatSpellingRepr::Heap(std::sync::Arc::new(HeapFloatSpelling {
                             text: FloatSpellingText::Owned(text),
                             source_span,
                         })),
@@ -120,15 +120,21 @@ impl crate::SyntaxRelocate for FloatSpelling {
                             relocation.source,
                             Span::new(*start as usize, *end as usize),
                         );
-                        self.repr = FloatSpellingRepr::Heap(Box::new(HeapFloatSpelling {
-                            text: FloatSpellingText::SourceBacked(source),
-                            source_span,
-                        }));
+                        self.repr =
+                            FloatSpellingRepr::Heap(std::sync::Arc::new(HeapFloatSpelling {
+                                text: FloatSpellingText::SourceBacked(source),
+                                source_span,
+                            }));
                     }
                 }
             }
             FloatSpellingRepr::Heap(heap) => {
-                crate::SyntaxRelocate::relocate(&mut heap.source_span, relocation);
+                if heap.source_span.source_id == relocation.from_source {
+                    crate::SyntaxRelocate::relocate(
+                        &mut std::sync::Arc::make_mut(heap).source_span,
+                        relocation,
+                    );
+                }
             }
         }
     }
@@ -153,8 +159,8 @@ impl FloatSpelling {
 
     pub fn new(text: impl Into<String>, source_span: SourceSpan) -> Self {
         Self {
-            repr: FloatSpellingRepr::Heap(Box::new(HeapFloatSpelling {
-                text: FloatSpellingText::Owned(text.into().into_boxed_str()),
+            repr: FloatSpellingRepr::Heap(std::sync::Arc::new(HeapFloatSpelling {
+                text: FloatSpellingText::Owned(std::sync::Arc::<str>::from(text.into())),
                 source_span,
             })),
         }
@@ -166,7 +172,7 @@ impl FloatSpelling {
 
     pub fn materialized(value: numeric_literals::FloatLiteral, source_span: SourceSpan) -> Self {
         Self {
-            repr: FloatSpellingRepr::Heap(Box::new(HeapFloatSpelling {
+            repr: FloatSpellingRepr::Heap(std::sync::Arc::new(HeapFloatSpelling {
                 text: FloatSpellingText::Materialized(value),
                 source_span,
             })),
@@ -228,7 +234,7 @@ impl FloatSpelling {
             };
         }
         Self {
-            repr: FloatSpellingRepr::Heap(Box::new(HeapFloatSpelling {
+            repr: FloatSpellingRepr::Heap(std::sync::Arc::new(HeapFloatSpelling {
                 text: FloatSpellingText::SourceBacked(source),
                 source_span,
             })),

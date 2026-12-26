@@ -33,7 +33,7 @@ pub struct ConstSyntax {
 )]
 pub struct ConstDefinition {
     pub declaration: ConstSyntax,
-    pub(crate) preparation: Option<Box<ConstPreparation>>, // Boxed and `None` at parse time so unprepared constants pay one pointer slot.
+    pub(crate) preparation: Option<std::sync::Arc<ConstPreparation>>, // Shared and `None` at parse time so unprepared constants pay one pointer slot.
 }
 
 impl From<ConstSyntax> for ConstDefinition {
@@ -69,6 +69,6 @@ impl ConstDefinition {
     }
 
     pub fn preparation_mut(&mut self) -> &mut ConstPreparation {
-        self.preparation.get_or_insert_with(Box::default)
+        std::sync::Arc::make_mut(self.preparation.get_or_insert_with(std::sync::Arc::default))
     }
 }
