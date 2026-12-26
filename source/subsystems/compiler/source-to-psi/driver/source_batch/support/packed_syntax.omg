@@ -2,7 +2,6 @@ use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Product parsing uses one scratch ParsedText. The retained columns share
 // blocks but advance independently. Handles stay local to their syntax file.
 use {omega}/language/core/collections/slice.omg;
-use driver/source_batch/support/row_transfer.omg;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use source-syntax/scalar_syntax.omg as syntax;
@@ -2316,12 +2315,11 @@ public machine file_summary(
     transition index >= view.len || view.start > entries.length || index >= entries.length - view.start {
         true -> FileSummary { .. },
         false -> {
-            let entry: DirectoryEntry = entries[view.start + index];
             FileSummary {
-                known: entry.source.generation != 0,
-                kinds: entry.root_kinds,
-                roots: entry.roots_items.len,
-                expressions: entry.expr_nodes.len
+                known: entries[view.start + index].source.generation != 0,
+                kinds: entries[view.start + index].root_kinds,
+                roots: entries[view.start + index].roots_items.len,
+                expressions: entries[view.start + index].expr_nodes.len
             }
         }
     }
@@ -2354,32 +2352,32 @@ machine store_group_0(
         entry.spelling_entries.start > 18446744073709551615u64 - entry.spelling_entries.len -> false,
         entry.spelling_entries.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|string_pool|::Occurrence>(@mutable block.spelling_entries, entry.spelling_entries.start + entry.spelling_entries.len) ->
             false,
-        entry.spelling_entries.len > 0 && !|row_transfer|::copy_range::<|string_pool|::Occurrence>(|string_pool|::string_pool_entries(@page.roots.tables.spellings), |dyn|::as_mut_slice::<|string_pool|::Occurrence>(@mutable block.spelling_entries), 0u64, entry.spelling_entries.start, entry.spelling_entries.len) ->
+        entry.spelling_entries.len > 0 && !|slice|::copy_range::<|string_pool|::Occurrence>(|string_pool|::string_pool_entries(@page.roots.tables.spellings), |dyn|::as_mut_slice::<|string_pool|::Occurrence>(@mutable block.spelling_entries), 0u64, entry.spelling_entries.start, entry.spelling_entries.len) ->
             false,
         entry.roots_items.start > 18446744073709551615u64 - entry.roots_items.len -> false,
         entry.roots_items.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|parser|::Root>(@mutable block.roots_items, entry.roots_items.start + entry.roots_items.len) ->
             false,
-        entry.roots_items.len > 0 && !|row_transfer|::copy_range::<|parser|::Root>(@page.roots.items[..], |dyn|::as_mut_slice::<|parser|::Root>(@mutable block.roots_items), 0u64, entry.roots_items.start, entry.roots_items.len) ->
+        entry.roots_items.len > 0 && !|slice|::copy_range::<|parser|::Root>(@page.roots.items[..], |dyn|::as_mut_slice::<|parser|::Root>(@mutable block.roots_items), 0u64, entry.roots_items.start, entry.roots_items.len) ->
             false,
         entry.roots_members.start > 18446744073709551615u64 - entry.roots_members.len -> false,
         entry.roots_members.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|ids|::Identifier>(@mutable block.roots_members, entry.roots_members.start + entry.roots_members.len) ->
             false,
-        entry.roots_members.len > 0 && !|row_transfer|::copy_range::<|ids|::Identifier>(@page.roots.members[..], |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.roots_members), 0u64, entry.roots_members.start, entry.roots_members.len) ->
+        entry.roots_members.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(@page.roots.members[..], |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.roots_members), 0u64, entry.roots_members.start, entry.roots_members.len) ->
             false,
         entry.roots_imports.start > 18446744073709551615u64 - entry.roots_imports.len -> false,
         entry.roots_imports.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|imports|::UseItem>(@mutable block.roots_imports, entry.roots_imports.start + entry.roots_imports.len) ->
             false,
-        entry.roots_imports.len > 0 && !|row_transfer|::copy_range::<|imports|::UseItem>(@page.roots.imports[..], |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable block.roots_imports), 0u64, entry.roots_imports.start, entry.roots_imports.len) ->
+        entry.roots_imports.len > 0 && !|slice|::copy_range::<|imports|::UseItem>(@page.roots.imports[..], |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable block.roots_imports), 0u64, entry.roots_imports.start, entry.roots_imports.len) ->
             false,
         entry.roots_signatures_items.start > 18446744073709551615u64 - entry.roots_signatures_items.len -> false,
         entry.roots_signatures_items.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|machines|::Machine>(@mutable block.roots_signatures_items, entry.roots_signatures_items.start + entry.roots_signatures_items.len) ->
             false,
-        entry.roots_signatures_items.len > 0 && !|row_transfer|::copy_range::<|machines|::Machine>(|machines|::mach_items_slice(@page.roots.signatures), |dyn|::as_mut_slice::<|machines|::Machine>(@mutable block.roots_signatures_items), 0u64, entry.roots_signatures_items.start, entry.roots_signatures_items.len) ->
+        entry.roots_signatures_items.len > 0 && !|slice|::copy_range::<|machines|::Machine>(|machines|::mach_items_slice(@page.roots.signatures), |dyn|::as_mut_slice::<|machines|::Machine>(@mutable block.roots_signatures_items), 0u64, entry.roots_signatures_items.start, entry.roots_signatures_items.len) ->
             false,
         entry.roots_conformances_items.start > 18446744073709551615u64 - entry.roots_conformances_items.len -> false,
         entry.roots_conformances_items.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|machines|::ConformanceMember>(@mutable block.roots_conformances_items, entry.roots_conformances_items.start + entry.roots_conformances_items.len) ->
             false,
-        entry.roots_conformances_items.len > 0 && !|row_transfer|::copy_range::<|machines|::ConformanceMember>(|machines|::conf_items_slice(@page.roots.conformances), |dyn|::as_mut_slice::<|machines|::ConformanceMember>(@mutable block.roots_conformances_items), 0u64, entry.roots_conformances_items.start, entry.roots_conformances_items.len) ->
+        entry.roots_conformances_items.len > 0 && !|slice|::copy_range::<|machines|::ConformanceMember>(|machines|::conf_items_slice(@page.roots.conformances), |dyn|::as_mut_slice::<|machines|::ConformanceMember>(@mutable block.roots_conformances_items), 0u64, entry.roots_conformances_items.start, entry.roots_conformances_items.len) ->
             false,
         _ -> {
             true
@@ -2401,17 +2399,17 @@ machine load_group_0(
         entry.spelling_bytes.len > 0 && !|slice|::copy_bytes_range(|dyn|::as_slice::<u8>(@block.spelling_bytes), |string_pool|::string_pool_bytes_mut(@mutable page.roots.tables.spellings), entry.spelling_bytes.start, 0u64, entry.spelling_bytes.len) ->
             false,
         entry.spelling_entries.len > 0 && !|string_pool|::string_pool_reserve_entries(@mutable page.roots.tables.spellings, entry.spelling_entries.len) -> false,
-        entry.spelling_entries.len > 0 && !|row_transfer|::copy_range::<|string_pool|::Occurrence>(|dyn|::as_slice::<|string_pool|::Occurrence>(@block.spelling_entries), |string_pool|::string_pool_entries_mut(@mutable page.roots.tables.spellings), entry.spelling_entries.start, 0u64, entry.spelling_entries.len) ->
+        entry.spelling_entries.len > 0 && !|slice|::copy_range::<|string_pool|::Occurrence>(|dyn|::as_slice::<|string_pool|::Occurrence>(@block.spelling_entries), |string_pool|::string_pool_entries_mut(@mutable page.roots.tables.spellings), entry.spelling_entries.start, 0u64, entry.spelling_entries.len) ->
             false,
-        entry.roots_items.len > 0 && !|row_transfer|::copy_range::<|parser|::Root>(|dyn|::as_slice::<|parser|::Root>(@block.roots_items), @mutable page.roots.items[..], entry.roots_items.start, 0u64, entry.roots_items.len) ->
+        entry.roots_items.len > 0 && !|slice|::copy_range::<|parser|::Root>(|dyn|::as_slice::<|parser|::Root>(@block.roots_items), @mutable page.roots.items[..], entry.roots_items.start, 0u64, entry.roots_items.len) ->
             false,
-        entry.roots_members.len > 0 && !|row_transfer|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.roots_members), @mutable page.roots.members[..], entry.roots_members.start, 0u64, entry.roots_members.len) ->
+        entry.roots_members.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.roots_members), @mutable page.roots.members[..], entry.roots_members.start, 0u64, entry.roots_members.len) ->
             false,
-        entry.roots_imports.len > 0 && !|row_transfer|::copy_range::<|imports|::UseItem>(|dyn|::as_slice::<|imports|::UseItem>(@block.roots_imports), @mutable page.roots.imports[..], entry.roots_imports.start, 0u64, entry.roots_imports.len) ->
+        entry.roots_imports.len > 0 && !|slice|::copy_range::<|imports|::UseItem>(|dyn|::as_slice::<|imports|::UseItem>(@block.roots_imports), @mutable page.roots.imports[..], entry.roots_imports.start, 0u64, entry.roots_imports.len) ->
             false,
-        entry.roots_signatures_items.len > 0 && !|row_transfer|::copy_range::<|machines|::Machine>(|dyn|::as_slice::<|machines|::Machine>(@block.roots_signatures_items), |machines|::mach_items_mut_slice(@mutable page.roots.signatures), entry.roots_signatures_items.start, 0u64, entry.roots_signatures_items.len) ->
+        entry.roots_signatures_items.len > 0 && !|slice|::copy_range::<|machines|::Machine>(|dyn|::as_slice::<|machines|::Machine>(@block.roots_signatures_items), |machines|::mach_items_mut_slice(@mutable page.roots.signatures), entry.roots_signatures_items.start, 0u64, entry.roots_signatures_items.len) ->
             false,
-        entry.roots_conformances_items.len > 0 && !|row_transfer|::copy_range::<|machines|::ConformanceMember>(|dyn|::as_slice::<|machines|::ConformanceMember>(@block.roots_conformances_items), |machines|::conf_items_mut_slice(@mutable page.roots.conformances), entry.roots_conformances_items.start, 0u64, entry.roots_conformances_items.len) ->
+        entry.roots_conformances_items.len > 0 && !|slice|::copy_range::<|machines|::ConformanceMember>(|dyn|::as_slice::<|machines|::ConformanceMember>(@block.roots_conformances_items), |machines|::conf_items_mut_slice(@mutable page.roots.conformances), entry.roots_conformances_items.start, 0u64, entry.roots_conformances_items.len) ->
             false,
         _ -> {
             true
@@ -2429,42 +2427,42 @@ machine store_group_1(
         entry.roots_clauses_realizations.start > 18446744073709551615u64 - entry.roots_clauses_realizations.len -> false,
         entry.roots_clauses_realizations.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|machines|::SatisfiesClause>(@mutable block.roots_clauses_realizations, entry.roots_clauses_realizations.start + entry.roots_clauses_realizations.len) ->
             false,
-        entry.roots_clauses_realizations.len > 0 && !|row_transfer|::copy_range::<|machines|::SatisfiesClause>(|machines|::clause_realizations_slice(@page.roots.clauses), |dyn|::as_mut_slice::<|machines|::SatisfiesClause>(@mutable block.roots_clauses_realizations), 0u64, entry.roots_clauses_realizations.start, entry.roots_clauses_realizations.len) ->
+        entry.roots_clauses_realizations.len > 0 && !|slice|::copy_range::<|machines|::SatisfiesClause>(|machines|::clause_realizations_slice(@page.roots.clauses), |dyn|::as_mut_slice::<|machines|::SatisfiesClause>(@mutable block.roots_clauses_realizations), 0u64, entry.roots_clauses_realizations.start, entry.roots_clauses_realizations.len) ->
             false,
         entry.roots_clauses_items.start > 18446744073709551615u64 - entry.roots_clauses_items.len -> false,
         entry.roots_clauses_items.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|machines|::OperationalClause>(@mutable block.roots_clauses_items, entry.roots_clauses_items.start + entry.roots_clauses_items.len) ->
             false,
-        entry.roots_clauses_items.len > 0 && !|row_transfer|::copy_range::<|machines|::OperationalClause>(|machines|::clause_items_slice(@page.roots.clauses), |dyn|::as_mut_slice::<|machines|::OperationalClause>(@mutable block.roots_clauses_items), 0u64, entry.roots_clauses_items.start, entry.roots_clauses_items.len) ->
+        entry.roots_clauses_items.len > 0 && !|slice|::copy_range::<|machines|::OperationalClause>(|machines|::clause_items_slice(@page.roots.clauses), |dyn|::as_mut_slice::<|machines|::OperationalClause>(@mutable block.roots_clauses_items), 0u64, entry.roots_clauses_items.start, entry.roots_clauses_items.len) ->
             false,
         entry.roots_clauses_facts.start > 18446744073709551615u64 - entry.roots_clauses_facts.len -> false,
         entry.roots_clauses_facts.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|machines|::ProofFact>(@mutable block.roots_clauses_facts, entry.roots_clauses_facts.start + entry.roots_clauses_facts.len) ->
             false,
-        entry.roots_clauses_facts.len > 0 && !|row_transfer|::copy_range::<|machines|::ProofFact>(|machines|::clause_facts_slice(@page.roots.clauses), |dyn|::as_mut_slice::<|machines|::ProofFact>(@mutable block.roots_clauses_facts), 0u64, entry.roots_clauses_facts.start, entry.roots_clauses_facts.len) ->
+        entry.roots_clauses_facts.len > 0 && !|slice|::copy_range::<|machines|::ProofFact>(|machines|::clause_facts_slice(@page.roots.clauses), |dyn|::as_mut_slice::<|machines|::ProofFact>(@mutable block.roots_clauses_facts), 0u64, entry.roots_clauses_facts.start, entry.roots_clauses_facts.len) ->
             false,
         entry.roots_clauses_fact_spans.start > 18446744073709551615u64 - entry.roots_clauses_fact_spans.len -> false,
         entry.roots_clauses_fact_spans.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|rel|::SyntaxSourceSpan>(@mutable block.roots_clauses_fact_spans, entry.roots_clauses_fact_spans.start + entry.roots_clauses_fact_spans.len) ->
             false,
-        entry.roots_clauses_fact_spans.len > 0 && !|row_transfer|::copy_range::<|rel|::SyntaxSourceSpan>(|machines|::clause_fact_spans_slice(@page.roots.clauses), |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable block.roots_clauses_fact_spans), 0u64, entry.roots_clauses_fact_spans.start, entry.roots_clauses_fact_spans.len) ->
+        entry.roots_clauses_fact_spans.len > 0 && !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(|machines|::clause_fact_spans_slice(@page.roots.clauses), |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable block.roots_clauses_fact_spans), 0u64, entry.roots_clauses_fact_spans.start, entry.roots_clauses_fact_spans.len) ->
             false,
         entry.roots_parameters_callbacks.start > 18446744073709551615u64 - entry.roots_parameters_callbacks.len -> false,
         entry.roots_parameters_callbacks.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|machines|::NativeCallbackParameterNode>(@mutable block.roots_parameters_callbacks, entry.roots_parameters_callbacks.start + entry.roots_parameters_callbacks.len) ->
             false,
-        entry.roots_parameters_callbacks.len > 0 && !|row_transfer|::copy_range::<|machines|::NativeCallbackParameterNode>(|machines|::param_callbacks_slice(@page.roots.parameters), |dyn|::as_mut_slice::<|machines|::NativeCallbackParameterNode>(@mutable block.roots_parameters_callbacks), 0u64, entry.roots_parameters_callbacks.start, entry.roots_parameters_callbacks.len) ->
+        entry.roots_parameters_callbacks.len > 0 && !|slice|::copy_range::<|machines|::NativeCallbackParameterNode>(|machines|::param_callbacks_slice(@page.roots.parameters), |dyn|::as_mut_slice::<|machines|::NativeCallbackParameterNode>(@mutable block.roots_parameters_callbacks), 0u64, entry.roots_parameters_callbacks.start, entry.roots_parameters_callbacks.len) ->
             false,
         entry.roots_parameters_items.start > 18446744073709551615u64 - entry.roots_parameters_items.len -> false,
         entry.roots_parameters_items.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|machines|::StateParameterNode>(@mutable block.roots_parameters_items, entry.roots_parameters_items.start + entry.roots_parameters_items.len) ->
             false,
-        entry.roots_parameters_items.len > 0 && !|row_transfer|::copy_range::<|machines|::StateParameterNode>(|machines|::param_items_slice(@page.roots.parameters), |dyn|::as_mut_slice::<|machines|::StateParameterNode>(@mutable block.roots_parameters_items), 0u64, entry.roots_parameters_items.start, entry.roots_parameters_items.len) ->
+        entry.roots_parameters_items.len > 0 && !|slice|::copy_range::<|machines|::StateParameterNode>(|machines|::param_items_slice(@page.roots.parameters), |dyn|::as_mut_slice::<|machines|::StateParameterNode>(@mutable block.roots_parameters_items), 0u64, entry.roots_parameters_items.start, entry.roots_parameters_items.len) ->
             false,
         entry.roots_qualifiers_rows.start > 18446744073709551615u64 - entry.roots_qualifiers_rows.len -> false,
         entry.roots_qualifiers_rows.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|qualifiers|::FileQualifier>(@mutable block.roots_qualifiers_rows, entry.roots_qualifiers_rows.start + entry.roots_qualifiers_rows.len) ->
             false,
-        entry.roots_qualifiers_rows.len > 0 && !|row_transfer|::copy_range::<|qualifiers|::FileQualifier>(@page.roots.qualifiers.rows[..], |dyn|::as_mut_slice::<|qualifiers|::FileQualifier>(@mutable block.roots_qualifiers_rows), 0u64, entry.roots_qualifiers_rows.start, entry.roots_qualifiers_rows.len) ->
+        entry.roots_qualifiers_rows.len > 0 && !|slice|::copy_range::<|qualifiers|::FileQualifier>(@page.roots.qualifiers.rows[..], |dyn|::as_mut_slice::<|qualifiers|::FileQualifier>(@mutable block.roots_qualifiers_rows), 0u64, entry.roots_qualifiers_rows.start, entry.roots_qualifiers_rows.len) ->
             false,
         entry.trees_retired_members_values.start > 18446744073709551615u64 - entry.trees_retired_members_values.len -> false,
         entry.trees_retired_members_values.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable block.trees_retired_members_values, entry.trees_retired_members_values.start + entry.trees_retired_members_values.len) ->
             false,
-        entry.trees_retired_members_values.len > 0 && !|row_transfer|::copy_range::<u64>(|trees|::retired_values_slice(@page.roots.tables.retired_members), |dyn|::as_mut_slice::<u64>(@mutable block.trees_retired_members_values), 0u64, entry.trees_retired_members_values.start, entry.trees_retired_members_values.len) ->
+        entry.trees_retired_members_values.len > 0 && !|slice|::copy_range::<u64>(|trees|::retired_values_slice(@page.roots.tables.retired_members), |dyn|::as_mut_slice::<u64>(@mutable block.trees_retired_members_values), 0u64, entry.trees_retired_members_values.start, entry.trees_retired_members_values.len) ->
             false,
         _ -> {
             true
@@ -2479,21 +2477,21 @@ machine load_group_1(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     transition {
-        entry.roots_clauses_realizations.len > 0 && !|row_transfer|::copy_range::<|machines|::SatisfiesClause>(|dyn|::as_slice::<|machines|::SatisfiesClause>(@block.roots_clauses_realizations), |machines|::clause_realizations_mut_slice(@mutable page.roots.clauses), entry.roots_clauses_realizations.start, 0u64, entry.roots_clauses_realizations.len) ->
+        entry.roots_clauses_realizations.len > 0 && !|slice|::copy_range::<|machines|::SatisfiesClause>(|dyn|::as_slice::<|machines|::SatisfiesClause>(@block.roots_clauses_realizations), |machines|::clause_realizations_mut_slice(@mutable page.roots.clauses), entry.roots_clauses_realizations.start, 0u64, entry.roots_clauses_realizations.len) ->
             false,
-        entry.roots_clauses_items.len > 0 && !|row_transfer|::copy_range::<|machines|::OperationalClause>(|dyn|::as_slice::<|machines|::OperationalClause>(@block.roots_clauses_items), |machines|::clause_items_mut_slice(@mutable page.roots.clauses), entry.roots_clauses_items.start, 0u64, entry.roots_clauses_items.len) ->
+        entry.roots_clauses_items.len > 0 && !|slice|::copy_range::<|machines|::OperationalClause>(|dyn|::as_slice::<|machines|::OperationalClause>(@block.roots_clauses_items), |machines|::clause_items_mut_slice(@mutable page.roots.clauses), entry.roots_clauses_items.start, 0u64, entry.roots_clauses_items.len) ->
             false,
-        entry.roots_clauses_facts.len > 0 && !|row_transfer|::copy_range::<|machines|::ProofFact>(|dyn|::as_slice::<|machines|::ProofFact>(@block.roots_clauses_facts), |machines|::clause_facts_mut_slice(@mutable page.roots.clauses), entry.roots_clauses_facts.start, 0u64, entry.roots_clauses_facts.len) ->
+        entry.roots_clauses_facts.len > 0 && !|slice|::copy_range::<|machines|::ProofFact>(|dyn|::as_slice::<|machines|::ProofFact>(@block.roots_clauses_facts), |machines|::clause_facts_mut_slice(@mutable page.roots.clauses), entry.roots_clauses_facts.start, 0u64, entry.roots_clauses_facts.len) ->
             false,
-        entry.roots_clauses_fact_spans.len > 0 && !|row_transfer|::copy_range::<|rel|::SyntaxSourceSpan>(|dyn|::as_slice::<|rel|::SyntaxSourceSpan>(@block.roots_clauses_fact_spans), |machines|::clause_fact_spans_mut_slice(@mutable page.roots.clauses), entry.roots_clauses_fact_spans.start, 0u64, entry.roots_clauses_fact_spans.len) ->
+        entry.roots_clauses_fact_spans.len > 0 && !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(|dyn|::as_slice::<|rel|::SyntaxSourceSpan>(@block.roots_clauses_fact_spans), |machines|::clause_fact_spans_mut_slice(@mutable page.roots.clauses), entry.roots_clauses_fact_spans.start, 0u64, entry.roots_clauses_fact_spans.len) ->
             false,
-        entry.roots_parameters_callbacks.len > 0 && !|row_transfer|::copy_range::<|machines|::NativeCallbackParameterNode>(|dyn|::as_slice::<|machines|::NativeCallbackParameterNode>(@block.roots_parameters_callbacks), |machines|::param_callbacks_mut_slice(@mutable page.roots.parameters), entry.roots_parameters_callbacks.start, 0u64, entry.roots_parameters_callbacks.len) ->
+        entry.roots_parameters_callbacks.len > 0 && !|slice|::copy_range::<|machines|::NativeCallbackParameterNode>(|dyn|::as_slice::<|machines|::NativeCallbackParameterNode>(@block.roots_parameters_callbacks), |machines|::param_callbacks_mut_slice(@mutable page.roots.parameters), entry.roots_parameters_callbacks.start, 0u64, entry.roots_parameters_callbacks.len) ->
             false,
-        entry.roots_parameters_items.len > 0 && !|row_transfer|::copy_range::<|machines|::StateParameterNode>(|dyn|::as_slice::<|machines|::StateParameterNode>(@block.roots_parameters_items), |machines|::param_items_mut_slice(@mutable page.roots.parameters), entry.roots_parameters_items.start, 0u64, entry.roots_parameters_items.len) ->
+        entry.roots_parameters_items.len > 0 && !|slice|::copy_range::<|machines|::StateParameterNode>(|dyn|::as_slice::<|machines|::StateParameterNode>(@block.roots_parameters_items), |machines|::param_items_mut_slice(@mutable page.roots.parameters), entry.roots_parameters_items.start, 0u64, entry.roots_parameters_items.len) ->
             false,
-        entry.roots_qualifiers_rows.len > 0 && !|row_transfer|::copy_range::<|qualifiers|::FileQualifier>(|dyn|::as_slice::<|qualifiers|::FileQualifier>(@block.roots_qualifiers_rows), @mutable page.roots.qualifiers.rows[..], entry.roots_qualifiers_rows.start, 0u64, entry.roots_qualifiers_rows.len) ->
+        entry.roots_qualifiers_rows.len > 0 && !|slice|::copy_range::<|qualifiers|::FileQualifier>(|dyn|::as_slice::<|qualifiers|::FileQualifier>(@block.roots_qualifiers_rows), @mutable page.roots.qualifiers.rows[..], entry.roots_qualifiers_rows.start, 0u64, entry.roots_qualifiers_rows.len) ->
             false,
-        entry.trees_retired_members_values.len > 0 && !|row_transfer|::copy_range::<u64>(|dyn|::as_slice::<u64>(@block.trees_retired_members_values), |trees|::retired_values_mut_slice(@mutable page.roots.tables.retired_members), entry.trees_retired_members_values.start, 0u64, entry.trees_retired_members_values.len) ->
+        entry.trees_retired_members_values.len > 0 && !|slice|::copy_range::<u64>(|dyn|::as_slice::<u64>(@block.trees_retired_members_values), |trees|::retired_values_mut_slice(@mutable page.roots.tables.retired_members), entry.trees_retired_members_values.start, 0u64, entry.trees_retired_members_values.len) ->
             false,
         _ -> {
             true
@@ -2511,42 +2509,42 @@ machine store_group_2(
         entry.trees_retired_payload_fields_values.start > 18446744073709551615u64 - entry.trees_retired_payload_fields_values.len -> false,
         entry.trees_retired_payload_fields_values.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable block.trees_retired_payload_fields_values, entry.trees_retired_payload_fields_values.start + entry.trees_retired_payload_fields_values.len) ->
             false,
-        entry.trees_retired_payload_fields_values.len > 0 && !|row_transfer|::copy_range::<u64>(|trees|::retired_values_slice(@page.roots.tables.retired_payload_fields), |dyn|::as_mut_slice::<u64>(@mutable block.trees_retired_payload_fields_values), 0u64, entry.trees_retired_payload_fields_values.start, entry.trees_retired_payload_fields_values.len) ->
+        entry.trees_retired_payload_fields_values.len > 0 && !|slice|::copy_range::<u64>(|trees|::retired_values_slice(@page.roots.tables.retired_payload_fields), |dyn|::as_mut_slice::<u64>(@mutable block.trees_retired_payload_fields_values), 0u64, entry.trees_retired_payload_fields_values.start, entry.trees_retired_payload_fields_values.len) ->
             false,
         entry.trees_generics_lifetimes.start > 18446744073709551615u64 - entry.trees_generics_lifetimes.len -> false,
         entry.trees_generics_lifetimes.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|ids|::Identifier>(@mutable block.trees_generics_lifetimes, entry.trees_generics_lifetimes.start + entry.trees_generics_lifetimes.len) ->
             false,
-        entry.trees_generics_lifetimes.len > 0 && !|row_transfer|::copy_range::<|ids|::Identifier>(|decl|::gen_lifetimes_slice(@page.roots.tables.generics), |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.trees_generics_lifetimes), 0u64, entry.trees_generics_lifetimes.start, entry.trees_generics_lifetimes.len) ->
+        entry.trees_generics_lifetimes.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|decl|::gen_lifetimes_slice(@page.roots.tables.generics), |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.trees_generics_lifetimes), 0u64, entry.trees_generics_lifetimes.start, entry.trees_generics_lifetimes.len) ->
             false,
         entry.trees_generics_types.start > 18446744073709551615u64 - entry.trees_generics_types.len -> false,
         entry.trees_generics_types.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|declarations|::TypeParameter>(@mutable block.trees_generics_types, entry.trees_generics_types.start + entry.trees_generics_types.len) ->
             false,
-        entry.trees_generics_types.len > 0 && !|row_transfer|::copy_range::<|declarations|::TypeParameter>(|decl|::gen_types_slice(@page.roots.tables.generics), |dyn|::as_mut_slice::<|declarations|::TypeParameter>(@mutable block.trees_generics_types), 0u64, entry.trees_generics_types.start, entry.trees_generics_types.len) ->
+        entry.trees_generics_types.len > 0 && !|slice|::copy_range::<|declarations|::TypeParameter>(|decl|::gen_types_slice(@page.roots.tables.generics), |dyn|::as_mut_slice::<|declarations|::TypeParameter>(@mutable block.trees_generics_types), 0u64, entry.trees_generics_types.start, entry.trees_generics_types.len) ->
             false,
         entry.trees_mathematics_types.start > 18446744073709551615u64 - entry.trees_mathematics_types.len -> false,
         entry.trees_mathematics_types.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|math|::TypeNode>(@mutable block.trees_mathematics_types, entry.trees_mathematics_types.start + entry.trees_mathematics_types.len) ->
             false,
-        entry.trees_mathematics_types.len > 0 && !|row_transfer|::copy_range::<|math|::TypeNode>(|math|::math_types_slice(@page.roots.tables.mathematics), |dyn|::as_mut_slice::<|math|::TypeNode>(@mutable block.trees_mathematics_types), 0u64, entry.trees_mathematics_types.start, entry.trees_mathematics_types.len) ->
+        entry.trees_mathematics_types.len > 0 && !|slice|::copy_range::<|math|::TypeNode>(|math|::math_types_slice(@page.roots.tables.mathematics), |dyn|::as_mut_slice::<|math|::TypeNode>(@mutable block.trees_mathematics_types), 0u64, entry.trees_mathematics_types.start, entry.trees_mathematics_types.len) ->
             false,
         entry.trees_mathematics_parameters.start > 18446744073709551615u64 - entry.trees_mathematics_parameters.len -> false,
         entry.trees_mathematics_parameters.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|math|::Parameter>(@mutable block.trees_mathematics_parameters, entry.trees_mathematics_parameters.start + entry.trees_mathematics_parameters.len) ->
             false,
-        entry.trees_mathematics_parameters.len > 0 && !|row_transfer|::copy_range::<|math|::Parameter>(|math|::math_parameters_slice(@page.roots.tables.mathematics), |dyn|::as_mut_slice::<|math|::Parameter>(@mutable block.trees_mathematics_parameters), 0u64, entry.trees_mathematics_parameters.start, entry.trees_mathematics_parameters.len) ->
+        entry.trees_mathematics_parameters.len > 0 && !|slice|::copy_range::<|math|::Parameter>(|math|::math_parameters_slice(@page.roots.tables.mathematics), |dyn|::as_mut_slice::<|math|::Parameter>(@mutable block.trees_mathematics_parameters), 0u64, entry.trees_mathematics_parameters.start, entry.trees_mathematics_parameters.len) ->
             false,
         entry.trees_data_members.start > 18446744073709551615u64 - entry.trees_data_members.len -> false,
         entry.trees_data_members.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|declarations|::DataMember>(@mutable block.trees_data_members, entry.trees_data_members.start + entry.trees_data_members.len) ->
             false,
-        entry.trees_data_members.len > 0 && !|row_transfer|::copy_range::<|declarations|::DataMember>(|trees|::tables_data_members_slice(@page.roots.tables), |dyn|::as_mut_slice::<|declarations|::DataMember>(@mutable block.trees_data_members), 0u64, entry.trees_data_members.start, entry.trees_data_members.len) ->
+        entry.trees_data_members.len > 0 && !|slice|::copy_range::<|declarations|::DataMember>(|trees|::tables_data_members_slice(@page.roots.tables), |dyn|::as_mut_slice::<|declarations|::DataMember>(@mutable block.trees_data_members), 0u64, entry.trees_data_members.start, entry.trees_data_members.len) ->
             false,
         entry.trees_inline_data_defs.start > 18446744073709551615u64 - entry.trees_inline_data_defs.len -> false,
         entry.trees_inline_data_defs.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|declarations|::DataDefinition>(@mutable block.trees_inline_data_defs, entry.trees_inline_data_defs.start + entry.trees_inline_data_defs.len) ->
             false,
-        entry.trees_inline_data_defs.len > 0 && !|row_transfer|::copy_range::<|declarations|::DataDefinition>(|trees|::tables_inline_data_defs_slice(@page.roots.tables), |dyn|::as_mut_slice::<|declarations|::DataDefinition>(@mutable block.trees_inline_data_defs), 0u64, entry.trees_inline_data_defs.start, entry.trees_inline_data_defs.len) ->
+        entry.trees_inline_data_defs.len > 0 && !|slice|::copy_range::<|declarations|::DataDefinition>(|trees|::tables_inline_data_defs_slice(@page.roots.tables), |dyn|::as_mut_slice::<|declarations|::DataDefinition>(@mutable block.trees_inline_data_defs), 0u64, entry.trees_inline_data_defs.start, entry.trees_inline_data_defs.len) ->
             false,
         entry.trees_inline_data_members.start > 18446744073709551615u64 - entry.trees_inline_data_members.len -> false,
         entry.trees_inline_data_members.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|declarations|::DataMember>(@mutable block.trees_inline_data_members, entry.trees_inline_data_members.start + entry.trees_inline_data_members.len) ->
             false,
-        entry.trees_inline_data_members.len > 0 && !|row_transfer|::copy_range::<|declarations|::DataMember>(|trees|::tables_inline_data_members_slice(@page.roots.tables), |dyn|::as_mut_slice::<|declarations|::DataMember>(@mutable block.trees_inline_data_members), 0u64, entry.trees_inline_data_members.start, entry.trees_inline_data_members.len) ->
+        entry.trees_inline_data_members.len > 0 && !|slice|::copy_range::<|declarations|::DataMember>(|trees|::tables_inline_data_members_slice(@page.roots.tables), |dyn|::as_mut_slice::<|declarations|::DataMember>(@mutable block.trees_inline_data_members), 0u64, entry.trees_inline_data_members.start, entry.trees_inline_data_members.len) ->
             false,
         _ -> {
             true
@@ -2561,21 +2559,21 @@ machine load_group_2(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     transition {
-        entry.trees_retired_payload_fields_values.len > 0 && !|row_transfer|::copy_range::<u64>(|dyn|::as_slice::<u64>(@block.trees_retired_payload_fields_values), |trees|::retired_values_mut_slice(@mutable page.roots.tables.retired_payload_fields), entry.trees_retired_payload_fields_values.start, 0u64, entry.trees_retired_payload_fields_values.len) ->
+        entry.trees_retired_payload_fields_values.len > 0 && !|slice|::copy_range::<u64>(|dyn|::as_slice::<u64>(@block.trees_retired_payload_fields_values), |trees|::retired_values_mut_slice(@mutable page.roots.tables.retired_payload_fields), entry.trees_retired_payload_fields_values.start, 0u64, entry.trees_retired_payload_fields_values.len) ->
             false,
-        entry.trees_generics_lifetimes.len > 0 && !|row_transfer|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.trees_generics_lifetimes), |decl|::gen_lifetimes_mut_slice(@mutable page.roots.tables.generics), entry.trees_generics_lifetimes.start, 0u64, entry.trees_generics_lifetimes.len) ->
+        entry.trees_generics_lifetimes.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.trees_generics_lifetimes), |decl|::gen_lifetimes_mut_slice(@mutable page.roots.tables.generics), entry.trees_generics_lifetimes.start, 0u64, entry.trees_generics_lifetimes.len) ->
             false,
-        entry.trees_generics_types.len > 0 && !|row_transfer|::copy_range::<|declarations|::TypeParameter>(|dyn|::as_slice::<|declarations|::TypeParameter>(@block.trees_generics_types), |decl|::gen_types_mut_slice(@mutable page.roots.tables.generics), entry.trees_generics_types.start, 0u64, entry.trees_generics_types.len) ->
+        entry.trees_generics_types.len > 0 && !|slice|::copy_range::<|declarations|::TypeParameter>(|dyn|::as_slice::<|declarations|::TypeParameter>(@block.trees_generics_types), |decl|::gen_types_mut_slice(@mutable page.roots.tables.generics), entry.trees_generics_types.start, 0u64, entry.trees_generics_types.len) ->
             false,
-        entry.trees_mathematics_types.len > 0 && !|row_transfer|::copy_range::<|math|::TypeNode>(|dyn|::as_slice::<|math|::TypeNode>(@block.trees_mathematics_types), |math|::math_types_mut_slice(@mutable page.roots.tables.mathematics), entry.trees_mathematics_types.start, 0u64, entry.trees_mathematics_types.len) ->
+        entry.trees_mathematics_types.len > 0 && !|slice|::copy_range::<|math|::TypeNode>(|dyn|::as_slice::<|math|::TypeNode>(@block.trees_mathematics_types), |math|::math_types_mut_slice(@mutable page.roots.tables.mathematics), entry.trees_mathematics_types.start, 0u64, entry.trees_mathematics_types.len) ->
             false,
-        entry.trees_mathematics_parameters.len > 0 && !|row_transfer|::copy_range::<|math|::Parameter>(|dyn|::as_slice::<|math|::Parameter>(@block.trees_mathematics_parameters), |math|::math_parameters_mut_slice(@mutable page.roots.tables.mathematics), entry.trees_mathematics_parameters.start, 0u64, entry.trees_mathematics_parameters.len) ->
+        entry.trees_mathematics_parameters.len > 0 && !|slice|::copy_range::<|math|::Parameter>(|dyn|::as_slice::<|math|::Parameter>(@block.trees_mathematics_parameters), |math|::math_parameters_mut_slice(@mutable page.roots.tables.mathematics), entry.trees_mathematics_parameters.start, 0u64, entry.trees_mathematics_parameters.len) ->
             false,
-        entry.trees_data_members.len > 0 && !|row_transfer|::copy_range::<|declarations|::DataMember>(|dyn|::as_slice::<|declarations|::DataMember>(@block.trees_data_members), |trees|::tables_data_members_mut_slice(@mutable page.roots.tables), entry.trees_data_members.start, 0u64, entry.trees_data_members.len) ->
+        entry.trees_data_members.len > 0 && !|slice|::copy_range::<|declarations|::DataMember>(|dyn|::as_slice::<|declarations|::DataMember>(@block.trees_data_members), |trees|::tables_data_members_mut_slice(@mutable page.roots.tables), entry.trees_data_members.start, 0u64, entry.trees_data_members.len) ->
             false,
-        entry.trees_inline_data_defs.len > 0 && !|row_transfer|::copy_range::<|declarations|::DataDefinition>(|dyn|::as_slice::<|declarations|::DataDefinition>(@block.trees_inline_data_defs), |trees|::tables_inline_data_defs_mut_slice(@mutable page.roots.tables), entry.trees_inline_data_defs.start, 0u64, entry.trees_inline_data_defs.len) ->
+        entry.trees_inline_data_defs.len > 0 && !|slice|::copy_range::<|declarations|::DataDefinition>(|dyn|::as_slice::<|declarations|::DataDefinition>(@block.trees_inline_data_defs), |trees|::tables_inline_data_defs_mut_slice(@mutable page.roots.tables), entry.trees_inline_data_defs.start, 0u64, entry.trees_inline_data_defs.len) ->
             false,
-        entry.trees_inline_data_members.len > 0 && !|row_transfer|::copy_range::<|declarations|::DataMember>(|dyn|::as_slice::<|declarations|::DataMember>(@block.trees_inline_data_members), |trees|::tables_inline_data_members_mut_slice(@mutable page.roots.tables), entry.trees_inline_data_members.start, 0u64, entry.trees_inline_data_members.len) ->
+        entry.trees_inline_data_members.len > 0 && !|slice|::copy_range::<|declarations|::DataMember>(|dyn|::as_slice::<|declarations|::DataMember>(@block.trees_inline_data_members), |trees|::tables_inline_data_members_mut_slice(@mutable page.roots.tables), entry.trees_inline_data_members.start, 0u64, entry.trees_inline_data_members.len) ->
             false,
         _ -> {
             true
@@ -2593,42 +2591,42 @@ machine store_group_3(
         entry.trees_payload_fields.start > 18446744073709551615u64 - entry.trees_payload_fields.len -> false,
         entry.trees_payload_fields.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|declarations|::DataField>(@mutable block.trees_payload_fields, entry.trees_payload_fields.start + entry.trees_payload_fields.len) ->
             false,
-        entry.trees_payload_fields.len > 0 && !|row_transfer|::copy_range::<|declarations|::DataField>(|trees|::tables_payload_fields_slice(@page.roots.tables), |dyn|::as_mut_slice::<|declarations|::DataField>(@mutable block.trees_payload_fields), 0u64, entry.trees_payload_fields.start, entry.trees_payload_fields.len) ->
+        entry.trees_payload_fields.len > 0 && !|slice|::copy_range::<|declarations|::DataField>(|trees|::tables_payload_fields_slice(@page.roots.tables), |dyn|::as_mut_slice::<|declarations|::DataField>(@mutable block.trees_payload_fields), 0u64, entry.trees_payload_fields.start, entry.trees_payload_fields.len) ->
             false,
         entry.trees_capability_members.start > 18446744073709551615u64 - entry.trees_capability_members.len -> false,
         entry.trees_capability_members.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|declarations|::CapabilityMember>(@mutable block.trees_capability_members, entry.trees_capability_members.start + entry.trees_capability_members.len) ->
             false,
-        entry.trees_capability_members.len > 0 && !|row_transfer|::copy_range::<|declarations|::CapabilityMember>(|trees|::tables_capability_members_slice(@page.roots.tables), |dyn|::as_mut_slice::<|declarations|::CapabilityMember>(@mutable block.trees_capability_members), 0u64, entry.trees_capability_members.start, entry.trees_capability_members.len) ->
+        entry.trees_capability_members.len > 0 && !|slice|::copy_range::<|declarations|::CapabilityMember>(|trees|::tables_capability_members_slice(@page.roots.tables), |dyn|::as_mut_slice::<|declarations|::CapabilityMember>(@mutable block.trees_capability_members), 0u64, entry.trees_capability_members.start, entry.trees_capability_members.len) ->
             false,
         entry.trees_nested_machines_items.start > 18446744073709551615u64 - entry.trees_nested_machines_items.len -> false,
         entry.trees_nested_machines_items.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|machines|::Machine>(@mutable block.trees_nested_machines_items, entry.trees_nested_machines_items.start + entry.trees_nested_machines_items.len) ->
             false,
-        entry.trees_nested_machines_items.len > 0 && !|row_transfer|::copy_range::<|machines|::Machine>(|machines|::mach_items_slice(@page.roots.tables.nested_machines), |dyn|::as_mut_slice::<|machines|::Machine>(@mutable block.trees_nested_machines_items), 0u64, entry.trees_nested_machines_items.start, entry.trees_nested_machines_items.len) ->
+        entry.trees_nested_machines_items.len > 0 && !|slice|::copy_range::<|machines|::Machine>(|machines|::mach_items_slice(@page.roots.tables.nested_machines), |dyn|::as_mut_slice::<|machines|::Machine>(@mutable block.trees_nested_machines_items), 0u64, entry.trees_nested_machines_items.start, entry.trees_nested_machines_items.len) ->
             false,
         entry.expr_subjects.start > 18446744073709551615u64 - entry.expr_subjects.len -> false,
         entry.expr_subjects.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::MatchSubjectCapture>(@mutable block.expr_subjects, entry.expr_subjects.start + entry.expr_subjects.len) ->
             false,
-        entry.expr_subjects.len > 0 && !|row_transfer|::copy_range::<|values|::MatchSubjectCapture>(|values|::expr_subjects_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::MatchSubjectCapture>(@mutable block.expr_subjects), 0u64, entry.expr_subjects.start, entry.expr_subjects.len) ->
+        entry.expr_subjects.len > 0 && !|slice|::copy_range::<|values|::MatchSubjectCapture>(|values|::expr_subjects_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::MatchSubjectCapture>(@mutable block.expr_subjects), 0u64, entry.expr_subjects.start, entry.expr_subjects.len) ->
             false,
         entry.expr_patterns.start > 18446744073709551615u64 - entry.expr_patterns.len -> false,
         entry.expr_patterns.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::MatchPattern>(@mutable block.expr_patterns, entry.expr_patterns.start + entry.expr_patterns.len) ->
             false,
-        entry.expr_patterns.len > 0 && !|row_transfer|::copy_range::<|values|::MatchPattern>(|values|::expr_patterns_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::MatchPattern>(@mutable block.expr_patterns), 0u64, entry.expr_patterns.start, entry.expr_patterns.len) ->
+        entry.expr_patterns.len > 0 && !|slice|::copy_range::<|values|::MatchPattern>(|values|::expr_patterns_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::MatchPattern>(@mutable block.expr_patterns), 0u64, entry.expr_patterns.start, entry.expr_patterns.len) ->
             false,
         entry.expr_match_fields.start > 18446744073709551615u64 - entry.expr_match_fields.len -> false,
         entry.expr_match_fields.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::TableMatchField>(@mutable block.expr_match_fields, entry.expr_match_fields.start + entry.expr_match_fields.len) ->
             false,
-        entry.expr_match_fields.len > 0 && !|row_transfer|::copy_range::<|values|::TableMatchField>(|values|::expr_match_fields_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableMatchField>(@mutable block.expr_match_fields), 0u64, entry.expr_match_fields.start, entry.expr_match_fields.len) ->
+        entry.expr_match_fields.len > 0 && !|slice|::copy_range::<|values|::TableMatchField>(|values|::expr_match_fields_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableMatchField>(@mutable block.expr_match_fields), 0u64, entry.expr_match_fields.start, entry.expr_match_fields.len) ->
             false,
         entry.expr_arms.start > 18446744073709551615u64 - entry.expr_arms.len -> false,
         entry.expr_arms.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::TableMatchArm>(@mutable block.expr_arms, entry.expr_arms.start + entry.expr_arms.len) ->
             false,
-        entry.expr_arms.len > 0 && !|row_transfer|::copy_range::<|values|::TableMatchArm>(|values|::expr_arms_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableMatchArm>(@mutable block.expr_arms), 0u64, entry.expr_arms.start, entry.expr_arms.len) ->
+        entry.expr_arms.len > 0 && !|slice|::copy_range::<|values|::TableMatchArm>(|values|::expr_arms_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableMatchArm>(@mutable block.expr_arms), 0u64, entry.expr_arms.start, entry.expr_arms.len) ->
             false,
         entry.expr_qualifiers.start > 18446744073709551615u64 - entry.expr_qualifiers.len -> false,
         entry.expr_qualifiers.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::ExpressionQualifier>(@mutable block.expr_qualifiers, entry.expr_qualifiers.start + entry.expr_qualifiers.len) ->
             false,
-        entry.expr_qualifiers.len > 0 && !|row_transfer|::copy_range::<|values|::ExpressionQualifier>(|values|::expr_qualifiers_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::ExpressionQualifier>(@mutable block.expr_qualifiers), 0u64, entry.expr_qualifiers.start, entry.expr_qualifiers.len) ->
+        entry.expr_qualifiers.len > 0 && !|slice|::copy_range::<|values|::ExpressionQualifier>(|values|::expr_qualifiers_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::ExpressionQualifier>(@mutable block.expr_qualifiers), 0u64, entry.expr_qualifiers.start, entry.expr_qualifiers.len) ->
             false,
         _ -> {
             true
@@ -2643,21 +2641,21 @@ machine load_group_3(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     transition {
-        entry.trees_payload_fields.len > 0 && !|row_transfer|::copy_range::<|declarations|::DataField>(|dyn|::as_slice::<|declarations|::DataField>(@block.trees_payload_fields), |trees|::tables_payload_fields_mut_slice(@mutable page.roots.tables), entry.trees_payload_fields.start, 0u64, entry.trees_payload_fields.len) ->
+        entry.trees_payload_fields.len > 0 && !|slice|::copy_range::<|declarations|::DataField>(|dyn|::as_slice::<|declarations|::DataField>(@block.trees_payload_fields), |trees|::tables_payload_fields_mut_slice(@mutable page.roots.tables), entry.trees_payload_fields.start, 0u64, entry.trees_payload_fields.len) ->
             false,
-        entry.trees_capability_members.len > 0 && !|row_transfer|::copy_range::<|declarations|::CapabilityMember>(|dyn|::as_slice::<|declarations|::CapabilityMember>(@block.trees_capability_members), |trees|::tables_capability_members_mut_slice(@mutable page.roots.tables), entry.trees_capability_members.start, 0u64, entry.trees_capability_members.len) ->
+        entry.trees_capability_members.len > 0 && !|slice|::copy_range::<|declarations|::CapabilityMember>(|dyn|::as_slice::<|declarations|::CapabilityMember>(@block.trees_capability_members), |trees|::tables_capability_members_mut_slice(@mutable page.roots.tables), entry.trees_capability_members.start, 0u64, entry.trees_capability_members.len) ->
             false,
-        entry.trees_nested_machines_items.len > 0 && !|row_transfer|::copy_range::<|machines|::Machine>(|dyn|::as_slice::<|machines|::Machine>(@block.trees_nested_machines_items), |machines|::mach_items_mut_slice(@mutable page.roots.tables.nested_machines), entry.trees_nested_machines_items.start, 0u64, entry.trees_nested_machines_items.len) ->
+        entry.trees_nested_machines_items.len > 0 && !|slice|::copy_range::<|machines|::Machine>(|dyn|::as_slice::<|machines|::Machine>(@block.trees_nested_machines_items), |machines|::mach_items_mut_slice(@mutable page.roots.tables.nested_machines), entry.trees_nested_machines_items.start, 0u64, entry.trees_nested_machines_items.len) ->
             false,
-        entry.expr_subjects.len > 0 && !|row_transfer|::copy_range::<|values|::MatchSubjectCapture>(|dyn|::as_slice::<|values|::MatchSubjectCapture>(@block.expr_subjects), |values|::expr_subjects_mut_slice(@mutable page.roots.tables.expressions), entry.expr_subjects.start, 0u64, entry.expr_subjects.len) ->
+        entry.expr_subjects.len > 0 && !|slice|::copy_range::<|values|::MatchSubjectCapture>(|dyn|::as_slice::<|values|::MatchSubjectCapture>(@block.expr_subjects), |values|::expr_subjects_mut_slice(@mutable page.roots.tables.expressions), entry.expr_subjects.start, 0u64, entry.expr_subjects.len) ->
             false,
-        entry.expr_patterns.len > 0 && !|row_transfer|::copy_range::<|values|::MatchPattern>(|dyn|::as_slice::<|values|::MatchPattern>(@block.expr_patterns), |values|::expr_patterns_mut_slice(@mutable page.roots.tables.expressions), entry.expr_patterns.start, 0u64, entry.expr_patterns.len) ->
+        entry.expr_patterns.len > 0 && !|slice|::copy_range::<|values|::MatchPattern>(|dyn|::as_slice::<|values|::MatchPattern>(@block.expr_patterns), |values|::expr_patterns_mut_slice(@mutable page.roots.tables.expressions), entry.expr_patterns.start, 0u64, entry.expr_patterns.len) ->
             false,
-        entry.expr_match_fields.len > 0 && !|row_transfer|::copy_range::<|values|::TableMatchField>(|dyn|::as_slice::<|values|::TableMatchField>(@block.expr_match_fields), |values|::expr_match_fields_mut_slice(@mutable page.roots.tables.expressions), entry.expr_match_fields.start, 0u64, entry.expr_match_fields.len) ->
+        entry.expr_match_fields.len > 0 && !|slice|::copy_range::<|values|::TableMatchField>(|dyn|::as_slice::<|values|::TableMatchField>(@block.expr_match_fields), |values|::expr_match_fields_mut_slice(@mutable page.roots.tables.expressions), entry.expr_match_fields.start, 0u64, entry.expr_match_fields.len) ->
             false,
-        entry.expr_arms.len > 0 && !|row_transfer|::copy_range::<|values|::TableMatchArm>(|dyn|::as_slice::<|values|::TableMatchArm>(@block.expr_arms), |values|::expr_arms_mut_slice(@mutable page.roots.tables.expressions), entry.expr_arms.start, 0u64, entry.expr_arms.len) ->
+        entry.expr_arms.len > 0 && !|slice|::copy_range::<|values|::TableMatchArm>(|dyn|::as_slice::<|values|::TableMatchArm>(@block.expr_arms), |values|::expr_arms_mut_slice(@mutable page.roots.tables.expressions), entry.expr_arms.start, 0u64, entry.expr_arms.len) ->
             false,
-        entry.expr_qualifiers.len > 0 && !|row_transfer|::copy_range::<|values|::ExpressionQualifier>(|dyn|::as_slice::<|values|::ExpressionQualifier>(@block.expr_qualifiers), |values|::expr_qualifiers_mut_slice(@mutable page.roots.tables.expressions), entry.expr_qualifiers.start, 0u64, entry.expr_qualifiers.len) ->
+        entry.expr_qualifiers.len > 0 && !|slice|::copy_range::<|values|::ExpressionQualifier>(|dyn|::as_slice::<|values|::ExpressionQualifier>(@block.expr_qualifiers), |values|::expr_qualifiers_mut_slice(@mutable page.roots.tables.expressions), entry.expr_qualifiers.start, 0u64, entry.expr_qualifiers.len) ->
             false,
         _ -> {
             true
@@ -2675,22 +2673,22 @@ machine store_group_4(
         entry.expr_nodes.start > 18446744073709551615u64 - entry.expr_nodes.len -> false,
         entry.expr_nodes.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::ExpressionNode>(@mutable block.expr_nodes, entry.expr_nodes.start + entry.expr_nodes.len) ->
             false,
-        entry.expr_nodes.len > 0 && !|row_transfer|::copy_range::<|values|::ExpressionNode>(|values|::expr_nodes_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable block.expr_nodes), 0u64, entry.expr_nodes.start, entry.expr_nodes.len) ->
+        entry.expr_nodes.len > 0 && !|slice|::copy_range::<|values|::ExpressionNode>(|values|::expr_nodes_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable block.expr_nodes), 0u64, entry.expr_nodes.start, entry.expr_nodes.len) ->
             false,
         entry.expr_spans.start > 18446744073709551615u64 - entry.expr_spans.len -> false,
         entry.expr_spans.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|rel|::SyntaxSourceSpan>(@mutable block.expr_spans, entry.expr_spans.start + entry.expr_spans.len) ->
             false,
-        entry.expr_spans.len > 0 && !|row_transfer|::copy_range::<|rel|::SyntaxSourceSpan>(|values|::expr_spans_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable block.expr_spans), 0u64, entry.expr_spans.start, entry.expr_spans.len) ->
+        entry.expr_spans.len > 0 && !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(|values|::expr_spans_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable block.expr_spans), 0u64, entry.expr_spans.start, entry.expr_spans.len) ->
             false,
         entry.expr_expression_handles.start > 18446744073709551615u64 - entry.expr_expression_handles.len -> false,
         entry.expr_expression_handles.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|rel|::PageHandle>(@mutable block.expr_expression_handles, entry.expr_expression_handles.start + entry.expr_expression_handles.len) ->
             false,
-        entry.expr_expression_handles.len > 0 && !|row_transfer|::copy_range::<|rel|::PageHandle>(|values|::expr_expression_handles_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable block.expr_expression_handles), 0u64, entry.expr_expression_handles.start, entry.expr_expression_handles.len) ->
+        entry.expr_expression_handles.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|values|::expr_expression_handles_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable block.expr_expression_handles), 0u64, entry.expr_expression_handles.start, entry.expr_expression_handles.len) ->
             false,
         entry.expr_path_members.start > 18446744073709551615u64 - entry.expr_path_members.len -> false,
         entry.expr_path_members.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|ids|::Identifier>(@mutable block.expr_path_members, entry.expr_path_members.start + entry.expr_path_members.len) ->
             false,
-        entry.expr_path_members.len > 0 && !|row_transfer|::copy_range::<|ids|::Identifier>(|values|::expr_path_members_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.expr_path_members), 0u64, entry.expr_path_members.start, entry.expr_path_members.len) ->
+        entry.expr_path_members.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|values|::expr_path_members_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.expr_path_members), 0u64, entry.expr_path_members.start, entry.expr_path_members.len) ->
             false,
         entry.expr_path_text_owned_bytes.start > 18446744073709551615u64 - entry.expr_path_text_owned_bytes.len -> false,
         entry.expr_path_text_owned_bytes.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable block.expr_path_text_owned_bytes, entry.expr_path_text_owned_bytes.start + entry.expr_path_text_owned_bytes.len) ->
@@ -2700,17 +2698,17 @@ machine store_group_4(
         entry.expr_fields.start > 18446744073709551615u64 - entry.expr_fields.len -> false,
         entry.expr_fields.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::TableStructLiteralField>(@mutable block.expr_fields, entry.expr_fields.start + entry.expr_fields.len) ->
             false,
-        entry.expr_fields.len > 0 && !|row_transfer|::copy_range::<|values|::TableStructLiteralField>(|values|::expr_fields_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableStructLiteralField>(@mutable block.expr_fields), 0u64, entry.expr_fields.start, entry.expr_fields.len) ->
+        entry.expr_fields.len > 0 && !|slice|::copy_range::<|values|::TableStructLiteralField>(|values|::expr_fields_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableStructLiteralField>(@mutable block.expr_fields), 0u64, entry.expr_fields.start, entry.expr_fields.len) ->
             false,
         entry.expr_static_arguments.start > 18446744073709551615u64 - entry.expr_static_arguments.len -> false,
         entry.expr_static_arguments.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::StaticMachineArgument>(@mutable block.expr_static_arguments, entry.expr_static_arguments.start + entry.expr_static_arguments.len) ->
             false,
-        entry.expr_static_arguments.len > 0 && !|row_transfer|::copy_range::<|values|::StaticMachineArgument>(|values|::expr_static_arguments_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable block.expr_static_arguments), 0u64, entry.expr_static_arguments.start, entry.expr_static_arguments.len) ->
+        entry.expr_static_arguments.len > 0 && !|slice|::copy_range::<|values|::StaticMachineArgument>(|values|::expr_static_arguments_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable block.expr_static_arguments), 0u64, entry.expr_static_arguments.start, entry.expr_static_arguments.len) ->
             false,
         entry.expr_static_argument_ends.start > 18446744073709551615u64 - entry.expr_static_argument_ends.len -> false,
         entry.expr_static_argument_ends.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable block.expr_static_argument_ends, entry.expr_static_argument_ends.start + entry.expr_static_argument_ends.len) ->
             false,
-        entry.expr_static_argument_ends.len > 0 && !|row_transfer|::copy_range::<u32>(|values|::expr_static_argument_ends_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<u32>(@mutable block.expr_static_argument_ends), 0u64, entry.expr_static_argument_ends.start, entry.expr_static_argument_ends.len) ->
+        entry.expr_static_argument_ends.len > 0 && !|slice|::copy_range::<u32>(|values|::expr_static_argument_ends_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<u32>(@mutable block.expr_static_argument_ends), 0u64, entry.expr_static_argument_ends.start, entry.expr_static_argument_ends.len) ->
             false,
         _ -> {
             true
@@ -2725,21 +2723,21 @@ machine load_group_4(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     transition {
-        entry.expr_nodes.len > 0 && !|row_transfer|::copy_range::<|values|::ExpressionNode>(|dyn|::as_slice::<|values|::ExpressionNode>(@block.expr_nodes), |values|::expr_nodes_mut_slice(@mutable page.roots.tables.expressions), entry.expr_nodes.start, 0u64, entry.expr_nodes.len) ->
+        entry.expr_nodes.len > 0 && !|slice|::copy_range::<|values|::ExpressionNode>(|dyn|::as_slice::<|values|::ExpressionNode>(@block.expr_nodes), |values|::expr_nodes_mut_slice(@mutable page.roots.tables.expressions), entry.expr_nodes.start, 0u64, entry.expr_nodes.len) ->
             false,
-        entry.expr_spans.len > 0 && !|row_transfer|::copy_range::<|rel|::SyntaxSourceSpan>(|dyn|::as_slice::<|rel|::SyntaxSourceSpan>(@block.expr_spans), |values|::expr_spans_mut_slice(@mutable page.roots.tables.expressions), entry.expr_spans.start, 0u64, entry.expr_spans.len) ->
+        entry.expr_spans.len > 0 && !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(|dyn|::as_slice::<|rel|::SyntaxSourceSpan>(@block.expr_spans), |values|::expr_spans_mut_slice(@mutable page.roots.tables.expressions), entry.expr_spans.start, 0u64, entry.expr_spans.len) ->
             false,
-        entry.expr_expression_handles.len > 0 && !|row_transfer|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.expr_expression_handles), |values|::expr_expression_handles_mut_slice(@mutable page.roots.tables.expressions), entry.expr_expression_handles.start, 0u64, entry.expr_expression_handles.len) ->
+        entry.expr_expression_handles.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.expr_expression_handles), |values|::expr_expression_handles_mut_slice(@mutable page.roots.tables.expressions), entry.expr_expression_handles.start, 0u64, entry.expr_expression_handles.len) ->
             false,
-        entry.expr_path_members.len > 0 && !|row_transfer|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.expr_path_members), |values|::expr_path_members_mut_slice(@mutable page.roots.tables.expressions), entry.expr_path_members.start, 0u64, entry.expr_path_members.len) ->
+        entry.expr_path_members.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.expr_path_members), |values|::expr_path_members_mut_slice(@mutable page.roots.tables.expressions), entry.expr_path_members.start, 0u64, entry.expr_path_members.len) ->
             false,
         entry.expr_path_text_owned_bytes.len > 0 && !|slice|::copy_bytes_range(|dyn|::as_slice::<u8>(@block.expr_path_text_owned_bytes), @mutable page.roots.tables.expressions.path_text.owned_bytes[..], entry.expr_path_text_owned_bytes.start, 0u64, entry.expr_path_text_owned_bytes.len) ->
             false,
-        entry.expr_fields.len > 0 && !|row_transfer|::copy_range::<|values|::TableStructLiteralField>(|dyn|::as_slice::<|values|::TableStructLiteralField>(@block.expr_fields), |values|::expr_fields_mut_slice(@mutable page.roots.tables.expressions), entry.expr_fields.start, 0u64, entry.expr_fields.len) ->
+        entry.expr_fields.len > 0 && !|slice|::copy_range::<|values|::TableStructLiteralField>(|dyn|::as_slice::<|values|::TableStructLiteralField>(@block.expr_fields), |values|::expr_fields_mut_slice(@mutable page.roots.tables.expressions), entry.expr_fields.start, 0u64, entry.expr_fields.len) ->
             false,
-        entry.expr_static_arguments.len > 0 && !|row_transfer|::copy_range::<|values|::StaticMachineArgument>(|dyn|::as_slice::<|values|::StaticMachineArgument>(@block.expr_static_arguments), |values|::expr_static_arguments_mut_slice(@mutable page.roots.tables.expressions), entry.expr_static_arguments.start, 0u64, entry.expr_static_arguments.len) ->
+        entry.expr_static_arguments.len > 0 && !|slice|::copy_range::<|values|::StaticMachineArgument>(|dyn|::as_slice::<|values|::StaticMachineArgument>(@block.expr_static_arguments), |values|::expr_static_arguments_mut_slice(@mutable page.roots.tables.expressions), entry.expr_static_arguments.start, 0u64, entry.expr_static_arguments.len) ->
             false,
-        entry.expr_static_argument_ends.len > 0 && !|row_transfer|::copy_range::<u32>(|dyn|::as_slice::<u32>(@block.expr_static_argument_ends), |values|::expr_static_argument_ends_mut_slice(@mutable page.roots.tables.expressions), entry.expr_static_argument_ends.start, 0u64, entry.expr_static_argument_ends.len) ->
+        entry.expr_static_argument_ends.len > 0 && !|slice|::copy_range::<u32>(|dyn|::as_slice::<u32>(@block.expr_static_argument_ends), |values|::expr_static_argument_ends_mut_slice(@mutable page.roots.tables.expressions), entry.expr_static_argument_ends.start, 0u64, entry.expr_static_argument_ends.len) ->
             false,
         _ -> {
             true
@@ -2757,42 +2755,42 @@ machine store_group_5(
         entry.expr_lifetimes.start > 18446744073709551615u64 - entry.expr_lifetimes.len -> false,
         entry.expr_lifetimes.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|ids|::Identifier>(@mutable block.expr_lifetimes, entry.expr_lifetimes.start + entry.expr_lifetimes.len) ->
             false,
-        entry.expr_lifetimes.len > 0 && !|row_transfer|::copy_range::<|ids|::Identifier>(|values|::expr_lifetimes_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.expr_lifetimes), 0u64, entry.expr_lifetimes.start, entry.expr_lifetimes.len) ->
+        entry.expr_lifetimes.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|values|::expr_lifetimes_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.expr_lifetimes), 0u64, entry.expr_lifetimes.start, entry.expr_lifetimes.len) ->
             false,
         entry.expr_member_expressions.start > 18446744073709551615u64 - entry.expr_member_expressions.len -> false,
         entry.expr_member_expressions.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::TableMemberExpression>(@mutable block.expr_member_expressions, entry.expr_member_expressions.start + entry.expr_member_expressions.len) ->
             false,
-        entry.expr_member_expressions.len > 0 && !|row_transfer|::copy_range::<|values|::TableMemberExpression>(|values|::expr_member_expressions_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableMemberExpression>(@mutable block.expr_member_expressions), 0u64, entry.expr_member_expressions.start, entry.expr_member_expressions.len) ->
+        entry.expr_member_expressions.len > 0 && !|slice|::copy_range::<|values|::TableMemberExpression>(|values|::expr_member_expressions_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableMemberExpression>(@mutable block.expr_member_expressions), 0u64, entry.expr_member_expressions.start, entry.expr_member_expressions.len) ->
             false,
         entry.expr_call_expressions.start > 18446744073709551615u64 - entry.expr_call_expressions.len -> false,
         entry.expr_call_expressions.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::TableCallExpression>(@mutable block.expr_call_expressions, entry.expr_call_expressions.start + entry.expr_call_expressions.len) ->
             false,
-        entry.expr_call_expressions.len > 0 && !|row_transfer|::copy_range::<|values|::TableCallExpression>(|values|::expr_call_expressions_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableCallExpression>(@mutable block.expr_call_expressions), 0u64, entry.expr_call_expressions.start, entry.expr_call_expressions.len) ->
+        entry.expr_call_expressions.len > 0 && !|slice|::copy_range::<|values|::TableCallExpression>(|values|::expr_call_expressions_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableCallExpression>(@mutable block.expr_call_expressions), 0u64, entry.expr_call_expressions.start, entry.expr_call_expressions.len) ->
             false,
         entry.expr_integer_expressions.start > 18446744073709551615u64 - entry.expr_integer_expressions.len -> false,
         entry.expr_integer_expressions.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::TableIntegerExpression>(@mutable block.expr_integer_expressions, entry.expr_integer_expressions.start + entry.expr_integer_expressions.len) ->
             false,
-        entry.expr_integer_expressions.len > 0 && !|row_transfer|::copy_range::<|values|::TableIntegerExpression>(|values|::expr_integer_expressions_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableIntegerExpression>(@mutable block.expr_integer_expressions), 0u64, entry.expr_integer_expressions.start, entry.expr_integer_expressions.len) ->
+        entry.expr_integer_expressions.len > 0 && !|slice|::copy_range::<|values|::TableIntegerExpression>(|values|::expr_integer_expressions_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableIntegerExpression>(@mutable block.expr_integer_expressions), 0u64, entry.expr_integer_expressions.start, entry.expr_integer_expressions.len) ->
             false,
         entry.expr_cast_expressions.start > 18446744073709551615u64 - entry.expr_cast_expressions.len -> false,
         entry.expr_cast_expressions.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::TableCastExpression>(@mutable block.expr_cast_expressions, entry.expr_cast_expressions.start + entry.expr_cast_expressions.len) ->
             false,
-        entry.expr_cast_expressions.len > 0 && !|row_transfer|::copy_range::<|values|::TableCastExpression>(|values|::expr_cast_expressions_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableCastExpression>(@mutable block.expr_cast_expressions), 0u64, entry.expr_cast_expressions.start, entry.expr_cast_expressions.len) ->
+        entry.expr_cast_expressions.len > 0 && !|slice|::copy_range::<|values|::TableCastExpression>(|values|::expr_cast_expressions_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableCastExpression>(@mutable block.expr_cast_expressions), 0u64, entry.expr_cast_expressions.start, entry.expr_cast_expressions.len) ->
             false,
         entry.expr_struct_literals.start > 18446744073709551615u64 - entry.expr_struct_literals.len -> false,
         entry.expr_struct_literals.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::TableStructLiteral>(@mutable block.expr_struct_literals, entry.expr_struct_literals.start + entry.expr_struct_literals.len) ->
             false,
-        entry.expr_struct_literals.len > 0 && !|row_transfer|::copy_range::<|values|::TableStructLiteral>(|values|::expr_struct_literals_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableStructLiteral>(@mutable block.expr_struct_literals), 0u64, entry.expr_struct_literals.start, entry.expr_struct_literals.len) ->
+        entry.expr_struct_literals.len > 0 && !|slice|::copy_range::<|values|::TableStructLiteral>(|values|::expr_struct_literals_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableStructLiteral>(@mutable block.expr_struct_literals), 0u64, entry.expr_struct_literals.start, entry.expr_struct_literals.len) ->
             false,
         entry.expr_float_spellings.start > 18446744073709551615u64 - entry.expr_float_spellings.len -> false,
         entry.expr_float_spellings.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|float_spelling|::FloatSpelling>(@mutable block.expr_float_spellings, entry.expr_float_spellings.start + entry.expr_float_spellings.len) ->
             false,
-        entry.expr_float_spellings.len > 0 && !|row_transfer|::copy_range::<|float_spelling|::FloatSpelling>(|values|::expr_float_spellings_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|float_spelling|::FloatSpelling>(@mutable block.expr_float_spellings), 0u64, entry.expr_float_spellings.start, entry.expr_float_spellings.len) ->
+        entry.expr_float_spellings.len > 0 && !|slice|::copy_range::<|float_spelling|::FloatSpelling>(|values|::expr_float_spellings_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|float_spelling|::FloatSpelling>(@mutable block.expr_float_spellings), 0u64, entry.expr_float_spellings.start, entry.expr_float_spellings.len) ->
             false,
         entry.expr_membership_expressions.start > 18446744073709551615u64 - entry.expr_membership_expressions.len -> false,
         entry.expr_membership_expressions.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::TableMembershipExpression>(@mutable block.expr_membership_expressions, entry.expr_membership_expressions.start + entry.expr_membership_expressions.len) ->
             false,
-        entry.expr_membership_expressions.len > 0 && !|row_transfer|::copy_range::<|values|::TableMembershipExpression>(|values|::expr_membership_expressions_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableMembershipExpression>(@mutable block.expr_membership_expressions), 0u64, entry.expr_membership_expressions.start, entry.expr_membership_expressions.len) ->
+        entry.expr_membership_expressions.len > 0 && !|slice|::copy_range::<|values|::TableMembershipExpression>(|values|::expr_membership_expressions_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableMembershipExpression>(@mutable block.expr_membership_expressions), 0u64, entry.expr_membership_expressions.start, entry.expr_membership_expressions.len) ->
             false,
         _ -> {
             true
@@ -2807,21 +2805,21 @@ machine load_group_5(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     transition {
-        entry.expr_lifetimes.len > 0 && !|row_transfer|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.expr_lifetimes), |values|::expr_lifetimes_mut_slice(@mutable page.roots.tables.expressions), entry.expr_lifetimes.start, 0u64, entry.expr_lifetimes.len) ->
+        entry.expr_lifetimes.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.expr_lifetimes), |values|::expr_lifetimes_mut_slice(@mutable page.roots.tables.expressions), entry.expr_lifetimes.start, 0u64, entry.expr_lifetimes.len) ->
             false,
-        entry.expr_member_expressions.len > 0 && !|row_transfer|::copy_range::<|values|::TableMemberExpression>(|dyn|::as_slice::<|values|::TableMemberExpression>(@block.expr_member_expressions), |values|::expr_member_expressions_mut_slice(@mutable page.roots.tables.expressions), entry.expr_member_expressions.start, 0u64, entry.expr_member_expressions.len) ->
+        entry.expr_member_expressions.len > 0 && !|slice|::copy_range::<|values|::TableMemberExpression>(|dyn|::as_slice::<|values|::TableMemberExpression>(@block.expr_member_expressions), |values|::expr_member_expressions_mut_slice(@mutable page.roots.tables.expressions), entry.expr_member_expressions.start, 0u64, entry.expr_member_expressions.len) ->
             false,
-        entry.expr_call_expressions.len > 0 && !|row_transfer|::copy_range::<|values|::TableCallExpression>(|dyn|::as_slice::<|values|::TableCallExpression>(@block.expr_call_expressions), |values|::expr_call_expressions_mut_slice(@mutable page.roots.tables.expressions), entry.expr_call_expressions.start, 0u64, entry.expr_call_expressions.len) ->
+        entry.expr_call_expressions.len > 0 && !|slice|::copy_range::<|values|::TableCallExpression>(|dyn|::as_slice::<|values|::TableCallExpression>(@block.expr_call_expressions), |values|::expr_call_expressions_mut_slice(@mutable page.roots.tables.expressions), entry.expr_call_expressions.start, 0u64, entry.expr_call_expressions.len) ->
             false,
-        entry.expr_integer_expressions.len > 0 && !|row_transfer|::copy_range::<|values|::TableIntegerExpression>(|dyn|::as_slice::<|values|::TableIntegerExpression>(@block.expr_integer_expressions), |values|::expr_integer_expressions_mut_slice(@mutable page.roots.tables.expressions), entry.expr_integer_expressions.start, 0u64, entry.expr_integer_expressions.len) ->
+        entry.expr_integer_expressions.len > 0 && !|slice|::copy_range::<|values|::TableIntegerExpression>(|dyn|::as_slice::<|values|::TableIntegerExpression>(@block.expr_integer_expressions), |values|::expr_integer_expressions_mut_slice(@mutable page.roots.tables.expressions), entry.expr_integer_expressions.start, 0u64, entry.expr_integer_expressions.len) ->
             false,
-        entry.expr_cast_expressions.len > 0 && !|row_transfer|::copy_range::<|values|::TableCastExpression>(|dyn|::as_slice::<|values|::TableCastExpression>(@block.expr_cast_expressions), |values|::expr_cast_expressions_mut_slice(@mutable page.roots.tables.expressions), entry.expr_cast_expressions.start, 0u64, entry.expr_cast_expressions.len) ->
+        entry.expr_cast_expressions.len > 0 && !|slice|::copy_range::<|values|::TableCastExpression>(|dyn|::as_slice::<|values|::TableCastExpression>(@block.expr_cast_expressions), |values|::expr_cast_expressions_mut_slice(@mutable page.roots.tables.expressions), entry.expr_cast_expressions.start, 0u64, entry.expr_cast_expressions.len) ->
             false,
-        entry.expr_struct_literals.len > 0 && !|row_transfer|::copy_range::<|values|::TableStructLiteral>(|dyn|::as_slice::<|values|::TableStructLiteral>(@block.expr_struct_literals), |values|::expr_struct_literals_mut_slice(@mutable page.roots.tables.expressions), entry.expr_struct_literals.start, 0u64, entry.expr_struct_literals.len) ->
+        entry.expr_struct_literals.len > 0 && !|slice|::copy_range::<|values|::TableStructLiteral>(|dyn|::as_slice::<|values|::TableStructLiteral>(@block.expr_struct_literals), |values|::expr_struct_literals_mut_slice(@mutable page.roots.tables.expressions), entry.expr_struct_literals.start, 0u64, entry.expr_struct_literals.len) ->
             false,
-        entry.expr_float_spellings.len > 0 && !|row_transfer|::copy_range::<|float_spelling|::FloatSpelling>(|dyn|::as_slice::<|float_spelling|::FloatSpelling>(@block.expr_float_spellings), |values|::expr_float_spellings_mut_slice(@mutable page.roots.tables.expressions), entry.expr_float_spellings.start, 0u64, entry.expr_float_spellings.len) ->
+        entry.expr_float_spellings.len > 0 && !|slice|::copy_range::<|float_spelling|::FloatSpelling>(|dyn|::as_slice::<|float_spelling|::FloatSpelling>(@block.expr_float_spellings), |values|::expr_float_spellings_mut_slice(@mutable page.roots.tables.expressions), entry.expr_float_spellings.start, 0u64, entry.expr_float_spellings.len) ->
             false,
-        entry.expr_membership_expressions.len > 0 && !|row_transfer|::copy_range::<|values|::TableMembershipExpression>(|dyn|::as_slice::<|values|::TableMembershipExpression>(@block.expr_membership_expressions), |values|::expr_membership_expressions_mut_slice(@mutable page.roots.tables.expressions), entry.expr_membership_expressions.start, 0u64, entry.expr_membership_expressions.len) ->
+        entry.expr_membership_expressions.len > 0 && !|slice|::copy_range::<|values|::TableMembershipExpression>(|dyn|::as_slice::<|values|::TableMembershipExpression>(@block.expr_membership_expressions), |values|::expr_membership_expressions_mut_slice(@mutable page.roots.tables.expressions), entry.expr_membership_expressions.start, 0u64, entry.expr_membership_expressions.len) ->
             false,
         _ -> {
             true
@@ -2839,42 +2837,42 @@ machine store_group_6(
         entry.expr_name_extras.start > 18446744073709551615u64 - entry.expr_name_extras.len -> false,
         entry.expr_name_extras.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::TableNameExtra>(@mutable block.expr_name_extras, entry.expr_name_extras.start + entry.expr_name_extras.len) ->
             false,
-        entry.expr_name_extras.len > 0 && !|row_transfer|::copy_range::<|values|::TableNameExtra>(|values|::expr_name_extras_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableNameExtra>(@mutable block.expr_name_extras), 0u64, entry.expr_name_extras.start, entry.expr_name_extras.len) ->
+        entry.expr_name_extras.len > 0 && !|slice|::copy_range::<|values|::TableNameExtra>(|values|::expr_name_extras_slice(@page.roots.tables.expressions), |dyn|::as_mut_slice::<|values|::TableNameExtra>(@mutable block.expr_name_extras), 0u64, entry.expr_name_extras.start, entry.expr_name_extras.len) ->
             false,
         entry.flow_assembly_graphs.start > 18446744073709551615u64 - entry.flow_assembly_graphs.len -> false,
         entry.flow_assembly_graphs.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|assembly|::AuthoredAssembly>(@mutable block.flow_assembly_graphs, entry.flow_assembly_graphs.start + entry.flow_assembly_graphs.len) ->
             false,
-        entry.flow_assembly_graphs.len > 0 && !|row_transfer|::copy_range::<|assembly|::AuthoredAssembly>(|assembly|::asm_graphs_slice(@page.roots.tables.statements.assembly), |dyn|::as_mut_slice::<|assembly|::AuthoredAssembly>(@mutable block.flow_assembly_graphs), 0u64, entry.flow_assembly_graphs.start, entry.flow_assembly_graphs.len) ->
+        entry.flow_assembly_graphs.len > 0 && !|slice|::copy_range::<|assembly|::AuthoredAssembly>(|assembly|::asm_graphs_slice(@page.roots.tables.statements.assembly), |dyn|::as_mut_slice::<|assembly|::AuthoredAssembly>(@mutable block.flow_assembly_graphs), 0u64, entry.flow_assembly_graphs.start, entry.flow_assembly_graphs.len) ->
             false,
         entry.flow_assembly_blocks.start > 18446744073709551615u64 - entry.flow_assembly_blocks.len -> false,
         entry.flow_assembly_blocks.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|assembly|::Block>(@mutable block.flow_assembly_blocks, entry.flow_assembly_blocks.start + entry.flow_assembly_blocks.len) ->
             false,
-        entry.flow_assembly_blocks.len > 0 && !|row_transfer|::copy_range::<|assembly|::Block>(|assembly|::asm_blocks_slice(@page.roots.tables.statements.assembly), |dyn|::as_mut_slice::<|assembly|::Block>(@mutable block.flow_assembly_blocks), 0u64, entry.flow_assembly_blocks.start, entry.flow_assembly_blocks.len) ->
+        entry.flow_assembly_blocks.len > 0 && !|slice|::copy_range::<|assembly|::Block>(|assembly|::asm_blocks_slice(@page.roots.tables.statements.assembly), |dyn|::as_mut_slice::<|assembly|::Block>(@mutable block.flow_assembly_blocks), 0u64, entry.flow_assembly_blocks.start, entry.flow_assembly_blocks.len) ->
             false,
         entry.flow_assembly_instructions.start > 18446744073709551615u64 - entry.flow_assembly_instructions.len -> false,
         entry.flow_assembly_instructions.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|assembly|::Instruction>(@mutable block.flow_assembly_instructions, entry.flow_assembly_instructions.start + entry.flow_assembly_instructions.len) ->
             false,
-        entry.flow_assembly_instructions.len > 0 && !|row_transfer|::copy_range::<|assembly|::Instruction>(|assembly|::asm_instructions_slice(@page.roots.tables.statements.assembly), |dyn|::as_mut_slice::<|assembly|::Instruction>(@mutable block.flow_assembly_instructions), 0u64, entry.flow_assembly_instructions.start, entry.flow_assembly_instructions.len) ->
+        entry.flow_assembly_instructions.len > 0 && !|slice|::copy_range::<|assembly|::Instruction>(|assembly|::asm_instructions_slice(@page.roots.tables.statements.assembly), |dyn|::as_mut_slice::<|assembly|::Instruction>(@mutable block.flow_assembly_instructions), 0u64, entry.flow_assembly_instructions.start, entry.flow_assembly_instructions.len) ->
             false,
         entry.flow_assembly_operands.start > 18446744073709551615u64 - entry.flow_assembly_operands.len -> false,
         entry.flow_assembly_operands.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|rel|::PageHandle>(@mutable block.flow_assembly_operands, entry.flow_assembly_operands.start + entry.flow_assembly_operands.len) ->
             false,
-        entry.flow_assembly_operands.len > 0 && !|row_transfer|::copy_range::<|rel|::PageHandle>(|assembly|::asm_operands_slice(@page.roots.tables.statements.assembly), |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable block.flow_assembly_operands), 0u64, entry.flow_assembly_operands.start, entry.flow_assembly_operands.len) ->
+        entry.flow_assembly_operands.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|assembly|::asm_operands_slice(@page.roots.tables.statements.assembly), |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable block.flow_assembly_operands), 0u64, entry.flow_assembly_operands.start, entry.flow_assembly_operands.len) ->
             false,
         entry.flow_assembly_facts.start > 18446744073709551615u64 - entry.flow_assembly_facts.len -> false,
         entry.flow_assembly_facts.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|assembly|::Fact>(@mutable block.flow_assembly_facts, entry.flow_assembly_facts.start + entry.flow_assembly_facts.len) ->
             false,
-        entry.flow_assembly_facts.len > 0 && !|row_transfer|::copy_range::<|assembly|::Fact>(|assembly|::asm_facts_slice(@page.roots.tables.statements.assembly), |dyn|::as_mut_slice::<|assembly|::Fact>(@mutable block.flow_assembly_facts), 0u64, entry.flow_assembly_facts.start, entry.flow_assembly_facts.len) ->
+        entry.flow_assembly_facts.len > 0 && !|slice|::copy_range::<|assembly|::Fact>(|assembly|::asm_facts_slice(@page.roots.tables.statements.assembly), |dyn|::as_mut_slice::<|assembly|::Fact>(@mutable block.flow_assembly_facts), 0u64, entry.flow_assembly_facts.start, entry.flow_assembly_facts.len) ->
             false,
         entry.flow_assembly_registers.start > 18446744073709551615u64 - entry.flow_assembly_registers.len -> false,
         entry.flow_assembly_registers.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|assembly|::RegisterBinding>(@mutable block.flow_assembly_registers, entry.flow_assembly_registers.start + entry.flow_assembly_registers.len) ->
             false,
-        entry.flow_assembly_registers.len > 0 && !|row_transfer|::copy_range::<|assembly|::RegisterBinding>(|assembly|::asm_registers_slice(@page.roots.tables.statements.assembly), |dyn|::as_mut_slice::<|assembly|::RegisterBinding>(@mutable block.flow_assembly_registers), 0u64, entry.flow_assembly_registers.start, entry.flow_assembly_registers.len) ->
+        entry.flow_assembly_registers.len > 0 && !|slice|::copy_range::<|assembly|::RegisterBinding>(|assembly|::asm_registers_slice(@page.roots.tables.statements.assembly), |dyn|::as_mut_slice::<|assembly|::RegisterBinding>(@mutable block.flow_assembly_registers), 0u64, entry.flow_assembly_registers.start, entry.flow_assembly_registers.len) ->
             false,
         entry.flow_handles.start > 18446744073709551615u64 - entry.flow_handles.len -> false,
         entry.flow_handles.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|rel|::PageHandle>(@mutable block.flow_handles, entry.flow_handles.start + entry.flow_handles.len) ->
             false,
-        entry.flow_handles.len > 0 && !|row_transfer|::copy_range::<|rel|::PageHandle>(|flow|::stmt_handles_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable block.flow_handles), 0u64, entry.flow_handles.start, entry.flow_handles.len) ->
+        entry.flow_handles.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|flow|::stmt_handles_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable block.flow_handles), 0u64, entry.flow_handles.start, entry.flow_handles.len) ->
             false,
         _ -> {
             true
@@ -2889,21 +2887,21 @@ machine load_group_6(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     transition {
-        entry.expr_name_extras.len > 0 && !|row_transfer|::copy_range::<|values|::TableNameExtra>(|dyn|::as_slice::<|values|::TableNameExtra>(@block.expr_name_extras), |values|::expr_name_extras_mut_slice(@mutable page.roots.tables.expressions), entry.expr_name_extras.start, 0u64, entry.expr_name_extras.len) ->
+        entry.expr_name_extras.len > 0 && !|slice|::copy_range::<|values|::TableNameExtra>(|dyn|::as_slice::<|values|::TableNameExtra>(@block.expr_name_extras), |values|::expr_name_extras_mut_slice(@mutable page.roots.tables.expressions), entry.expr_name_extras.start, 0u64, entry.expr_name_extras.len) ->
             false,
-        entry.flow_assembly_graphs.len > 0 && !|row_transfer|::copy_range::<|assembly|::AuthoredAssembly>(|dyn|::as_slice::<|assembly|::AuthoredAssembly>(@block.flow_assembly_graphs), |assembly|::asm_graphs_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_graphs.start, 0u64, entry.flow_assembly_graphs.len) ->
+        entry.flow_assembly_graphs.len > 0 && !|slice|::copy_range::<|assembly|::AuthoredAssembly>(|dyn|::as_slice::<|assembly|::AuthoredAssembly>(@block.flow_assembly_graphs), |assembly|::asm_graphs_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_graphs.start, 0u64, entry.flow_assembly_graphs.len) ->
             false,
-        entry.flow_assembly_blocks.len > 0 && !|row_transfer|::copy_range::<|assembly|::Block>(|dyn|::as_slice::<|assembly|::Block>(@block.flow_assembly_blocks), |assembly|::asm_blocks_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_blocks.start, 0u64, entry.flow_assembly_blocks.len) ->
+        entry.flow_assembly_blocks.len > 0 && !|slice|::copy_range::<|assembly|::Block>(|dyn|::as_slice::<|assembly|::Block>(@block.flow_assembly_blocks), |assembly|::asm_blocks_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_blocks.start, 0u64, entry.flow_assembly_blocks.len) ->
             false,
-        entry.flow_assembly_instructions.len > 0 && !|row_transfer|::copy_range::<|assembly|::Instruction>(|dyn|::as_slice::<|assembly|::Instruction>(@block.flow_assembly_instructions), |assembly|::asm_instructions_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_instructions.start, 0u64, entry.flow_assembly_instructions.len) ->
+        entry.flow_assembly_instructions.len > 0 && !|slice|::copy_range::<|assembly|::Instruction>(|dyn|::as_slice::<|assembly|::Instruction>(@block.flow_assembly_instructions), |assembly|::asm_instructions_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_instructions.start, 0u64, entry.flow_assembly_instructions.len) ->
             false,
-        entry.flow_assembly_operands.len > 0 && !|row_transfer|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.flow_assembly_operands), |assembly|::asm_operands_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_operands.start, 0u64, entry.flow_assembly_operands.len) ->
+        entry.flow_assembly_operands.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.flow_assembly_operands), |assembly|::asm_operands_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_operands.start, 0u64, entry.flow_assembly_operands.len) ->
             false,
-        entry.flow_assembly_facts.len > 0 && !|row_transfer|::copy_range::<|assembly|::Fact>(|dyn|::as_slice::<|assembly|::Fact>(@block.flow_assembly_facts), |assembly|::asm_facts_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_facts.start, 0u64, entry.flow_assembly_facts.len) ->
+        entry.flow_assembly_facts.len > 0 && !|slice|::copy_range::<|assembly|::Fact>(|dyn|::as_slice::<|assembly|::Fact>(@block.flow_assembly_facts), |assembly|::asm_facts_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_facts.start, 0u64, entry.flow_assembly_facts.len) ->
             false,
-        entry.flow_assembly_registers.len > 0 && !|row_transfer|::copy_range::<|assembly|::RegisterBinding>(|dyn|::as_slice::<|assembly|::RegisterBinding>(@block.flow_assembly_registers), |assembly|::asm_registers_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_registers.start, 0u64, entry.flow_assembly_registers.len) ->
+        entry.flow_assembly_registers.len > 0 && !|slice|::copy_range::<|assembly|::RegisterBinding>(|dyn|::as_slice::<|assembly|::RegisterBinding>(@block.flow_assembly_registers), |assembly|::asm_registers_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_registers.start, 0u64, entry.flow_assembly_registers.len) ->
             false,
-        entry.flow_handles.len > 0 && !|row_transfer|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.flow_handles), |flow|::stmt_handles_mut_slice(@mutable page.roots.tables.statements), entry.flow_handles.start, 0u64, entry.flow_handles.len) ->
+        entry.flow_handles.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.flow_handles), |flow|::stmt_handles_mut_slice(@mutable page.roots.tables.statements), entry.flow_handles.start, 0u64, entry.flow_handles.len) ->
             false,
         _ -> {
             true
@@ -2921,42 +2919,42 @@ machine store_group_7(
         entry.flow_block_statements.start > 18446744073709551615u64 - entry.flow_block_statements.len -> false,
         entry.flow_block_statements.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|rel|::PageHandle>(@mutable block.flow_block_statements, entry.flow_block_statements.start + entry.flow_block_statements.len) ->
             false,
-        entry.flow_block_statements.len > 0 && !|row_transfer|::copy_range::<|rel|::PageHandle>(|flow|::stmt_block_statements_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable block.flow_block_statements), 0u64, entry.flow_block_statements.start, entry.flow_block_statements.len) ->
+        entry.flow_block_statements.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|flow|::stmt_block_statements_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable block.flow_block_statements), 0u64, entry.flow_block_statements.start, entry.flow_block_statements.len) ->
             false,
         entry.flow_dispatches_items.start > 18446744073709551615u64 - entry.flow_dispatches_items.len -> false,
         entry.flow_dispatches_items.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|flow|::TableDispatch>(@mutable block.flow_dispatches_items, entry.flow_dispatches_items.start + entry.flow_dispatches_items.len) ->
             false,
-        entry.flow_dispatches_items.len > 0 && !|row_transfer|::copy_range::<|flow|::TableDispatch>(|flow|::disp_items_slice(@page.roots.tables.statements.dispatches), |dyn|::as_mut_slice::<|flow|::TableDispatch>(@mutable block.flow_dispatches_items), 0u64, entry.flow_dispatches_items.start, entry.flow_dispatches_items.len) ->
+        entry.flow_dispatches_items.len > 0 && !|slice|::copy_range::<|flow|::TableDispatch>(|flow|::disp_items_slice(@page.roots.tables.statements.dispatches), |dyn|::as_mut_slice::<|flow|::TableDispatch>(@mutable block.flow_dispatches_items), 0u64, entry.flow_dispatches_items.start, entry.flow_dispatches_items.len) ->
             false,
         entry.flow_dispatches_subjects.start > 18446744073709551615u64 - entry.flow_dispatches_subjects.len -> false,
         entry.flow_dispatches_subjects.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|rel|::PageHandle>(@mutable block.flow_dispatches_subjects, entry.flow_dispatches_subjects.start + entry.flow_dispatches_subjects.len) ->
             false,
-        entry.flow_dispatches_subjects.len > 0 && !|row_transfer|::copy_range::<|rel|::PageHandle>(|flow|::disp_subjects_slice(@page.roots.tables.statements.dispatches), |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable block.flow_dispatches_subjects), 0u64, entry.flow_dispatches_subjects.start, entry.flow_dispatches_subjects.len) ->
+        entry.flow_dispatches_subjects.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|flow|::disp_subjects_slice(@page.roots.tables.statements.dispatches), |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable block.flow_dispatches_subjects), 0u64, entry.flow_dispatches_subjects.start, entry.flow_dispatches_subjects.len) ->
             false,
         entry.flow_dispatches_arms.start > 18446744073709551615u64 - entry.flow_dispatches_arms.len -> false,
         entry.flow_dispatches_arms.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|flow|::DispatchArm>(@mutable block.flow_dispatches_arms, entry.flow_dispatches_arms.start + entry.flow_dispatches_arms.len) ->
             false,
-        entry.flow_dispatches_arms.len > 0 && !|row_transfer|::copy_range::<|flow|::DispatchArm>(|flow|::disp_arms_slice(@page.roots.tables.statements.dispatches), |dyn|::as_mut_slice::<|flow|::DispatchArm>(@mutable block.flow_dispatches_arms), 0u64, entry.flow_dispatches_arms.start, entry.flow_dispatches_arms.len) ->
+        entry.flow_dispatches_arms.len > 0 && !|slice|::copy_range::<|flow|::DispatchArm>(|flow|::disp_arms_slice(@page.roots.tables.statements.dispatches), |dyn|::as_mut_slice::<|flow|::DispatchArm>(@mutable block.flow_dispatches_arms), 0u64, entry.flow_dispatches_arms.start, entry.flow_dispatches_arms.len) ->
             false,
         entry.flow_dispatches_patterns.start > 18446744073709551615u64 - entry.flow_dispatches_patterns.len -> false,
         entry.flow_dispatches_patterns.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|flow|::DispatchPattern>(@mutable block.flow_dispatches_patterns, entry.flow_dispatches_patterns.start + entry.flow_dispatches_patterns.len) ->
             false,
-        entry.flow_dispatches_patterns.len > 0 && !|row_transfer|::copy_range::<|flow|::DispatchPattern>(|flow|::disp_patterns_slice(@page.roots.tables.statements.dispatches), |dyn|::as_mut_slice::<|flow|::DispatchPattern>(@mutable block.flow_dispatches_patterns), 0u64, entry.flow_dispatches_patterns.start, entry.flow_dispatches_patterns.len) ->
+        entry.flow_dispatches_patterns.len > 0 && !|slice|::copy_range::<|flow|::DispatchPattern>(|flow|::disp_patterns_slice(@page.roots.tables.statements.dispatches), |dyn|::as_mut_slice::<|flow|::DispatchPattern>(@mutable block.flow_dispatches_patterns), 0u64, entry.flow_dispatches_patterns.start, entry.flow_dispatches_patterns.len) ->
             false,
         entry.flow_dispatches_outcome_proof_selectors.start > 18446744073709551615u64 - entry.flow_dispatches_outcome_proof_selectors.len -> false,
         entry.flow_dispatches_outcome_proof_selectors.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|flow|::TableOutcomeProofSelector>(@mutable block.flow_dispatches_outcome_proof_selectors, entry.flow_dispatches_outcome_proof_selectors.start + entry.flow_dispatches_outcome_proof_selectors.len) ->
             false,
-        entry.flow_dispatches_outcome_proof_selectors.len > 0 && !|row_transfer|::copy_range::<|flow|::TableOutcomeProofSelector>(|flow|::disp_outcome_proof_selectors_slice(@page.roots.tables.statements.dispatches), |dyn|::as_mut_slice::<|flow|::TableOutcomeProofSelector>(@mutable block.flow_dispatches_outcome_proof_selectors), 0u64, entry.flow_dispatches_outcome_proof_selectors.start, entry.flow_dispatches_outcome_proof_selectors.len) ->
+        entry.flow_dispatches_outcome_proof_selectors.len > 0 && !|slice|::copy_range::<|flow|::TableOutcomeProofSelector>(|flow|::disp_outcome_proof_selectors_slice(@page.roots.tables.statements.dispatches), |dyn|::as_mut_slice::<|flow|::TableOutcomeProofSelector>(@mutable block.flow_dispatches_outcome_proof_selectors), 0u64, entry.flow_dispatches_outcome_proof_selectors.start, entry.flow_dispatches_outcome_proof_selectors.len) ->
             false,
         entry.flow_statements.start > 18446744073709551615u64 - entry.flow_statements.len -> false,
         entry.flow_statements.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|flow|::StatementNode>(@mutable block.flow_statements, entry.flow_statements.start + entry.flow_statements.len) ->
             false,
-        entry.flow_statements.len > 0 && !|row_transfer|::copy_range::<|flow|::StatementNode>(|flow|::stmt_statements_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::StatementNode>(@mutable block.flow_statements), 0u64, entry.flow_statements.start, entry.flow_statements.len) ->
+        entry.flow_statements.len > 0 && !|slice|::copy_range::<|flow|::StatementNode>(|flow|::stmt_statements_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::StatementNode>(@mutable block.flow_statements), 0u64, entry.flow_statements.start, entry.flow_statements.len) ->
             false,
         entry.flow_local_data.start > 18446744073709551615u64 - entry.flow_local_data.len -> false,
         entry.flow_local_data.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|flow|::TableLocalData>(@mutable block.flow_local_data, entry.flow_local_data.start + entry.flow_local_data.len) ->
             false,
-        entry.flow_local_data.len > 0 && !|row_transfer|::copy_range::<|flow|::TableLocalData>(|flow|::stmt_local_data_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::TableLocalData>(@mutable block.flow_local_data), 0u64, entry.flow_local_data.start, entry.flow_local_data.len) ->
+        entry.flow_local_data.len > 0 && !|slice|::copy_range::<|flow|::TableLocalData>(|flow|::stmt_local_data_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::TableLocalData>(@mutable block.flow_local_data), 0u64, entry.flow_local_data.start, entry.flow_local_data.len) ->
             false,
         _ -> {
             true
@@ -2971,21 +2969,21 @@ machine load_group_7(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     transition {
-        entry.flow_block_statements.len > 0 && !|row_transfer|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.flow_block_statements), |flow|::stmt_block_statements_mut_slice(@mutable page.roots.tables.statements), entry.flow_block_statements.start, 0u64, entry.flow_block_statements.len) ->
+        entry.flow_block_statements.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.flow_block_statements), |flow|::stmt_block_statements_mut_slice(@mutable page.roots.tables.statements), entry.flow_block_statements.start, 0u64, entry.flow_block_statements.len) ->
             false,
-        entry.flow_dispatches_items.len > 0 && !|row_transfer|::copy_range::<|flow|::TableDispatch>(|dyn|::as_slice::<|flow|::TableDispatch>(@block.flow_dispatches_items), |flow|::disp_items_mut_slice(@mutable page.roots.tables.statements.dispatches), entry.flow_dispatches_items.start, 0u64, entry.flow_dispatches_items.len) ->
+        entry.flow_dispatches_items.len > 0 && !|slice|::copy_range::<|flow|::TableDispatch>(|dyn|::as_slice::<|flow|::TableDispatch>(@block.flow_dispatches_items), |flow|::disp_items_mut_slice(@mutable page.roots.tables.statements.dispatches), entry.flow_dispatches_items.start, 0u64, entry.flow_dispatches_items.len) ->
             false,
-        entry.flow_dispatches_subjects.len > 0 && !|row_transfer|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.flow_dispatches_subjects), |flow|::disp_subjects_mut_slice(@mutable page.roots.tables.statements.dispatches), entry.flow_dispatches_subjects.start, 0u64, entry.flow_dispatches_subjects.len) ->
+        entry.flow_dispatches_subjects.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.flow_dispatches_subjects), |flow|::disp_subjects_mut_slice(@mutable page.roots.tables.statements.dispatches), entry.flow_dispatches_subjects.start, 0u64, entry.flow_dispatches_subjects.len) ->
             false,
-        entry.flow_dispatches_arms.len > 0 && !|row_transfer|::copy_range::<|flow|::DispatchArm>(|dyn|::as_slice::<|flow|::DispatchArm>(@block.flow_dispatches_arms), |flow|::disp_arms_mut_slice(@mutable page.roots.tables.statements.dispatches), entry.flow_dispatches_arms.start, 0u64, entry.flow_dispatches_arms.len) ->
+        entry.flow_dispatches_arms.len > 0 && !|slice|::copy_range::<|flow|::DispatchArm>(|dyn|::as_slice::<|flow|::DispatchArm>(@block.flow_dispatches_arms), |flow|::disp_arms_mut_slice(@mutable page.roots.tables.statements.dispatches), entry.flow_dispatches_arms.start, 0u64, entry.flow_dispatches_arms.len) ->
             false,
-        entry.flow_dispatches_patterns.len > 0 && !|row_transfer|::copy_range::<|flow|::DispatchPattern>(|dyn|::as_slice::<|flow|::DispatchPattern>(@block.flow_dispatches_patterns), |flow|::disp_patterns_mut_slice(@mutable page.roots.tables.statements.dispatches), entry.flow_dispatches_patterns.start, 0u64, entry.flow_dispatches_patterns.len) ->
+        entry.flow_dispatches_patterns.len > 0 && !|slice|::copy_range::<|flow|::DispatchPattern>(|dyn|::as_slice::<|flow|::DispatchPattern>(@block.flow_dispatches_patterns), |flow|::disp_patterns_mut_slice(@mutable page.roots.tables.statements.dispatches), entry.flow_dispatches_patterns.start, 0u64, entry.flow_dispatches_patterns.len) ->
             false,
-        entry.flow_dispatches_outcome_proof_selectors.len > 0 && !|row_transfer|::copy_range::<|flow|::TableOutcomeProofSelector>(|dyn|::as_slice::<|flow|::TableOutcomeProofSelector>(@block.flow_dispatches_outcome_proof_selectors), |flow|::disp_outcome_proof_selectors_mut_slice(@mutable page.roots.tables.statements.dispatches), entry.flow_dispatches_outcome_proof_selectors.start, 0u64, entry.flow_dispatches_outcome_proof_selectors.len) ->
+        entry.flow_dispatches_outcome_proof_selectors.len > 0 && !|slice|::copy_range::<|flow|::TableOutcomeProofSelector>(|dyn|::as_slice::<|flow|::TableOutcomeProofSelector>(@block.flow_dispatches_outcome_proof_selectors), |flow|::disp_outcome_proof_selectors_mut_slice(@mutable page.roots.tables.statements.dispatches), entry.flow_dispatches_outcome_proof_selectors.start, 0u64, entry.flow_dispatches_outcome_proof_selectors.len) ->
             false,
-        entry.flow_statements.len > 0 && !|row_transfer|::copy_range::<|flow|::StatementNode>(|dyn|::as_slice::<|flow|::StatementNode>(@block.flow_statements), |flow|::stmt_statements_mut_slice(@mutable page.roots.tables.statements), entry.flow_statements.start, 0u64, entry.flow_statements.len) ->
+        entry.flow_statements.len > 0 && !|slice|::copy_range::<|flow|::StatementNode>(|dyn|::as_slice::<|flow|::StatementNode>(@block.flow_statements), |flow|::stmt_statements_mut_slice(@mutable page.roots.tables.statements), entry.flow_statements.start, 0u64, entry.flow_statements.len) ->
             false,
-        entry.flow_local_data.len > 0 && !|row_transfer|::copy_range::<|flow|::TableLocalData>(|dyn|::as_slice::<|flow|::TableLocalData>(@block.flow_local_data), |flow|::stmt_local_data_mut_slice(@mutable page.roots.tables.statements), entry.flow_local_data.start, 0u64, entry.flow_local_data.len) ->
+        entry.flow_local_data.len > 0 && !|slice|::copy_range::<|flow|::TableLocalData>(|dyn|::as_slice::<|flow|::TableLocalData>(@block.flow_local_data), |flow|::stmt_local_data_mut_slice(@mutable page.roots.tables.statements), entry.flow_local_data.start, 0u64, entry.flow_local_data.len) ->
             false,
         _ -> {
             true
@@ -3003,27 +3001,27 @@ machine store_group_8(
         entry.flow_transitions.start > 18446744073709551615u64 - entry.flow_transitions.len -> false,
         entry.flow_transitions.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|flow|::TableTransition>(@mutable block.flow_transitions, entry.flow_transitions.start + entry.flow_transitions.len) ->
             false,
-        entry.flow_transitions.len > 0 && !|row_transfer|::copy_range::<|flow|::TableTransition>(|flow|::stmt_transitions_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::TableTransition>(@mutable block.flow_transitions), 0u64, entry.flow_transitions.start, entry.flow_transitions.len) ->
+        entry.flow_transitions.len > 0 && !|slice|::copy_range::<|flow|::TableTransition>(|flow|::stmt_transitions_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::TableTransition>(@mutable block.flow_transitions), 0u64, entry.flow_transitions.start, entry.flow_transitions.len) ->
             false,
         entry.flow_proof_output_bindings.start > 18446744073709551615u64 - entry.flow_proof_output_bindings.len -> false,
         entry.flow_proof_output_bindings.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|flow|::TableProofOutputBindingStatement>(@mutable block.flow_proof_output_bindings, entry.flow_proof_output_bindings.start + entry.flow_proof_output_bindings.len) ->
             false,
-        entry.flow_proof_output_bindings.len > 0 && !|row_transfer|::copy_range::<|flow|::TableProofOutputBindingStatement>(|flow|::stmt_proof_output_bindings_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::TableProofOutputBindingStatement>(@mutable block.flow_proof_output_bindings), 0u64, entry.flow_proof_output_bindings.start, entry.flow_proof_output_bindings.len) ->
+        entry.flow_proof_output_bindings.len > 0 && !|slice|::copy_range::<|flow|::TableProofOutputBindingStatement>(|flow|::stmt_proof_output_bindings_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::TableProofOutputBindingStatement>(@mutable block.flow_proof_output_bindings), 0u64, entry.flow_proof_output_bindings.start, entry.flow_proof_output_bindings.len) ->
             false,
         entry.flow_assignments.start > 18446744073709551615u64 - entry.flow_assignments.len -> false,
         entry.flow_assignments.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|flow|::TableAssignment>(@mutable block.flow_assignments, entry.flow_assignments.start + entry.flow_assignments.len) ->
             false,
-        entry.flow_assignments.len > 0 && !|row_transfer|::copy_range::<|flow|::TableAssignment>(|flow|::stmt_assignments_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::TableAssignment>(@mutable block.flow_assignments), 0u64, entry.flow_assignments.start, entry.flow_assignments.len) ->
+        entry.flow_assignments.len > 0 && !|slice|::copy_range::<|flow|::TableAssignment>(|flow|::stmt_assignments_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::TableAssignment>(@mutable block.flow_assignments), 0u64, entry.flow_assignments.start, entry.flow_assignments.len) ->
             false,
         entry.flow_targets.start > 18446744073709551615u64 - entry.flow_targets.len -> false,
         entry.flow_targets.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|flow|::TransitionTargetNode>(@mutable block.flow_targets, entry.flow_targets.start + entry.flow_targets.len) ->
             false,
-        entry.flow_targets.len > 0 && !|row_transfer|::copy_range::<|flow|::TransitionTargetNode>(|flow|::stmt_targets_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::TransitionTargetNode>(@mutable block.flow_targets), 0u64, entry.flow_targets.start, entry.flow_targets.len) ->
+        entry.flow_targets.len > 0 && !|slice|::copy_range::<|flow|::TransitionTargetNode>(|flow|::stmt_targets_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::TransitionTargetNode>(@mutable block.flow_targets), 0u64, entry.flow_targets.start, entry.flow_targets.len) ->
             false,
         entry.flow_selectors.start > 18446744073709551615u64 - entry.flow_selectors.len -> false,
         entry.flow_selectors.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|flow|::TableProofOutputSelector>(@mutable block.flow_selectors, entry.flow_selectors.start + entry.flow_selectors.len) ->
             false,
-        entry.flow_selectors.len > 0 && !|row_transfer|::copy_range::<|flow|::TableProofOutputSelector>(|flow|::stmt_selectors_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::TableProofOutputSelector>(@mutable block.flow_selectors), 0u64, entry.flow_selectors.start, entry.flow_selectors.len) ->
+        entry.flow_selectors.len > 0 && !|slice|::copy_range::<|flow|::TableProofOutputSelector>(|flow|::stmt_selectors_slice(@page.roots.tables.statements), |dyn|::as_mut_slice::<|flow|::TableProofOutputSelector>(@mutable block.flow_selectors), 0u64, entry.flow_selectors.start, entry.flow_selectors.len) ->
             false,
         entry.flow_generated_names_owned_bytes.start > 18446744073709551615u64 - entry.flow_generated_names_owned_bytes.len -> false,
         entry.flow_generated_names_owned_bytes.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable block.flow_generated_names_owned_bytes, entry.flow_generated_names_owned_bytes.start + entry.flow_generated_names_owned_bytes.len) ->
@@ -3038,7 +3036,7 @@ machine store_group_8(
         entry.refs_nodes.start > 18446744073709551615u64 - entry.refs_nodes.len -> false,
         entry.refs_nodes.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|types|::TypeReferenceNode>(@mutable block.refs_nodes, entry.refs_nodes.start + entry.refs_nodes.len) ->
             false,
-        entry.refs_nodes.len > 0 && !|row_transfer|::copy_range::<|types|::TypeReferenceNode>(|types|::tref_nodes_slice(@page.roots.tables.type_references), |dyn|::as_mut_slice::<|types|::TypeReferenceNode>(@mutable block.refs_nodes), 0u64, entry.refs_nodes.start, entry.refs_nodes.len) ->
+        entry.refs_nodes.len > 0 && !|slice|::copy_range::<|types|::TypeReferenceNode>(|types|::tref_nodes_slice(@page.roots.tables.type_references), |dyn|::as_mut_slice::<|types|::TypeReferenceNode>(@mutable block.refs_nodes), 0u64, entry.refs_nodes.start, entry.refs_nodes.len) ->
             false,
         _ -> {
             true
@@ -3053,21 +3051,21 @@ machine load_group_8(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     transition {
-        entry.flow_transitions.len > 0 && !|row_transfer|::copy_range::<|flow|::TableTransition>(|dyn|::as_slice::<|flow|::TableTransition>(@block.flow_transitions), |flow|::stmt_transitions_mut_slice(@mutable page.roots.tables.statements), entry.flow_transitions.start, 0u64, entry.flow_transitions.len) ->
+        entry.flow_transitions.len > 0 && !|slice|::copy_range::<|flow|::TableTransition>(|dyn|::as_slice::<|flow|::TableTransition>(@block.flow_transitions), |flow|::stmt_transitions_mut_slice(@mutable page.roots.tables.statements), entry.flow_transitions.start, 0u64, entry.flow_transitions.len) ->
             false,
-        entry.flow_proof_output_bindings.len > 0 && !|row_transfer|::copy_range::<|flow|::TableProofOutputBindingStatement>(|dyn|::as_slice::<|flow|::TableProofOutputBindingStatement>(@block.flow_proof_output_bindings), |flow|::stmt_proof_output_bindings_mut_slice(@mutable page.roots.tables.statements), entry.flow_proof_output_bindings.start, 0u64, entry.flow_proof_output_bindings.len) ->
+        entry.flow_proof_output_bindings.len > 0 && !|slice|::copy_range::<|flow|::TableProofOutputBindingStatement>(|dyn|::as_slice::<|flow|::TableProofOutputBindingStatement>(@block.flow_proof_output_bindings), |flow|::stmt_proof_output_bindings_mut_slice(@mutable page.roots.tables.statements), entry.flow_proof_output_bindings.start, 0u64, entry.flow_proof_output_bindings.len) ->
             false,
-        entry.flow_assignments.len > 0 && !|row_transfer|::copy_range::<|flow|::TableAssignment>(|dyn|::as_slice::<|flow|::TableAssignment>(@block.flow_assignments), |flow|::stmt_assignments_mut_slice(@mutable page.roots.tables.statements), entry.flow_assignments.start, 0u64, entry.flow_assignments.len) ->
+        entry.flow_assignments.len > 0 && !|slice|::copy_range::<|flow|::TableAssignment>(|dyn|::as_slice::<|flow|::TableAssignment>(@block.flow_assignments), |flow|::stmt_assignments_mut_slice(@mutable page.roots.tables.statements), entry.flow_assignments.start, 0u64, entry.flow_assignments.len) ->
             false,
-        entry.flow_targets.len > 0 && !|row_transfer|::copy_range::<|flow|::TransitionTargetNode>(|dyn|::as_slice::<|flow|::TransitionTargetNode>(@block.flow_targets), |flow|::stmt_targets_mut_slice(@mutable page.roots.tables.statements), entry.flow_targets.start, 0u64, entry.flow_targets.len) ->
+        entry.flow_targets.len > 0 && !|slice|::copy_range::<|flow|::TransitionTargetNode>(|dyn|::as_slice::<|flow|::TransitionTargetNode>(@block.flow_targets), |flow|::stmt_targets_mut_slice(@mutable page.roots.tables.statements), entry.flow_targets.start, 0u64, entry.flow_targets.len) ->
             false,
-        entry.flow_selectors.len > 0 && !|row_transfer|::copy_range::<|flow|::TableProofOutputSelector>(|dyn|::as_slice::<|flow|::TableProofOutputSelector>(@block.flow_selectors), |flow|::stmt_selectors_mut_slice(@mutable page.roots.tables.statements), entry.flow_selectors.start, 0u64, entry.flow_selectors.len) ->
+        entry.flow_selectors.len > 0 && !|slice|::copy_range::<|flow|::TableProofOutputSelector>(|dyn|::as_slice::<|flow|::TableProofOutputSelector>(@block.flow_selectors), |flow|::stmt_selectors_mut_slice(@mutable page.roots.tables.statements), entry.flow_selectors.start, 0u64, entry.flow_selectors.len) ->
             false,
         entry.flow_generated_names_owned_bytes.len > 0 && !|slice|::copy_bytes_range(|dyn|::as_slice::<u8>(@block.flow_generated_names_owned_bytes), @mutable page.roots.tables.statements.generated_names.owned_bytes[..], entry.flow_generated_names_owned_bytes.start, 0u64, entry.flow_generated_names_owned_bytes.len) ->
             false,
         entry.refs_generated_names_owned_bytes.len > 0 && !|slice|::copy_bytes_range(|dyn|::as_slice::<u8>(@block.refs_generated_names_owned_bytes), @mutable page.roots.tables.type_references.generated_names.owned_bytes[..], entry.refs_generated_names_owned_bytes.start, 0u64, entry.refs_generated_names_owned_bytes.len) ->
             false,
-        entry.refs_nodes.len > 0 && !|row_transfer|::copy_range::<|types|::TypeReferenceNode>(|dyn|::as_slice::<|types|::TypeReferenceNode>(@block.refs_nodes), |types|::tref_nodes_mut_slice(@mutable page.roots.tables.type_references), entry.refs_nodes.start, 0u64, entry.refs_nodes.len) ->
+        entry.refs_nodes.len > 0 && !|slice|::copy_range::<|types|::TypeReferenceNode>(|dyn|::as_slice::<|types|::TypeReferenceNode>(@block.refs_nodes), |types|::tref_nodes_mut_slice(@mutable page.roots.tables.type_references), entry.refs_nodes.start, 0u64, entry.refs_nodes.len) ->
             false,
         _ -> {
             true
@@ -3085,22 +3083,22 @@ machine store_group_9(
         entry.refs_names.start > 18446744073709551615u64 - entry.refs_names.len -> false,
         entry.refs_names.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|ids|::Identifier>(@mutable block.refs_names, entry.refs_names.start + entry.refs_names.len) ->
             false,
-        entry.refs_names.len > 0 && !|row_transfer|::copy_range::<|ids|::Identifier>(|types|::tref_names_slice(@page.roots.tables.type_references), |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.refs_names), 0u64, entry.refs_names.start, entry.refs_names.len) ->
+        entry.refs_names.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|types|::tref_names_slice(@page.roots.tables.type_references), |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.refs_names), 0u64, entry.refs_names.start, entry.refs_names.len) ->
             false,
         entry.refs_constraints.start > 18446744073709551615u64 - entry.refs_constraints.len -> false,
         entry.refs_constraints.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|types|::DomainConstraint>(@mutable block.refs_constraints, entry.refs_constraints.start + entry.refs_constraints.len) ->
             false,
-        entry.refs_constraints.len > 0 && !|row_transfer|::copy_range::<|types|::DomainConstraint>(|types|::tref_constraints_slice(@page.roots.tables.type_references), |dyn|::as_mut_slice::<|types|::DomainConstraint>(@mutable block.refs_constraints), 0u64, entry.refs_constraints.start, entry.refs_constraints.len) ->
+        entry.refs_constraints.len > 0 && !|slice|::copy_range::<|types|::DomainConstraint>(|types|::tref_constraints_slice(@page.roots.tables.type_references), |dyn|::as_mut_slice::<|types|::DomainConstraint>(@mutable block.refs_constraints), 0u64, entry.refs_constraints.start, entry.refs_constraints.len) ->
             false,
         entry.refs_arguments.start > 18446744073709551615u64 - entry.refs_arguments.len -> false,
         entry.refs_arguments.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|rel|::PageHandle>(@mutable block.refs_arguments, entry.refs_arguments.start + entry.refs_arguments.len) ->
             false,
-        entry.refs_arguments.len > 0 && !|row_transfer|::copy_range::<|rel|::PageHandle>(|types|::tref_arguments_slice(@page.roots.tables.type_references), |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable block.refs_arguments), 0u64, entry.refs_arguments.start, entry.refs_arguments.len) ->
+        entry.refs_arguments.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|types|::tref_arguments_slice(@page.roots.tables.type_references), |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable block.refs_arguments), 0u64, entry.refs_arguments.start, entry.refs_arguments.len) ->
             false,
         entry.refs_lifetimes.start > 18446744073709551615u64 - entry.refs_lifetimes.len -> false,
         entry.refs_lifetimes.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|ids|::Identifier>(@mutable block.refs_lifetimes, entry.refs_lifetimes.start + entry.refs_lifetimes.len) ->
             false,
-        entry.refs_lifetimes.len > 0 && !|row_transfer|::copy_range::<|ids|::Identifier>(|types|::tref_lifetimes_slice(@page.roots.tables.type_references), |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.refs_lifetimes), 0u64, entry.refs_lifetimes.start, entry.refs_lifetimes.len) ->
+        entry.refs_lifetimes.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|types|::tref_lifetimes_slice(@page.roots.tables.type_references), |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.refs_lifetimes), 0u64, entry.refs_lifetimes.start, entry.refs_lifetimes.len) ->
             false,
         _ -> {
             true
@@ -3115,13 +3113,13 @@ machine load_group_9(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     transition {
-        entry.refs_names.len > 0 && !|row_transfer|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.refs_names), |types|::tref_names_mut_slice(@mutable page.roots.tables.type_references), entry.refs_names.start, 0u64, entry.refs_names.len) ->
+        entry.refs_names.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.refs_names), |types|::tref_names_mut_slice(@mutable page.roots.tables.type_references), entry.refs_names.start, 0u64, entry.refs_names.len) ->
             false,
-        entry.refs_constraints.len > 0 && !|row_transfer|::copy_range::<|types|::DomainConstraint>(|dyn|::as_slice::<|types|::DomainConstraint>(@block.refs_constraints), |types|::tref_constraints_mut_slice(@mutable page.roots.tables.type_references), entry.refs_constraints.start, 0u64, entry.refs_constraints.len) ->
+        entry.refs_constraints.len > 0 && !|slice|::copy_range::<|types|::DomainConstraint>(|dyn|::as_slice::<|types|::DomainConstraint>(@block.refs_constraints), |types|::tref_constraints_mut_slice(@mutable page.roots.tables.type_references), entry.refs_constraints.start, 0u64, entry.refs_constraints.len) ->
             false,
-        entry.refs_arguments.len > 0 && !|row_transfer|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.refs_arguments), |types|::tref_arguments_mut_slice(@mutable page.roots.tables.type_references), entry.refs_arguments.start, 0u64, entry.refs_arguments.len) ->
+        entry.refs_arguments.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.refs_arguments), |types|::tref_arguments_mut_slice(@mutable page.roots.tables.type_references), entry.refs_arguments.start, 0u64, entry.refs_arguments.len) ->
             false,
-        entry.refs_lifetimes.len > 0 && !|row_transfer|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.refs_lifetimes), |types|::tref_lifetimes_mut_slice(@mutable page.roots.tables.type_references), entry.refs_lifetimes.start, 0u64, entry.refs_lifetimes.len) ->
+        entry.refs_lifetimes.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.refs_lifetimes), |types|::tref_lifetimes_mut_slice(@mutable page.roots.tables.type_references), entry.refs_lifetimes.start, 0u64, entry.refs_lifetimes.len) ->
             false,
         _ -> {
             true
@@ -3142,11 +3140,17 @@ public machine append(
         index == 18446744073709551615u64 -> false,
         !|dyn|::ensure_len_zeroed_in_place::<DirectoryEntry>(@mutable block.entries, index + 1u64) -> false,
         _ -> {
-            let previous: DirectoryEntry = match index == 0 {
-                true -> DirectoryEntry { .. },
-                false -> |dyn|::as_slice::<DirectoryEntry>(@block.entries)[index - 1u64]
+            let kinds: u32 = root_kinds(@parsed.roots, parsed.roots.count, 0u32);
+            let entry: DirectoryEntry = match index == 0 {
+                true -> {
+                    let empty: DirectoryEntry = DirectoryEntry { .. };
+                    describe(file, parsed, @empty, kinds)
+                },
+                false -> {
+                    let entries: @[DirectoryEntry] = |dyn|::as_slice::<DirectoryEntry>(@block.entries);
+                    describe(file, parsed, @entries[index - 1u64], kinds)
+                }
             };
-            let entry: DirectoryEntry = describe(file, parsed, @previous, root_kinds(@parsed.roots, parsed.roots.count, 0u32));
             transition {
                 !store_group_0(block, parsed, @entry) -> false,
                 !store_group_1(block, parsed, @entry) -> false,
@@ -3189,8 +3193,7 @@ public machine read<'a>(
     transition index < v.len && v.start <= entries.length && index < entries.length - v.start {
         false -> false,
         true -> {
-            let entry: DirectoryEntry = entries[v.start + index];
-            restore(v.block, page, @entry)
+            restore(v.block, page, @entries[v.start + index])
         }
     }
 }

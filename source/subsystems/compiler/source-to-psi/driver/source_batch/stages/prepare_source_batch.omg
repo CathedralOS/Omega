@@ -1,5 +1,5 @@
 // Prepare declarations before bodies, sharing symbols across the module.
-use driver/source_batch/support/row_transfer.omg;
+use {omega}/language/core/collections/slice.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
@@ -966,8 +966,8 @@ public machine save_page(
         false -> page.calls.length
     };
     page.expr_count = ec_len;
-    _ = |row_transfer|::copy_range::<|pside|::ConstValue>(ec_src, @mutable page.expr_const[..], 0, 0, ec_len);
-    _ = |row_transfer|::copy_range::<|pside|::PreparedCall>(calls_src, @mutable page.calls[..], 0, 0, calls_len);
+    _ = |slice|::copy_range::<|pside|::ConstValue>(ec_src, @mutable page.expr_const[..], 0, 0, ec_len);
+    _ = |slice|::copy_range::<|pside|::PreparedCall>(calls_src, @mutable page.calls[..], 0, 0, calls_len);
 }
 
 public machine load_page(
@@ -979,8 +979,8 @@ public machine load_page(
     let ec_len: u64 = page.expr_const.length;
     let calls_len: u64 = page.calls.length;
     _ = |pside|::ensure_expr_len(prepared, ec_len);
-    _ = |row_transfer|::copy_range::<|pside|::ConstValue>(@page.expr_const[..], |pside|::expr_const_mut_slice(prepared), 0, 0, ec_len);
-    _ = |row_transfer|::copy_range::<|pside|::PreparedCall>(@page.calls[..], |pside|::calls_mut_slice(prepared), 0, 0, calls_len);
+    _ = |slice|::copy_range::<|pside|::ConstValue>(@page.expr_const[..], |pside|::expr_const_mut_slice(prepared), 0, 0, ec_len);
+    _ = |slice|::copy_range::<|pside|::PreparedCall>(@page.calls[..], |pside|::calls_mut_slice(prepared), 0, 0, calls_len);
 }
 
 // Whole-workspace snapshots above have no syntax domain. During a batch
@@ -993,8 +993,8 @@ public machine load_expressions(
 )
     requires count <= |pside|::MAX_PREPARED_EXPRS {
     _ = |pside|::ensure_expr_len(prepared, count);
-    _ = |row_transfer|::copy_range::<|pside|::ConstValue>(@page.expr_const[..], |pside|::expr_const_mut_slice(prepared), 0u64, 0u64, count);
-    _ = |row_transfer|::copy_range::<|pside|::PreparedCall>(@page.calls[..], |pside|::calls_mut_slice(prepared), 0u64, 0u64, count);
+    _ = |slice|::copy_range::<|pside|::ConstValue>(@page.expr_const[..], |pside|::expr_const_mut_slice(prepared), 0u64, 0u64, count);
+    _ = |slice|::copy_range::<|pside|::PreparedCall>(@page.calls[..], |pside|::calls_mut_slice(prepared), 0u64, 0u64, count);
 }
 
 machine publish_expressions(
@@ -1003,8 +1003,8 @@ machine publish_expressions(
     count: u64
 )
     requires count <= |pside|::MAX_PREPARED_EXPRS {
-    _ = |row_transfer|::copy_range::<|pside|::ConstValue>(|pside|::expr_const_slice(prepared), @mutable page.expr_const[..], 0u64, 0u64, count);
-    _ = |row_transfer|::copy_range::<|pside|::PreparedCall>(|pside|::calls_slice(prepared), @mutable page.calls[..], 0u64, 0u64, count);
+    _ = |slice|::copy_range::<|pside|::ConstValue>(|pside|::expr_const_slice(prepared), @mutable page.expr_const[..], 0u64, 0u64, count);
+    _ = |slice|::copy_range::<|pside|::PreparedCall>(|pside|::calls_slice(prepared), @mutable page.calls[..], 0u64, 0u64, count);
     |pside|::clear_expression_prefix(prepared, count);
 }
 

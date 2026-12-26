@@ -1,7 +1,7 @@
 // Resolve and type the selected inline forwarding call against its helper.
 // After the shared module imports are bound, finish the target helper body
 // and nested declarations using the parameters from that first demand.
-use driver/source_batch/support/row_transfer.omg;
+use {omega}/language/core/collections/slice.omg;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {lowered_program_to_checked_program}/check_lowered.omg as checker;
 use source-syntax/scalar_syntax.omg as syntax;
@@ -1443,7 +1443,7 @@ machine prepare_policy_in(
         root >= provider_roots.length || provider_roots.length != workspace.page.roots.count || provider_roots[root] != plan.provider_machine || plan.provider_machine == 0 ->
             false,
         root >= workspace.page.roots.count || workspace.page.roots.count - root != 1 || plan.helper == 0 -> false,
-        !|row_transfer|::copy_range::<u32>(provider_roots, @mutable scratch.entry_binding.root_syms[..], 0, 0, provider_roots.length) -> false,
+        !|slice|::copy_range::<u32>(provider_roots, @mutable scratch.entry_binding.root_syms[..], 0, 0, provider_roots.length) -> false,
         _ -> {
             scratch.entry_binding.module_scope = workspace.symbols.active_module;
             |bindings|::save_binding(@mutable workspace.symbols, @mutable scratch.entry_binding, workspace.page.roots.tables.expressions.count);
