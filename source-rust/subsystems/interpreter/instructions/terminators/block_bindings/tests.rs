@@ -157,29 +157,29 @@ fn block_commit_retires_only_owned_sources_before_rebinding() {
     assert_eq!(execution.live_affine_frontier.len(), 3);
 }
 
-#[test]
-fn cleanup_preflight_reserves_only_changes_and_releases_them_on_yield_or_failure() {
-    use crate::engine::execution::TerminatorFlow;
+fn funded_execution(
+    cells: u64,
+) -> (
+    build_model::accounting::BuildEvaluationSponsor,
+    TerminalExecution<'static>,
+) {
     use build_model::accounting::BuildEvaluationSponsor;
     use build_model::contracts::{
         BuildEvaluationSponsorLimits, EvaluationMeasurementIdentity,
         TerminalStorageScheduleIdentity,
     };
-    use terminal_psi::{TerminalAffineCleanupAction::RetireHome, Terminator};
-    use terminal_work::WorkMeter;
 
-    // The frame and its three homes leave room for exactly one staged retirement.
     let measurement = EvaluationMeasurementIdentity::TerminalPsi {
         work_schedule: terminal_work::WorkSchedule::CURRENT.identity(),
         storage_schedule: TerminalStorageScheduleIdentity::CURRENT,
     };
     let sponsor = BuildEvaluationSponsor::new_with_measurement(
-        BuildEvaluationSponsorLimits::new(100, 8, 2, 2, 5, 100, 100, 100).unwrap(),
+        BuildEvaluationSponsorLimits::new(100, 8, 2, 2, cells, 100, 100, 100).unwrap(),
         measurement,
     )
     .unwrap();
     let account = sponsor.begin_invocation(measurement, 100).unwrap();
-    let mut execution = TerminalExecution::start_with_program(
+    let execution = TerminalExecution::start_with_program(
         empty_program(),
         &[],
         Default::default(),
@@ -187,6 +187,41 @@ fn cleanup_preflight_reserves_only_changes_and_releases_them_on_yield_or_failure
         Some(account),
     )
     .unwrap();
+    (sponsor, execution)
+}
+
+#[test]
+fn packed_arrival_without_descriptor_arguments_uses_the_invocation_account() {
+    use crate::boundary::values::StructuralRuntimePlace;
+    use crate::storage::runtime_rows::DensePlaceRows;
+
+    let (sponsor, mut execution) = funded_execution(32);
+    let before = sponsor.live_storage_cells();
+    let mut descriptors = DensePlaceRows::new(execution.account.as_ref());
+    let mut staged = execution
+        .stage_owned_value_arguments(&[], &mut descriptors, &mut None)
+        .unwrap();
+    assert_eq!(sponsor.live_storage_cells(), before);
+
+    let ty = StructuralTypeId::new(1).unwrap();
+    let home = StructuralRuntimePlace::from(&TerminalStructuralValue::minted(42, ty, Vec::new()));
+    let bytes = ByteSequenceStorage::copy(b"owned", execution.account.as_ref()).unwrap();
+    staged.stage_byte_array(home.clone(), ty, bytes).unwrap();
+    staged.publish(&mut execution).unwrap();
+    assert!(execution.structural_byte_storage.contains_key(&home));
+    assert!(sponsor.live_storage_cells() > before);
+    drop(execution);
+    assert_eq!(sponsor.live_storage_cells(), 0);
+}
+
+#[test]
+fn cleanup_preflight_reserves_only_changes_and_releases_them_on_yield_or_failure() {
+    use crate::engine::execution::TerminatorFlow;
+    use terminal_psi::{TerminalAffineCleanupAction::RetireHome, Terminator};
+    use terminal_work::WorkMeter;
+
+    // The frame and its three homes leave room for exactly one staged retirement.
+    let (sponsor, mut execution) = funded_execution(5);
     let first = PlaceId::new(1).unwrap();
     let second = PlaceId::new(2).unwrap();
     let linear = PlaceId::new(3).unwrap();

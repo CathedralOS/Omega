@@ -281,12 +281,9 @@ impl TerminalExecution<'_> {
         values: &mut crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
         cursor: &mut Option<u64>,
     ) -> Result<ConstructorStorage, TerminalInterpretError> {
-        if !parameters.iter().any(|parameter| {
-            parameter.access == StructuralAccess::Owned
-                && parameter.multiplicity == StructuralMultiplicity::Unrestricted
-        }) {
-            return Ok(ConstructorStorage::new(None));
-        }
+        // A block edge stages packed arguments after descriptor arguments.
+        // Even an initially empty payload must charge those later rows to
+        // this invocation when it publishes them into the destination frame.
         let mut payload = ConstructorStorage::new(self.account.as_ref());
         let types = self.structural_types();
         for parameter in parameters {
