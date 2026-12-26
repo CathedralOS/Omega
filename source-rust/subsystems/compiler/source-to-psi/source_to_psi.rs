@@ -42,9 +42,7 @@ pub use driver::side_table_pipeline::{
 };
 pub use driver::stage_sources::ParsedStageSources;
 pub use driver::{compile_product, compile_time_invocations, registered_tests};
-pub use inspection::{
-    InspectionLocation, SourceInspection, inspect_with_origins, inspect_with_origins_and_timings,
-};
+pub use inspection::{InspectionLocation, SourceInspection, inspect_with_origins};
 pub use representations::{PublishedTargetProgram, RuntimePermissionDeclarations, publication};
 
 pub mod representations;

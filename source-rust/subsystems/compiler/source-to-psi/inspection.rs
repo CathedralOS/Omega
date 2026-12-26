@@ -16,13 +16,9 @@ pub struct InspectionLocation<'source> {
     pub position: SourcePosition,
 }
 
-/// Apply exactly the same publication and dependency checks as a Psi compile.
-pub fn inspect_with_origins(source: StageSource<'_>) -> Result<SourceInspection, Vec<Diagnostic>> {
-    inspect_with_origins_and_timings(source, &mut Default::default())
-}
-
-/// Return the same checked source with the caller's opt-in phase measurements.
-pub fn inspect_with_origins_and_timings(
+/// Apply exactly the same publication and dependency checks as a Psi compile,
+/// recording phase measurements in `timings` when enabled.
+pub fn inspect_with_origins(
     source: StageSource<'_>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SourceInspection, Vec<Diagnostic>> {

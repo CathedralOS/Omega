@@ -89,9 +89,7 @@ pub use source_compiler::{
     StagedSourceOverride, analyze_source_rewrites, check_syntax_via_side_tables, inspect,
     publish_syntax_via_side_tables, recheck_staged_source_rewrites,
 };
-pub use source_compiler::{
-    InspectionLocation, SourceInspection, inspect_with_origins, inspect_with_origins_and_timings,
-};
+pub use source_compiler::{InspectionLocation, SourceInspection, inspect_with_origins};
 
 pub use source_compiler::check_with_declaration_usage;
 
