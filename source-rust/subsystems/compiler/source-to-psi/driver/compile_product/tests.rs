@@ -102,7 +102,7 @@ fn native_supply_requires_exact_formation_and_service_commitments() {
             path: "Clock::now".into(),
             source_span: Default::default(),
         }]
-        .into_boxed_slice(),
+        .into(),
     });
     let mut formation = NativeBindingFormation {
         request: request.clone(),
@@ -450,7 +450,7 @@ machine main() { }
                 application: None,
             },
         ]
-        .into_boxed_slice(),
+        .into(),
     });
     let export_req = Arc::new(ProductDeclarationRequest {
         source_span: build_span,

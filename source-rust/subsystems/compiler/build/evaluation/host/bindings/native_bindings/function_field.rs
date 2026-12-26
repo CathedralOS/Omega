@@ -70,7 +70,7 @@ impl<'a> ValueRef<'a> {
 pub(super) fn decode(value: &ValueRef<'_>) -> Result<NativeBindingLocator, String> {
     let table = value.member("table")?;
     let field = value.member("field")?;
-    Ok(NativeBindingLocator::FunctionField(Box::new(
+    Ok(NativeBindingLocator::FunctionField(std::sync::Arc::new(
         FunctionFieldBinding {
             table: ParameterDescription {
                 requirement_identity: table.description_text("requirement_identity")?,

@@ -489,7 +489,7 @@ mod member_tests {
         ProductDeclarationRequest {
             operation,
             source_span: SourceSpan::new(SourceId(5), Span::new(20, 120)),
-            operands: Box::new([ProductDeclarationOperand {
+            operands: std::sync::Arc::from([ProductDeclarationOperand {
                 path: Box::from(path),
                 source_span: SourceSpan::new(SourceId(5), Span::new(40, 40 + path.len())),
                 application: None,
@@ -541,7 +541,9 @@ mod member_tests {
         call.path = b"|other|::Query::invoke::table".to_vec();
         assert!(member_origin(&call, &request).is_err());
         let mut moved = request.clone();
-        moved.operands[0].source_span.span.start -= 30;
+        let mut operands = moved.operands.to_vec();
+        operands[0].source_span.span.start -= 30;
+        moved.operands = std::sync::Arc::from(operands);
         let call = query(TerminalBuildQueryOperation::Parameter, &moved);
         assert!(member_origin(&call, &moved).is_err());
     }

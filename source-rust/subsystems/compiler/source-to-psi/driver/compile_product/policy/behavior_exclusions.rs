@@ -316,7 +316,7 @@ mod side_table_behavior_exclusions_tests {
                     source_span: occ,
                     application: None,
                 }]
-                .into_boxed_slice(),
+                .into(),
                 source_span: occ,
             })
         };

@@ -1743,7 +1743,7 @@ machine main() -> u64 {
             source_span: grant_span,
             application: None,
         }]
-        .into_boxed_slice(),
+        .into(),
         source_span: grant_span,
     });
     let declared = [grant_request.clone()];

@@ -1290,7 +1290,7 @@ public machine start() { }
                 source_span: build_span,
                 application: None,
             }]
-            .into_boxed_slice(),
+            .into(),
         });
         let declared = vec![Arc::clone(&audit_req)];
         let executed = vec![ExecutedProductSelection {
