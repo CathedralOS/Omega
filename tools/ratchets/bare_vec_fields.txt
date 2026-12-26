@@ -1018,9 +1018,9 @@
 2 source-rust/subsystems/compiler/psi/semantics/src/storage/activation/calling_storage/calling_storage.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/storage/collections/element_representation.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/storage/collections/representation_regions.rs
-29 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/claims.rs
+23 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/claims.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/fences.rs
-31 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/plain_affine.rs
+27 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/plain_affine.rs
 5 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/regions/index_relations.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/regions/resident.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/transferred_inputs.rs

@@ -136,7 +136,7 @@ impl Analysis<'_> {
                     // A resident scalar operation cannot open or fill a local
                     // vacancy. Preserve its ordinary call fence and argument uses.
                     let fenced = self.fenced(state, fences::operation(&operation.kind), site)?;
-                    self.unavailable.extend(fenced);
+                    self.plan.unavailable.extend(fenced);
                     return Ok(false);
                 }
                 WindowBacking::Resident(None) | WindowBacking::Alternatives(_) => {
@@ -267,11 +267,13 @@ impl Analysis<'_> {
                     }
                     StoreTarget::Occupied => (),
                     StoreTarget::Vacant => region.set_with(&selected, true, &mut rel),
-                    StoreTarget::AmbiguousIndex if settled => self.unavailable.push(Unavailable {
-                        site,
-                        place,
-                        reason: UnavailableReason::AmbiguousIndexStore,
-                    }),
+                    StoreTarget::AmbiguousIndex if settled => {
+                        self.plan.unavailable.push(Unavailable {
+                            site,
+                            place,
+                            reason: UnavailableReason::AmbiguousIndexStore,
+                        })
+                    }
                     StoreTarget::Partial if settled => {
                         return Err(Error::unsupported(
                             "stable write targets a partially moved value",

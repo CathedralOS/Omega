@@ -2262,10 +2262,9 @@ pub(super) fn owned_analysis<'a>(
             decomposition: Decomposition::Plain,
             parameter: false,
             exclusive: false,
+            last_unavailable: None,
         })],
-        unavailable: Vec::new(),
-        unavailable_roots: vec![None],
-        stores: Vec::new(),
+        plan: Plan::default(),
         index_relations: None,
         verify_stores: false,
         references: None,
@@ -2274,7 +2273,6 @@ pub(super) fn owned_analysis<'a>(
         position: None,
         successor: None,
         reference_candidates: None,
-        reference_ends: Vec::new(),
         claim_flow: None,
         assembly_disposed_parameters: IdSet::default(),
         must_effect_out: Vec::new(),
@@ -2380,7 +2378,7 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
     repeated.id = OperationId::new(2).unwrap();
     analysis.operation(&mut state, &repeated, true).unwrap();
     assert!(
-        matches!(analysis.unavailable.as_slice(), [Unavailable {site: Site::Operation(id), place: found, ..}]
+        matches!(analysis.plan.unavailable.as_slice(), [Unavailable {site: Site::Operation(id), place: found, ..}]
         if *id == repeated.id && *found == place)
     );
     let borrowed_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
@@ -2540,7 +2538,7 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
         state, before,
         "automatic release must retain the intact wrapper"
     );
-    assert!(analysis.reference_ends.is_empty());
+    assert!(analysis.plan.reference_ends.is_empty());
     assert!(matches!(
         analysis.operation(&mut state, &release, true),
         Err(Error::Violation {
@@ -2560,7 +2558,7 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
     analysis
         .end_references(&mut automatic, at, Site::Operation(release.id))
         .unwrap();
-    assert_eq!(analysis.reference_ends.len(), 1);
+    assert_eq!(analysis.plan.reference_ends.len(), 1);
     analysis.operation(&mut state, &release, true).unwrap();
     assert_eq!(state, automatic);
     let region = state.regions[0].as_ref().unwrap();
@@ -2607,7 +2605,7 @@ fn a_reference_observation_needs_its_descriptor_without_owning_its_backing() {
         .argument(&mut state, &argument, site, true)
         .unwrap();
     assert_eq!(state, original, "a borrow cannot move referenced storage");
-    assert!(analysis.unavailable.is_empty());
+    assert!(analysis.plan.unavailable.is_empty());
 
     argument.access = StructuralAccess::Owned;
     assert!(matches!(
@@ -2625,7 +2623,7 @@ fn a_reference_observation_needs_its_descriptor_without_owning_its_backing() {
         .argument(&mut state, &argument, site, true)
         .unwrap();
     assert!(
-        matches!(analysis.unavailable.as_slice(), [Unavailable { site: found, place: found_place, .. }]
+        matches!(analysis.plan.unavailable.as_slice(), [Unavailable { site: found, place: found_place, .. }]
         if *found == site && *found_place == place)
     );
     assert!(
@@ -4649,7 +4647,6 @@ fn only_carried_residences_must_agree_before_successor_binding() {
     );
     let mut analysis = owned_analysis(&type_index);
     analysis.roots.resize(3, analysis.roots[0].clone());
-    analysis.unavailable_roots.resize(3, None);
     let target = machine.blocks[1].id;
     let source = State {
         regions: vec![Some(Region::new(true)), Some(Region::new(true)), None],
