@@ -356,7 +356,7 @@ pub struct RecordType {
     /// every field term by the value a place holds, and every case test by
     /// whether the place is that case, before it states a goal
     /// (`terminal-psi-to-terminal-psi`).
-    pub requires: Vec<Proposition>,
+    pub requires: std::sync::Arc<[Proposition]>,
     pub authored_layout: Option<AuthoredLayout>,
     /// Whether this record or sum declares at least one lifetime parameter that
     /// does not appear in any runtime reference or view field.
@@ -368,7 +368,7 @@ pub struct RecordType {
     /// enter the executable structural-type graph". So no place, store, claim
     /// or layout ever names one; lowering gives each its Terminal Psi row
     /// with erased relevance (`ErasedField`).
-    pub erased: Vec<ErasedField>,
+    pub erased: std::sync::Arc<[ErasedField]>,
 }
 
 /// One `[erased]` field or payload field of a data type (`RecordType::erased`).
@@ -407,7 +407,7 @@ pub struct ErasedField {
 pub struct RecordCleanup {
     pub declaration_identity: std::sync::Arc<str>,
     pub machine: Option<MachineId>,
-    pub authorized_consumers: Vec<MachineId>,
+    pub authorized_consumers: std::sync::Arc<[MachineId]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -422,8 +422,8 @@ pub enum StorageShape {
     /// Whole-value transport preserves its unknown contents without a layout.
     #[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
     TypeParameter(terminal_check_tables::values::RigidType),
-    Record(Vec<RecordField>),
-    Sum(Vec<CaseType>),
+    Record(std::sync::Arc<[RecordField]>),
+    Sum(std::sync::Arc<[CaseType]>),
     ByteSequence(terminal_psi::ByteSequenceCarrier),
     /// The canonical permission descriptor. Its referent remains separate
     /// storage; moving this value never moves or disposes that referent.
@@ -540,7 +540,7 @@ pub struct CaseType {
     /// Unique in the module.
     pub id: StructuralCaseId,
     pub identity: std::sync::Arc<str>,
-    pub fields: Vec<RecordField>,
+    pub fields: std::sync::Arc<[RecordField]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

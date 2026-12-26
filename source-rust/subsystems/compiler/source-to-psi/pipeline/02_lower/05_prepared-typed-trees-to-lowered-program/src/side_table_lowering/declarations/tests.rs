@@ -1085,7 +1085,7 @@ fn operator_resolution_preserves_order_visibility_and_self_exclusion() {
     let mut signatures = IdTable::default();
     let [local, exported, caller, other] = items.map(|item| {
         let mut signature = Signature::unread();
-        signature.parameters = vec![pair, pair];
+        signature.parameters = std::sync::Arc::from([pair, pair]);
         let machine_id = signatures.push(signature);
         context.push_machine_plan(LoweredMachinePlan {
             machine_id,

@@ -1825,7 +1825,7 @@ fn lower_open_callback_result_relation(
             "callback result relation over mutable or erased arguments is not supported yet",
         ));
     }
-    let mut expected: Vec<ValueType> = req_sig.parameters.clone();
+    let mut expected: Vec<ValueType> = req_sig.parameters.to_vec();
     if let Some(result) = req_sig.result {
         expected.push(result);
     }

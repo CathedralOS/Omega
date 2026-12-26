@@ -674,7 +674,7 @@ impl<'a> Lowering<'a> {
             let block = self.block(source);
             let mut parameters = Vec::with_capacity(selected.fields.len());
             let mut payload_fields = Vec::new();
-            for field in &selected.fields {
+            for field in selected.fields.iter() {
                 parameters.push(match field.value_type {
                     ValueType::Rigid(_) => return Err(self.internal("a field of a rigid type")),
                     ValueType::Scalar(scalar_type, _) => {

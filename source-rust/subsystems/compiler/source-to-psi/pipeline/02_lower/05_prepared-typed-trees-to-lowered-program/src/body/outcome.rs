@@ -517,7 +517,7 @@ impl<'b> Walk<'b> {
                     }
                 }
                 Statement::RegisterAccess { inputs, .. } => {
-                    for input in inputs {
+                    for input in inputs.iter() {
                         if !self.expression(machine, input)? {
                             return Ok(normal);
                         }
@@ -535,7 +535,7 @@ impl<'b> Walk<'b> {
                     restored_registers,
                     ..
                 } => {
-                    for operand in operands {
+                    for operand in operands.iter() {
                         if !self.expression(machine, operand)? {
                             return Ok(normal);
                         }
@@ -575,7 +575,7 @@ impl<'b> Walk<'b> {
                 | Statement::Witness { .. }
                 | Statement::CaptureReference { .. } => {}
                 Statement::AssemblyGraph { blocks, .. } => {
-                    for block in blocks {
+                    for block in blocks.iter() {
                         self.statements(machine, &block.statements, true)?;
                     }
                 }
@@ -593,7 +593,7 @@ impl<'b> Walk<'b> {
                     }
                     let mut ended_cases =
                         CaseProgress::new(arms.iter().map(|(selector, _, _)| selector.case));
-                    for (selector, target, _) in arms {
+                    for (selector, target, _) in arms.iter() {
                         let flag = ended_cases.flag(selector.case);
                         if flag.closed() {
                             continue;
@@ -1161,7 +1161,7 @@ mod tests {
             let subject = expression(ExpressionKind::Slot(0));
             let dispatch = Statement::Dispatch {
                 subject: subject.clone(),
-                arms: vec![
+                arms: std::sync::Arc::from([
                     (guarded.clone(), Target::Unit, source()),
                     (
                         CaseSelector::tag(case),
@@ -1173,7 +1173,7 @@ mod tests {
                         Target::Crash(CrashCause::Abort),
                         source(),
                     ),
-                ],
+                ]),
                 default: None,
                 source: source(),
             };

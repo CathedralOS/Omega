@@ -423,7 +423,7 @@ impl Lowering<'_> {
                 ..
             } => {
                 use language_core::inline_assembly::AsmRegisterOperation;
-                let kind = match (*operation, inputs.as_slice()) {
+                let kind = match (*operation, inputs.as_ref()) {
                     (AsmRegisterOperation::PortWrite, [port, byte])
                         if matches!(
                             (&port.kind, &byte.kind),
@@ -461,7 +461,7 @@ impl Lowering<'_> {
                     }
                     _ => {
                         let mut lowered = Vec::with_capacity(inputs.len());
-                        for input in inputs {
+                        for input in inputs.iter() {
                             lowered.push(continuing!(self.scalar(input)));
                         }
                         let event = match (*operation, lowered.as_slice()) {
@@ -700,7 +700,7 @@ impl Lowering<'_> {
                     words
                 } else {
                     let mut words = Vec::with_capacity(operands.len());
-                    for operand in operands {
+                    for operand in operands.iter() {
                         words.push(continuing!(self.scalar(operand)));
                     }
                     words
@@ -780,7 +780,7 @@ impl Lowering<'_> {
                 let next = self.block(*source);
                 let mut arguments = Vec::with_capacity(slots.len());
                 let mut parameters = Vec::with_capacity(slots.len());
-                for &(slot, _) in slots {
+                for &(slot, _) in slots.iter() {
                     let Some(Bound::Scalar(argument)) = *self.slot_mut(slot)? else {
                         return Err(crate::reject(
                             self.id,

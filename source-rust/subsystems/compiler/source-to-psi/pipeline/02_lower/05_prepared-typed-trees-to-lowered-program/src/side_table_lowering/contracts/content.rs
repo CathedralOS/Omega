@@ -592,7 +592,10 @@ fn term(
             }
             parts.push(part);
         }
-        return Ok((parts.len() >= 2).then_some((algebra, ProjectedContent::Separate(parts))));
+        return Ok((parts.len() >= 2).then_some((
+            algebra,
+            ProjectedContent::Separate(std::sync::Arc::from(parts)),
+        )));
     }
     let Some(selected) = context.effective_expression_symbol(None, handle) else {
         return Ok(None);
@@ -754,7 +757,7 @@ pub(super) fn equation(
             separate_parts.push(part);
         }
         separate_parts.push(right);
-        right = ProjectedContent::Separate(separate_parts);
+        right = ProjectedContent::Separate(std::sync::Arc::from(separate_parts));
     }
     Ok((algebra == other).then_some(ContentEquation {
         algebra,

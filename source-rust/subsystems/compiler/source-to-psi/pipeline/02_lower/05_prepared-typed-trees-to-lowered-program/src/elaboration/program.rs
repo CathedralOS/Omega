@@ -406,7 +406,7 @@ pub(super) fn lower_program_with_parallel(
         for field in record
             .fields()
             .iter()
-            .chain(record.cases().iter().flat_map(|case| &case.fields))
+            .chain(record.cases().iter().flat_map(|case| case.fields.iter()))
         {
             // An atomic field is stored inline; its resident's domains are
             // the field's, as a scalar field's are.

@@ -120,21 +120,24 @@ impl<'a> SideTableContext<'a> {
         let shape = match base.shape {
             StorageShape::Sum(cases) => {
                 let mut new_cases: Vec<crate::body::CaseType> = cases
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .map(|mut case| {
                         let old_case_id = case.id;
                         let new_case_id = self.allocate_case_id();
                         case.id = new_case_id;
                         id_map.insert_case(old_case_id, new_case_id);
-                        for field in &mut case.fields {
-                            let old_field_id = field.id;
-                            let new_field_id = self.allocate_field_id();
-                            field.id = new_field_id;
-                            id_map.insert_field(old_field_id, new_field_id);
-                            if field.value_type == plain {
-                                field.value_type = qualified;
+                        crate::body::expressions::mutate_arc_slice(&mut case.fields, |fields| {
+                            for field in fields {
+                                let old_field_id = field.id;
+                                let new_field_id = self.allocate_field_id();
+                                field.id = new_field_id;
+                                id_map.insert_field(old_field_id, new_field_id);
+                                if field.value_type == plain {
+                                    field.value_type = qualified;
+                                }
                             }
-                        }
+                        });
                         case
                     })
                     .collect();
@@ -149,7 +152,7 @@ impl<'a> SideTableContext<'a> {
                         };
                     for (current_ordinal, case) in new_cases.iter().enumerate() {
                         let mut owed = Vec::new();
-                        for field in &case.fields {
+                        for field in case.fields.iter() {
                             if field.value_type == qualified {
                                 owed.extend(field_predicates(Some(case.id), field.id));
                             }
@@ -173,11 +176,12 @@ impl<'a> SideTableContext<'a> {
                     }
                 }
                 new_cases.shrink_to_fit();
-                StorageShape::Sum(new_cases)
+                StorageShape::Sum(std::sync::Arc::from(new_cases))
             }
             StorageShape::Record(fields) => {
                 let new_fields: Vec<crate::body::RecordField> = fields
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .map(|mut field| {
                         let old_field_id = field.id;
                         let new_field_id = self.allocate_field_id();
@@ -192,11 +196,11 @@ impl<'a> SideTableContext<'a> {
                         field
                     })
                     .collect();
-                StorageShape::Record(new_fields)
+                StorageShape::Record(std::sync::Arc::from(new_fields))
             }
             other => other,
         };
-        let mut requires = base.requires;
+        let mut requires = base.requires.to_vec();
         for clause in &mut requires {
             id_map.rebind_proposition(clause);
         }
@@ -204,7 +208,7 @@ impl<'a> SideTableContext<'a> {
         let id = self.records.push(RecordType {
             identity: std::sync::Arc::from(qualified_identity),
             shape,
-            requires,
+            requires: std::sync::Arc::from(requires),
             ..base
         });
         let meta = self
@@ -620,7 +624,7 @@ impl<'a> SideTableContext<'a> {
                     })
                     .collect();
                 let mut new_cases = Vec::with_capacity(cases.len());
-                for (case_idx, mut case) in cases.into_iter().enumerate() {
+                for (case_idx, mut case) in cases.iter().cloned().enumerate() {
                     let payload_refs: Vec<(&str, TypeReferenceHandle)> = variant_members
                         .get(case_idx)
                         .map(|variant| {
@@ -632,7 +636,9 @@ impl<'a> SideTableContext<'a> {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    for (field_idx, field) in case.fields.iter_mut().enumerate() {
+                    let mut case_fields = case.fields.to_vec();
+                    let mut case_fields_changed = false;
+                    for (field_idx, field) in case_fields.iter_mut().enumerate() {
                         if let Some(&(_, type_ref)) = payload_refs
                             .iter()
                             .find(|&&(name, _)| name == field.identity.as_ref())
@@ -643,6 +649,7 @@ impl<'a> SideTableContext<'a> {
                             {
                                 field.value_type = *qual_ty;
                                 changed = true;
+                                case_fields_changed = true;
                                 changed_keys.push((tp_idx, *qual_ty));
                             } else if has_constrained_arg
                                 && (self.type_reference_has_constrained_descendant(type_ref)
@@ -678,6 +685,7 @@ impl<'a> SideTableContext<'a> {
                                 {
                                     field.value_type = qual_ty;
                                     changed = true;
+                                    case_fields_changed = true;
                                     changed_keys.push((
                                         def_tparams.len() + case_idx * 1024 + field_idx,
                                         qual_ty,
@@ -686,9 +694,12 @@ impl<'a> SideTableContext<'a> {
                             }
                         }
                     }
+                    if case_fields_changed {
+                        case.fields = std::sync::Arc::from(case_fields);
+                    }
                     new_cases.push(case);
                 }
-                StorageShape::Sum(new_cases)
+                StorageShape::Sum(std::sync::Arc::from(new_cases))
             }
             StorageShape::Record(fields) => {
                 let field_refs: Vec<(&str, TypeReferenceHandle)> = members
@@ -701,7 +712,7 @@ impl<'a> SideTableContext<'a> {
                     })
                     .collect();
                 let mut new_fields = Vec::with_capacity(fields.len());
-                for (field_idx, mut field) in fields.into_iter().enumerate() {
+                for (field_idx, mut field) in fields.iter().cloned().enumerate() {
                     if let Some(&(_, type_ref)) = field_refs
                         .iter()
                         .find(|&&(name, _)| name == field.identity.as_ref())
@@ -753,7 +764,7 @@ impl<'a> SideTableContext<'a> {
                     }
                     new_fields.push(field);
                 }
-                StorageShape::Record(new_fields)
+                StorageShape::Record(std::sync::Arc::from(new_fields))
             }
             other => other,
         };
@@ -957,18 +968,21 @@ impl<'a> SideTableContext<'a> {
         let shape = match shape {
             StorageShape::Sum(cases) => {
                 let new_cases: Vec<crate::body::CaseType> = cases
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .map(|mut case| {
                         let old_case_id = case.id;
                         let new_case_id = self.allocate_case_id();
                         case.id = new_case_id;
                         id_map.insert_case(old_case_id, new_case_id);
-                        for field in &mut case.fields {
-                            let old_field_id = field.id;
-                            let new_field_id = self.allocate_field_id();
-                            field.id = new_field_id;
-                            id_map.insert_field(old_field_id, new_field_id);
-                        }
+                        crate::body::expressions::mutate_arc_slice(&mut case.fields, |fields| {
+                            for field in fields {
+                                let old_field_id = field.id;
+                                let new_field_id = self.allocate_field_id();
+                                field.id = new_field_id;
+                                id_map.insert_field(old_field_id, new_field_id);
+                            }
+                        });
                         case
                     })
                     .collect();
@@ -982,7 +996,7 @@ impl<'a> SideTableContext<'a> {
                     };
                 for (current_ordinal, case) in new_cases.iter().enumerate() {
                     let mut owed = Vec::new();
-                    for field in &case.fields {
+                    for field in case.fields.iter() {
                         owed.extend(field_domain_predicates(
                             &self.scalar_applications,
                             Some(case.id),
@@ -1007,11 +1021,12 @@ impl<'a> SideTableContext<'a> {
                         crate::canonical::disjunction(disjuncts, machine_id)?
                     });
                 }
-                StorageShape::Sum(new_cases)
+                StorageShape::Sum(std::sync::Arc::from(new_cases))
             }
             StorageShape::Record(fields) => {
                 let new_fields: Vec<crate::body::RecordField> = fields
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .map(|mut field| {
                         let old_field_id = field.id;
                         let new_field_id = self.allocate_field_id();
@@ -1026,17 +1041,19 @@ impl<'a> SideTableContext<'a> {
                         field
                     })
                     .collect();
-                StorageShape::Record(new_fields)
+                StorageShape::Record(std::sync::Arc::from(new_fields))
             }
             other => other,
         };
         let mut erased = base.erased;
-        for erased_field in &mut erased {
-            let old_field_id = erased_field.id;
-            let new_field_id = self.allocate_field_id();
-            erased_field.id = new_field_id;
-            id_map.insert_field(old_field_id, new_field_id);
-        }
+        crate::body::expressions::mutate_arc_slice(&mut erased, |fields| {
+            for erased_field in fields {
+                let old_field_id = erased_field.id;
+                let new_field_id = self.allocate_field_id();
+                erased_field.id = new_field_id;
+                id_map.insert_field(old_field_id, new_field_id);
+            }
+        });
         let mut pending_inner_records: Vec<(StructuralTypeId, StructuralTypeId)> = Vec::new();
         let enqueue_value_pair =
             |old_type: ValueType,
@@ -1131,7 +1148,7 @@ impl<'a> SideTableContext<'a> {
                 _ => {}
             }
         }
-        let mut requires = base.requires;
+        let mut requires = base.requires.to_vec();
         for clause in &mut requires {
             id_map.rebind_proposition(clause);
         }
@@ -1139,7 +1156,7 @@ impl<'a> SideTableContext<'a> {
         let id = self.records.push(RecordType {
             identity: std::sync::Arc::from(qualified_identity),
             shape,
-            requires,
+            requires: std::sync::Arc::from(requires),
             erased,
             ..base
         });
@@ -1203,10 +1220,10 @@ impl<'a> SideTableContext<'a> {
                     cleanup: None,
                     identity: std::sync::Arc::from(identity),
                     shape,
-                    requires: Vec::new(),
+                    requires: std::sync::Arc::from([]),
                     authored_layout: None,
                     has_erased_lifetimes: false,
-                    erased: Vec::new(),
+                    erased: std::sync::Arc::from([]),
                 },
                 LoweredRecordMetadata {
                     owner: None,

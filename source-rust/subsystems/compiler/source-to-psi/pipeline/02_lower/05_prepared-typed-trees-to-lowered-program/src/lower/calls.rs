@@ -779,7 +779,7 @@ impl<'a> Lowering<'a> {
             // is that term; it is named, not run.
             if signature.is_erased(position) {
                 if let Some(reference) = signature.borrowed(position) {
-                    for &(field, scalar) in &reference.proof_fields {
+                    for &(field, scalar) in reference.proof_fields.iter() {
                         evaluated
                             .erased
                             .push(self.erased_referent(argument, field, scalar)?);

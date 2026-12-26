@@ -539,7 +539,7 @@ impl Qualifications {
                 }
                 terminal_psi::RuntimeDomainMembership::Structural {
                     root: *root,
-                    path: path.clone(),
+                    path: path.to_vec(),
                     version: *version,
                     domain,
                 }
@@ -1198,7 +1198,7 @@ impl Qualifications {
                                         )]),
                                     ));
                                 }
-                                for erased in &record.erased {
+                                for erased in record.erased.iter() {
                                     if erased.case.is_some() {
                                         return Err(unsupported());
                                     }

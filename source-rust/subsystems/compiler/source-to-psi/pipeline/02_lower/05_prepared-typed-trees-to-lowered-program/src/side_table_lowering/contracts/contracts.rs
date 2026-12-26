@@ -589,8 +589,11 @@ fn maybe_synthesize_pure_boolean_literal_ensures(
         ScalarTerm::Boolean(literal_value),
         machine_id,
     )?;
-    signature.ensures =
-        crate::canonical::clauses(vec![eq], crate::canonical::Repeated::Merge, machine_id)?;
+    signature.ensures = std::sync::Arc::from(crate::canonical::clauses(
+        vec![eq],
+        crate::canonical::Repeated::Merge,
+        machine_id,
+    )?);
     Ok(())
 }
 
@@ -1019,16 +1022,16 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
             }
             let contract_sig = Signature {
                 operational: crate::body::OperationalCeilings::default(),
-                parameters,
-                erased: Vec::new(),
-                borrowed: Vec::new(),
+                parameters: std::sync::Arc::from(parameters),
+                erased: std::sync::Arc::from([]),
+                borrowed: std::sync::Arc::from([]),
                 result: None,
-                membership_requires: Vec::new(),
-                membership_ensures: Vec::new(),
-                termination_premises: Vec::new(),
-                content_ensures: Vec::new(),
-                requires: Vec::new(),
-                ensures: Vec::new(),
+                membership_requires: std::sync::Arc::from([]),
+                membership_ensures: std::sync::Arc::from([]),
+                termination_premises: std::sync::Arc::from([]),
+                content_ensures: std::sync::Arc::from([]),
+                requires: std::sync::Arc::from([]),
+                ensures: std::sync::Arc::from([]),
                 crashes: crate::body::CrashCeiling::Inferred,
                 reaches: crate::body::Ceiling::Inferred,
                 invokes: crate::body::Ceiling::Inferred,

@@ -642,15 +642,15 @@ fn validate_core_resident_destroy_context(
                 }
             }
             crate::body::StorageShape::Record(fields) => {
-                for field in fields {
+                for field in fields.iter() {
                     if let crate::body::ValueType::Record(child, _, _) = field.value_type {
                         stack.push(child);
                     }
                 }
             }
             crate::body::StorageShape::Sum(cases) => {
-                for case in cases {
-                    for field in &case.fields {
+                for case in cases.iter() {
+                    for field in case.fields.iter() {
                         if let crate::body::ValueType::Record(child, _, _) = field.value_type {
                             stack.push(child);
                         }
@@ -1759,13 +1759,13 @@ pub(super) fn register_specialized_generic_boundary_machines(
                             requires: if signature.requires.len() > 1 {
                                 std::sync::Arc::from([
                                     semantic_vocabulary::Proposition::Conjunction(
-                                        signature.requires,
+                                        signature.requires.to_vec(),
                                     ),
                                 ])
                             } else {
-                                std::sync::Arc::from(signature.requires)
+                                signature.requires
                             },
-                            ensures: std::sync::Arc::from(signature.ensures),
+                            ensures: signature.ensures,
                             extent: None,
                         },
                     ));
@@ -2517,18 +2517,19 @@ fn validate_and_constrain_core_each(
             } else {
                 &mut signature.ensures
             };
+            let mut updated_clauses = target_clauses.to_vec();
             if !push_to_requires
                 && let Some((element_base_vid, element_base_scalar)) =
                     value_param_binding("element_base")
                 && element_base_scalar == vi0_scalar
             {
-                target_clauses.push(crate::canonical::equal(
+                updated_clauses.push(crate::canonical::equal(
                     vi0_field_term,
                     ScalarTerm::value(element_base_vid, element_base_scalar),
                     bootstrap_machine,
                 )?);
             }
-            target_clauses.push(position_clause);
+            updated_clauses.push(position_clause);
 
             if let Some(&(vi1_field, vi1_scalar)) = value_index_fields.get(1) {
                 let ScalarType::Integer(vi1_int) = vi1_scalar else {
@@ -2559,8 +2560,9 @@ fn validate_and_constrain_core_each(
                     ScalarTerm::value(stride_vid, stride_scalar),
                     bootstrap_machine,
                 )?;
-                target_clauses.push(stride_clause);
+                updated_clauses.push(stride_clause);
             }
+            *target_clauses = std::sync::Arc::from(updated_clauses);
         }
     }
     Ok(())

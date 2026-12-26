@@ -41,7 +41,7 @@ pub enum RuntimeMembershipSubject {
     Scalar(semantic_vocabulary::ScalarTerm),
     Structural {
         root: semantic_vocabulary::PlaceId,
-        path: Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
+        path: std::sync::Arc<[semantic_vocabulary::CanonicalStructuralPathSegment]>,
         version: semantic_vocabulary::ContentPlaceVersion,
         carrier: semantic_vocabulary::StructuralTypeId,
     },
@@ -66,35 +66,35 @@ pub struct Signature {
     /// Formal types in parameter order. Lowering numbers scalar formals first: the `k`-th
     /// scalar formal (0-based, skipping records) gets value ID `k + 1` for clause references.
     /// Record formals are root places and have no value ID.
-    pub parameters: Vec<ValueType>,
+    pub parameters: std::sync::Arc<[ValueType]>,
     /// Strictly increasing indices of `[erased]` formals in `parameters`.
     /// Per `wiki/spec/proofs/contracts.md`, erased formals exist only for checking and
     /// clauses, contributing no runtime storage, reads, or cleanup. `formal_values` assigns
     /// their IDs after the result pseudo-value; calls pass a term without evaluating it.
-    pub erased: Vec<usize>,
+    pub erased: std::sync::Arc<[usize]>,
     /// Strictly increasing `@T` / `@mutable T` formals; `parameters` holds each referent type.
     /// Borrowed formals are always structural places referring to the caller's original
     /// storage, never copied snapshots (`wiki/spec/language/ownership.md`).
-    pub borrowed: Vec<Borrowed>,
+    pub borrowed: std::sync::Arc<[Borrowed]>,
     /// Return type (`None` for Unit). Scalar results get the value ID right after scalar
     /// formals (used by `ensures` for `result`); record results use the result place.
     pub result: Option<ValueType>,
     /// Domain facts callers must supply for these inputs without altering their declared types.
-    pub membership_requires: Vec<RuntimeMembership>,
+    pub membership_requires: std::sync::Arc<[RuntimeMembership]>,
     /// Domain facts promised about the normal result, separate from its declared type.
-    pub membership_ensures: Vec<RuntimeMembership>,
+    pub membership_ensures: std::sync::Arc<[RuntimeMembership]>,
     /// Progress-profile subjects authored as `requires x in Profile`. They
     /// condition the termination promise and are not entry preconditions
     /// (termination.md, "Opaque progress profiles").
-    pub termination_premises: Vec<RuntimeMembership>,
+    pub termination_premises: std::sync::Arc<[RuntimeMembership]>,
     /// Normal-return equations whose source domains still need module projection IDs.
-    pub content_ensures: Vec<ContentEquation>,
+    pub content_ensures: std::sync::Arc<[ContentEquation]>,
     /// Entry `requires` clauses in Terminal Psi canonical order (matching `CallRequirement`).
     /// Record formal projections (e.g. `p.first`) name the `k`-th record formal as place
     /// `k + 1` and refer to its entry contents.
-    pub requires: Vec<Proposition>,
+    pub requires: std::sync::Arc<[Proposition]>,
     /// Normal-return `ensures` clauses over formals and `result`, in source order.
-    pub ensures: Vec<Proposition>,
+    pub ensures: std::sync::Arc<[Proposition]>,
     pub crashes: CrashCeiling,
     /// Declared or inferred service-reach ceiling.
     pub reaches: Ceiling,
@@ -107,17 +107,17 @@ pub struct Signature {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ranking {
-    pub measures: Vec<Expression>,
+    pub measures: std::sync::Arc<[Expression]>,
     /// `IncreasingTo` compares each fixed bound at both ends of a recursive call.
-    pub fixed_bounds: Vec<Expression>,
+    pub fixed_bounds: std::sync::Arc<[Expression]>,
     pub range: Option<std::sync::Arc<RankRange>>,
 }
 
 impl Ranking {
     pub fn without_range(measures: Vec<Expression>) -> Self {
         Self {
-            measures,
-            fixed_bounds: Vec::new(),
+            measures: std::sync::Arc::from(measures),
+            fixed_bounds: std::sync::Arc::from([]),
             range: None,
         }
     }
@@ -282,10 +282,12 @@ pub enum BorrowedReferent {
 pub struct Borrowed {
     /// Scalar observations of a shared proof-only reference, in declaration order.
     /// The primitive referent itself has no field selector.
-    pub proof_fields: Vec<(
-        Option<semantic_vocabulary::StructuralFieldId>,
-        semantic_vocabulary::ScalarType,
-    )>,
+    pub proof_fields: std::sync::Arc<
+        [(
+            Option<semantic_vocabulary::StructuralFieldId>,
+            semantic_vocabulary::ScalarType,
+        )],
+    >,
     /// Index of this formal in `Signature::parameters`.
     pub position: usize,
     /// `Shared` (`@T`) or `Mutable` (`@mutable T`); the reader refuses `@write T`.
@@ -314,16 +316,16 @@ impl Signature {
     pub(crate) fn unread() -> Self {
         Self {
             operational: Default::default(),
-            parameters: Vec::new(),
-            erased: Vec::new(),
-            borrowed: Vec::new(),
+            parameters: std::sync::Arc::from([]),
+            erased: std::sync::Arc::from([]),
+            borrowed: std::sync::Arc::from([]),
             result: None,
-            membership_requires: Vec::new(),
-            membership_ensures: Vec::new(),
-            termination_premises: Vec::new(),
-            content_ensures: Vec::new(),
-            requires: Vec::new(),
-            ensures: Vec::new(),
+            membership_requires: std::sync::Arc::from([]),
+            membership_ensures: std::sync::Arc::from([]),
+            termination_premises: std::sync::Arc::from([]),
+            content_ensures: std::sync::Arc::from([]),
+            requires: std::sync::Arc::from([]),
+            ensures: std::sync::Arc::from([]),
             crashes: CrashCeiling::Inferred,
             reaches: Ceiling::Inferred,
             invokes: Ceiling::Inferred,
@@ -350,7 +352,7 @@ impl Signature {
     pub(crate) fn observing_clauses(&self) -> impl Iterator<Item = &Proposition> {
         self.requires
             .iter()
-            .chain(&self.ensures)
+            .chain(self.ensures.iter())
             .chain(route_predicates(
                 self.declared_crash_routes().unwrap_or(&[]),
             ))
@@ -578,8 +580,9 @@ mod tests {
     #[test]
     fn runtime_positions_skip_leading_consecutive_and_trailing_erased_formals() {
         let mut signature = Signature::unread();
-        signature.parameters = vec![ValueType::plain(semantic_vocabulary::ScalarType::Boolean); 6];
-        signature.erased = vec![0, 2, 3, 5];
+        signature.parameters =
+            std::sync::Arc::from([ValueType::plain(semantic_vocabulary::ScalarType::Boolean); 6]);
+        signature.erased = std::sync::Arc::from([0, 2, 3, 5]);
         for (runtime, source) in [1, 4].into_iter().enumerate() {
             assert_eq!(signature.source_parameter_position(runtime), Some(source));
             assert_eq!(signature.runtime_parameter_position(source), Some(runtime));
@@ -593,7 +596,8 @@ mod tests {
     #[test]
     fn parameter_positions_require_a_complete_erasure_map() {
         let mut signature = Signature::unread();
-        signature.parameters = vec![ValueType::plain(semantic_vocabulary::ScalarType::Boolean); 4];
+        signature.parameters =
+            std::sync::Arc::from([ValueType::plain(semantic_vocabulary::ScalarType::Boolean); 4]);
         signature.result = Some(ValueType::record(
             semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
         ));
@@ -613,7 +617,7 @@ mod tests {
             }
             assert_eq!(signature.source_parameter_position(runtime), None);
         }
-        signature.erased = vec![1, 4];
+        signature.erased = std::sync::Arc::from([1, 4]);
         assert_eq!(signature.runtime_parameter_position(0), None);
         assert_eq!(signature.source_parameter_position(0), None);
         assert_eq!(signature.structural_result_place(), None);
@@ -626,16 +630,18 @@ mod tests {
         let record = ValueType::record(StructuralTypeId::new(1).unwrap());
         let reference = |position, width| Borrowed {
             position,
-            proof_fields: vec![(None, ScalarType::Boolean); width],
+            proof_fields: std::sync::Arc::from(vec![(None, ScalarType::Boolean); width]),
             access: language_core::ReferenceAccess::Shared,
             referent: BorrowedReferent::Value,
             regions: Regions::NONE,
             home: None,
         };
         let mut signature = Signature::unread();
-        signature.parameters = vec![record, scalar, record, scalar, record, scalar];
-        signature.erased = vec![0, 2, 3, 4];
-        signature.borrowed = vec![reference(0, 65537), reference(2, 2), reference(5, 0)];
+        signature.parameters =
+            std::sync::Arc::from([record, scalar, record, scalar, record, scalar]);
+        signature.erased = std::sync::Arc::from([0, 2, 3, 4]);
+        signature.borrowed =
+            std::sync::Arc::from([reference(0, 65537), reference(2, 2), reference(5, 0)]);
         signature.result = Some(scalar);
         let positions = formal_positions(
             &signature.parameters,

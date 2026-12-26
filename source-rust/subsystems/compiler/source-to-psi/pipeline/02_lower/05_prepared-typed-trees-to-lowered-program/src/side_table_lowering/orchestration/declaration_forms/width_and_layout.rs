@@ -540,7 +540,7 @@ pub(super) fn lower_width_and_layout_forms(
             }
 
             let mut signature = Signature::unread();
-            signature.parameters = parameters.clone();
+            signature.parameters = std::sync::Arc::from(parameters.clone());
             signature.result = None;
             let mut requires_facts: Vec<ProofFact> = Vec::new();
             for contract in input
@@ -574,25 +574,25 @@ pub(super) fn lower_width_and_layout_forms(
                     .iter()
                     .map(|&index| const_params[index].1.clone()),
             );
-            signature.requires = contracts::lower_generic_width_requires(
+            signature.requires = std::sync::Arc::from(contracts::lower_generic_width_requires(
                 &context,
                 entry_id,
                 &all_formal_names,
                 &signature,
                 &requires_facts,
-            );
+            ));
 
             let mut signatures = IdTable::default();
             signatures.push(signature);
             let mut bodies = IdTable::default();
             bodies.push(Body {
                 assembly_target_requirement: Default::default(),
-                slots: parameters,
-                statements: vec![Statement::Arm {
+                slots: std::sync::Arc::from(parameters),
+                statements: std::sync::Arc::from([Statement::Arm {
                     guard: ArmGuard::Always,
                     target: Target::Unit,
                     source: SourceOrigin::Authored(machine_def.name.source_span()),
-                }],
+                }]),
                 has_selected_call: false,
             });
             let mut elaboration = crate::elaboration::lower_side_table_program(
@@ -968,7 +968,7 @@ pub(super) fn lower_width_and_layout_forms(
             }
 
             let mut signature = Signature::unread();
-            signature.parameters = parameters;
+            signature.parameters = std::sync::Arc::from(parameters);
             signature.result = result_type;
             let formal_values = signature.formal_values();
             let layout_value_bindings: Vec<_> = open_slots
@@ -999,14 +999,15 @@ pub(super) fn lower_width_and_layout_forms(
                         .extend_from_slice(input.syntax.items.proof_facts(contract.facts));
                 }
             }
-            signature.requires = contracts::lower_open_generic_layout_requires(
-                &context,
-                entry_id,
-                &formal_names,
-                &signature,
-                &requires_facts,
-                &layout_value_bindings,
-            );
+            signature.requires =
+                std::sync::Arc::from(contracts::lower_open_generic_layout_requires(
+                    &context,
+                    entry_id,
+                    &formal_names,
+                    &signature,
+                    &requires_facts,
+                    &layout_value_bindings,
+                ));
 
             let mut signatures = IdTable::default();
             signatures.push(signature);
@@ -1180,15 +1181,16 @@ pub(super) fn lower_width_and_layout_forms(
                         const_params.iter().map(|(_, n)| n.clone()).collect();
                     let parameters = vec![u64_value_type; const_params.len()];
                     let mut signature = Signature::unread();
-                    signature.parameters = parameters.clone();
+                    signature.parameters = std::sync::Arc::from(parameters.clone());
                     signature.result = Some(u64_value_type);
-                    signature.requires = contracts::lower_generic_width_requires(
-                        &context,
-                        entry_id,
-                        &formal_names,
-                        &signature,
-                        &requires_facts,
-                    );
+                    signature.requires =
+                        std::sync::Arc::from(contracts::lower_generic_width_requires(
+                            &context,
+                            entry_id,
+                            &formal_names,
+                            &signature,
+                            &requires_facts,
+                        ));
                     let formal_values = signature.formal_values();
                     let result_val = ValueId::new(1).expect("result value id");
                     let mut ensures_clauses = Vec::new();
@@ -1235,14 +1237,14 @@ pub(super) fn lower_width_and_layout_forms(
                         }
                     }
                     if !ensures_clauses.is_empty() {
-                        signature.ensures = ensures_clauses;
+                        signature.ensures = std::sync::Arc::from(ensures_clauses);
                         let mut signatures = IdTable::default();
                         signatures.push(signature);
                         let mut bodies = IdTable::default();
                         bodies.push(Body {
                             assembly_target_requirement: Default::default(),
-                            slots: parameters,
-                            statements: vec![Statement::Arm {
+                            slots: std::sync::Arc::from(parameters),
+                            statements: std::sync::Arc::from([Statement::Arm {
                                 guard: ArmGuard::Always,
                                 target: Target::Value(crate::body::Expression {
                                     call_context: None,
@@ -1253,7 +1255,7 @@ pub(super) fn lower_width_and_layout_forms(
                                     ),
                                 }),
                                 source: SourceOrigin::Authored(machine_def.name.source_span()),
-                            }],
+                            }]),
                             has_selected_call: false,
                         });
                         if let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
@@ -1344,15 +1346,16 @@ pub(super) fn lower_width_and_layout_forms(
                     let formal_names = vec![const_params[0].1.clone()];
                     let parameters = vec![u64_value_type];
                     let mut signature = Signature::unread();
-                    signature.parameters = parameters.clone();
+                    signature.parameters = std::sync::Arc::from(parameters.clone());
                     signature.result = Some(u64_value_type);
-                    signature.requires = contracts::lower_generic_width_requires(
-                        &context,
-                        entry_id,
-                        &formal_names,
-                        &signature,
-                        &requires_facts,
-                    );
+                    signature.requires =
+                        std::sync::Arc::from(contracts::lower_generic_width_requires(
+                            &context,
+                            entry_id,
+                            &formal_names,
+                            &signature,
+                            &requires_facts,
+                        ));
                     let width_val = signature
                         .formal_values()
                         .first()
@@ -1393,8 +1396,8 @@ pub(super) fn lower_width_and_layout_forms(
                         let mut bodies = IdTable::default();
                         bodies.push(Body {
                         assembly_target_requirement: Default::default(),
-                        slots: parameters,
-                        statements: vec![Statement::Arm {
+                        slots: std::sync::Arc::from(parameters),
+                        statements: std::sync::Arc::from([Statement::Arm {
                             guard: ArmGuard::Always,
                             target: Target::Value(crate::body::Expression {
                                 call_context: None,
@@ -1413,7 +1416,7 @@ pub(super) fn lower_width_and_layout_forms(
                                 source,
                             }),
                             source,
-                        }],
+                        }]),
                         has_selected_call: false,
                     });
                         if let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(

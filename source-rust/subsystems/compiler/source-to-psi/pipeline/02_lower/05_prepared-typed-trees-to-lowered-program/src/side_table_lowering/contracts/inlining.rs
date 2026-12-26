@@ -2027,7 +2027,7 @@ pub(super) fn collect_record_identity_propositions(
     let StorageShape::Record(fields) = &record.shape else {
         return Ok(false);
     };
-    for field in fields {
+    for field in fields.iter() {
         let mut next_left_path = left_path.to_vec();
         next_left_path.push(CanonicalStructuralPathSegment::Field(field.id));
         let mut next_right_path = right_path.to_vec();

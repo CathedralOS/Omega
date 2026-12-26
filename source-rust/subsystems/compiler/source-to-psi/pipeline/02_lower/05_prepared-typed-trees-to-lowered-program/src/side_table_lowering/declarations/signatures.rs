@@ -161,7 +161,7 @@ pub(super) fn plan_machine_states(
         if let Some(spec) = spec_id
             && context.explicit_entry_spec != Some(spec)
             && let Some(operation) = exact_core_shift(context, machine_decl, &signature)
-            && let &[value, count] = signature.parameters.as_slice()
+            && let &[value, count] = signature.parameters.as_ref()
         {
             context.exact_shifts.push((spec, operation, [value, count]));
             record_erased_private(context);
@@ -210,7 +210,7 @@ fn exact_core_shift(
     use language_core::{OperatorSpelling, bundled_files::BundledFile};
     use semantic_vocabulary::{ClosedIntegerType, Proposition, ScalarType};
     let spelling = declaration.spelling?;
-    let &[value, count] = signature.parameters.as_slice() else {
+    let &[value, count] = signature.parameters.as_ref() else {
         return None;
     };
     if context
@@ -685,21 +685,18 @@ fn lower_machine_signature_body(
                 };
                 borrowed.push(Borrowed {
                     position,
-                    proof_fields: reference_observations(
-                        context,
-                        param.relevance,
-                        access,
-                        value_type,
-                    )
-                    .ok_or_else(|| {
-                        refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Parameter(
-                                "erased reference requires shared scalar observations",
-                            ),
-                        )
-                    })?,
+                    proof_fields: std::sync::Arc::from(
+                        reference_observations(context, param.relevance, access, value_type)
+                            .ok_or_else(|| {
+                                refuse(
+                                    machine_id,
+                                    Construct::Machine,
+                                    Unserved::Parameter(
+                                        "erased reference requires shared scalar observations",
+                                    ),
+                                )
+                            })?,
+                    ),
                     access,
                     referent,
                     regions: Regions::NONE,
@@ -911,16 +908,16 @@ fn lower_machine_signature_body(
 
     let mut signature = Signature {
         operational,
-        parameters,
-        erased,
-        borrowed,
+        parameters: std::sync::Arc::from(parameters),
+        erased: std::sync::Arc::from(erased),
+        borrowed: std::sync::Arc::from(borrowed),
         result,
-        membership_requires: Vec::new(),
-        membership_ensures: Vec::new(),
-        termination_premises: Vec::new(),
-        content_ensures: Vec::new(),
-        requires: Vec::new(),
-        ensures: Vec::new(),
+        membership_requires: std::sync::Arc::from([]),
+        membership_ensures: std::sync::Arc::from([]),
+        termination_premises: std::sync::Arc::from([]),
+        content_ensures: std::sync::Arc::from([]),
+        requires: std::sync::Arc::from([]),
+        ensures: std::sync::Arc::from([]),
         crashes,
         reaches,
         invokes,

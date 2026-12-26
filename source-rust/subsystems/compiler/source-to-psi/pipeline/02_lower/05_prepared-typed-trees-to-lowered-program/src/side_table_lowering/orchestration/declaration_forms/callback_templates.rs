@@ -199,7 +199,7 @@ pub(super) fn lower_open_callback_template_forms(
                         };
                         borrowed.push(crate::body::Borrowed {
                             position,
-                            proof_fields: Vec::new(),
+                            proof_fields: std::sync::Arc::from([]),
                             access,
                             referent,
                             regions: crate::body::Regions::NONE,
@@ -253,16 +253,16 @@ pub(super) fn lower_open_callback_template_forms(
                             == language_core::OperationalModality::Must,
                         must_crash: false,
                     },
-                    parameters,
-                    erased,
-                    borrowed,
+                    parameters: std::sync::Arc::from(parameters),
+                    erased: std::sync::Arc::from(erased),
+                    borrowed: std::sync::Arc::from(borrowed),
                     result,
-                    membership_requires: Vec::new(),
-                    membership_ensures: Vec::new(),
-                    termination_premises: Vec::new(),
-                    content_ensures: Vec::new(),
-                    requires: Vec::new(),
-                    ensures: Vec::new(),
+                    membership_requires: std::sync::Arc::from([]),
+                    membership_ensures: std::sync::Arc::from([]),
+                    termination_premises: std::sync::Arc::from([]),
+                    content_ensures: std::sync::Arc::from([]),
+                    requires: std::sync::Arc::from([]),
+                    ensures: std::sync::Arc::from([]),
                     crashes: crate::body::CrashCeiling::DeclaredNone,
                     reaches,
                     invokes: crate::body::Ceiling::Authored(Vec::new()),
@@ -361,7 +361,7 @@ pub(super) fn lower_open_callback_template_forms(
                 check_bodies.push(Body {
                     assembly_target_requirement: Default::default(),
                     slots: req_sig.parameters.clone(),
-                    statements: Vec::new(),
+                    statements: std::sync::Arc::from([]),
                     has_selected_call: false,
                 });
             }

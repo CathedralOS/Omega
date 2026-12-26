@@ -306,19 +306,26 @@ impl FrameTypeMap {
     }
 
     fn rebind_signature(&self, signature: &Signature) -> Signature {
+        use crate::body::expressions::mutate_arc_slice;
         let mut out = signature.clone();
-        for parameter in &mut out.parameters {
-            *parameter = self.value_type(*parameter);
-        }
+        mutate_arc_slice(&mut out.parameters, |parameters| {
+            for parameter in parameters {
+                *parameter = self.value_type(*parameter);
+            }
+        });
         if let Some(result) = &mut out.result {
             *result = self.value_type(*result);
         }
-        for clause in &mut out.requires {
-            self.rebind_proposition(clause);
-        }
-        for clause in &mut out.ensures {
-            self.rebind_proposition(clause);
-        }
+        mutate_arc_slice(&mut out.requires, |requires| {
+            for clause in requires {
+                self.rebind_proposition(clause);
+            }
+        });
+        mutate_arc_slice(&mut out.ensures, |ensures| {
+            for clause in ensures {
+                self.rebind_proposition(clause);
+            }
+        });
         if let Some(ranking) = &mut out.ranking {
             self.rebind_ranking(ranking);
         }
@@ -326,12 +333,17 @@ impl FrameTypeMap {
     }
 
     fn rebind_ranking(&self, ranking: &mut Ranking) {
-        for measure in &mut ranking.measures {
-            self.rebind_expression(measure);
-        }
-        for bound in &mut ranking.fixed_bounds {
-            self.rebind_expression(bound);
-        }
+        use crate::body::expressions::mutate_arc_slice;
+        mutate_arc_slice(&mut ranking.measures, |measures| {
+            for measure in measures {
+                self.rebind_expression(measure);
+            }
+        });
+        mutate_arc_slice(&mut ranking.fixed_bounds, |bounds| {
+            for bound in bounds {
+                self.rebind_expression(bound);
+            }
+        });
         if let Some(range) = &mut ranking.range {
             let range = std::sync::Arc::make_mut(range);
             self.rebind_expression(&mut range.lower);
@@ -340,25 +352,33 @@ impl FrameTypeMap {
     }
 
     fn rebind_body(&self, body: &Body) -> Body {
+        use crate::body::expressions::mutate_arc_slice;
         let mut out = body.clone();
-        for slot in &mut out.slots {
-            *slot = self.value_type(*slot);
-        }
-        for statement in &mut out.statements {
-            self.rebind_statement(statement);
-        }
+        mutate_arc_slice(&mut out.slots, |slots| {
+            for slot in slots {
+                *slot = self.value_type(*slot);
+            }
+        });
+        mutate_arc_slice(&mut out.statements, |statements| {
+            for statement in statements {
+                self.rebind_statement(statement);
+            }
+        });
         out
     }
 
     fn rebind_statement(&self, statement: &mut Statement) {
+        use crate::body::expressions::mutate_arc_slice;
         match statement {
             Statement::AssemblyRegister { .. }
             | Statement::CaptureReference { .. }
             | Statement::Declare { .. } => {}
             Statement::RegisterAccess { inputs, .. } => {
-                for input in inputs {
-                    self.rebind_expression(input);
-                }
+                mutate_arc_slice(inputs, |inputs| {
+                    for input in inputs {
+                        self.rebind_expression(input);
+                    }
+                });
             }
             Statement::GlobalDescriptorTable { operand, .. }
             | Statement::FxState { operand, .. } => {
@@ -370,9 +390,11 @@ impl FrameTypeMap {
                 restored_registers,
                 ..
             } => {
-                for operand in operands {
-                    self.rebind_expression(operand);
-                }
+                mutate_arc_slice(operands, |operands| {
+                    for operand in operands {
+                        self.rebind_expression(operand);
+                    }
+                });
                 if let Some((frame_expr, _)) = frame {
                     self.rebind_expression(frame_expr);
                 }
@@ -381,22 +403,32 @@ impl FrameTypeMap {
                 }
             }
             Statement::AssemblyAdjacent { requires, .. } => {
-                for clause in requires {
-                    self.rebind_proposition(clause);
-                }
+                mutate_arc_slice(requires, |requires| {
+                    for clause in requires {
+                        self.rebind_proposition(clause);
+                    }
+                });
             }
             Statement::AssemblyGraph { blocks, .. } => {
-                for block in blocks {
-                    for clause in &mut block.requires {
-                        self.rebind_proposition(clause);
+                mutate_arc_slice(blocks, |blocks| {
+                    for block in blocks {
+                        mutate_arc_slice(&mut block.requires, |requires| {
+                            for clause in requires {
+                                self.rebind_proposition(clause);
+                            }
+                        });
+                        mutate_arc_slice(&mut block.statements, |statements| {
+                            for statement in statements {
+                                self.rebind_statement(statement);
+                            }
+                        });
+                        mutate_arc_slice(&mut block.ensures, |ensures| {
+                            for clause in ensures {
+                                self.rebind_proposition(clause);
+                            }
+                        });
                     }
-                    for statement in &mut block.statements {
-                        self.rebind_statement(statement);
-                    }
-                    for clause in &mut block.ensures {
-                        self.rebind_proposition(clause);
-                    }
-                }
+                });
             }
             Statement::Bind { value, .. }
             | Statement::Observe { value, .. }
@@ -420,10 +452,12 @@ impl FrameTypeMap {
                 ..
             } => {
                 self.rebind_expression(subject);
-                for (selector, target, _) in arms {
-                    self.rebind_case_selector(selector);
-                    self.rebind_target(target);
-                }
+                mutate_arc_slice(arms, |arms| {
+                    for (selector, target, _) in arms {
+                        self.rebind_case_selector(selector);
+                        self.rebind_target(target);
+                    }
+                });
                 if let Some((target, _)) = default {
                     self.rebind_target(target);
                 }

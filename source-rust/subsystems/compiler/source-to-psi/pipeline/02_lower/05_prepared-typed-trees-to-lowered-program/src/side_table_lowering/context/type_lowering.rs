@@ -678,10 +678,10 @@ impl<'a> SideTableContext<'a> {
                     shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                         access: Some(StructuralAccess::SharedBorrow),
                     }),
-                    requires: Vec::new(),
+                    requires: std::sync::Arc::from([]),
                     authored_layout: None,
                     has_erased_lifetimes: false,
-                    erased: Vec::new(),
+                    erased: std::sync::Arc::from([]),
                 },
                 LoweredRecordMetadata {
                     owner: None,
@@ -777,11 +777,11 @@ impl<'a> SideTableContext<'a> {
             multiplicity: StructuralMultiplicity::Affine,
             cleanup: None,
             identity: std::sync::Arc::from(identity),
-            shape: StorageShape::Record(fields),
-            requires: Vec::new(),
+            shape: StorageShape::Record(std::sync::Arc::from(fields)),
+            requires: std::sync::Arc::from([]),
             authored_layout: None,
             has_erased_lifetimes: false,
-            erased: Vec::new(),
+            erased: std::sync::Arc::from([]),
         });
         self.tuple_records.push(record_id);
         self.record_metadata.push(LoweredRecordMetadata {
@@ -839,11 +839,11 @@ impl<'a> SideTableContext<'a> {
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 cleanup: None,
                 identity: std::sync::Arc::from(format!("family#{}", type_id.raw())),
-                shape: StorageShape::Record(fields),
-                requires: Vec::new(),
+                shape: StorageShape::Record(std::sync::Arc::from(fields)),
+                requires: std::sync::Arc::from([]),
                 authored_layout: None,
                 has_erased_lifetimes: false,
-                erased: Vec::new(),
+                erased: std::sync::Arc::from([]),
             });
             self.record_metadata.push(LoweredRecordMetadata {
                 owner: None,

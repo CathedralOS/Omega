@@ -172,7 +172,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                 None
             };
             let mut signature = Signature::unread();
-            signature.parameters = parameters;
+            signature.parameters = std::sync::Arc::from(parameters);
             signature.result = result_type;
             let _ = contracts::lower_machine_contracts(
                 &mut context,
@@ -502,7 +502,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                             None
                         };
                         let mut contract_sig = Signature::unread();
-                        contract_sig.parameters = cb_params;
+                        contract_sig.parameters = std::sync::Arc::from(cb_params);
                         contract_sig.result = cb_result;
                         contract_sig.operational.suspension = Some(false);
                         contract_sig.operational.blocking = Some(false);
@@ -608,7 +608,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                     None
                 };
                 let mut signature = Signature::unread();
-                signature.parameters = parameters;
+                signature.parameters = std::sync::Arc::from(parameters);
                 signature.result = result_type;
                 signature.operational.suspension = Some(false);
                 signature.operational.blocking = Some(false);

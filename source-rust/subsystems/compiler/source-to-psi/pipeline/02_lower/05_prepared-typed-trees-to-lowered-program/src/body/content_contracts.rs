@@ -19,5 +19,5 @@ pub enum ProjectedContent {
         expression: semantic_vocabulary::ContentProjectionExpression,
         subject: semantic_vocabulary::ContentStructuralPlace,
     },
-    Separate(Vec<Self>),
+    Separate(std::sync::Arc<[Self]>),
 }

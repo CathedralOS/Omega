@@ -236,12 +236,12 @@ pub(crate) fn lower_const_initializer_body(
     let body_slots = lowerer.scope.slot_types();
     Ok(Body {
         assembly_target_requirement: Default::default(),
-        slots: body_slots,
-        statements: vec![Statement::Arm {
+        slots: std::sync::Arc::from(body_slots),
+        statements: std::sync::Arc::from([Statement::Arm {
             guard: ArmGuard::Always,
             target: Target::Value(expr),
             source,
-        }],
+        }]),
         has_selected_call: lowerer.has_selected_call,
     })
 }
@@ -367,8 +367,8 @@ pub(crate) fn lower_open_generic_callback_body(
     let body_slots = lowerer.scope.slot_types();
     Ok(Body {
         assembly_target_requirement: state.assembly_target_requirement,
-        slots: body_slots,
-        statements: lowered_statements,
+        slots: std::sync::Arc::from(body_slots),
+        statements: std::sync::Arc::from(lowered_statements),
         has_selected_call: lowerer.has_selected_call,
     })
 }
@@ -529,8 +529,8 @@ pub(crate) fn lower_open_generic_layout_body_with_formals(
     let body_slots = lowerer.scope.slot_types();
     Ok(Body {
         assembly_target_requirement: state.assembly_target_requirement,
-        slots: body_slots,
-        statements: lowered_statements,
+        slots: std::sync::Arc::from(body_slots),
+        statements: std::sync::Arc::from(lowered_statements),
         has_selected_call: lowerer.has_selected_call,
     })
 }
@@ -577,8 +577,8 @@ pub(super) fn lower_machine_bodies_with_tail(
             let offset = (plan.machine_id.get() - tail.first_machine_id.get()) as usize;
             let pushed_id = bodies.push(Body {
                 assembly_target_requirement: Default::default(),
-                slots: Vec::new(),
-                statements: Vec::new(),
+                slots: std::sync::Arc::from([]),
+                statements: std::sync::Arc::from([]),
                 has_selected_call: false,
             });
             names.push(tail.names[offset].clone());
@@ -723,22 +723,33 @@ pub(super) fn lower_machine_bodies_with_tail(
                         )
                     };
                     let formal = signatures
-                        .get_mut(target)
-                        .and_then(|signature| signature.parameters.get_mut(position))
+                        .get(target)
+                        .and_then(|signature| signature.parameters.get(position))
+                        .copied()
                         .ok_or_else(mismatch)?;
                     let slot = bodies
-                        .get_mut(target)
-                        .and_then(|body| body.slots.get_mut(position))
+                        .get(target)
+                        .and_then(|body| body.slots.get(position))
+                        .copied()
                         .ok_or_else(mismatch)?;
                     if formal.qualified(actual.qualification()) != Some(actual)
-                        || *slot != *formal
-                        || (*formal != actual
+                        || slot != formal
+                        || (formal != actual
                             && formal.qualification() != crate::body::Qualification::NONE)
                     {
                         return Err(mismatch());
                     }
-                    *formal = actual;
-                    *slot = actual;
+                    if let Some(signature) = signatures.get_mut(target) {
+                        crate::body::expressions::mutate_arc_slice(
+                            &mut signature.parameters,
+                            |parameters| parameters[position] = actual,
+                        );
+                    }
+                    if let Some(body) = bodies.get_mut(target) {
+                        crate::body::expressions::mutate_arc_slice(&mut body.slots, |slots| {
+                            slots[position] = actual;
+                        });
+                    }
                 }
             } else {
                 // Multiple distinct qualifications: keep `target` for the plain
@@ -784,16 +795,27 @@ pub(super) fn lower_machine_bodies_with_tail(
                         };
                         let formal = cloned_sig
                             .parameters
-                            .get_mut(position)
+                            .get(position)
+                            .copied()
                             .ok_or_else(mismatch)?;
-                        let slot = cloned_body.slots.get_mut(position).ok_or_else(mismatch)?;
+                        let slot = cloned_body
+                            .slots
+                            .get(position)
+                            .copied()
+                            .ok_or_else(mismatch)?;
                         if formal.qualified(actual.qualification()) != Some(actual)
-                            || *slot != *formal
+                            || slot != formal
                         {
                             return Err(mismatch());
                         }
-                        *formal = actual;
-                        *slot = actual;
+                        crate::body::expressions::mutate_arc_slice(
+                            &mut cloned_sig.parameters,
+                            |parameters| parameters[position] = actual,
+                        );
+                        crate::body::expressions::mutate_arc_slice(
+                            &mut cloned_body.slots,
+                            |slots| slots[position] = actual,
+                        );
                     }
                     let cloned_id = signatures.push(cloned_sig);
                     let pushed_body_id = bodies.push(cloned_body);
@@ -835,15 +857,18 @@ pub(super) fn lower_machine_bodies_with_tail(
 }
 
 fn visit_body_calls_mut(body: &mut Body, visitor: &mut impl FnMut(&mut CallTarget, &[Expression])) {
-    for statement in &mut body.statements {
-        visit_statement_calls_mut(statement, visitor);
-    }
+    crate::body::expressions::mutate_arc_slice(&mut body.statements, |statements| {
+        for statement in statements {
+            visit_statement_calls_mut(statement, visitor);
+        }
+    });
 }
 
 fn visit_statement_calls_mut(
     statement: &mut Statement,
     visitor: &mut impl FnMut(&mut CallTarget, &[Expression]),
 ) {
+    use crate::body::expressions::mutate_arc_slice;
     match statement {
         Statement::Bind { value, .. }
         | Statement::Observe { value, .. }
@@ -864,9 +889,11 @@ fn visit_statement_calls_mut(
             visit_expression_calls_mut(value, visitor);
         }
         Statement::RegisterAccess { inputs, .. } => {
-            for input in inputs {
-                visit_expression_calls_mut(input, visitor);
-            }
+            mutate_arc_slice(inputs, |inputs| {
+                for input in inputs {
+                    visit_expression_calls_mut(input, visitor);
+                }
+            });
         }
         Statement::Dispatch {
             subject,
@@ -875,9 +902,11 @@ fn visit_statement_calls_mut(
             ..
         } => {
             visit_expression_calls_mut(subject, visitor);
-            for (_, target, _) in arms {
-                visit_target_calls_mut(target, visitor);
-            }
+            mutate_arc_slice(arms, |arms| {
+                for (_, target, _) in arms {
+                    visit_target_calls_mut(target, visitor);
+                }
+            });
             if let Some((target, _)) = default {
                 visit_target_calls_mut(target, visitor);
             }
@@ -886,11 +915,15 @@ fn visit_statement_calls_mut(
             visit_target_calls_mut(target, visitor);
         }
         Statement::AssemblyGraph { blocks, .. } => {
-            for block in blocks {
-                for stmt in &mut block.statements {
-                    visit_statement_calls_mut(stmt, visitor);
+            mutate_arc_slice(blocks, |blocks| {
+                for block in blocks {
+                    mutate_arc_slice(&mut block.statements, |statements| {
+                        for stmt in statements {
+                            visit_statement_calls_mut(stmt, visitor);
+                        }
+                    });
                 }
-            }
+            });
         }
         Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
@@ -1012,7 +1045,7 @@ impl SlotScope {
                         entry
                     }),
             );
-        for borrowed in &signature.borrowed {
+        for borrowed in signature.borrowed.iter() {
             if let Some(entry) = self.slots.get_mut(borrowed.position) {
                 entry.borrowed = Some(borrowed.access);
             }
@@ -1311,7 +1344,7 @@ fn lower_single_machine(
             Body {
                 assembly_target_requirement: Default::default(),
                 slots: signature.parameters.clone(),
-                statements: Vec::new(),
+                statements: std::sync::Arc::from([]),
                 has_selected_call: false,
             },
             None,
@@ -1323,8 +1356,8 @@ fn lower_single_machine(
         return Ok((
             Body {
                 assembly_target_requirement: Default::default(),
-                slots: scratch.scope.slot_types(),
-                statements: Vec::new(),
+                slots: std::sync::Arc::from(scratch.scope.slot_types()),
+                statements: std::sync::Arc::from([]),
                 has_selected_call: false,
             },
             None,
@@ -1593,8 +1626,8 @@ fn lower_single_machine(
             None
         };
         Some(Ranking {
-            measures,
-            fixed_bounds,
+            measures: std::sync::Arc::from(measures),
+            fixed_bounds: std::sync::Arc::from(fixed_bounds),
             range,
         })
     } else {
@@ -1826,8 +1859,8 @@ fn lower_single_machine(
     Ok((
         Body {
             assembly_target_requirement,
-            slots: body_slots,
-            statements: lowered_statements,
+            slots: std::sync::Arc::from(body_slots),
+            statements: std::sync::Arc::from(lowered_statements),
             has_selected_call,
         },
         ranking,

@@ -556,11 +556,11 @@ pub(crate) fn lower_machine_contracts_with_signatures(
     let mut aligned_requires_texts = Vec::new();
     if !requires_clauses.is_empty() {
         let authored_requires = requires_clauses.clone();
-        signature.requires = crate::canonical::clauses(
+        signature.requires = std::sync::Arc::from(crate::canonical::clauses(
             requires_clauses,
             crate::canonical::Repeated::Merge,
             machine_id,
-        )?;
+        )?);
         if requires_texts.iter().any(Option::is_some) {
             aligned_requires_texts = signature
                 .requires
@@ -598,11 +598,11 @@ pub(crate) fn lower_machine_contracts_with_signatures(
     }
     if !ensures_clauses.is_empty() {
         let authored_ensures = ensures_clauses.clone();
-        signature.ensures = crate::canonical::clauses(
+        signature.ensures = std::sync::Arc::from(crate::canonical::clauses(
             ensures_clauses,
             crate::canonical::Repeated::Merge,
             machine_id,
-        )?;
+        )?);
         if ensures_texts.iter().any(Option::is_some) {
             aligned_ensures_texts = signature
                 .ensures
@@ -1380,20 +1380,22 @@ pub(crate) fn lower_state_signature_contracts_with_signatures(
         signature.crashes = crate::body::CrashCeiling::Authored(authored_crash_routes);
     }
     if !requires_clauses.is_empty() {
-        (signature.requires, origins) = crate::canonical::associated_clauses(
+        let canonical_requires: Vec<_>;
+        (canonical_requires, origins) = crate::canonical::associated_clauses(
             requires_clauses.into_iter().zip(origins).collect(),
             crate::canonical::Repeated::Merge,
             machine_id,
         )?
         .into_iter()
         .unzip();
+        signature.requires = std::sync::Arc::from(canonical_requires);
     }
     if !ensures_clauses.is_empty() {
-        signature.ensures = crate::canonical::clauses(
+        signature.ensures = std::sync::Arc::from(crate::canonical::clauses(
             ensures_clauses,
             crate::canonical::Repeated::Merge,
             machine_id,
-        )?;
+        )?);
     }
     if let Some((formals, clauses)) = boundary_text
         && origins.iter().any(|(_, text)| text.is_some())

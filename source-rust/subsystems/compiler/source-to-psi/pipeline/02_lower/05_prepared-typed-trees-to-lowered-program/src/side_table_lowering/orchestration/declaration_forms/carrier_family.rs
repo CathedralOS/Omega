@@ -304,7 +304,7 @@ pub(super) fn lower_open_carrier_family_forms(
                 None
             };
             let mut signature = Signature::unread();
-            signature.parameters = parameters;
+            signature.parameters = std::sync::Arc::from(parameters);
             signature.result = result_type;
             let mut signatures = IdTable::default();
             signatures.push(signature);

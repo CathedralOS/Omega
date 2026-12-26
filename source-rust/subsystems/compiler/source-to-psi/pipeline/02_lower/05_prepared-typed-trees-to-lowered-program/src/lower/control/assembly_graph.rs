@@ -385,7 +385,7 @@ impl Lowering<'_> {
                     continue;
                 }
                 let base = index * word_count;
-                for statement in &block.statements {
+                for statement in block.statements.iter() {
                     match statement {
                         Statement::Bind { slot, .. } => {
                             if let Some(bit) = scratch_index(*slot) {
@@ -429,7 +429,7 @@ impl Lowering<'_> {
             if !reachable[index] {
                 continue;
             }
-            for statement in &block.statements {
+            for statement in block.statements.iter() {
                 if let Statement::Bind { slot, .. } = statement
                     && scratch_index(*slot).is_none()
                     && matches!(entry_slots.get(*slot), Some(Some(Bound::Scalar(_))))
@@ -671,7 +671,7 @@ impl Lowering<'_> {
                 }
 
                 let mut ended = false;
-                for statement in &block.statements {
+                for statement in block.statements.iter() {
                     if let Reached::Ended(_) = self.statement(statement)? {
                         ended = true;
                         break;

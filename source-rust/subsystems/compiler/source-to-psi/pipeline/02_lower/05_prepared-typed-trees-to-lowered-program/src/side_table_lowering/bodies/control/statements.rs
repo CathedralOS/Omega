@@ -1624,7 +1624,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         out.push(Statement::Dispatch {
                             subject: subject_expr,
-                            arms,
+                            arms: std::sync::Arc::from(arms),
                             default: default_arm,
                             source: SourceOrigin::of(dispatch.source_span),
                         });
@@ -2116,22 +2116,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     };
                     lowered_blocks.push(AssemblyGraphBlock {
                         label: std::sync::Arc::from(block_labels[block_index].as_str()),
-                        requires: Vec::new(),
+                        requires: std::sync::Arc::from([]),
                         ranking: None,
-                        statements: block_stmts,
-                        ensures: Vec::new(),
+                        statements: std::sync::Arc::from(block_stmts),
+                        ensures: std::sync::Arc::from([]),
                         exit,
                         source: SourceOrigin::of(block.label.source_span()),
                     });
                 }
                 out.push(Statement::AssemblyGraph {
                     hardware_entry: None,
-                    scratch_slots: Vec::new(),
-                    hardware_registers: Vec::new(),
-                    scalar_clause_slots: Vec::new(),
-                    structural_clause_slots: Vec::new(),
+                    scratch_slots: std::sync::Arc::from([]),
+                    hardware_registers: std::sync::Arc::from([]),
+                    scalar_clause_slots: std::sync::Arc::from([]),
+                    structural_clause_slots: std::sync::Arc::from([]),
                     result_type: if is_tail { self.result_type } else { None },
-                    blocks: lowered_blocks,
+                    blocks: std::sync::Arc::from(lowered_blocks),
                     source: SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                 });
                 Ok(())

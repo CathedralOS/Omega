@@ -231,7 +231,8 @@ impl BodyLowerer<'_, '_> {
         };
         match &mut cloned.shape {
             StorageShape::Record(fields) => {
-                for field in fields {
+                let mut updated = fields.to_vec();
+                for field in &mut updated {
                     let mut rec_changed = false;
                     if let ValueType::Record(field_rec, qual, regions) = field.value_type
                         && let Some(substituted_rec) =
@@ -242,10 +243,13 @@ impl BodyLowerer<'_, '_> {
                     }
                     substitute_qualification(self.context, &mut field.value_type, rec_changed);
                 }
+                *fields = std::sync::Arc::from(updated);
             }
             StorageShape::Sum(cases) => {
-                for case in cases {
-                    for field in &mut case.fields {
+                let mut updated_cases = cases.to_vec();
+                for case in &mut updated_cases {
+                    let mut updated_fields = case.fields.to_vec();
+                    for field in &mut updated_fields {
                         let mut rec_changed = false;
                         if let ValueType::Record(field_rec, qual, regions) = field.value_type
                             && let Some(substituted_rec) = self
@@ -256,24 +260,28 @@ impl BodyLowerer<'_, '_> {
                         }
                         substitute_qualification(self.context, &mut field.value_type, rec_changed);
                     }
+                    case.fields = std::sync::Arc::from(updated_fields);
                 }
+                *cases = std::sync::Arc::from(updated_cases);
             }
             _ => {}
         }
-        for erased in &mut cloned.erased {
-            substitute_qualification(self.context, &mut erased.value_type, false);
-            let mut updated_type = erased.type_identity.as_ref().to_owned();
-            let mut type_changed = false;
-            for (formal_id, actual_id) in &replacements {
-                if updated_type.contains(formal_id.as_ref()) {
-                    updated_type = updated_type.replace(formal_id.as_ref(), actual_id.as_ref());
-                    type_changed = true;
+        crate::body::expressions::mutate_arc_slice(&mut cloned.erased, |erased_list| {
+            for erased in erased_list {
+                substitute_qualification(self.context, &mut erased.value_type, false);
+                let mut updated_type = erased.type_identity.as_ref().to_owned();
+                let mut type_changed = false;
+                for (formal_id, actual_id) in &replacements {
+                    if updated_type.contains(formal_id.as_ref()) {
+                        updated_type = updated_type.replace(formal_id.as_ref(), actual_id.as_ref());
+                        type_changed = true;
+                    }
+                }
+                if type_changed {
+                    erased.type_identity = std::sync::Arc::from(updated_type);
                 }
             }
-            if type_changed {
-                erased.type_identity = std::sync::Arc::from(updated_type);
-            }
-        }
+        });
         if !cloned.requires.is_empty() {
             struct WitnessLayoutRemap<'a, 'b> {
                 context: &'a mut SideTableContext<'b>,
@@ -366,13 +374,15 @@ impl BodyLowerer<'_, '_> {
                 binders,
                 opened,
             };
-            for clause in &mut cloned.requires {
-                if let Ok(mapped) =
-                    terminal_semantics::substitution::clauses::substitute_clause(clause, &mut remap)
-                {
-                    *clause = mapped;
+            crate::body::expressions::mutate_arc_slice(&mut cloned.requires, |requires| {
+                for clause in requires {
+                    if let Ok(mapped) = terminal_semantics::substitution::clauses::substitute_clause(
+                        clause, &mut remap,
+                    ) {
+                        *clause = mapped;
+                    }
                 }
-            }
+            });
         }
         let substituted_instance =
             self.context
@@ -411,7 +421,9 @@ impl BodyLowerer<'_, '_> {
         let mut next_place = 1u64;
         let mut erased_iter = signature.erased.iter().copied().peekable();
         let mut borrowed_iter = signature.borrowed.iter().peekable();
-        for (position, parameter) in signature.parameters.iter_mut().enumerate() {
+        let mut parameters = signature.parameters.to_vec();
+        let mut parameters_changed = false;
+        for (position, parameter) in parameters.iter_mut().enumerate() {
             let is_erased = erased_iter.next_if_eq(&position).is_some();
             let is_borrowed = borrowed_iter
                 .next_if(|reference| reference.position == position)
@@ -447,11 +459,15 @@ impl BodyLowerer<'_, '_> {
                 }
                 if *formal != before {
                     changed = true;
+                    parameters_changed = true;
                     if let Some(place_id) = place {
                         changed_places.push((place_id, before, *formal));
                     }
                 }
             }
+        }
+        if parameters_changed {
+            signature.parameters = std::sync::Arc::from(parameters);
         }
         let result_place = original.structural_result_place();
         if let Some(ValueType::Record(formal, ..)) = &mut signature.result {
@@ -566,7 +582,7 @@ impl BodyLowerer<'_, '_> {
                                 };
                                 *case_id = act_case.id;
                                 active_case_fields =
-                                    Some((pc[index].fields.clone(), act_case.fields.clone()));
+                                    Some((pc[index].fields.to_vec(), act_case.fields.to_vec()));
                             }
                             Seg::FixedIndex(_) => {
                                 if pub_ty == act_ty {
@@ -706,20 +722,24 @@ impl BodyLowerer<'_, '_> {
                 resolved,
                 places: &changed_places,
             };
-            for clause in &mut signature.requires {
-                if let Ok(mapped) =
-                    terminal_semantics::substitution::clauses::substitute_clause(clause, &mut remap)
-                {
-                    *clause = mapped;
+            crate::body::expressions::mutate_arc_slice(&mut signature.requires, |requires| {
+                for clause in requires {
+                    if let Ok(mapped) = terminal_semantics::substitution::clauses::substitute_clause(
+                        clause, &mut remap,
+                    ) {
+                        *clause = mapped;
+                    }
                 }
-            }
-            for clause in &mut signature.ensures {
-                if let Ok(mapped) =
-                    terminal_semantics::substitution::clauses::substitute_clause(clause, &mut remap)
-                {
-                    *clause = mapped;
+            });
+            crate::body::expressions::mutate_arc_slice(&mut signature.ensures, |ensures| {
+                for clause in ensures {
+                    if let Ok(mapped) = terminal_semantics::substitution::clauses::substitute_clause(
+                        clause, &mut remap,
+                    ) {
+                        *clause = mapped;
+                    }
                 }
-            }
+            });
         }
         Ok((signature, changed))
     }
@@ -876,7 +896,7 @@ impl BodyLowerer<'_, '_> {
                     for (parameter, argument) in formal
                         .parameters
                         .iter()
-                        .zip(&selected.parameters)
+                        .zip(selected.parameters.iter())
                         .chain(formal.result.iter().zip(selected.result.iter()))
                     {
                         match (parameter, argument) {

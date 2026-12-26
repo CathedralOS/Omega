@@ -554,7 +554,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 Err(error) => return Err(error),
             };
         if let Some(record_row) = context.records.get_mut(record_id) {
-            record_row.requires = data_requires;
+            record_row.requires = std::sync::Arc::from(data_requires);
         }
     }
 
@@ -2144,11 +2144,11 @@ pub(crate) fn lower_declarations_and_signatures(
                         decl.name.as_str(context.syntax),
                         param.name.as_str(context.syntax)
                     )),
-                    shape: crate::body::StorageShape::Record(Vec::new()),
-                    requires: Vec::new(),
+                    shape: crate::body::StorageShape::Record(std::sync::Arc::from([])),
+                    requires: std::sync::Arc::from([]),
                     authored_layout: None,
                     has_erased_lifetimes: false,
-                    erased: Vec::new(),
+                    erased: std::sync::Arc::from([]),
                 });
                 context
                     .record_metadata
@@ -2342,7 +2342,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 |&&(state_index, machine_id)| {
                     state_index == 0
                         && signatures.get(machine_id).is_some_and(|signature| {
-                            matches!(signature.parameters.as_slice(),
+                            matches!(signature.parameters.as_ref(),
                                 [crate::body::ValueType::Record(owner, ..)] if *owner == record)
                                 && signature.borrowed.is_empty()
                                 && signature.erased.is_empty()
@@ -2391,7 +2391,7 @@ pub(crate) fn lower_declarations_and_signatures(
         declaration.cleanup = Some(crate::body::RecordCleanup {
             declaration_identity: declaration.identity.clone(),
             machine: cleanup_machine,
-            authorized_consumers,
+            authorized_consumers: std::sync::Arc::from(authorized_consumers),
         });
     }
     // Primary-file helpers stay checked even when folding has erased their

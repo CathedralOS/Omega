@@ -493,8 +493,10 @@ impl Lowering<'_> {
                 }
                 let mut scalars = Vec::with_capacity(arguments.len());
                 let mut erased = Vec::new();
-                for (position, (argument, formal)) in
-                    arguments.iter().zip(&signature.parameters).enumerate()
+                for (position, (argument, formal)) in arguments
+                    .iter()
+                    .zip(signature.parameters.iter())
+                    .enumerate()
                 {
                     let ValueType::Scalar(formal, _) = formal else {
                         return Err(self.internal("named theorem formal that is no scalar"));

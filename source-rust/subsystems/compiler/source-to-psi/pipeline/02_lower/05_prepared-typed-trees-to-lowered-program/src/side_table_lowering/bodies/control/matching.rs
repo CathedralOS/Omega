@@ -1241,10 +1241,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .records
             .get(record_id)
             .and_then(|record| match &record.shape {
-                StorageShape::Record(fields) => Some(fields.as_slice()),
+                StorageShape::Record(fields) => Some(fields.as_ref()),
                 StorageShape::Sum(cases) => cases
                     .get(case_index)
-                    .map(|case_shape| case_shape.fields.as_slice()),
+                    .map(|case_shape| case_shape.fields.as_ref()),
                 _ => None,
             })
             .map(|fields| fields.iter().map(|field| field.value_type).collect())

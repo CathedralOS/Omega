@@ -557,7 +557,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             StorageShape::Record(_) | StorageShape::Sum(_) => record
                 .cases()
                 .first()
-                .map_or_else(|| record.fields(), |case| case.fields.as_slice())
+                .map_or_else(|| record.fields(), |case| case.fields.as_ref())
                 .iter()
                 .all(|field| {
                     field.byte_predicates.holds_for(&[])
@@ -1345,7 +1345,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         handle: ExpressionHandle,
         mut argument: Expression,
         position: usize,
-        signature: Option<&(Vec<ValueType>, Vec<(usize, language_core::ReferenceAccess)>)>,
+        signature: Option<&(
+            std::sync::Arc<[ValueType]>,
+            Vec<(usize, language_core::ReferenceAccess)>,
+        )>,
     ) -> Checked<Expression> {
         // Indexing needs the original place beneath a byte-domain removal.
         // A call lends that place directly, so express the removal on its
@@ -1383,7 +1386,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         arg_handle: ExpressionHandle,
         mut arg_expr: Expression,
         position: usize,
-        callee_sig_info: Option<&(Vec<ValueType>, Vec<(usize, language_core::ReferenceAccess)>)>,
+        callee_sig_info: Option<&(
+            std::sync::Arc<[ValueType]>,
+            Vec<(usize, language_core::ReferenceAccess)>,
+        )>,
     ) -> Expression {
         if let Some((params, borrowed)) = callee_sig_info {
             if let Some(&expected_ty) = params.get(position)

@@ -34,7 +34,7 @@ pub(super) fn layout_value_type(
         StorageShape::Record(fields) => {
             let mut bytes = 0u64;
             let mut alignment = 1;
-            for member in fields {
+            for member in fields.iter() {
                 let size = u64::from(width(member)?);
                 if !bytes.is_multiple_of(size) {
                     return None;

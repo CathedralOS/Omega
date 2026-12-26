@@ -815,13 +815,13 @@ fn lower_match_proposition(
                                 let names = metadata
                                     .and_then(|meta| meta.case_field_names.get(case_index))
                                     .unwrap_or(&[]);
-                                (Some(case.id), names, case.fields.as_slice())
+                                (Some(case.id), names, case.fields.as_ref())
                             }
                             StorageShape::Record(fields) => {
                                 let names = metadata
                                     .map(|meta| meta.field_names.as_slice())
                                     .unwrap_or(&[]);
-                                (None, names, fields.as_slice())
+                                (None, names, fields.as_ref())
                             }
                             _ => {
                                 return Err(refuse(

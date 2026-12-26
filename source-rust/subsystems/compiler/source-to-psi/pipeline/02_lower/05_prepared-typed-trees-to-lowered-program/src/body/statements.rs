@@ -1,5 +1,7 @@
 // We define Stage 05's closed `Body`, `Statement`, assembly-graph block, `ArmGuard`, and `Target` control-flow IR types.
 
+use std::sync::Arc;
+
 use super::{CaseSelector, Expression, ValueType};
 use crate::SourceOrigin;
 use semantic_vocabulary::{CrashCause, Proposition};
@@ -9,8 +11,8 @@ use semantic_vocabulary::{CrashCause, Proposition};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
     pub assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
-    pub slots: Vec<ValueType>,
-    pub statements: Vec<Statement>,
+    pub slots: Arc<[ValueType]>,
+    pub statements: Arc<[Statement]>,
     pub has_selected_call: bool,
 }
 
@@ -24,7 +26,7 @@ pub enum Statement {
     /// service owns the published register/port/control operation.
     RegisterAccess {
         operation: language_core::inline_assembly::AsmRegisterOperation,
-        inputs: Vec<Expression>,
+        inputs: Arc<[Expression]>,
         /// Compiler-sealed entry-stub machine targeted by `ModelSpecificEntryWrite` (`wrmsr` for `IA32_LSTAR`).
         entry_target: Option<semantic_vocabulary::MachineId>,
         source_service: Option<semantic_vocabulary::ServiceReachId>,
@@ -53,7 +55,7 @@ pub enum Statement {
     /// under `MachineControl + InterruptControl`.
     PrivilegeExit {
         kind: language_core::inline_assembly::AsmPrivilegeExitKind,
-        operands: Vec<Expression>,
+        operands: Arc<[Expression]>,
         frame: Option<(Expression, language_core::ReferenceAccess)>,
         restored_registers: Option<(Expression, language_core::ReferenceAccess)>,
         source_machine_control: semantic_vocabulary::ServiceReachId,
@@ -65,8 +67,8 @@ pub enum Statement {
     /// Transfer to the next assembly block. Its predicates refer to the
     /// incoming slots in order; lowering binds them to the actual edge.
     AssemblyAdjacent {
-        slots: Vec<(usize, language_core::inline_assembly::AsmRegisterView)>,
-        requires: Vec<Proposition>,
+        slots: Arc<[(usize, language_core::inline_assembly::AsmRegisterView)]>,
+        requires: Arc<[Proposition]>,
         label: std::sync::Arc<str>,
         source: SourceOrigin,
     },
@@ -75,12 +77,12 @@ pub enum Statement {
     /// (`ValueId(k + 1)`) and `structural_clause_slots` (`PlaceId(k + 1)`).
     AssemblyGraph {
         hardware_entry: Option<language_core::inline_assembly::AssemblyHardwareEntry>,
-        scratch_slots: Vec<usize>,
-        hardware_registers: Vec<(usize, language_core::inline_assembly::AsmRegisterView)>,
-        scalar_clause_slots: Vec<usize>,
-        structural_clause_slots: Vec<usize>,
+        scratch_slots: Arc<[usize]>,
+        hardware_registers: Arc<[(usize, language_core::inline_assembly::AsmRegisterView)]>,
+        scalar_clause_slots: Arc<[usize]>,
+        structural_clause_slots: Arc<[usize]>,
         result_type: Option<ValueType>,
-        blocks: Vec<AssemblyGraphBlock>,
+        blocks: Arc<[AssemblyGraphBlock]>,
         source: SourceOrigin,
     },
     /// Evaluate `value` and bind `slot` to it: a local's initializer, or an
@@ -183,7 +185,7 @@ pub enum Statement {
     /// lowering reports where it builds the terminator.
     Dispatch {
         subject: Expression,
-        arms: Vec<(CaseSelector, Target, SourceOrigin)>,
+        arms: Arc<[(CaseSelector, Target, SourceOrigin)]>,
         default: Option<(Target, SourceOrigin)>,
         source: SourceOrigin,
     },
@@ -198,11 +200,11 @@ pub enum Statement {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AssemblyGraphBlock {
     pub label: std::sync::Arc<str>,
-    pub requires: Vec<Proposition>,
+    pub requires: Arc<[Proposition]>,
     /// The register slot this block's `terminates by` clause ranks its loop by.
     pub ranking: Option<usize>,
-    pub statements: Vec<Statement>,
-    pub ensures: Vec<Proposition>,
+    pub statements: Arc<[Statement]>,
+    pub ensures: Arc<[Proposition]>,
     pub exit: AssemblyGraphExit,
     pub source: SourceOrigin,
 }

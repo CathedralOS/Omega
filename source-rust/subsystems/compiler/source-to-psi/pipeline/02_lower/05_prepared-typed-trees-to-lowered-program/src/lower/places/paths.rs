@@ -335,7 +335,7 @@ impl<'a> Lowering<'a> {
                             self.name_observations(observations, &[(subject, place)], None, &[])?;
                         }
                     } else {
-                        for clause in &data.requires {
+                        for clause in data.requires.iter() {
                             self.name_clause_contents(clause, &[(subject, place)], None)?;
                         }
                     }
@@ -370,7 +370,7 @@ impl<'a> Lowering<'a> {
                 }
                 for case in data.cases().iter().filter(|case| !case.fields.is_empty()) {
                     let payload = self.project(place, Segment::Case(case.id))?;
-                    for field in &case.fields {
+                    for field in case.fields.iter() {
                         let leaf = self.project(payload, Segment::Field(field.id))?;
                         self.name_contents(leaf, field.value_type)?;
                     }
@@ -414,7 +414,7 @@ impl<'a> Lowering<'a> {
                         self.name_observations(observations, &[(subject, place)], None, &[])?;
                     }
                 } else {
-                    for clause in &data.requires {
+                    for clause in data.requires.iter() {
                         self.name_clause_contents(clause, &[(subject, place)], None)?;
                     }
                 }

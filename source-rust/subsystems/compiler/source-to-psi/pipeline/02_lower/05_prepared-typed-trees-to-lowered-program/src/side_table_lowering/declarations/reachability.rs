@@ -1451,10 +1451,10 @@ pub(in super::super) fn preregister_builtin_atomic_in_type_ref(
             cleanup: None,
             identity: std::sync::Arc::from(name),
             shape: StorageShape::AtomicCell(cell, crate::body::Qualification::NONE),
-            requires: Vec::new(),
+            requires: std::sync::Arc::from([]),
             authored_layout: None,
             has_erased_lifetimes: false,
-            erased: Vec::new(),
+            erased: std::sync::Arc::from([]),
         },
         LoweredRecordMetadata {
             owner: None,

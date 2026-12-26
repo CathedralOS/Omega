@@ -495,7 +495,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             else {
                 return Err(missing());
             };
-            let [storage] = fields.as_slice() else {
+            let [storage] = fields.as_ref() else {
                 return Err(missing());
             };
             let bytes = Expression {
