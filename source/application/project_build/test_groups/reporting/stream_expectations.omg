@@ -64,15 +64,6 @@ machine psi_outcome(
                     },
                 _ -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiInvalid }
             },
-        |engine|::RunEvent::ExternalExit { code } ->
-            match run.can_exit {
-                true ->
-                    PsiOutcome::Observed {
-                        term: |assess|::PsiTermination { kind: |assess|::PSI_TERM_EXITED, exit_code: code, .. },
-                        termination: |diff|::End::ProcessExit { code: code }
-                    },
-                false -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiInvalid }
-            },
         |engine|::RunEvent::ExternalCompletion { boundary_id as _, kind as _, code } ->
             match run.can_exit {
                 true ->

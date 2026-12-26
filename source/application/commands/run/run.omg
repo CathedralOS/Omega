@@ -109,54 +109,41 @@ machine present(
         true -> execution_result(event, target),
         false -> {
             transition event {
-                |engine|::RunEvent::CompleteUnit -> {
-                    mutable record: [u8; 32];
-                    let formatted: |obs_fmt|::FormatResult = |exec_entry|::format_termination_tsv(
-                        @mutable record[..],
-                        |exec_policy|::PsiTerminationKind::Returned,
-                        0i32,
-                        ""
-                    );
-                    transition formatted.status == |obs_fmt|::FMT_OK && formatted.len <= record.length {
-                        true -> blocks? |observation|::write(outputs_arg_index, "", "", @record[..formatted.len], true),
-                        false -> |run_policy|::RUN_FAILURE_EXIT
-                    }
-                },
+                |engine|::RunEvent::CompleteUnit -> blocks? write_termination(outputs_arg_index, |exec_policy|::PsiTerminationKind::Returned, 0i32, ""),
+                |engine|::RunEvent::ExternalCompletion { boundary_id as _, kind as _, code } ->
+                    blocks? write_termination(outputs_arg_index, |exec_policy|::PsiTerminationKind::Exited, code, ""),
                 |engine|::RunEvent::Crashed { cause } -> {
                     let crash_label: @[u8] = match cause == 2u8 {
                         true -> "Abort",
                         false -> "Trap"
                     };
-                    mutable record: [u8; 32];
-                    let formatted: |obs_fmt|::FormatResult = |exec_entry|::format_termination_tsv(
-                        @mutable record[..],
-                        |exec_policy|::PsiTerminationKind::Crashed,
-                        0i32,
-                        crash_label
-                    );
-                    transition formatted.status == |obs_fmt|::FMT_OK && formatted.len <= record.length {
-                        true -> blocks? |observation|::write(outputs_arg_index, "", "", @record[..formatted.len], true),
-                        false -> |run_policy|::RUN_FAILURE_EXIT
-                    }
+                    blocks? write_termination(outputs_arg_index, |exec_policy|::PsiTerminationKind::Crashed, 0i32, crash_label)
                 },
                 |engine|::RunEvent::WorkExhausted { site as _, work_used, remaining_units, required_units, schedule_marker } -> {
                     mutable message: [u8; 256];
                     let size: u64 = |observation|::work_exhausted(@mutable message[..], work_used, remaining_units, required_units, schedule_marker);
-                    mutable record: [u8; 288];
-                    let formatted: |obs_fmt|::FormatResult = |exec_entry|::format_termination_tsv(
-                        @mutable record[..],
-                        |exec_policy|::PsiTerminationKind::Incomplete,
-                        0i32,
-                        @message[..size]
-                    );
-                    transition formatted.status == |obs_fmt|::FMT_OK && formatted.len <= record.length {
-                        true -> blocks? |observation|::write(outputs_arg_index, "", "", @record[..formatted.len], false),
-                        false -> |run_policy|::RUN_FAILURE_EXIT
-                    }
+                    blocks? write_termination(outputs_arg_index, |exec_policy|::PsiTerminationKind::Incomplete, 0i32, @message[..size])
                 },
                 _ -> execution_result(event, target)
             }
         }
+    }
+}
+
+machine write_termination(
+    outputs_arg_index: u64,
+    kind: |exec_policy|::PsiTerminationKind,
+    code: i32,
+    detail: @[u8]
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    mutable record: [u8; 288];
+    let formatted: |obs_fmt|::FormatResult = |exec_entry|::format_termination_tsv(@mutable record[..], kind, code, detail);
+    transition formatted.status == |obs_fmt|::FMT_OK && formatted.len <= record.length {
+        true -> blocks? |observation|::write(outputs_arg_index, "", "", @record[..formatted.len], |exec_policy|::is_termination_complete(kind)),
+        false -> |run_policy|::RUN_FAILURE_EXIT
     }
 }
 
@@ -194,10 +181,8 @@ machine execution_result(
             present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
         |engine|::RunEvent::CompleteUnit ->
             present_execution_exit(true, false, |exec_policy|::ExecutionStatusKind::CompleteUnit, |run_policy|::RunStatusKind::CompleteUnit, 0i32),
-        |engine|::RunEvent::ExternalExit { code as _ } ->
-            present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
-        |engine|::RunEvent::ExternalCompletion { boundary_id as _, kind as _, code as _ } ->
-            present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
+        |engine|::RunEvent::ExternalCompletion { boundary_id as _, kind as _, code } ->
+            present_execution_exit(true, false, |exec_policy|::ExecutionStatusKind::ExternalCompletion, |run_policy|::RunStatusKind::ExternalCompletion, code),
         |engine|::RunEvent::Crashed { cause } -> {
             match cause == 2u8 {
                 true -> {

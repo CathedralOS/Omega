@@ -71,7 +71,6 @@ public data RunEvent [copy] {
     case WriteStderr(length: u64);
     case CompleteUnit;
     case CompleteNonUnit;
-    case ExternalExit(code: i32);
     case ExternalCompletion(boundary_id: u64, kind: u8, code: i32);
     case Crashed(cause: u8);
     case WorkExhausted(site: |schedule|::WorkChargeSite, work_used: u64, remaining_units: u64, required_units: u64, schedule_marker: u64);
@@ -709,6 +708,7 @@ public data RecordInputs [copy] {
 }
 
 data EntryInput [copy] {
+    isolated_process: bool8;
     linux_cli: bool8;
     record_type: u64;
     // A nonzero context selects two owned arguments with a structural return.
@@ -1070,6 +1070,13 @@ machine init_with_contents(
 machine begin_launch(
     vm: @mutable |st|::InterpreterState
 ) {
+    |st|::retire_process(vm);
+    retire_entry(vm);
+}
+
+machine retire_entry(
+    vm: @mutable |st|::InterpreterState
+) {
     vm.waiting.call.available = false;
     vm.prepared_record.machine_id = 0;
     vm.entry_result = |st|::EntryResult::Absent;
@@ -1135,7 +1142,7 @@ machine index_entry(
 ) -> u8 {
     vm.provider_count = 0;
     input.pending = |requests|::Pending { .. };
-    begin_launch(vm);
+    retire_entry(vm);
     |st|::reset_run_buffers(vm);
     vm.all_machines_indexed = false;
     vm.calls_strictly_ordered = |requests|::sites_strictly_ordered(calls);
@@ -2881,6 +2888,46 @@ machine decode_i32_bits(
     }
 }
 
+machine invoke_exit_provider(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    catalog_bufs: @|st|::CatalogBuffers,
+    vm: @mutable |st|::InterpreterState,
+    body: u64,
+    operand: |vals|::ScalarVal,
+    request: |st|::ExternalCompletionRecord
+) -> OpOutcome {
+    let count: u64 = summary.counts.machine_count;
+    let types: u64 = summary.counts.structural_type_count;
+    transition {
+        !(vm.external_completion.phase in |st|::CompletionPhase::Absent) || !|st|::admits_external_completion_vm(vm, request.boundary_id, request.completion_kind) ->
+            yield_op(RunEvent::SynchronizationRefused),
+        count > |st|::catalog_machines(catalog_bufs).length || types > |st|::catalog_structural_types(catalog_bufs).length ->
+            yield_op(RunEvent::Malformed { code: 134u8 }),
+        !|st|::opt_ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 1u64) || !|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 0u64, operand) ->
+            yield_op(RunEvent::Unavailable),
+        _ -> {
+            match push_call_frame(
+                    semantic,
+                    |st|::catalog_machines_prefix(catalog_bufs, count),
+                    |st|::catalog_structural_types_prefix(catalog_bufs, types),
+                    vm,
+                    body,
+                    1u64,
+                    0u64,
+                    true
+                ) {
+                true -> {
+                    vm.external_completion = request;
+                    vm.external_completion.phase = |st|::CompletionPhase::Forwarding;
+                    pushed_op()
+                },
+                false -> yield_op(RunEvent::Unavailable)
+            }
+        }
+    }
+}
+
 machine exec_external_completion(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -2931,23 +2978,23 @@ machine exec_external_completion(
                     && is_i32 {
                 false -> yield_op(RunEvent::Malformed { code: 134u8 }),
                 true -> {
-                    let providers_ro: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
-                    let provider_bound: bool8 = vm.provider_count == bcount && bl.index < providers_ro.length && providers_ro[bl.index] != 0u64;
-                    transition provider_bound {
-                        true -> yield_op(RunEvent::Unavailable),
-                        false -> {
-                            transition |st|::admits_external_completion_vm(vm, boundary_id.value, kind_tag.value) {
-                                false -> yield_op(RunEvent::SynchronizationRefused),
-                                true -> {
-                                    let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-                                    let machine_id: u64 = frames_ro[fidx].machine_id;
-                                    let block_id: u64 = frames_ro[fidx].block_id;
-                                    let return_code: i32 = decode_i32_bits(actual.val.lo);
-                                    |st|::record_external_completion(vm, machine_id, block_id, edge_id.value, boundary_id.value, kind_tag.value, return_code);
-                                    yield_op(RunEvent::ExternalCompletion { boundary_id: boundary_id.value, kind: kind_tag.value, code: return_code })
-                                }
-                            }
-                        }
+                    let requirement: u64 = boundary_rows[bl.index].external_completion_requirement;
+                    let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+                    let request: |st|::ExternalCompletionRecord = |st|::ExternalCompletionRecord {
+                        machine_id: frames[fidx].machine_id,
+                        block_id: frames[fidx].block_id,
+                        edge_id: edge_id.value,
+                        boundary_id: requirement,
+                        completion_kind: kind_tag.value,
+                        return_code: decode_i32_bits(actual.val.lo),
+                        ..
+                    };
+                    let providers: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
+                    transition {
+                        vm.provider_count == bcount && bl.index < providers.length && providers[bl.index] != 0u64 ->
+                            invoke_exit_provider(semantic, summary, catalog_bufs, vm, providers[bl.index], actual.val, request),
+                        !|st|::complete_process_exit(vm, request, requirement != boundary_id.value) -> yield_op(RunEvent::SynchronizationRefused),
+                        _ -> yield_op(RunEvent::ExternalCompletion { boundary_id: requirement, kind: kind_tag.value, code: request.return_code })
                     }
                 }
             }
@@ -3340,7 +3387,7 @@ public machine execute_compilation(
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
-    mutable input: EntryInput = EntryInput { .. };
+    mutable input: EntryInput = EntryInput { isolated_process: true, .. };
     mutable empty: [|views|::FieldSpan; 1];
     let calls: [|requests|::Site; 0] = [];
     first_event(execute_bound(
@@ -3538,7 +3585,7 @@ public machine execute_linux_cli_compilation(
     transition |views|::view_bytes_equal(target, name, "linux_arm64") || |views|::view_bytes_equal(target, name, "linux_x86_64") {
         false -> RunEvent::NoTargetEntry,
         true -> {
-            mutable input: EntryInput = EntryInput { linux_cli: true, .. };
+            mutable input: EntryInput = EntryInput { isolated_process: true, linux_cli: true, .. };
             let calls: [|requests|::Site; 0] = [];
             first_event(execute_bound(
                 artifact,
@@ -3600,7 +3647,8 @@ public machine prepare_record_value(
                         @summary,
                         |st|::catalog_callable_descriptors(catalog_bufs),
                         |st|::catalog_machines(catalog_bufs),
-                        0
+                        0,
+                        false
                     );
                     transition {
                         !(review.dispatch in |report|::ExecutionCalls::Ready) -> RecordPreparation::Stopped { event: RunEvent::SynchronizationRefused },
@@ -4075,7 +4123,7 @@ public machine verify_request_binding(
         true -> VerifiedBindingResult::Refused,
         false -> {
             let binding: [u8; 32] = |requests|::binding(artifact, calls);
-            transition same_fingerprint(@binding, @vm.waiting.binding, 0) {
+            transition |st|::same_fingerprint(@binding, @vm.waiting.binding, 0) {
                 false -> VerifiedBindingResult::Refused,
                 true -> VerifiedBindingResult::Verified { binding: binding }
             }
@@ -4223,7 +4271,7 @@ machine resume_reply_with_binding(
         |dyn|::as_slice::<|st|::CallFrame>(@vm.frames)[depth - 1u64].machine_id != call.site.machine_id || |dyn|::as_slice::<|st|::CallFrame>(@vm.frames)[depth - 1u64].op_offset != vm.waiting.offset ->
             refused,
         start > artifact.length || length > artifact.length - start -> refused,
-        !same_fingerprint(@binding, @vm.waiting.binding, 0) -> refused,
+        !|st|::same_fingerprint(@binding, @vm.waiting.binding, 0) -> refused,
         _ -> {
             let outcome: OpOutcome = supply_result(@artifact[start..start + length], fields, bytes, @summary, tables, catalog_bufs, vm, call, response);
             transition outcome.kind != 0 {
@@ -4336,7 +4384,7 @@ machine inspect_bound(
             transition {
                 summary.matched_seal_count != summary.seal_count -> BoundEntry::Refused { event: RunEvent::InvalidArtifact },
                 summary.counts.program_entry_contract_count != 0 || bound_entry == 0 -> BoundEntry::Refused { event: RunEvent::NoTargetEntry },
-                !same_fingerprint(@summary.identity.program_fingerprint, @fingerprint, 0) -> BoundEntry::Refused { event: RunEvent::ManifestMismatch },
+                !|st|::same_fingerprint(@summary.identity.program_fingerprint, @fingerprint, 0) -> BoundEntry::Refused { event: RunEvent::ManifestMismatch },
                 _ ->
                     match summary.entry {
                         |prefix|::CallableEntry::Machine { id } ->
@@ -4349,20 +4397,6 @@ machine inspect_bound(
             }
         },
         _ -> BoundEntry::Refused { event: RunEvent::InvalidArtifact }
-    }
-}
-
-machine same_fingerprint(
-    left: @[u8; 32],
-    right: @[u8; 32],
-    index: u64
-) -> bool8
-    requires index <= 32
-    terminates by 32 - index {
-    transition {
-        index == 32 -> true,
-        left[index] != right[index] -> false,
-        _ -> same_fingerprint(left, right, index + 1)
     }
 }
 
@@ -4419,9 +4453,11 @@ machine execute_selected(
         selected,
         |st|::catalog_callable_descriptors(catalog_bufs),
         |st|::catalog_machines(catalog_bufs),
-        calls.length
+        calls.length,
+        input.isolated_process
     );
     let dispatch: |report|::ExecutionCalls = review.dispatch;
+    let needs_providers: bool8 = review.can_exit || dispatch in |report|::ExecutionCalls::NeedsProviders;
     let init_status: u8 = match dispatch in |report|::ExecutionCalls::Refused {
         true -> INIT_ERR_MALFORMED,
         false -> init_with_requests(semantic, selected, tables, catalog_bufs, work_budget, input, spans, bytes, calls, vm)
@@ -4430,17 +4466,23 @@ machine execute_selected(
         dispatch in |report|::ExecutionCalls::Refused -> RunEvent::SynchronizationRefused,
         init_status == INIT_ERR_UNAVAILABLE -> RunEvent::Unavailable,
         init_status != INIT_OK -> RunEvent::Malformed { code: 138u8 },
-        dispatch in |report|::ExecutionCalls::NeedsProviders && (!|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable vm.provider_machines, selected.counts.boundary_machine_count) || !install_provider_machines_into_opt(semantic, target, selected, tables, catalog_bufs, @mutable vm.provider_machines)) ->
+        needs_providers && (!|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable vm.provider_machines, selected.counts.boundary_machine_count) || !install_provider_machines_into_opt(semantic, target, selected, tables, catalog_bufs, @mutable vm.provider_machines)) ->
             RunEvent::SynchronizationRefused,
         _ -> {
-            match dispatch {
-                |report|::ExecutionCalls::NeedsProviders -> {
+            match needs_providers {
+                true -> {
                     vm.provider_count = selected.counts.boundary_machine_count;
                 },
-                |report|::ExecutionCalls::Ready -> {},
-                |report|::ExecutionCalls::Refused -> {}
+                false -> {}
             };
-            let event: RunEvent = step_until_event(semantic, selected, tables, catalog_bufs, vm, calls, @mutable input.pending);
+            let event: RunEvent = match review.can_exit && (!input.isolated_process || !|providers|::install_process_exits(
+                    selected,
+                    |st|::catalog_boundary_machines(catalog_bufs),
+                    vm
+                )) {
+                true -> RunEvent::SynchronizationRefused,
+                false -> step_until_event(semantic, selected, tables, catalog_bufs, vm, calls, @mutable input.pending)
+            };
             match input.pending.available {
                 true -> {
                     vm.waiting.summary = $selected;
@@ -4580,6 +4622,7 @@ public machine execute_artifact(
                                     mutable selected: |mi|::ModuleSummary = summary;
                                     selected.entry = |prefix|::CallableEntry::Machine { id: contract.entry };
                                     mutable input: EntryInput = saved_entry_input(semantic, names, contract.schema_application, cli_schema);
+                                    input.isolated_process = true;
                                     let span_count: u64 = match input.linux_cli {
                                         true -> spans.length,
                                         false -> 0

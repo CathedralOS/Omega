@@ -40,6 +40,8 @@ use {terminal_work}/meter.omg;
 use {wire}/record_views.omg as views;
 use boundaries.omg as bounds;
 use engine.omg as eng;
+use installed_providers.omg as providers;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use engine/indexing.omg as eng_idx;
 use engine/paths_and_views.omg as eng_paths;
 use engine/scalar_and_atomic_ops.omg as eng_scalar;
@@ -5412,6 +5414,59 @@ public machine test_linux_cli_rejects_wrong_shape_or_entry_obligations(
     }
 }
 
+public machine test_standalone_exit_grant_expires_on_rejected_launch(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    |st|::reset_interpreter_state(@mutable bufs.vm);
+    let summary: |mi|::ModuleSummary = make_single_machine_summary(2u64, 0u64);
+    mutable boundaries: [|st|::CatalogBoundaryRow; 2];
+    boundaries[0].boundary_id = 800u64;
+    boundaries[0].external_completion_requirement = 800u64;
+    boundaries[0].requirement_kind = |access_calling|::BOUNDARY_REQUIREMENT_TRAIT;
+    boundaries[0].role = |access_calling|::BOUNDARY_ROLE_CALLABLE;
+    boundaries[0].completion = |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT;
+    boundaries[0].parameter_count = 1u64;
+    boundaries[0].scalar_parameter_count = 1u64;
+    boundaries[1] = boundaries[0];
+    boundaries[1].execution.tag = |execution|::HOSTED_PRIMITIVE;
+    boundaries[1].boundary_id = 801u64;
+    bufs.vm.provider_count = 2u64;
+    require_ok(|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.provider_machines, 2u64));
+    require_ok(!|providers|::install_process_exits(@summary, @boundaries[..], @mutable bufs.vm));
+    require_ok(!bufs.vm.has_process_domain && bufs.vm.external_grant_count == 0u64);
+    require_ok(|st|::opt_set_at::<u64>(@mutable bufs.vm.provider_machines, 0u64, 9u64));
+    require_ok(|providers|::install_process_exits(@summary, @boundaries[..], @mutable bufs.vm));
+    require_ok(|st|::admits_external_completion_vm(@bufs.vm, 800u64, |st|::EXTERNAL_COMPLETION_PROCESS_EXIT));
+    require_ok(!|st|::admits_external_completion_vm(@bufs.vm, 801u64, |st|::EXTERNAL_COMPLETION_PROCESS_EXIT));
+    let event: |eng|::RunEvent = run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT, scalar_i32_type(), 19u64, 0u64);
+    require_ok(
+        match event {
+            |eng|::RunEvent::ExternalCompletion { code,.. } -> code == 19i32,
+            _ -> false
+        }
+    );
+    require_ok(bufs.vm.external_completion.phase in |st|::CompletionPhase::Completed);
+    mutable metadata: |mi|::EntryMetadataBuffer;
+    let refused: |eng|::RunEvent = |eng|::execute_compilation(
+        "",
+        summary.identity.program_fingerprint,
+        1u64,
+        "linux_x86_64",
+        100u64,
+        @mutable bufs.identities[..],
+        @mutable bufs.semantic[..],
+        @mutable metadata,
+        @mutable bufs.tables,
+        @mutable bufs.catalog_bufs,
+        @mutable bufs.vm
+    );
+    require_ok(refused in |eng|::RunEvent::InvalidArtifact);
+    require_ok(!bufs.vm.has_process_domain && bufs.vm.external_grant_count == 0u64 && bufs.vm.external_completion.phase in |st|::CompletionPhase::Absent);
+}
+
 public machine test_linux_cli_refuses_unsupported_target_and_untrusted_artifact(
     bufs: @mutable EngineTestBufs
 )
@@ -7402,6 +7457,7 @@ machine run_external_completion_fixture(
     register_boundary(bufs, 0u64, 800u64, 0u32);
     let boundaries: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     boundaries[0u64].completion = boundary_completion;
+    boundaries[0u64].external_completion_requirement = 800u64;
     let blocks_offset: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 780u64, 1u64, arg_type, arg_low, arg_high);
@@ -7425,11 +7481,14 @@ public machine test_external_completion_and_eliminate_empty(
     satisfies EngineTests::ops_safety
     terminates?
     crashes? Trap {
+    mutable fingerprint: [u8; 32];
+    mutable different: [u8; 32];
+    different[31] = 1u8;
     // Missing grant -> SynchronizationRefused and external_completion stays absent.
     |st|::reset_interpreter_state(@mutable bufs.vm);
-    |st|::set_process_exit_context(@mutable bufs.vm, 0x1234u64, true, 7u64);
+    |st|::set_process_exit_context(@mutable bufs.vm, fingerprint, true, 7u64);
     require_ok(is_sync_refused(run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT, scalar_i32_type(), 5u64, 0u64)));
-    require_ok(!bufs.vm.external_completion.present);
+    require_ok(bufs.vm.external_completion.phase in |st|::CompletionPhase::Absent);
 
     // Admitted grant with negative i32 code (-7) -> ExternalCompletion and recorded metadata.
     require_ok(|st|::install_external_completion_grant(
@@ -7438,7 +7497,7 @@ public machine test_external_completion_and_eliminate_empty(
             active: true,
             boundary_id: 800u64,
             completion_kind: |st|::EXTERNAL_COMPLETION_PROCESS_EXIT,
-            program_semantic_hash: 0x1234u64,
+            program_fingerprint: fingerprint,
             has_process_domain: true,
             process_domain_id: 7u64
         }
@@ -7458,23 +7517,32 @@ public machine test_external_completion_and_eliminate_empty(
             crash Trap;
         }
     };
-    require_ok(bufs.vm.external_completion.present && bufs.vm.external_completion.edge_id == 930u64 && bufs.vm.external_completion.boundary_id == 800u64
+    require_ok(bufs.vm.external_completion.phase in |st|::CompletionPhase::Completed && bufs.vm.external_completion.edge_id == 930u64 && bufs.vm.external_completion.boundary_id == 800u64
         && bufs.vm.external_completion.return_code == -7i32);
 
+    mutable forwarded: |st|::ExternalCompletionRecord = bufs.vm.external_completion;
+    bufs.vm.external_completion.phase = |st|::CompletionPhase::Forwarding;
+    forwarded.return_code = 0i32;
+    require_ok(!|st|::complete_process_exit(@mutable bufs.vm, forwarded, true));
+    forwarded.return_code = -7i32;
+    require_ok(|st|::complete_process_exit(@mutable bufs.vm, forwarded, true));
+    require_ok(!|st|::complete_process_exit(@mutable bufs.vm, forwarded, true));
+    bufs.vm.external_completion = |st|::ExternalCompletionRecord { .. };
+
     // Wrong process_domain_id, wrong semantic hash, missing process domain -> SynchronizationRefused.
-    |st|::set_process_exit_context(@mutable bufs.vm, 0x1234u64, true, 8u64);
+    |st|::set_process_exit_context(@mutable bufs.vm, fingerprint, true, 8u64);
     require_ok(is_sync_refused(run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT, scalar_i32_type(), 0u64, 0u64)));
-    |st|::set_process_exit_context(@mutable bufs.vm, 0x9999u64, true, 7u64);
+    |st|::set_process_exit_context(@mutable bufs.vm, different, true, 7u64);
     require_ok(is_sync_refused(run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT, scalar_i32_type(), 0u64, 0u64)));
-    |st|::set_process_exit_context(@mutable bufs.vm, 0x1234u64, false, 7u64);
+    |st|::set_process_exit_context(@mutable bufs.vm, fingerprint, false, 7u64);
     require_ok(is_sync_refused(run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT, scalar_i32_type(), 0u64, 0u64)));
 
     // Wrong boundary completion kind and wrong scalar arg type (u64 vs i32) -> Malformed.
-    |st|::set_process_exit_context(@mutable bufs.vm, 0x1234u64, true, 7u64);
+    |st|::set_process_exit_context(@mutable bufs.vm, fingerprint, true, 7u64);
     require_ok(is_malformed(run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_NORMAL_RETURN, scalar_i32_type(), 0u64, 0u64)));
     require_ok(is_malformed(run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT, scalar_u64_type(), 0u64, 0u64)));
 
-    // Provider-bound ProcessExit boundary fails closed as Unavailable until completion calls are wired.
+    // A selected provider whose machine is missing must not fall through to a host exit.
     mutable prov_writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_identity_string(@mutable prov_writer, @mutable bufs.semantic[..], @mutable bufs.identities[..], 0u64, "process_exit");
     let prov_empty: u64 = prov_writer.offset;

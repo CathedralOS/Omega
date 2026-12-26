@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use memory/storage.omg as st;
 use installed_providers.omg as providers;
 use engine_test.omg as fixtures;
@@ -30,22 +31,16 @@ public machine test_install_joins_the_selected_target_schema_and_body(
     };
     bufs.tables.services[0].service_id = 11;
     bufs.tables.services[0].identity = 2;
-    let cat_33: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_33[0].has_owning_service = true;
-    let cat_34: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_34[0].owning_service = 11;
-    let cat_35: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_35[0].boundary_id = 19;
-    let cat_36: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_36[0].role = |calling|::BOUNDARY_ROLE_CALLABLE;
-    let cat_37: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_37[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
-    let cat_38: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_38[0].unconditional_termination = true;
-    let cat_39: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_39[0].body.machine_id = 43;
-    let cat_40: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_40[0].contract.termination = |contracts|::TERMINATION_TERMINATES;
+    mutable boundaries: [|st|::CatalogBoundaryRow; 2];
+    boundaries[0].has_owning_service = true;
+    boundaries[0].owning_service = 11;
+    boundaries[0].boundary_id = 19;
+    boundaries[0].role = |calling|::BOUNDARY_ROLE_CALLABLE;
+    boundaries[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
+    boundaries[0].unconditional_termination = true;
+    mutable implementations: [|st|::CatalogMachineRow; 1];
+    implementations[0].body.machine_id = 43;
+    implementations[0].contract.termination = |contracts|::TERMINATION_TERMINATES;
     bufs.tables.service_schemas[0].declaration = 1;
     bufs.tables.service_schemas[0].application = 2;
     bufs.tables.provider_selections[0].target_start = 1;
@@ -65,119 +60,56 @@ public machine test_install_joins_the_selected_target_schema_and_body(
     let text: @[u8] = "_linux_x86_64";
     let target: @[u8] = "linux_x86_64";
     // Independent composition must refuse even with a matching target and body.
-    |fixtures|::require_ok(!|providers|::install(
-        text,
-        target,
-        @counts,
-        @bufs.tables,
-        |st|::catalog_boundary_machines(@bufs.catalog_bufs),
-        |st|::catalog_machines(@bufs.catalog_bufs),
-        @mutable bodies[..]
-    ));
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..]));
     bufs.tables.provider_selections[0].composition_mode = 1u8;
-    |fixtures|::require_ok(|providers|::install(
-        text,
-        target,
-        @counts,
-        @bufs.tables,
-        |st|::catalog_boundary_machines(@bufs.catalog_bufs),
-        |st|::catalog_machines(@bufs.catalog_bufs),
-        @mutable bodies[..]
-    ) && bodies[0] == 43);
-    |fixtures|::require_ok(!|providers|::install(
-        text,
-        "linux_arm64",
-        @counts,
-        @bufs.tables,
-        |st|::catalog_boundary_machines(@bufs.catalog_bufs),
-        |st|::catalog_machines(@bufs.catalog_bufs),
-        @mutable bodies[..]
-    ));
-    |fixtures|::require_ok(!|providers|::install(
-        text,
-        target,
-        @counts,
-        @bufs.tables,
-        |st|::catalog_boundary_machines(@bufs.catalog_bufs),
-        |st|::catalog_machines(@bufs.catalog_bufs),
-        @mutable bodies[..0]
-    ));
+    |fixtures|::require_ok(|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..])
+        && bodies[0] == 43);
+    |fixtures|::require_ok(!|providers|::install(text, "linux_arm64", @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..]));
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..0]));
     bufs.tables.services[0].identity = 9;
-    |fixtures|::require_ok(!|providers|::install(
-        text,
-        target,
-        @counts,
-        @bufs.tables,
-        |st|::catalog_boundary_machines(@bufs.catalog_bufs),
-        |st|::catalog_machines(@bufs.catalog_bufs),
-        @mutable bodies[..]
-    ));
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..]));
     bufs.tables.services[0].identity = 2;
     counts.provider_selection_count = 2;
     bufs.tables.provider_selections[1] = bufs.tables.provider_selections[0];
-    |fixtures|::require_ok(!|providers|::install(
-        text,
-        target,
-        @counts,
-        @bufs.tables,
-        |st|::catalog_boundary_machines(@bufs.catalog_bufs),
-        |st|::catalog_machines(@bufs.catalog_bufs),
-        @mutable bodies[..]
-    ));
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..]));
     counts.provider_selection_count = 1;
     counts.provider_candidate_count = 2;
     bufs.tables.provider_candidates[1] = bufs.tables.provider_candidates[0];
-    |fixtures|::require_ok(!|providers|::install(
-        text,
-        target,
-        @counts,
-        @bufs.tables,
-        |st|::catalog_boundary_machines(@bufs.catalog_bufs),
-        |st|::catalog_machines(@bufs.catalog_bufs),
-        @mutable bodies[..]
-    ));
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..]));
     bufs.tables.provider_candidates[1].provider_declaration = 5;
-    |fixtures|::require_ok(|providers|::install(
-        text,
-        target,
-        @counts,
-        @bufs.tables,
-        |st|::catalog_boundary_machines(@bufs.catalog_bufs),
-        |st|::catalog_machines(@bufs.catalog_bufs),
-        @mutable bodies[..]
-    ));
+    |fixtures|::require_ok(|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..]));
     bufs.tables.provider_candidates[0].receiving_application = 9;
-    |fixtures|::require_ok(!|providers|::install(
-        text,
-        target,
-        @counts,
-        @bufs.tables,
-        |st|::catalog_boundary_machines(@bufs.catalog_bufs),
-        |st|::catalog_machines(@bufs.catalog_bufs),
-        @mutable bodies[..]
-    ));
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..]));
     bufs.tables.provider_candidates[0].receiving_application = 2;
-    let cat_80: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_80[0].contract.termination = |contracts|::TERMINATION_NO_GUARANTEE;
-    |fixtures|::require_ok(!|providers|::install(
-        text,
-        target,
-        @counts,
-        @bufs.tables,
-        |st|::catalog_boundary_machines(@bufs.catalog_bufs),
-        |st|::catalog_machines(@bufs.catalog_bufs),
-        @mutable bodies[..]
-    ));
-    let cat_82: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_82[0].contract.termination = |contracts|::TERMINATION_TERMINATES;
+    implementations[0].contract.termination = |contracts|::TERMINATION_NO_GUARANTEE;
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..]));
+    implementations[0].contract.termination = |contracts|::TERMINATION_TERMINATES;
+    // The provider returns Never. Its primitive completes the public
+    // requirement and therefore needs no second provider candidate.
+    counts.provider_candidate_count = 1;
+    counts.boundary_machine_count = 2;
+    boundaries[0].scalar_parameter_count = 1;
+    boundaries[0].parameter_count = 1;
+    boundaries[0].result_tag = |contracts|::MACHINE_RESULT_STRUCTURAL;
+    boundaries[0].result_structural_type = 23;
+    boundaries[0].completion = |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT;
+    boundaries[0].external_completion_requirement = 19;
+    boundaries[1] = boundaries[0];
+    boundaries[1].execution.tag = |execution|::HOSTED_PRIMITIVE;
+    boundaries[1].boundary_id = 20;
+    implementations[0].contract.scalar_parameter_count = 1;
+    implementations[0].contract.result_tag = |contracts|::MACHINE_RESULT_STRUCTURAL;
+    implementations[0].contract.result_structural_type_id = 23;
+    mutable installed: [u64; 2] = [0u64, 99u64];
+    |fixtures|::require_ok(|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
+    |fixtures|::require_ok(installed[0] == 43 && installed[1] == 0);
+    implementations[0].contract.result_structural_type_id = 27;
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
+    implementations[0].contract.result_structural_type_id = 23;
+    boundaries[0].completion = |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN;
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
+    boundaries[0].completion = |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT;
+    counts.boundary_machine_count = 1;
     counts.machine_count = 0;
-    |fixtures|::require_ok(!|providers|::install(
-        text,
-        target,
-        @counts,
-        @bufs.tables,
-        |st|::catalog_boundary_machines(@bufs.catalog_bufs),
-        |st|::catalog_machines(@bufs.catalog_bufs),
-        @mutable bodies[..]
-    ));
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..]));
 }

@@ -10,6 +10,14 @@ contract. Its schema application determines whether to supply the shared
 argument list, including when the list is empty. Both routes use the same
 entry initialization and validate the same parameter shape.
 
+For a standalone process exit, [provider installation](installed_providers.omg)
+joins the selected target to the checked provider body. The interpreter calls
+that body with the original signed status. Its hosted primitive completes the
+public requirement in this guest's process domain. The [interpreter state](memory/storage.omg)
+keeps the public call site and status through the transfer, rejects a changed
+status or a second completion, and retires the grants on the next launch.
+Record calls and test callbacks receive no implicit exit authority.
+
 The engine lends a buffer to the [artifact inspector](../compiler/psi/artifact/codec/inspection/module_inspection.omg).
 The [run command](../../application/commands/run/run.omg) and
 [Build receiver](../../application/project_build/entry/activation/receiver_inputs.omg)
