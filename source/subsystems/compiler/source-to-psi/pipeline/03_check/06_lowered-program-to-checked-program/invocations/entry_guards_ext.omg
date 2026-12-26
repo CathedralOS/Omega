@@ -933,6 +933,27 @@ public machine prove_entry_cond_orders(
         }
     }
 
+    // Slice elements can change through a mutable reference. The length
+    // belongs to the stable descriptor, not to any of those elements.
+    machine caller_length_subject(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        collection: u32
+    ) -> |ir|::GuardSubject {
+        // Only a window with both endpoints omitted preserves the length
+        // by construction. A subrange needs its own bound.
+        let view: |ir|::LoweredInst = inst_at(program, collection);
+        let base: u32 = match view.op == |ir|::OP_COLLECTION_WINDOW && view.arg_b == 0u32 && view.imm_u64 == 0u64 {
+            true -> view.arg_a,
+            false -> collection
+        };
+        let local: u32 = |bounds|::stable_collection_local(program, facts, base);
+        match local != 0u32 {
+            true -> |ir|::GuardSubject { local: local, field: 0u32, is_length: true },
+            false -> |ir|::GuardSubject { .. }
+        }
+    }
+
     machine caller_subject_for_arg(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -944,18 +965,17 @@ public machine prove_entry_cond_orders(
             true -> empty,
             false ->
                 match {
-                    want.is_length && want.field == 0u32 -> {
-                        let col: u32 = |bounds|::stable_collection_local(program, facts, arg_val);
-                        match col != 0u32 && root_local_is_immutable_shared(program, facts, col) {
-                            true -> |ir|::GuardSubject { local: col, field: 0u32, is_length: true },
-                            false -> empty
-                        }
-                    },
+                    want.is_length && want.field == 0u32 -> caller_length_subject(program, facts, arg_val),
                     !want.is_length && want.field == 0u32 -> {
+                        // A scalar count can be the caller's length, directly
+                        // or through an immutable binding with a unique store.
+                        let value: |ir|::LoweredInst = inst_at(program, immutable_origin(program, arg_val, 4u8));
                         let loc: u32 = |bounds|::stable_local(program, arg_val);
-                        match loc != 0u32 && root_local_is_immutable_shared(program, facts, loc) {
-                            true -> |ir|::GuardSubject { local: loc, field: 0u32, is_length: false },
-                            false -> empty
+                        match {
+                            value.op == |ir|::OP_COLLECTION_LENGTH -> caller_length_subject(program, facts, value.arg_a),
+                            loc != 0u32 && root_local_is_immutable_shared(program, facts, loc) ->
+                                |ir|::GuardSubject { local: loc, field: 0u32, is_length: false },
+                            _ -> empty
                         }
                     },
                     !want.is_length && want.field > 0u32 -> {
@@ -1474,7 +1494,7 @@ machine peel_unsigned_widen_value(
     }
 }
 
-machine peel_bool_def(
+machine immutable_origin(
     program: @|ir|::LoweredProgram,
     value: u32,
     fuel: u8
@@ -1485,7 +1505,7 @@ machine peel_bool_def(
         false -> {
             let init: u32 = |bounds|::unique_immutable_init(program, value);
             match init != 0u32 && init != value {
-                true -> peel_bool_def(program, init, fuel - 1u8),
+                true -> immutable_origin(program, init, fuel - 1u8),
                 false -> value
             }
         }
@@ -1559,7 +1579,7 @@ machine match_eq_leaf(
     expr_id: u32,
     target_val: u32
 ) -> EqLeafConst {
-    let resolved_expr: u32 = peel_bool_def(program, expr_id, 4u8);
+    let resolved_expr: u32 = immutable_origin(program, expr_id, 4u8);
     let row: |ir|::LoweredInst = inst_at(program, resolved_expr);
     transition row.op != |ir|::OP_EQ || row.arg_a == 0u32 || row.arg_b == 0u32 {
         true -> EqLeafConst { .. },
@@ -1592,7 +1612,7 @@ machine scan_or_eq_spine(
     transition fuel == 0u8 || cur_id == 0u32 {
         true -> EqDisjResult { .. },
         false -> {
-            let resolved_id: u32 = peel_bool_def(program, cur_id, 4u8);
+            let resolved_id: u32 = immutable_origin(program, cur_id, 4u8);
             let leaf: EqLeafConst = match_eq_leaf(program, facts, verdict, resolved_id, target_val);
             transition leaf.matched {
                 true -> {
@@ -1682,7 +1702,7 @@ machine unwrap_negated_bool_expr(
     program: @|ir|::LoweredProgram,
     expr_id: u32
 ) -> u32 {
-    let resolved: u32 = peel_bool_def(program, expr_id, 4u8);
+    let resolved: u32 = immutable_origin(program, expr_id, 4u8);
     let row: |ir|::LoweredInst = inst_at(program, resolved);
     match row.op == |ir|::OP_LOG_NOT && row.arg_a != 0u32 {
         true -> row.arg_a,
@@ -1746,7 +1766,7 @@ machine branch_proves_eq_disj(
         excluded_val
     );
     let resolved_false: u32 = match !hit_direct && direct_false != 0u32 {
-        true -> peel_bool_def(program, direct_false, 4u8),
+        true -> immutable_origin(program, direct_false, 4u8),
         false -> 0u32
     };
     let false_row: |ir|::LoweredInst = inst_at(program, resolved_false);

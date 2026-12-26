@@ -311,6 +311,100 @@ public machine test_boolean_parameter_guarantees_need_every_normal_return()
     };
 }
 
+public machine test_conditional_order_forwards_stable_slice_lengths()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move owned;
+            expect(
+                "machine hash_one_entry(use_idx: bool8, slots: @mutable [u64], index: u64, count: u64) requires index < count requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64], index: u64) requires index <= entries.length requires !use_idx || entries.length <= slots.length { match index < entries.length { true -> hash_one_entry(use_idx, slots, index, entries.length), false -> {} }; }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64]) requires !use_idx || entries.length <= slots.length { match slots.length > 0u64 { true -> { slots[0u64] = 1u64; }, false -> {} }; take(use_idx, entries.length, slots); }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64]) requires !use_idx || entries.length <= slots.length { let size: u64 = entries.length; take(use_idx, size, slots); }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, capacity: u64) requires !use_idx || count <= capacity {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64]) requires !use_idx || entries.length <= slots.length { take(use_idx, entries.length, slots.length); }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count < slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64]) requires !use_idx || entries.length < slots.length { take(use_idx, entries.length, slots); }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64], other: @[u8]) requires !use_idx || entries.length <= slots.length { take(use_idx, other.length, slots); }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64], other: bool8) requires !use_idx || entries.length <= slots.length { take(other, entries.length, slots); }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64], other: @mutable [u64]) requires !use_idx || entries.length <= slots.length { take(use_idx, entries.length, other); }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64]) requires !use_idx || entries.length <= slots.length { match slots.length > 0u64 { true -> { take(use_idx, entries.length, @mutable slots[1u64..]); }, false -> {} }; take(use_idx, entries.length, slots); }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count < slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64]) requires !use_idx || entries.length <= slots.length { take(use_idx, entries.length, slots); }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64], spare: u64) requires !use_idx || entries.length <= slots.length requires entries.length < 18446744073709551615u64 { take(use_idx, entries.length + 1u64, slots); }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64]) requires !use_idx || entries.length <= slots.length { mutable size: u64 = entries.length; size = 18446744073709551615u64; take(use_idx, size, slots); }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64]) requires !use_idx || entries.length <= slots.length { let second: u64 = entries.length; let third: u64 = second; take(use_idx, third, slots); }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64]) requires !use_idx || entries.length <= slots.length { take(use_idx, entries.length, @mutable slots[..]); }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64]) requires !use_idx || entries.length <= slots.length { take(use_idx, entries.length, @mutable slots[0u64..0u64]); }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(use_idx: bool8, count: u64, slots: @mutable [u64]) requires !use_idx || count <= slots.length {} machine step(entries: @[u8], use_idx: bool8, slots: @mutable [u64]) requires !use_idx || entries.length <= slots.length { mutable size: u64 = entries.length; size = 18446744073709551615u64; let other: u64 = size; take(use_idx, other, slots); }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
+}
+
 public machine test_conditional_order_needs_the_flag_or_bound_on_every_edge()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
