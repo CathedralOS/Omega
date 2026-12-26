@@ -9162,6 +9162,63 @@ machine verify_native_rejection_standalone(
     }
 }
 
+// Saved builds print an executable line, without a source-build report.
+// Check the reported path against the gate-owned destination. Never launch
+// or open an arbitrary path taken from a compiler's stdout.
+public machine saved_native_receipt_matches(
+    stdout: @[u8],
+    expected: @[u8],
+    windows: bool8
+) -> bool8
+    reaches none {
+    expected.length > 0 && scan(stdout, expected, windows, 0, false)
+
+    machine scan(
+        text: @[u8],
+        expected: @[u8],
+        windows: bool8,
+        offset: u64,
+        found: bool8
+    ) -> bool8
+        requires offset <= text.length
+        terminates by text.length - offset
+        reaches none {
+        transition offset == text.length {
+            true -> found,
+            false -> {
+                let boundary: |byte_text|::LineBoundary = |byte_text|::line_boundary(text, offset);
+                let line: @[u8] = @text[offset..boundary.end];
+                let marker: @[u8] = "executable ";
+                transition {
+                    !|byte_text|::starts_with(line, marker) -> scan(text, expected, windows, boundary.next, found),
+                    found || marker.length > line.length -> false,
+                    !same_path(@line[marker.length..], expected, windows, 0) -> false,
+                    _ -> scan(text, expected, windows, boundary.next, true)
+                }
+            }
+        }
+    }
+
+    machine same_path(
+        actual: @[u8],
+        expected: @[u8],
+        windows: bool8,
+        index: u64
+    ) -> bool8
+        requires index <= actual.length
+        terminates by actual.length - index
+        reaches none {
+        transition {
+            actual.length != expected.length -> false,
+            index >= actual.length -> true,
+            index >= expected.length -> false,
+            actual[index] == expected[index] || (windows && (actual[index] == 47 || actual[index] == 92) && (expected[index] == 47 || expected[index] == 92)) ->
+                same_path(actual, expected, windows, index + 1),
+            _ -> false
+        }
+    }
+}
+
 // Compare the identity of one artifact across readers. A different producer
 // may publish a different program fingerprint for the same source.
 public machine same_inspection_identity(
