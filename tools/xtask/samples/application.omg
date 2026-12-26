@@ -9716,23 +9716,32 @@ machine verify_saved_psi_inspection(
                                     },
                                     false -> {
                                         let altered: @[u8] = arena_slice(@destination_path);
-                                        let rejected: SampleOutcome = blocks? check_rejection(
-                                            omega_bin,
-                                            peer_bin,
-                                            library_root,
-                                            worker_threads,
-                                            sample_directory,
-                                            inspect_directory,
-                                            match tamper_artifact {
-                                                true -> altered,
-                                                false -> artifact_path
-                                            },
-                                            match tamper_artifact {
-                                                true -> profile_path,
-                                                false -> altered
-                                            },
-                                            manifest
-                                        );
+                                        let rejected: SampleOutcome = match tamper_artifact {
+                                            true ->
+                                                blocks? check_rejection(
+                                                    omega_bin,
+                                                    peer_bin,
+                                                    library_root,
+                                                    worker_threads,
+                                                    sample_directory,
+                                                    inspect_directory,
+                                                    altered,
+                                                    profile_path,
+                                                    manifest
+                                                ),
+                                            false ->
+                                                blocks? check_rejection(
+                                                    omega_bin,
+                                                    peer_bin,
+                                                    library_root,
+                                                    worker_threads,
+                                                    sample_directory,
+                                                    inspect_directory,
+                                                    artifact_path,
+                                                    altered,
+                                                    manifest
+                                                )
+                                        };
                                         |page_arena|::arena_close(move destination_path);
                                         move rejected
                                     }
