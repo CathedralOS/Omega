@@ -92,7 +92,7 @@ struct Binding {
 /// borrow the checked rows instead of hashing and searching the graph again.
 pub(crate) struct Bindings {
     machine: MachineId,
-    rows: Vec<(ObligationId, Binding)>, // Sorted by ObligationId (IdTable iteration order) for binary search.
+    rows: arena::FlatFnvMap<u64, Binding>,
     contains_preserving_cycle: InlineBitset, // Set for each cycle_index whose Preserving-only subgraph still has a cycle.
 }
 
@@ -105,9 +105,8 @@ impl Bindings {
     ) -> Checked<(Binding, &'a TerminalNaturalCycle)> {
         let binding = self
             .rows
-            .binary_search_by_key(&obligation, |(id, _)| *id)
-            .ok()
-            .map(|position| self.rows[position].1)
+            .get(obligation.get())
+            .copied()
             .filter(|binding| self.machine == machine.id && binding.component == component)
             .ok_or_else(|| {
                 foreign(
@@ -146,8 +145,8 @@ struct DescriptorInterval {
 
 pub(crate) struct Plan {
     bindings: std::sync::Arc<Bindings>,
-    descriptors: Vec<DescriptorInterval>, // Storage intervals that must stay unmodified between observation and use.
-    pure_callees: Vec<MachineId>, // Deduplicated callees invoked inside rank expressions; checked pure/terminating at admit time.
+    descriptors: std::sync::Arc<[DescriptorInterval]>, // Storage intervals that must stay unmodified between observation and use.
+    pure_callees: std::sync::Arc<[MachineId]>, // Deduplicated callees invoked inside rank expressions; checked pure/terminating at admit time.
     verify_sync_retry: bool, // True when this machine relies on `TerminalRankedScc::SynchronizationRetry`.
 }
 
@@ -178,7 +177,7 @@ impl Plan {
                 sync_cycles,
             )?;
         }
-        for &callee in &self.pure_callees {
+        for &callee in self.pure_callees.iter() {
             if callee == self.bindings.machine {
                 return Err(foreign(
                     self.bindings.machine,
@@ -210,7 +209,7 @@ impl Plan {
                 ));
             }
         }
-        for interval in &self.descriptors {
+        for interval in self.descriptors.iter() {
             let kept = match interval.kind {
                 ObservedStorageKind::Extent => storage.rank_descriptor_kept(
                     references,
@@ -312,11 +311,11 @@ pub(crate) fn form(
         return Ok(Plan {
             bindings: std::sync::Arc::new(Bindings {
                 machine: machine.id,
-                rows: Vec::new(),
+                rows: arena::FlatFnvMap::new(),
                 contains_preserving_cycle: InlineBitset::new(),
             }),
-            descriptors: Vec::new(),
-            pure_callees: Vec::new(),
+            descriptors: std::sync::Arc::from([]),
+            pure_callees: std::sync::Arc::from([]),
             verify_sync_retry: true,
         });
     }
@@ -534,7 +533,7 @@ pub(crate) fn form(
     }
     let mut bindings = Bindings {
         machine: machine.id,
-        rows: Vec::with_capacity(expected.len()),
+        rows: arena::FlatFnvMap::with_capacity(expected.len()),
         contains_preserving_cycle,
     };
     if expected.is_empty() {
@@ -587,8 +586,7 @@ pub(crate) fn form(
                     "ranking obligation is duplicate, stale, surplus or at another point",
                 ));
             }
-            // IdTable iteration is in identity order, ready for binary lookup.
-            bindings.rows.push((obligation, expected[index].2));
+            bindings.rows.insert(obligation.get(), expected[index].2);
         }
         if !claimed.all_set(expected.len()) {
             return Err(foreign(
@@ -605,8 +603,8 @@ pub(crate) fn form(
     }
     Ok(Plan {
         bindings: std::sync::Arc::new(bindings),
-        descriptors,
-        pure_callees,
+        descriptors: std::sync::Arc::from(descriptors),
+        pure_callees: std::sync::Arc::from(pure_callees),
         verify_sync_retry: false,
     })
 }
@@ -744,14 +742,16 @@ pub(crate) fn settle_comparisons(
             RefusalReason::Unproved(NoDerivation | NoRuleForGoalForm | OrderCounterexample)
         )
     };
-    if !bindings.rows.iter().any(|(id, binding)| {
+    if !bindings.rows.iter().any(|&(raw_id, binding)| {
+        let id = ObligationId::new(raw_id).expect("nonzero obligation");
         binding.comparison.is_some()
-            && matches!(&decided[slot(*id)], Some(Err(error)) if missing(error))
+            && matches!(&decided[slot(id)], Some(Err(error)) if missing(error))
     }) {
         return Ok(());
     }
     let mut members = vec![(None, Vec::new()); cycles(machine).len()];
-    for &(id, binding) in &bindings.rows {
+    for &(raw_id, binding) in bindings.rows.iter() {
+        let id = ObligationId::new(raw_id).expect("nonzero obligation");
         let (relation, edges) = &mut members[binding.cycle];
         if let Some(edge) = binding.comparison {
             edges.push((id, edge));

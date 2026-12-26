@@ -81,7 +81,7 @@ fn retained_bytes(graph: &Graph) -> usize {
     std::mem::size_of::<Graph>()
         + graph.dominance.capacity()
             * std::mem::size_of::<terminal_semantics::control_graph::DominanceInterval>()
-        + graph.ordered.capacity() * std::mem::size_of::<BlockId>()
+        + graph.ordered.len() * std::mem::size_of::<BlockId>()
         + graph.operations.capacity() * std::mem::size_of::<Option<(BlockId, usize)>>()
         + graph.incoming_offsets.capacity() * std::mem::size_of::<usize>()
         + graph.predecessor_blocks.capacity() * std::mem::size_of::<BlockId>()
