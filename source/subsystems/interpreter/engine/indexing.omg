@@ -788,6 +788,7 @@ machine decode_fast_op(
     let sres_ty: |places|::ScalarTypeWire = site.scalar.scalar_type;
     mutable r: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
     transition {
+        site.qualification_start != 0 -> none,
         tag == 1u8 && sres_id != 0u64 && |vals|::is_supported_scalar_type(sres_ty) -> {
             let st_r: |wire|::ReadU8Result = |wire|::read_u8(@mutable r, semantic);
             transition st_r.status == |codec|::CODEC_OK && (st_r.value == 1u8 || st_r.value == 2u8) {

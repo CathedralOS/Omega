@@ -430,6 +430,7 @@ public data CallFrame [copy] {
     result_value_id: u64;
     has_struct_result: bool8;
     result_place_id: u64;
+    result_qualification_start: u64;
     // Last allocated root and arena watermarks before binding this activation's arguments.
     root_base: u64;
     cell_base: u64;
@@ -1072,14 +1073,14 @@ public data InterpreterState [linear] {
 
     tmp_scalars: OptionalBuffer<|vals|::ScalarVal>;
     tmp_places: OptionalBuffer<PlaceBinding>;
-    tmp_place_quals: OptionalBuffer<PlaceQualificationSpans>;
+    tmp_place_quals: OptionalBuffer<ArgumentQualifications>;
     tmp_ids: OptionalBuffer<u64>;
 
     // Spilled arguments preserved across suspended InvokeOwned cleanup calls.
     cleanup_scalars: OptionalBuffer<|vals|::ScalarVal>;
     cleanup_scalar_top: u64;
     cleanup_places: OptionalBuffer<PlaceBinding>;
-    cleanup_place_quals: OptionalBuffer<PlaceQualificationSpans>;
+    cleanup_place_quals: OptionalBuffer<ArgumentQualifications>;
     cleanup_place_top: u64;
 
     // Projected ReleaseReference (108) and DecomposeStructuralValue (140) tracking.
@@ -1230,11 +1231,11 @@ public machine create_interpreter_state(
                             backing_roots: opt_empty::<u64>(),
                             tmp_scalars: opt_empty::<|vals|::ScalarVal>(),
                             tmp_places: opt_empty::<PlaceBinding>(),
-                            tmp_place_quals: opt_empty::<PlaceQualificationSpans>(),
+                            tmp_place_quals: opt_empty::<ArgumentQualifications>(),
                             tmp_ids: opt_empty::<u64>(),
                             cleanup_scalars: opt_empty::<|vals|::ScalarVal>(),
                             cleanup_places: opt_empty::<PlaceBinding>(),
-                            cleanup_place_quals: opt_empty::<PlaceQualificationSpans>(),
+                            cleanup_place_quals: opt_empty::<ArgumentQualifications>(),
                             tracked_paths: opt_empty::<TrackedPathEntry>()
                         }
                     }
@@ -1364,11 +1365,11 @@ public machine release_interpreter_state(
         tracked_paths
     } = move vm;
     opt_release::<TrackedPathEntry>(move tracked_paths);
-    opt_release::<PlaceQualificationSpans>(move cleanup_place_quals);
+    opt_release::<ArgumentQualifications>(move cleanup_place_quals);
     opt_release::<PlaceBinding>(move cleanup_places);
     opt_release::<|vals|::ScalarVal>(move cleanup_scalars);
     opt_release::<u64>(move tmp_ids);
-    opt_release::<PlaceQualificationSpans>(move tmp_place_quals);
+    opt_release::<ArgumentQualifications>(move tmp_place_quals);
     opt_release::<PlaceBinding>(move tmp_places);
     opt_release::<|vals|::ScalarVal>(move tmp_scalars);
     opt_release::<u64>(move backing_roots);
@@ -1687,11 +1688,11 @@ public machine reset_run_buffers(
     opt_clear::<u64>(@mutable vm.backing_roots);
     opt_clear::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
     opt_clear::<PlaceBinding>(@mutable vm.tmp_places);
-    opt_clear::<PlaceQualificationSpans>(@mutable vm.tmp_place_quals);
+    opt_clear::<ArgumentQualifications>(@mutable vm.tmp_place_quals);
     opt_clear::<u64>(@mutable vm.tmp_ids);
     opt_clear::<|vals|::ScalarVal>(@mutable vm.cleanup_scalars);
     opt_clear::<PlaceBinding>(@mutable vm.cleanup_places);
-    opt_clear::<PlaceQualificationSpans>(@mutable vm.cleanup_place_quals);
+    opt_clear::<ArgumentQualifications>(@mutable vm.cleanup_place_quals);
     opt_clear::<TrackedPathEntry>(@mutable vm.tracked_paths);
     vm.tracked_path_count = 0u64;
     vm.released_count = 0u64;
@@ -1809,6 +1810,13 @@ machine hash_slots_ready(
     reaches none {
     let slot_count: u64 = opt_len::<u32>(buffer);
     slot_count >= MIN_HASH_SLOTS && is_power_of_two(slot_count) && entry_count <= slot_count / 2u64
+}
+
+// Evaluated arguments live across successor cleanups. A cast belongs
+// to one transfer only, never to the destination place after binding.
+public data ArgumentQualifications [copy] {
+    carried: PlaceQualificationSpans;
+    cast_destination: u64;
 }
 
 public data PlaceQualificationSpans [copy] {
@@ -9247,7 +9255,7 @@ public machine ensure_tmp_place_slots(
 ) -> bool8
     reaches |vmem|::OsPageMemory {
     let base_ok: bool8 = opt_ensure_len_zeroed_in_place::<PlaceBinding>(@mutable vm.tmp_places, needed);
-    base_ok && (!vm.has_place_quals || opt_ensure_len_zeroed_in_place::<PlaceQualificationSpans>(@mutable vm.tmp_place_quals, needed))
+    base_ok && (!vm.has_place_quals || opt_ensure_len_zeroed_in_place::<ArgumentQualifications>(@mutable vm.tmp_place_quals, needed))
 }
 
 public machine set_tmp_place_plain(
@@ -9264,7 +9272,7 @@ public machine set_tmp_place_plain(
                 true -> {
                     match vm.has_place_quals {
                         true -> {
-                            _ = opt_set_at::<PlaceQualificationSpans>(@mutable vm.tmp_place_quals, slot, PlaceQualificationSpans { .. });
+                            _ = opt_set_at::<ArgumentQualifications>(@mutable vm.tmp_place_quals, slot, ArgumentQualifications { .. });
                         },
                         false -> {}
                     };

@@ -610,6 +610,7 @@ machine push_fast_callee_frame(
                                     frames_mut[fidx].result_value_id = fast.b;
                                     frames_mut[fidx].has_struct_result = fast.c != 0u64;
                                     frames_mut[fidx].result_place_id = fast.c;
+                                    frames_mut[fidx].result_qualification_start = 0u64;
                                     frames_mut[next_fidx].machine_idx = fast.a;
                                     frames_mut[next_fidx].machine_id = callee_id;
                                     frames_mut[next_fidx].blocks_start = callee_bstart;
@@ -2266,6 +2267,7 @@ machine hot_save_caller_frame(
     cf.result_value_id = fast.b;
     cf.has_struct_result = fast.c != 0u64;
     cf.result_place_id = fast.c;
+    cf.result_qualification_start = 0u64;
 }
 
 machine hot_init_callee_frame(
