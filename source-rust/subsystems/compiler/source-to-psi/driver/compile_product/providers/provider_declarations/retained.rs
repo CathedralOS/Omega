@@ -99,7 +99,7 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
                 ..
             } => {
                 let graph = if let Some(application) = application {
-                    Some(Box::new(
+                    Some(std::sync::Arc::new(
                         retained_application::reanchor_retained_application_for_receiving_sources(
                             application,
                             sources,
@@ -118,7 +118,7 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
             }
         };
         let provider_application_graph = if let Some(application) = &entry.provider_application {
-            Some(Box::new(
+            Some(std::sync::Arc::new(
                 retained_application::reanchor_retained_application_for_receiving_sources(
                     application,
                     sources,
@@ -134,7 +134,9 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
                       path: &str,
                       application: Option<Box<str>>,
                       application_graph: Option<
-            Box<crate::declaration_selection::product_operands::ProductStaticOperandGraph>,
+            std::sync::Arc<
+                crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+            >,
         >| {
             let source =
                 retained_application::receiving_file(sources, declaration.source(), scope)?

@@ -586,7 +586,7 @@ pub struct SourceImport {
     pub span: source_text::Span,
     pub target: SourceImportTarget,
     // A summary can be read before the syntax page is materialized.
-    pub qualifiers: Box<[syntax_trees::item::FileQualifier]>,
+    pub qualifiers: Arc<[syntax_trees::item::FileQualifier]>,
 }
 
 impl SourceImport {

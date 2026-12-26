@@ -11,7 +11,7 @@ use syntax_trees::{ParsedSource, ParsedSources, ParsedUnit, SyntaxTrees};
 
 pub(super) enum ReusableUnit<'a> {
     Borrowed(&'a ParsedUnit),
-    Owned(Box<ParsedUnit>),
+    Owned(std::sync::Arc<ParsedUnit>),
 }
 
 pub(super) enum Layout<'slice, 'unit> {
@@ -89,9 +89,10 @@ pub(super) fn parse(
             let mut page = ParsedPageSources::default();
             let (import_root_range, relocated) = match unit {
                 ReusableUnit::Owned(unit) => {
+                    let unit = std::sync::Arc::try_unwrap(unit).expect("unique owned ParsedUnit");
                     let import_root_range = unit.import_root_range.clone();
                     let relocated =
-                        (*unit).into_coordinates(file.source_id, first_page + page_index as u32);
+                        unit.into_coordinates(file.source_id, first_page + page_index as u32);
                     (import_root_range, relocated)
                 }
                 ReusableUnit::Borrowed(unit) => {

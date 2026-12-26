@@ -348,7 +348,7 @@ const EMPTY_ACCOUNTING_SLOT: u32 = u32::MAX; // Sentinel for unoccupied slots; c
 #[derive(Debug, Clone)]
 struct OpenAccountingMap<K, V> {
     entries: Vec<(K, V)>,
-    slots: Option<Box<[u32]>>, // `None` while `entries.len() <= ACCOUNTING_MAP_INLINE_LIMIT`; power-of-two length once promoted.
+    slots: Option<Arc<[u32]>>, // `None` while `entries.len() <= ACCOUNTING_MAP_INLINE_LIMIT`; power-of-two length once promoted.
 }
 
 impl<K, V> Default for OpenAccountingMap<K, V> {
@@ -418,15 +418,19 @@ impl<K: AccountingKeyHash, V> OpenAccountingMap<K, V> {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
-        let mask = slots.len() - 1;
+        let slot_capacity = self.slots.as_ref().expect("promoted slots exist").len();
+        let mask = slot_capacity - 1;
         let mut slot_position = (key.key_hash() as usize) & mask;
         loop {
-            let slot_value = slots[slot_position];
+            let slot_value = self.slots.as_ref().expect("promoted slots exist")[slot_position];
             if slot_value == EMPTY_ACCOUNTING_SLOT {
                 let entry_index = self.entries.len();
                 self.entries.push((key, value));
-                slots[slot_position] = Self::encode_slot(entry_index);
+                if let Some(slots) = self.slots.as_mut().and_then(Arc::get_mut) {
+                    slots[slot_position] = Self::encode_slot(entry_index);
+                } else {
+                    self.rebuild_slots(slot_capacity);
+                }
                 return;
             }
             let entry_index = slot_value as usize;
@@ -454,7 +458,7 @@ impl<K: AccountingKeyHash, V> OpenAccountingMap<K, V> {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_ACCOUNTING_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_ACCOUNTING_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (entry_key.key_hash() as usize) & mask;
@@ -463,7 +467,7 @@ impl<K: AccountingKeyHash, V> OpenAccountingMap<K, V> {
             }
             slots[slot_position] = Self::encode_slot(entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(Arc::from(slots));
     }
 }
 

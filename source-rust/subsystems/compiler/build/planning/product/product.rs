@@ -184,7 +184,7 @@ impl PlannedProduct {
         self.product_stage(&[profile])
             .and_then(|stage| {
                 let mut source = stage.source();
-                source.parsed.syntax = syntax;
+                Arc::make_mut(&mut source.parsed).syntax = syntax;
                 consume(source)
             })
             .map_err(|mut rows| {
@@ -760,7 +760,7 @@ impl<'a> ProductStage<'a> {
         let source = self.product.source();
         let build = &self.product.evaluated().configuration;
         StageSource {
-            parsed: Box::new(source.parsed.clone()),
+            parsed: Arc::new(source.parsed.clone()),
             product: ProductSourceInputs {
                 reach_policy: {
                     let mut policy = self

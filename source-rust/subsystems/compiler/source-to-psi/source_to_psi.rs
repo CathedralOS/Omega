@@ -71,8 +71,8 @@ pub type PublishedPsi = Arc<terminal_codec::CanonicalTerminalArtifact>;
 /// Captured files include generated source from earlier stages.
 /// Bindings belong to this compilation's selected packages and source identities.
 pub struct StageSource<'a> {
-    /// Source requests own the parser tables. Boxing them keeps saved Psi requests small.
-    pub parsed: Box<ParsedStageSources>,
+    /// Source requests share the parser tables via `Arc`, keeping saved Psi requests small and clones cheap.
+    pub parsed: Arc<ParsedStageSources>,
     pub product: ProductSourceInputs<'a>,
 }
 

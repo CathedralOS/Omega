@@ -93,7 +93,7 @@ pub fn compile_source_to_psi(source_text: &str) -> Result<PublishedPsi, Vec<Diag
 
     let parsed = ParsedStageSources::parse(Arc::new(files), vec![root_id, indexing_id], vec![])?;
     let stage_source = StageSource {
-        parsed: Box::new(parsed),
+        parsed: Arc::new(parsed),
         product: ProductSourceInputs {
             reach_policy: Default::default(),
             build_accounting: None,

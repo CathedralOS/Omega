@@ -923,7 +923,7 @@ mod tests {
         let parsed = ParsedStageSources::parse(Arc::new(files), vec![root_id], vec![])
             .expect("parse standalone fixture");
         StageSource {
-            parsed: Box::new(parsed),
+            parsed: std::sync::Arc::new(parsed),
             product: ProductSourceInputs {
                 reach_policy: Default::default(),
                 build_accounting: None,
@@ -1144,7 +1144,7 @@ machine main() -> u64 { |scale|::double_value(|math_helpers|::increment(20u64)) 
             )
             .expect("parse multi-file + bundled-library fixture");
             StageSource {
-                parsed: Box::new(parsed),
+                parsed: std::sync::Arc::new(parsed),
                 product: ProductSourceInputs {
                     reach_policy: Default::default(),
                     build_accounting: None,
@@ -1336,7 +1336,7 @@ public machine start() { }
         )
         .expect("parse Build-opened fixture");
         let mut stage = StageSource {
-            parsed: Box::new(parsed),
+            parsed: std::sync::Arc::new(parsed),
             product: ProductSourceInputs {
                 reach_policy: Default::default(),
                 build_accounting: Some(&accounting),

@@ -199,7 +199,7 @@ mod tests {
 
     pub(super) fn standalone_stage(text: &str) -> StageSource<'static> {
         StageSource {
-            parsed: Box::new(parse_standalone_stage(text)),
+            parsed: std::sync::Arc::new(parse_standalone_stage(text)),
             product: standalone_product_inputs(),
         }
     }
@@ -212,7 +212,7 @@ machine main() -> u64 { helper(41u64) }
 ";
         let parsed = parse_standalone_stage(source_text);
         let stage = StageSource {
-            parsed: Box::new(parsed.clone()),
+            parsed: std::sync::Arc::new(parsed.clone()),
             product: standalone_product_inputs(),
         };
         let mut stats = frontend_stats::FrontendStageStats::default();
@@ -248,7 +248,7 @@ machine main() -> u64 { helper(41u64) }
         assert!(published_target(psi, &completed, "linux_x86_64", None).is_err());
 
         let mut inspection_stage = StageSource {
-            parsed: Box::new(parsed),
+            parsed: std::sync::Arc::new(parsed),
             product: standalone_product_inputs(),
         };
         assert!(
@@ -343,7 +343,7 @@ machine main() -> u64 { helper(41u64) }
         let calling_targets = ["linux_x86_64"];
         let targets = [standalone_target(ProductTarget::LinuxX86_64)];
         let stage = StageSource {
-            parsed: Box::new(parsed),
+            parsed: std::sync::Arc::new(parsed),
             product: ProductSourceInputs {
                 targets: &targets,
                 calling_targets: &calling_targets,

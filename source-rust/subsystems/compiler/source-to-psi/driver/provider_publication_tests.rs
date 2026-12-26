@@ -111,7 +111,7 @@ fn publish(main: &str, selection: Option<(&str, ProductTarget)>) -> crate::Publi
         ..super::tests::standalone_product_inputs()
     };
     let stage = StageSource {
-        parsed: Box::new(parsed),
+        parsed: std::sync::Arc::new(parsed),
         product,
     };
     let (artifact, _) = super::publish_stage(
