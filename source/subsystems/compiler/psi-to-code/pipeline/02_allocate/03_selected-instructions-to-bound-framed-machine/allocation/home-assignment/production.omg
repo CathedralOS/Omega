@@ -795,16 +795,20 @@ public machine place_scalar_homes(
     homes: @mutable [u64]
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    transition problem.view_count <= 64u64 && problem.domain_count <= 32u64 && problem.interference_len <= 128u64 && problem.early_len <= 128u64
-            && problem.copies_len <= 128u64 {
+    let views: @[|exact|::ViewSpec] = |dyn|::as_slice::<|exact|::ViewSpec>(@problem.views);
+    let interference: @[|exact|::SolverEdge] = |dyn|::as_slice::<|exact|::SolverEdge>(@problem.interference);
+    let early: @[|exact|::SolverEdge] = |dyn|::as_slice::<|exact|::SolverEdge>(@problem.early);
+    let copies: @[|exact|::SolverEdge] = |dyn|::as_slice::<|exact|::SolverEdge>(@problem.copies);
+    transition problem.view_count <= views.length && problem.domain_count <= problem.domain_masks.length
+            && problem.interference_len <= interference.length && problem.early_len <= early.length && problem.copies_len <= copies.length {
         false -> false,
         true ->
             place_homes(
-                @problem.views[0u64..problem.view_count],
+                @views[0u64..problem.view_count],
                 @problem.domain_masks[0u64..problem.domain_count],
-                @problem.interference[0u64..problem.interference_len],
-                @problem.early[0u64..problem.early_len],
-                @problem.copies[0u64..problem.copies_len],
+                @interference[0u64..problem.interference_len],
+                @early[0u64..problem.early_len],
+                @copies[0u64..problem.copies_len],
                 false,
                 homes
             )

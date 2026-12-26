@@ -1,0 +1,8 @@
+use {wire}/codec_bytes.omg as cb;
+use dynamic/tables.omg as tables;
+
+public machine large_table_and_overflow() -> bool8 {
+    let large: |cb|::OptU64 = |tables|::dynamic_table_byte_size(1048577u64, true);
+    let overflow: |cb|::OptU64 = |tables|::dynamic_table_byte_size(1152921504606846958u64, true);
+    large.some && large.value == 16777520u64 && !overflow.some
+}

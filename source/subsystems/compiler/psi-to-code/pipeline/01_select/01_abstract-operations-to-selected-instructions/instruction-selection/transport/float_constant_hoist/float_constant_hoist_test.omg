@@ -1,3 +1,4 @@
+use tests/scale.omg;
 use float_constant_hoist.omg as fch;
 
 public trait FloatConstantHoistTests {
@@ -1014,6 +1015,7 @@ machine init_seq_u32_loop(
 public machine test_lifted_block_loop_register_and_word_caps()
     satisfies FloatConstantHoistTests::run
     crashes? Trap {
+    require_true(|scale|::wide_rows());
     // 1. collect_natural_loops and build_block_parameter_csr above 1,024 blocks & 4,096 registers.
     mutable cfg_blocks: [|fch|::CfgBlockSpan; 1100];
     mutable doms: [|fch|::DominatorInterval; 1100];

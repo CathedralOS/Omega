@@ -13,8 +13,9 @@ public const EDGE_BLOCK_SLOT: u8 = 0u8;
 public const EDGE_INVARIANT: u8 = 1u8;
 public const EDGE_OPAQUE: u8 = 2u8;
 
-public const MAX_SHARED_PARAM_SLOTS: u64 = 1048576u64;
-public const MAX_SHARED_PARAM_EDGES: u64 = 16777216u64;
+// Dense IDs and offsets are represented as u32.
+public const MAX_SHARED_PARAM_SLOTS: u64 = 4294967295u64;
+public const MAX_SHARED_PARAM_EDGES: u64 = 4294967295u64;
 
 public data RootLatticeValue [copy] {
     tag: u8;
@@ -872,7 +873,7 @@ public machine build_dominators_euler_from_idom(
     walk_nodes: @mutable [u64],
     walk_cursors: @mutable [u64]
 ) -> u64
-    requires idom.length <= 1048576u64
+    requires idom.length <= 4294967295u64
     requires child_counts.length == idom.length
     requires child_offsets.length == idom.length + 1u64
     requires child_targets.length >= idom.length
@@ -922,7 +923,7 @@ public machine build_dominators_euler_from_idom(
         counts: @mutable [u64],
         block_index: u64
     )
-        requires idom_slice.length == counts.length && idom_slice.length <= 1048576u64
+        requires idom_slice.length == counts.length && idom_slice.length <= 4294967295u64
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
@@ -932,7 +933,7 @@ public machine build_dominators_euler_from_idom(
                 transition block_index != entry && dom_parent < counts.length {
                     true -> {
                         let existing_count: u64 = counts[dom_parent];
-                        transition existing_count < 1048576u64 {
+                        transition existing_count < 4294967295u64 {
                             true -> {
                                 counts[dom_parent] = existing_count + 1u64;
                                 count_children(idom_slice, entry, counts, block_index + 1u64)
@@ -951,7 +952,7 @@ public machine build_dominators_euler_from_idom(
         offsets: @mutable [u64],
         block_index: u64
     )
-        requires counts.length <= 1048576u64 && offsets.length == counts.length + 1u64
+        requires counts.length <= 4294967295u64 && offsets.length == counts.length + 1u64
         requires block_index <= counts.length
         terminates by counts.length - block_index {
         transition block_index < counts.length {
@@ -959,13 +960,13 @@ public machine build_dominators_euler_from_idom(
             true -> {
                 let prev_offset: u64 = offsets[block_index];
                 let child_count: u64 = counts[block_index];
-                transition prev_offset <= 1073741824u64 && child_count <= 1073741824u64 {
+                transition child_count <= 18446744073709551615u64 - prev_offset {
                     true -> {
                         offsets[block_index + 1u64] = prev_offset + child_count;
                         prefix_sum(counts, offsets, block_index + 1u64)
                     },
                     false -> {
-                        offsets[block_index + 1u64] = 1073741824u64;
+                        offsets[block_index + 1u64] = 18446744073709551615u64;
                         prefix_sum(counts, offsets, block_index + 1u64)
                     }
                 }
@@ -978,7 +979,7 @@ public machine build_dominators_euler_from_idom(
         cursors: @mutable [u64],
         block_index: u64
     )
-        requires cursors.length <= 1048576u64 && offsets.length == cursors.length + 1u64
+        requires cursors.length <= 4294967295u64 && offsets.length == cursors.length + 1u64
         requires block_index <= cursors.length
         terminates by cursors.length - block_index {
         transition block_index < cursors.length {
@@ -997,7 +998,7 @@ public machine build_dominators_euler_from_idom(
         targets: @mutable [u64],
         block_index: u64
     )
-        requires idom_slice.length == cursors.length && idom_slice.length <= 1048576u64
+        requires idom_slice.length == cursors.length && idom_slice.length <= 4294967295u64
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
@@ -1033,7 +1034,7 @@ public machine build_dominators_euler_from_idom(
         timer: u64,
         budget: u64
     ) -> u64
-        requires tin.length <= 1048576u64 && tin.length == tout.length && offsets.length == tin.length + 1u64
+        requires tin.length <= 4294967295u64 && tin.length == tout.length && offsets.length == tin.length + 1u64
         requires stack_nodes.length == stack_cursors.length && stack_len <= stack_nodes.length
         requires timer <= 4294967295u64
         terminates by budget {
@@ -1056,7 +1057,7 @@ public machine build_dominators_euler_from_idom(
                         };
                         let child_start: u64 = offsets[node];
                         let child_end: u64 = offsets[node + 1u64];
-                        transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start && child_cursor <= 1048576u64
+                        transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start && child_cursor <= 4294967295u64
                                 && child_start <= 18446744073709551615u64 - child_cursor {
                             true -> {
                                 let child_slot: u64 = child_start + child_cursor;
@@ -1293,13 +1294,13 @@ public machine solve_two_tier_roots_worklist(
             true -> {
                 let prev_offset: u64 = offsets[slot_index];
                 let count_val: u64 = counts[slot_index];
-                transition prev_offset <= 1073741824u64 && count_val <= 1073741824u64 {
+                transition count_val <= 18446744073709551615u64 - prev_offset {
                     true -> {
                         offsets[slot_index + 1u64] = prev_offset + count_val;
                         prefix_sum_consumers(counts, offsets, slot_index + 1u64)
                     },
                     false -> {
-                        offsets[slot_index + 1u64] = 1073741824u64;
+                        offsets[slot_index + 1u64] = 18446744073709551615u64;
                         prefix_sum_consumers(counts, offsets, slot_index + 1u64)
                     }
                 }

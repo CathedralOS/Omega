@@ -1,0 +1,8 @@
+use float_constant_hoist.omg as hoist;
+
+public machine wide_rows() -> bool8 {
+    let words: u64 = |hoist|::compute_word_count(1048577u64);
+    words == 16385u64 && |hoist|::safe_bitset_cell_index(1u64, words, 16384u64) == 32769u64
+        && |hoist|::safe_bitset_cell_index(1u64, words, words) == |hoist|::NO_BLOCK
+        && |hoist|::safe_bitset_cell_index(18446744073709551615u64, words, 0u64) == |hoist|::NO_BLOCK
+}

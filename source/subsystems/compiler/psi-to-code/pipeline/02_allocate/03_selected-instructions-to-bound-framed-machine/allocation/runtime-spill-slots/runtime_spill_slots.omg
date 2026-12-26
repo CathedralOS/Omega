@@ -16,7 +16,8 @@ use admission/runtime_spill_core.omg as rsc;
 //    slot liveness interference checking.
 
 public const NO_DEF: u32 = 4294967295u32;
-public const MAX_SPILL_BUCKETS: u64 = 1048576u64;
+// Window and slot IDs are represented as u32.
+public const MAX_SPILL_BUCKETS: u64 = 4294967295u64;
 
 public const STATE_NONE: u8 = 0u8;
 public const STATE_EXISTING: u8 = 1u8;
@@ -513,7 +514,7 @@ public machine bucket_window_positions(
         pos_index: u64,
         valid_count: u64
     ) -> u64
-        requires window_count <= counts.length && pos_index <= positions.length && positions.length <= 1048576u64 && valid_count <= pos_index
+        requires window_count <= counts.length && pos_index <= positions.length && positions.length <= 4294967295u64 && valid_count <= pos_index
         terminates by positions.length - pos_index {
         transition pos_index < positions.length {
             false -> valid_count,
@@ -523,7 +524,7 @@ public machine bucket_window_positions(
                 match member < window_count {
                     false -> count_positions(window_count, positions, counts, pos_index + 1u64, valid_count),
                     true -> {
-                        match counts[member] < 1048576u64 {
+                        match counts[member] < 4294967295u64 {
                             true -> {
                                 counts[member] = counts[member] + 1u64;
                             },
@@ -543,7 +544,7 @@ public machine bucket_window_positions(
         window_index: u64,
         running_offset: u64
     )
-        requires window_count < offsets_out.length && window_count <= cursors.length && window_index <= window_count && running_offset <= 1048576u64
+        requires window_count < offsets_out.length && window_count <= cursors.length && window_index <= window_count && running_offset <= 4294967295u64
         terminates by window_count - window_index {
         transition window_index < window_count {
             false -> {
@@ -553,9 +554,9 @@ public machine bucket_window_positions(
                 let bucket_len: u64 = cursors[window_index];
                 offsets_out[window_index] = running_offset;
                 cursors[window_index] = running_offset;
-                let next_offset: u64 = match bucket_len <= 1048576u64 - running_offset {
+                let next_offset: u64 = match bucket_len <= 4294967295u64 - running_offset {
                     true -> running_offset + bucket_len,
-                    false -> 1048576u64
+                    false -> 4294967295u64
                 };
                 prefix_sum_offsets(window_count, cursors, offsets_out, window_index + 1u64, next_offset)
             }
@@ -745,7 +746,7 @@ public machine bucket_valid_slot_accesses(
         requires slot_count <= invalid_slots.length
             && slot_count <= counts.length
             && entry_index <= raw_accesses.length
-            && raw_accesses.length <= 1048576u64
+            && raw_accesses.length <= 4294967295u64
             && valid_count <= entry_index
         terminates by raw_accesses.length - entry_index {
         transition entry_index < raw_accesses.length {
@@ -756,7 +757,7 @@ public machine bucket_valid_slot_accesses(
                 match slot_index < slot_count && !invalid_slots[slot_index] {
                     false -> count_valid_accesses(slot_count, invalid_slots, raw_accesses, counts, entry_index + 1u64, valid_count),
                     true -> {
-                        match counts[slot_index] < 1048576u64 {
+                        match counts[slot_index] < 4294967295u64 {
                             true -> {
                                 counts[slot_index] = counts[slot_index] + 1u64;
                             },
@@ -776,7 +777,7 @@ public machine bucket_valid_slot_accesses(
         slot_index: u64,
         running_offset: u64
     )
-        requires slot_count < offsets_out.length && slot_count <= cursors.length && slot_index <= slot_count && running_offset <= 1048576u64
+        requires slot_count < offsets_out.length && slot_count <= cursors.length && slot_index <= slot_count && running_offset <= 4294967295u64
         terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             false -> {
@@ -786,9 +787,9 @@ public machine bucket_valid_slot_accesses(
                 let bucket_length: u64 = cursors[slot_index];
                 offsets_out[slot_index] = running_offset;
                 cursors[slot_index] = running_offset;
-                let next_offset: u64 = match bucket_length <= 1048576u64 - running_offset {
+                let next_offset: u64 = match bucket_length <= 4294967295u64 - running_offset {
                     true -> running_offset + bucket_length,
-                    false -> 1048576u64
+                    false -> 4294967295u64
                 };
                 prefix_sum_slot_offsets(slot_count, cursors, offsets_out, slot_index + 1u64, next_offset)
             }

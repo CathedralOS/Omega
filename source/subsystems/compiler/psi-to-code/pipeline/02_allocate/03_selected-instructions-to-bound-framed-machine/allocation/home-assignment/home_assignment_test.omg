@@ -1,3 +1,4 @@
+use tests/solver_fixture.omg as fixture;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use constraints/consecutive_tuples.omg as ct;
 use constraints/physical_requirement_and_two_address.omg as pt;
@@ -1669,21 +1670,22 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     satisfies HomeAssignmentTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
+    require_ok(|fixture|::repeated_edges());
     mutable ws: |es|::ExactSolverWorkspace;
-    mutable prob: |es|::SolverProblem;
+    mutable prob: |es|::SolverProblem = |fixture|::create(3u64, 6u64, 1u64, 4u64);
     prob.view_count = 3u64;
     prob.domain_count = 3u64;
-    prob.views[0u64] = |es|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 0u64 };
-    prob.views[1u64] = |es|::ViewSpec { read_mask: 2u64, write_mask: 2u64, saved_mask: 0u64 };
-    prob.views[2u64] = |es|::ViewSpec { read_mask: 4u64, write_mask: 4u64, saved_mask: 0u64 };
+    |fixture|::put::<|es|::ViewSpec>(@mutable prob.views, 0u64, |es|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 0u64 });
+    |fixture|::put::<|es|::ViewSpec>(@mutable prob.views, 1u64, |es|::ViewSpec { read_mask: 2u64, write_mask: 2u64, saved_mask: 0u64 });
+    |fixture|::put::<|es|::ViewSpec>(@mutable prob.views, 2u64, |es|::ViewSpec { read_mask: 4u64, write_mask: 4u64, saved_mask: 0u64 });
     // Domains: [0,1] = 3, [0,2] = 5, [0,2] = 5; triangle interference
     prob.domain_masks[0u64] = 3u64;
     prob.domain_masks[1u64] = 5u64;
     prob.domain_masks[2u64] = 5u64;
     prob.interference_len = 3u64;
-    prob.interference[0u64] = |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 };
-    prob.interference[1u64] = |es|::SolverEdge { left_domain: 1u64, right_domain: 2u64 };
-    prob.interference[2u64] = |es|::SolverEdge { left_domain: 2u64, right_domain: 0u64 };
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 0u64, |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 1u64, |es|::SolverEdge { left_domain: 1u64, right_domain: 2u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 2u64, |es|::SolverEdge { left_domain: 2u64, right_domain: 0u64 });
     prob.early_len = 0u64;
     prob.copies_len = 0u64;
 
@@ -1707,10 +1709,10 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
 
     // 2. one_saved_unit_outweighs_two_broken_affinities (`solver.rs:439`):
     prob.interference_len = 0u64;
-    prob.views[0u64].saved_mask = 1u64;
+    |fixture|::put::<|es|::ViewSpec>(@mutable prob.views, 0u64, |es|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 1u64 });
     prob.copies_len = 2u64;
-    prob.copies[0u64] = |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 };
-    prob.copies[1u64] = |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 };
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.copies, 0u64, |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.copies, 1u64, |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 });
     let all_zero: [u64; 3] = [0u64, 0u64, 0u64];
     let s_zero: |es|::ScoreResult = |es|::score_homes(@prob, @all_zero[..]);
     require_ok(s_zero.valid && s_zero.saved_count == 1u64 && s_zero.broken_copies == 0u64);
@@ -1722,17 +1724,16 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
 
     // 3. Aliased views + early direction + duplicate copies match Cartesian brute-force (`solver.rs:410`):
     prob.interference_len = 1u64;
-    prob.interference[0u64] = |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 };
-    prob.views[1u64].write_mask = 3u64;
-    prob.views[1u64].saved_mask = 1u64;
-    prob.views[0u64].saved_mask = 1u64;
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 0u64, |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 });
+    |fixture|::put::<|es|::ViewSpec>(@mutable prob.views, 1u64, |es|::ViewSpec { read_mask: 2u64, write_mask: 3u64, saved_mask: 1u64 });
+    |fixture|::put::<|es|::ViewSpec>(@mutable prob.views, 0u64, |es|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 1u64 });
     prob.copies_len = 4u64;
-    prob.copies[0u64] = |es|::SolverEdge { left_domain: 2u64, right_domain: 2u64 };
-    prob.copies[1u64] = |es|::SolverEdge { left_domain: 0u64, right_domain: 2u64 };
-    prob.copies[2u64] = |es|::SolverEdge { left_domain: 0u64, right_domain: 2u64 };
-    prob.copies[3u64] = |es|::SolverEdge { left_domain: 2u64, right_domain: 1u64 };
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.copies, 0u64, |es|::SolverEdge { left_domain: 2u64, right_domain: 2u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.copies, 1u64, |es|::SolverEdge { left_domain: 0u64, right_domain: 2u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.copies, 2u64, |es|::SolverEdge { left_domain: 0u64, right_domain: 2u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.copies, 3u64, |es|::SolverEdge { left_domain: 2u64, right_domain: 1u64 });
     prob.early_len = 1u64;
-    prob.early[0u64] = |es|::SolverEdge { left_domain: 2u64, right_domain: 0u64 };
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.early, 0u64, |es|::SolverEdge { left_domain: 2u64, right_domain: 0u64 });
     prob.domain_masks[0u64] = 7u64;
     prob.domain_masks[1u64] = 3u64;
     prob.domain_masks[2u64] = 6u64;
@@ -1748,15 +1749,15 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     prob.domain_masks[3u64] = 1u64;
     prob.domain_masks[4u64] = 2u64;
     prob.interference_len = 5u64;
-    prob.interference[0u64] = |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 };
-    prob.interference[1u64] = |es|::SolverEdge { left_domain: 1u64, right_domain: 2u64 };
-    prob.interference[2u64] = |es|::SolverEdge { left_domain: 2u64, right_domain: 3u64 };
-    prob.interference[3u64] = |es|::SolverEdge { left_domain: 3u64, right_domain: 0u64 };
-    prob.interference[4u64] = |es|::SolverEdge { left_domain: 1u64, right_domain: 0u64 };
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 0u64, |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 1u64, |es|::SolverEdge { left_domain: 1u64, right_domain: 2u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 2u64, |es|::SolverEdge { left_domain: 2u64, right_domain: 3u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 3u64, |es|::SolverEdge { left_domain: 3u64, right_domain: 0u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 4u64, |es|::SolverEdge { left_domain: 1u64, right_domain: 0u64 });
     let sq_w: |es|::WidthResult = |es|::mcs_treewidth_bounds(@prob, @mutable ws);
     require_ok(!sq_w.chordal && sq_w.lower_width == 2u64 && sq_w.upper_width == 2u64);
     prob.interference_len = 6u64;
-    prob.interference[5u64] = |es|::SolverEdge { left_domain: 1u64, right_domain: 3u64 };
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 5u64, |es|::SolverEdge { left_domain: 1u64, right_domain: 3u64 });
     let ch_w: |es|::WidthResult = |es|::mcs_treewidth_bounds(@prob, @mutable ws);
     require_ok(ch_w.chordal && ch_w.lower_width == 2u64 && ch_w.upper_width == 2u64);
 
@@ -1770,42 +1771,43 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     prob.domain_masks[1u64] = 7u64;
     prob.domain_masks[2u64] = 7u64;
     prob.interference_len = 3u64;
-    prob.interference[0u64] = |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 };
-    prob.interference[1u64] = |es|::SolverEdge { left_domain: 1u64, right_domain: 2u64 };
-    prob.interference[2u64] = |es|::SolverEdge { left_domain: 2u64, right_domain: 0u64 };
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 0u64, |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 1u64, |es|::SolverEdge { left_domain: 1u64, right_domain: 2u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 2u64, |es|::SolverEdge { left_domain: 2u64, right_domain: 0u64 });
     prob.early_len = 0u64;
     prob.copies_len = 0u64;
     let bud_sol: |es|::SolveResult = |es|::solve_exact_homes(@prob, 2u64, @mutable ws);
     require_ok(bud_sol.status == |es|::SOLVER_STATUS_BUDGET && !bud_sol.has_optimum && bud_sol.trials == 2u64);
 
     // 6. Large max_trials must saturate step_budget instead of wrapping (max_trials * 4 + 256) to 0.
-    prob.views[1u64].write_mask = 2u64;
-    prob.views[1u64].saved_mask = 0u64;
+    |fixture|::put::<|es|::ViewSpec>(@mutable prob.views, 1u64, |es|::ViewSpec { read_mask: 2u64, write_mask: 2u64, saved_mask: 0u64 });
     let huge_budget_sol: |es|::SolveResult = |es|::solve_exact_homes(@prob, 4611686018427387840u64, @mutable ws);
     require_ok(huge_budget_sol.status == |es|::SOLVER_STATUS_OPTIMAL && huge_budget_sol.has_optimum);
 
     // 7. Negative twins: excess edge counts and out-of-range edge endpoints must fail closed.
-    prob.interference_len = |es|::MAX_SOLVER_EDGES + 1u64;
+    prob.interference_len = 7u64;
     let over_edges_sol: |es|::SolveResult = |es|::solve_exact_homes(@prob, |es|::DEFAULT_MAX_TRIALS, @mutable ws);
     require_ok(over_edges_sol.status == |es|::SOLVER_STATUS_UNSUPPORTED && !over_edges_sol.has_optimum);
     require_ok(!|es|::score_homes(@prob, @good_homes[..]).valid);
 
     prob.interference_len = 1u64;
-    prob.interference[0u64] = |es|::SolverEdge { left_domain: 0u64, right_domain: 99u64 };
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.interference, 0u64, |es|::SolverEdge { left_domain: 0u64, right_domain: 99u64 });
     let bad_edge_sol: |es|::SolveResult = |es|::solve_exact_homes(@prob, |es|::DEFAULT_MAX_TRIALS, @mutable ws);
     require_ok(bad_edge_sol.status == |es|::SOLVER_STATUS_UNSUPPORTED && !bad_edge_sol.has_optimum);
 
     // Out-of-bounds copy edge fails closed in score_homes; invalid view (read_mask == 0) fails closed in solve_exact_homes & score_homes.
     prob.interference_len = 0u64;
     prob.copies_len = 1u64;
-    prob.copies[0u64] = |es|::SolverEdge { left_domain: 0u64, right_domain: 99u64 };
+    |fixture|::put::<|es|::SolverEdge>(@mutable prob.copies, 0u64, |es|::SolverEdge { left_domain: 0u64, right_domain: 99u64 });
     require_ok(!|es|::score_homes(@prob, @good_homes[..]).valid);
     prob.copies_len = 0u64;
-    prob.views[0u64].read_mask = 0u64;
+    |fixture|::put::<|es|::ViewSpec>(@mutable prob.views, 0u64, |es|::ViewSpec { read_mask: 0u64, write_mask: 1u64, saved_mask: 1u64 });
     require_ok(!|es|::score_homes(@prob, @good_homes[..]).valid);
     let bad_view_sol: |es|::SolveResult = |es|::solve_exact_homes(@prob, |es|::DEFAULT_MAX_TRIALS, @mutable ws);
     require_ok(bad_view_sol.status == |es|::SOLVER_STATUS_UNSUPPORTED && !bad_view_sol.has_optimum);
-    prob.views[0u64].read_mask = 1u64;
+    |fixture|::put::<|es|::ViewSpec>(@mutable prob.views, 0u64, |es|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 1u64 });
+
+    |es|::release_problem(move prob);
 
     // 8. Negative twin: invalid bitset chordal graph (self-edge or out-of-range endpoint) and invalid quotient-hole lift fail closed.
     let self_edges: [|cs|::GraphEdge; 1] = [|cs|::GraphEdge { left_vertex: 0u64, right_vertex: 0u64 }];
@@ -1959,7 +1961,7 @@ public machine test_dijkstra_copy_gap()
     satisfies HomeAssignmentTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable problem: |es|::SolverProblem;
+    mutable problem: |es|::SolverProblem = |fixture|::create(15u64, 13u64, 0u64, 7u64);
     problem.view_count = 15u64;
     problem.domain_count = 11u64;
     initialize(@mutable problem, 0u64);
@@ -1969,26 +1971,26 @@ public machine test_dijkstra_copy_gap()
     problem.interference_len = 13u64;
     problem.early_len = 0u64;
     problem.copies_len = 7u64;
-    problem.interference[0] = |es|::SolverEdge { left_domain: 0u64, right_domain: 2u64 };
-    problem.interference[1] = |es|::SolverEdge { left_domain: 1u64, right_domain: 2u64 };
-    problem.interference[2] = |es|::SolverEdge { left_domain: 1u64, right_domain: 3u64 };
-    problem.interference[3] = |es|::SolverEdge { left_domain: 1u64, right_domain: 4u64 };
-    problem.interference[4] = |es|::SolverEdge { left_domain: 1u64, right_domain: 5u64 };
-    problem.interference[5] = |es|::SolverEdge { left_domain: 1u64, right_domain: 6u64 };
-    problem.interference[6] = |es|::SolverEdge { left_domain: 1u64, right_domain: 7u64 };
-    problem.interference[7] = |es|::SolverEdge { left_domain: 1u64, right_domain: 9u64 };
-    problem.interference[8] = |es|::SolverEdge { left_domain: 1u64, right_domain: 4u64 };
-    problem.interference[9] = |es|::SolverEdge { left_domain: 1u64, right_domain: 10u64 };
-    problem.interference[10] = |es|::SolverEdge { left_domain: 1u64, right_domain: 4u64 };
-    problem.interference[11] = |es|::SolverEdge { left_domain: 4u64, right_domain: 5u64 };
-    problem.interference[12] = |es|::SolverEdge { left_domain: 4u64, right_domain: 6u64 };
-    problem.copies[0] = |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 };
-    problem.copies[1] = |es|::SolverEdge { left_domain: 2u64, right_domain: 3u64 };
-    problem.copies[2] = |es|::SolverEdge { left_domain: 3u64, right_domain: 9u64 };
-    problem.copies[3] = |es|::SolverEdge { left_domain: 9u64, right_domain: 4u64 };
-    problem.copies[4] = |es|::SolverEdge { left_domain: 7u64, right_domain: 10u64 };
-    problem.copies[5] = |es|::SolverEdge { left_domain: 10u64, right_domain: 4u64 };
-    problem.copies[6] = |es|::SolverEdge { left_domain: 1u64, right_domain: 8u64 };
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 0, |es|::SolverEdge { left_domain: 0u64, right_domain: 2u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 1, |es|::SolverEdge { left_domain: 1u64, right_domain: 2u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 2, |es|::SolverEdge { left_domain: 1u64, right_domain: 3u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 3, |es|::SolverEdge { left_domain: 1u64, right_domain: 4u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 4, |es|::SolverEdge { left_domain: 1u64, right_domain: 5u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 5, |es|::SolverEdge { left_domain: 1u64, right_domain: 6u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 6, |es|::SolverEdge { left_domain: 1u64, right_domain: 7u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 7, |es|::SolverEdge { left_domain: 1u64, right_domain: 9u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 8, |es|::SolverEdge { left_domain: 1u64, right_domain: 4u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 9, |es|::SolverEdge { left_domain: 1u64, right_domain: 10u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 10, |es|::SolverEdge { left_domain: 1u64, right_domain: 4u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 11, |es|::SolverEdge { left_domain: 4u64, right_domain: 5u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.interference, 12, |es|::SolverEdge { left_domain: 4u64, right_domain: 6u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.copies, 0, |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.copies, 1, |es|::SolverEdge { left_domain: 2u64, right_domain: 3u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.copies, 2, |es|::SolverEdge { left_domain: 3u64, right_domain: 9u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.copies, 3, |es|::SolverEdge { left_domain: 9u64, right_domain: 4u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.copies, 4, |es|::SolverEdge { left_domain: 7u64, right_domain: 10u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.copies, 5, |es|::SolverEdge { left_domain: 10u64, right_domain: 4u64 });
+    |fixture|::put::<|es|::SolverEdge>(@mutable problem.copies, 6, |es|::SolverEdge { left_domain: 1u64, right_domain: 8u64 });
     let baseline: [u64; 11] = [
         3u64, 3u64, 2u64, 2u64, 0u64, 2u64, 2u64, 0u64, 2u64, 0u64, 0u64
     ];
@@ -1999,11 +2001,14 @@ public machine test_dijkstra_copy_gap()
     let after: |es|::ScoreResult = |es|::score_homes(@problem, @homes[..]);
     require_ok(after.valid && after.saved_count == 0u64 && after.broken_copies == 1u64);
 
+    |es|::release_problem(move problem);
+
     machine initialize(
         problem: @mutable |es|::SolverProblem,
         view: u64
     )
         requires view <= 15u64
+        crashes? Trap
         terminates by 15u64 - view {
         transition view < 15u64 {
             false -> {},
@@ -2013,7 +2018,7 @@ public machine test_dijkstra_copy_gap()
                     true -> bit,
                     false -> 0u64
                 };
-                problem.views[view] = |es|::ViewSpec { read_mask: bit, write_mask: bit, saved_mask: saved };
+                |fixture|::put::<|es|::ViewSpec>(@mutable problem.views, view, |es|::ViewSpec { read_mask: bit, write_mask: bit, saved_mask: saved });
                 problem.domain_masks[view] = 32767u64;
                 initialize(problem, view + 1u64)
             }
@@ -2621,18 +2626,20 @@ public machine test_wired_all_home_assignment_entrypoints()
     require_ok(|hae|::ha_pick_preferred_view(model, 0u64, 0u64) == |pp|::VIEW_INVALID);
 
     // 10. production: single-domain scalar placement succeeds; zero-domain-mask fails closed.
-    mutable prob: |es|::SolverProblem;
+    mutable prob: |es|::SolverProblem = |fixture|::create(1u64, 0u64, 0u64, 0u64);
     prob.view_count = 1u64;
     prob.domain_count = 1u64;
     prob.interference_len = 0u64;
     prob.early_len = 0u64;
     prob.copies_len = 0u64;
-    prob.views[0u64] = v_a;
+    |fixture|::put::<|es|::ViewSpec>(@mutable prob.views, 0u64, v_a);
     prob.domain_masks[0u64] = 1u64;
     mutable placed_homes: [u64; 1] = [0u64];
     require_ok(|hae|::ha_place_scalar_homes(@prob, @mutable placed_homes[..]) && placed_homes[0u64] == 0u64);
     prob.domain_masks[0u64] = 0u64;
     require_ok(!|hae|::ha_place_scalar_homes(@prob, @mutable placed_homes[..]));
+
+    |es|::release_problem(move prob);
 
     // 11. recolor: assign_domain_home writes leader and extra members.
     let rdom: |rc|::RecolorDomain = |rc|::RecolorDomain {

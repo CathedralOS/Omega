@@ -29,7 +29,6 @@ public const SEC_TEXT: u8 = 1u8;
 public const SEC_DATA: u8 = 2u8;
 public const SEC_BSS: u8 = 3u8;
 
-public const MAX_ENVELOPE_RELOCS: u64 = 64u64;
 public const RELOC_WINDOW_BYTES: u64 = 65536u64;
 
 public data RelocationFieldGeometry [copy] {

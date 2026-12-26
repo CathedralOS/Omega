@@ -15,8 +15,6 @@
 use accounting/spill_cost.omg as sc;
 use accounting/schedule.omg as sch;
 
-public const MAX_WINDOW_REQUESTS: u64 = 256u64;
-
 public data TrafficTotals [copy] {
     spills: |sch|::TrafficCount;
     spill_bytes: u64;
@@ -52,10 +50,7 @@ machine sat_add(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= 1048576u64 && right <= 1048576u64 - left {
-        true -> left + right,
-        false -> 1048576u64
-    }
+    left +| right
 }
 
 machine count_window_stores(
@@ -725,7 +720,7 @@ public machine traffic_schedule_add(
     left: |sch|::TrafficCount,
     right: |sch|::TrafficCount
 ) -> |sch|::TrafficCount
-    requires left.stores <= 1048576u64 && right.stores <= 1048576u64 && left.reloads <= 1048576u64 && right.reloads <= 1048576u64 {
+    requires left.stores <= 9223372036854775807u64 && right.stores <= 9223372036854775807u64 && left.reloads <= 9223372036854775807u64 && right.reloads <= 9223372036854775807u64 {
     |sch|::traffic_add(left, right)
 }
 
@@ -735,7 +730,7 @@ public machine traffic_schedule_better(
     cur_stores: u64,
     cur_reloads: u64
 ) -> bool8
-    requires cand_stores <= 1048576u64 && cand_reloads <= 1048576u64 && cur_stores <= 1048576u64 && cur_reloads <= 1048576u64 {
+    requires cand_stores <= 9223372036854775807u64 && cand_reloads <= 9223372036854775807u64 && cur_stores <= 9223372036854775807u64 && cur_reloads <= 9223372036854775807u64 {
     |sch|::traffic_better(cand_stores, cand_reloads, cur_stores, cur_reloads)
 }
 

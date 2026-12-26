@@ -13,7 +13,8 @@ Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by
 */
 
 public const UNREACHABLE_BLOCK: u64 = 18446744073709551615u64;
-public const MAX_VDL_ITEMS: u64 = 1048576u64;
+// Dense IDs and offsets are represented as u32.
+public const MAX_VDL_ITEMS: u64 = 4294967295u64;
 
 // Target arch & object-format tags for `callee_saved_fp_registers`.
 public const ARCH_AARCH64: u8 = 0u8;
@@ -226,7 +227,7 @@ public machine compute_dominators_and_loops(
     blocks.length <= worklist.length
     requires rpo_count <= rpo_order.length {
     init_arrays(idom, in_loop, 0u64);
-    transition entry_block < idom.length && blocks.length <= 1048576u64 {
+    transition entry_block < idom.length && blocks.length <= 4294967295u64 {
         false -> 0u64,
         true -> {
             idom[entry_block] = entry_block;
@@ -262,7 +263,7 @@ public machine compute_dominators_and_loops(
         idom: @[u64],
         accumulator: u64
     ) -> u64
-        requires idom.length == rpo_num.length && idom.length <= 1048576u64
+        requires idom.length == rpo_num.length && idom.length <= 4294967295u64
         requires pred_start <= pred_pool.length && pred_count <= pred_pool.length - pred_start
         requires edge_index <= pred_count
         terminates by pred_count - edge_index {
@@ -296,7 +297,7 @@ public machine compute_dominators_and_loops(
         requires
         blocks.length == rpo_num.length &&
         blocks.length == idom.length &&
-        blocks.length <= 1048576u64
+        blocks.length <= 4294967295u64
         requires rpo_count <= rpo_order.length && rpo_pos <= rpo_count
         terminates by rpo_count - rpo_pos {
         transition rpo_pos < rpo_count {
@@ -342,7 +343,7 @@ public machine compute_dominators_and_loops(
         requires
         blocks.length == rpo_num.length &&
         blocks.length == idom.length &&
-        blocks.length <= 1048576u64
+        blocks.length <= 4294967295u64
         requires rpo_count <= rpo_order.length && iters_done <= 2097152u64
         terminates by budget {
         transition budget > 0u64 && rpo_count > 1u64 && iters_done < 2097152u64 {
@@ -446,7 +447,7 @@ public machine compute_dominators_and_loops(
         blocks.length == rpo_num.length &&
         blocks.length == idom.length &&
         blocks.length == in_loop.length &&
-        blocks.length <= 1048576u64
+        blocks.length <= 4294967295u64
         requires
         blocks.length <= worklist.length
         requires source_block <
@@ -525,7 +526,7 @@ public machine compute_dominators_and_loops(
         blocks.length == rpo_num.length &&
         blocks.length == idom.length &&
         blocks.length == in_loop.length &&
-        blocks.length <= 1048576u64
+        blocks.length <= 4294967295u64
         requires
         blocks.length <= worklist.length
         requires block_index <=
@@ -595,7 +596,7 @@ public machine is_call_free_from_idom(
     match any_block_has_call {
         false -> true,
         true -> {
-            transition parent_block < blocks.length && child_block < blocks.length && blocks.length <= 1048576u64 {
+            transition parent_block < blocks.length && child_block < blocks.length && blocks.length <= 4294967295u64 {
                 false -> false,
                 true -> {
                     let child_edges: BlockEdges = blocks[child_block];
@@ -910,7 +911,7 @@ public machine build_dominator_euler_tour_from_idom(
     walk_nodes: @mutable [u64],
     walk_cursors: @mutable [u64]
 ) -> u64
-    requires idom.length <= 1048576u64
+    requires idom.length <= 4294967295u64
     requires dom_child_counts.length == idom.length
     requires dom_child_offsets.length == idom.length + 1u64
     requires dom_child_targets.length >= idom.length
@@ -960,7 +961,7 @@ public machine build_dominator_euler_tour_from_idom(
         counts: @mutable [u64],
         block_index: u64
     )
-        requires idom_slice.length == counts.length && idom_slice.length <= 1048576u64
+        requires idom_slice.length == counts.length && idom_slice.length <= 4294967295u64
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
@@ -970,7 +971,7 @@ public machine build_dominator_euler_tour_from_idom(
                 transition block_index != entry && dom_parent < counts.length {
                     true -> {
                         let existing_count: u64 = counts[dom_parent];
-                        transition existing_count < 1048576u64 {
+                        transition existing_count < 4294967295u64 {
                             true -> {
                                 counts[dom_parent] = existing_count + 1u64;
                                 count_dom_children(idom_slice, entry, counts, block_index + 1u64)
@@ -989,7 +990,7 @@ public machine build_dominator_euler_tour_from_idom(
         offsets: @mutable [u64],
         block_index: u64
     )
-        requires counts.length <= 1048576u64 && offsets.length == counts.length + 1u64
+        requires counts.length <= 4294967295u64 && offsets.length == counts.length + 1u64
         requires block_index <= counts.length
         terminates by counts.length - block_index {
         transition block_index < counts.length {
@@ -997,13 +998,13 @@ public machine build_dominator_euler_tour_from_idom(
             true -> {
                 let prev_offset: u64 = offsets[block_index];
                 let child_count: u64 = counts[block_index];
-                transition prev_offset <= 1073741824u64 && child_count <= 1073741824u64 {
+                transition child_count <= 18446744073709551615u64 - prev_offset {
                     true -> {
                         offsets[block_index + 1u64] = prev_offset + child_count;
                         prefix_sum_offsets(counts, offsets, block_index + 1u64)
                     },
                     false -> {
-                        offsets[block_index + 1u64] = 1073741824u64;
+                        offsets[block_index + 1u64] = 18446744073709551615u64;
                         prefix_sum_offsets(counts, offsets, block_index + 1u64)
                     }
                 }
@@ -1016,7 +1017,7 @@ public machine build_dominator_euler_tour_from_idom(
         cursors: @mutable [u64],
         block_index: u64
     )
-        requires cursors.length <= 1048576u64 && offsets.length == cursors.length + 1u64
+        requires cursors.length <= 4294967295u64 && offsets.length == cursors.length + 1u64
         requires block_index <= cursors.length
         terminates by cursors.length - block_index {
         transition block_index < cursors.length {
@@ -1035,7 +1036,7 @@ public machine build_dominator_euler_tour_from_idom(
         targets: @mutable [u64],
         block_index: u64
     )
-        requires idom_slice.length == cursors.length && idom_slice.length <= 1048576u64
+        requires idom_slice.length == cursors.length && idom_slice.length <= 4294967295u64
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
@@ -1071,7 +1072,7 @@ public machine build_dominator_euler_tour_from_idom(
         timer: u64,
         budget: u64
     ) -> u64
-        requires tin.length <= 1048576u64 && tin.length == tout.length && offsets.length == tin.length + 1u64
+        requires tin.length <= 4294967295u64 && tin.length == tout.length && offsets.length == tin.length + 1u64
         requires stack_nodes.length == stack_cursors.length && stack_len <= stack_nodes.length
         requires timer <= 4294967295u64
         terminates by budget {
@@ -1094,7 +1095,7 @@ public machine build_dominator_euler_tour_from_idom(
                         };
                         let child_start: u64 = offsets[node];
                         let child_end: u64 = offsets[node + 1u64];
-                        transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start && child_cursor <= 1048576u64
+                        transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start && child_cursor <= 4294967295u64
                                 && child_start <= 18446744073709551615u64 - child_cursor {
                             true -> {
                                 let child_slot: u64 = child_start + child_cursor;

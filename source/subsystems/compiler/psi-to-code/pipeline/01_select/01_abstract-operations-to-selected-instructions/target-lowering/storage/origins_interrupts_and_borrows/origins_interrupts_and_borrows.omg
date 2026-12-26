@@ -12,10 +12,6 @@
 //   - target-lowering/src/target_lowering/control_flow/calls/selected_boundary_calls.rs
 //   - target-lowering/src/target_lowering/control_flow/operations/system/program_image.rs
 
-public const MAX_OPS: u64 = 16u64;
-public const MAX_DECLS: u64 = 16u64;
-public const MAX_SCOPES: u64 = 16u64;
-
 // StructuralAccess tags
 public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED_BORROW: u8 = 1u8;

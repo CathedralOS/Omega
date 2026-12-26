@@ -25,7 +25,8 @@ public const QWORD_SOURCE_LOCAL_SLOT: u8 = 5u8;
 
 public const MAX_INTERPROCEDURAL_ROUNDS: u32 = 8u32;
 public const DEFAULT_RESOLVE_DEPTH: u32 = 4u32;
-public const MAX_SPECIALIZATION_FUNCTIONS: u64 = 1048576u64;
+// Dense IDs and offsets are represented as u32.
+public const MAX_SPECIALIZATION_FUNCTIONS: u64 = 4294967295u64;
 
 public data ConstLattice [copy] {
     state: u8;

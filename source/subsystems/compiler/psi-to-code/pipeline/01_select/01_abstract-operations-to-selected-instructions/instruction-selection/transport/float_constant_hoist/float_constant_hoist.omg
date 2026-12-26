@@ -29,10 +29,9 @@ public const NO_REGISTER: u32 = 4294967295u32;
 public const NO_POSITION: u32 = 4294967295u32;
 public const NO_SLOT: u32 = 4294967295u32;
 
-public const MAX_HOIST_BLOCKS: u64 = 1048576u64;
-public const MAX_HOIST_LOOP_BLOCKS: u64 = 1048576u64;
-public const MAX_HOIST_REGISTERS: u64 = 1048576u64;
-public const MAX_HOIST_BITSET_WORDS: u64 = 16384u64;
+// Register IDs and loop positions reserve the all-ones u32 sentinel.
+const INDEX_SPACE: u64 = 4294967295u64;
+const REGISTER_WORDS: u64 = (INDEX_SPACE + 63u64) / 64u64;
 
 public const INST_OTHER: u8 = 0u8;
 public const INST_MATERIALIZE_I64: u8 = 1u8;
@@ -337,12 +336,12 @@ public machine compute_word_count(
     }
 }
 
-machine safe_bitset_cell_index(
+public machine safe_bitset_cell_index(
     row_index: u64,
     word_count: u64,
     word_index: u64
 ) -> u64 {
-    match row_index <= MAX_HOIST_BLOCKS && word_count <= MAX_HOIST_BITSET_WORDS && word_index < word_count {
+    match row_index <= INDEX_SPACE && word_count <= REGISTER_WORDS && word_index < word_count {
         true -> {
             let row_start: u64 = row_index * word_count;
             row_start + word_index
@@ -939,7 +938,7 @@ public machine collect_natural_loops(
     loops_out: @mutable [NaturalLoopRange]
 ) -> u64
     requires
-    blocks.length <= MAX_HOIST_BLOCKS
+    blocks.length <= INDEX_SPACE
     requires dominators.length ==
     blocks.length
     requires block_has_float_constant.length ==
@@ -947,8 +946,7 @@ public machine collect_natural_loops(
     requires in_body_scratch.length >=
     blocks.length
     requires worklist_scratch.length >=
-    blocks.length
-    requires body_pool_out.length <= 1048576u64 {
+    blocks.length {
     let block_count: u64 = blocks.length;
     fill_bool_prefix(in_body_scratch, block_count, false, 0u64);
     let body_pool_capacity: u64 = body_pool_out.length;
@@ -990,7 +988,7 @@ public machine collect_natural_loops(
         body_start: u64,
         state: LoopBodySeedState
     ) -> LoopBodySeedState
-        requires block_count <= MAX_HOIST_BLOCKS && dominators.length == block_count
+        requires block_count <= INDEX_SPACE && dominators.length == block_count
         requires in_body_scratch.length >= block_count && worklist_scratch.length >= block_count
         requires edge_index <= edge_end && edge_end <= predecessor_pool.length
         requires body_pool_capacity == body_pool_out.length && body_start <= body_pool_capacity
@@ -1093,7 +1091,7 @@ public machine collect_natural_loops(
         min_worklist_tail: u64,
         state: LoopBfsStepState
     ) -> LoopBfsStepState
-        requires block_count <= MAX_HOIST_BLOCKS && dominators.length == block_count
+        requires block_count <= INDEX_SPACE && dominators.length == block_count
         requires in_body_scratch.length >= block_count && worklist_scratch.length >= block_count
         requires edge_index <= edge_end && edge_end <= predecessor_pool.length
         requires body_pool_capacity == body_pool_out.length && body_start <= body_pool_capacity
@@ -1165,7 +1163,7 @@ public machine collect_natural_loops(
         state: LoopBfsStepState
     ) -> u64
         requires
-        blocks.length <= MAX_HOIST_BLOCKS && dominators.length ==
+        blocks.length <= INDEX_SPACE && dominators.length ==
         blocks.length
         requires in_body_scratch.length >=
         blocks.length && worklist_scratch.length >=
@@ -1308,7 +1306,7 @@ public machine collect_natural_loops(
         loop_count: u64
     ) -> u64
         requires
-        blocks.length <= MAX_HOIST_BLOCKS
+        blocks.length <= INDEX_SPACE
         requires dominators.length ==
         blocks.length
         requires block_has_float_constant.length ==
@@ -1317,7 +1315,7 @@ public machine collect_natural_loops(
         blocks.length
         requires worklist_scratch.length >=
         blocks.length
-        requires body_pool_capacity == body_pool_out.length && body_pool_capacity <= 1048576u64
+        requires body_pool_capacity == body_pool_out.length
         requires loops_capacity == loops_out.length
         requires header_block <=
         blocks.length && body_cursor <= body_pool_capacity && loop_count <= loops_capacity
@@ -1491,11 +1489,11 @@ public machine build_block_parameter_csr(
     write_cursors_scratch: @mutable [u64],
     param_registers_out: @mutable [u32]
 ) -> u64
-    requires block_count <= MAX_HOIST_BLOCKS
+    requires block_count <= INDEX_SPACE
     requires block_count + 1u64 <= offsets_out.length
     requires block_count <= write_cursors_scratch.length
     requires
-    registers.length <= MAX_HOIST_REGISTERS {
+    registers.length <= INDEX_SPACE {
     fill_u64_prefix(offsets_out, block_count + 1u64, 0u64, 0u64);
     let total_params: u64 = count_params(block_count, registers, offsets_out, 0u64, 0u64);
     match total_params == 0u64 {
@@ -1515,9 +1513,9 @@ public machine build_block_parameter_csr(
         register_index: u64,
         running_total: u64
     ) -> u64
-        requires block_count <= MAX_HOIST_BLOCKS && block_count < counts_out.length
+        requires block_count <= INDEX_SPACE && block_count < counts_out.length
         requires
-        registers.length <= MAX_HOIST_REGISTERS && register_index <=
+        registers.length <= INDEX_SPACE && register_index <=
         registers.length && running_total <= register_index
         terminates by
         registers.length - register_index {
@@ -1545,7 +1543,7 @@ public machine build_block_parameter_csr(
         block_index: u64,
         running_offset: u64
     )
-        requires block_count <= MAX_HOIST_BLOCKS && block_count + 1u64 <= offsets_out.length && block_count <= write_cursors_scratch.length
+        requires block_count <= INDEX_SPACE && block_count + 1u64 <= offsets_out.length && block_count <= write_cursors_scratch.length
         requires block_index <= block_count
         terminates by block_count - block_index {
         transition block_index < block_count {
@@ -1569,9 +1567,9 @@ public machine build_block_parameter_csr(
         param_capacity: u64,
         register_index: u64
     )
-        requires block_count <= MAX_HOIST_BLOCKS && block_count <= write_cursors_scratch.length
+        requires block_count <= INDEX_SPACE && block_count <= write_cursors_scratch.length
         requires
-        registers.length <= MAX_HOIST_REGISTERS && register_index <=
+        registers.length <= INDEX_SPACE && register_index <=
         registers.length
         requires param_capacity == param_registers_out.length
         terminates by
@@ -2313,7 +2311,7 @@ machine assign_single_fp_slot(
     touched_count: u64
 ) -> u64
     requires
-    registers.length <= MAX_HOIST_REGISTERS
+    registers.length <= INDEX_SPACE
     requires fp_register_slot_scratch.length ==
     registers.length
     requires touched_fp_registers_scratch.length >=
@@ -2461,15 +2459,15 @@ public machine compute_loop_fp_liveness_multi_word(
     live_out_bits_scratch: @mutable [u64],
     live_words_scratch: @mutable [u64]
 ) -> MultiWordLivenessPeaks
-    requires loop_blocks.length <= MAX_HOIST_LOOP_BLOCKS
+    requires loop_blocks.length <= INDEX_SPACE
     requires
-    blocks.length <= MAX_HOIST_BLOCKS
+    blocks.length <= INDEX_SPACE
     requires
     blocks.length == block_to_loop_position.length
     requires
     blocks.length == liveness_blocks.length
     requires
-    registers.length <= MAX_HOIST_REGISTERS
+    registers.length <= INDEX_SPACE
     requires fp_register_slot_scratch.length ==
     registers.length
     requires touched_fp_registers_scratch.length >=
@@ -2493,11 +2491,11 @@ public machine compute_loop_fp_liveness_multi_word(
     );
     let word_count: u64 = compute_word_count(touched_count);
     let loop_block_count: u64 = loop_blocks.length;
-    let total_words: u64 = match word_count <= MAX_HOIST_BITSET_WORDS {
+    let total_words: u64 = match word_count <= REGISTER_WORDS {
         true -> loop_block_count * word_count,
         false -> 0u64
     };
-    match word_count > 0u64 && word_count <= MAX_HOIST_BITSET_WORDS && total_words <= block_param_bits_scratch.length && total_words <= block_use_bits_scratch.length
+    match word_count > 0u64 && word_count <= REGISTER_WORDS && total_words <= block_param_bits_scratch.length && total_words <= block_use_bits_scratch.length
             && total_words <= block_def_bits_scratch.length && total_words <= edge_arg_bits_scratch.length && total_words <= live_in_bits_scratch.length
             && total_words <= live_out_bits_scratch.length && word_count <= live_words_scratch.length {
         false -> {
@@ -2583,7 +2581,7 @@ public machine compute_loop_fp_liveness_multi_word(
     ) -> u64
         requires entry_index <= entry_end && entry_end <= register_list.length
         requires
-        registers.length <= MAX_HOIST_REGISTERS
+        registers.length <= INDEX_SPACE
         requires fp_register_slot_scratch.length ==
         registers.length
         requires touched_fp_registers_scratch.length >=
@@ -2630,7 +2628,7 @@ public machine compute_loop_fp_liveness_multi_word(
     ) -> u64
         requires operand_index <= operand_end && operand_end <= operands.length
         requires
-        registers.length <= MAX_HOIST_REGISTERS
+        registers.length <= INDEX_SPACE
         requires fp_register_slot_scratch.length ==
         registers.length
         requires touched_fp_registers_scratch.length >=
@@ -2678,7 +2676,7 @@ public machine compute_loop_fp_liveness_multi_word(
     ) -> u64
         requires instruction_index <= instruction_end && instruction_end <= liveness_instructions.length
         requires
-        registers.length <= MAX_HOIST_REGISTERS
+        registers.length <= INDEX_SPACE
         requires fp_register_slot_scratch.length ==
         registers.length
         requires touched_fp_registers_scratch.length >=
@@ -2754,7 +2752,7 @@ public machine compute_loop_fp_liveness_multi_word(
     ) -> u64
         requires loop_position <= loop_blocks.length
         requires
-        registers.length <= MAX_HOIST_REGISTERS
+        registers.length <= INDEX_SPACE
         requires fp_register_slot_scratch.length ==
         registers.length
         requires touched_fp_registers_scratch.length >=
@@ -2866,7 +2864,7 @@ public machine compute_loop_fp_liveness_multi_word(
         touched_count: u64
     ) -> u64
         requires
-        registers.length <= MAX_HOIST_REGISTERS
+        registers.length <= INDEX_SPACE
         requires fp_register_slot_scratch.length ==
         registers.length
         requires touched_fp_registers_scratch.length >=
@@ -2875,7 +2873,7 @@ public machine compute_loop_fp_liveness_multi_word(
         registers.length
         ensures result <=
         registers.length {
-        match has_block_params && block_index <= MAX_HOIST_BLOCKS && block_index + 1u64 < block_param_offsets.length {
+        match has_block_params && block_index <= INDEX_SPACE && block_index + 1u64 < block_param_offsets.length {
             false -> touched_count,
             true -> {
                 let param_start: u64 = block_param_offsets[block_index];
@@ -2910,7 +2908,7 @@ public machine compute_loop_fp_liveness_multi_word(
         touched_count: u64
     ) -> u64
         requires
-        registers.length <= MAX_HOIST_REGISTERS
+        registers.length <= INDEX_SPACE
         requires fp_register_slot_scratch.length ==
         registers.length
         requires touched_fp_registers_scratch.length >=
@@ -2947,7 +2945,7 @@ public machine compute_loop_fp_liveness_multi_word(
         touched_count: u64
     ) -> u64
         requires
-        registers.length <= MAX_HOIST_REGISTERS
+        registers.length <= INDEX_SPACE
         requires fp_register_slot_scratch.length ==
         registers.length
         requires touched_fp_registers_scratch.length >=
@@ -3290,7 +3288,7 @@ public machine compute_loop_fp_liveness_multi_word(
                 let block_index: u64 = loop_blocks[loop_position];
                 match block_index < liveness_blocks.length {
                     true -> {
-                        match has_block_params && block_index <= MAX_HOIST_BLOCKS && block_index < block_param_offsets.length && block_index + 1u64 < block_param_offsets.length {
+                        match has_block_params && block_index <= INDEX_SPACE && block_index < block_param_offsets.length && block_index + 1u64 < block_param_offsets.length {
                             true -> {
                                 let param_start: u64 = block_param_offsets[block_index];
                                 let param_end: u64 = block_param_offsets[block_index + 1u64];
@@ -3460,7 +3458,7 @@ public machine compute_loop_fp_liveness_multi_word(
         any_changed: bool8
     ) -> bool8
         requires succ_start <= succ_end && succ_end <= successor_pool.length
-        requires word_index <= word_count && word_count <= MAX_HOIST_BITSET_WORDS
+        requires word_index <= word_count && word_count <= REGISTER_WORDS
         terminates by word_count - word_index {
         transition word_index < word_count {
             false -> any_changed,
@@ -3523,7 +3521,7 @@ public machine compute_loop_fp_liveness_multi_word(
         remaining_blocks: u64,
         any_changed: bool8
     ) -> bool8
-        requires word_count <= MAX_HOIST_BITSET_WORDS && remaining_blocks <= loop_blocks.length
+        requires word_count <= REGISTER_WORDS && remaining_blocks <= loop_blocks.length
         terminates by remaining_blocks {
         transition remaining_blocks > 0u64 {
             false -> any_changed,
@@ -3617,7 +3615,7 @@ public machine compute_loop_fp_liveness_multi_word(
         live_out_bits: @mutable [u64],
         remaining_rounds: u64
     )
-        requires word_count <= MAX_HOIST_BITSET_WORDS
+        requires word_count <= REGISTER_WORDS
         terminates by remaining_rounds {
         transition remaining_rounds > 0u64 {
             false -> {},
@@ -3666,7 +3664,7 @@ public machine compute_loop_fp_liveness_multi_word(
         live_words: @mutable [u64],
         live_count: u64
     ) -> u64
-        requires word_index <= word_count && word_count <= live_words.length && word_count <= MAX_HOIST_BITSET_WORDS
+        requires word_index <= word_count && word_count <= live_words.length && word_count <= REGISTER_WORDS
         terminates by word_count - word_index {
         transition word_index < word_count {
             false -> live_count,
@@ -3813,7 +3811,7 @@ public machine compute_loop_fp_liveness_multi_word(
         loop_position: u64,
         peaks: MultiWordLivenessPeaks
     ) -> MultiWordLivenessPeaks
-        requires word_count <= live_words.length && word_count <= MAX_HOIST_BITSET_WORDS
+        requires word_count <= live_words.length && word_count <= REGISTER_WORDS
         requires loop_position <= loop_blocks.length
         terminates by loop_blocks.length - loop_position {
         transition loop_position < loop_blocks.length {
