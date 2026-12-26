@@ -1,0 +1,190 @@
+// Each guest owns a separate descriptor table. Only the host can translate
+// its slots to native descriptors, and every exit closes outstanding files.
+use commands/run/directories.omg as roots;
+use {platform_custody}/directories/directory_mappings.omg as mounts;
+use {system}/filesystem/live_directory.omg as live;
+use {interpreter_host_filesystem}/guest_descriptors.omg as fd;
+use {omega_interpreter}/memory/storage.omg as st;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data Table {
+    state: |fd|::GuestDescriptorTableState;
+    slots: |st|::OptionalBuffer<|fd|::GuestDescriptorSlot>;
+    paths: |st|::OptionalBuffer<u8>;
+}
+
+public machine empty(
+) -> Table {
+    Table {
+        state: |fd|::GuestDescriptorTableState { active_length: 0, first_free_slot: 0 },
+        slots: |st|::opt_empty::<|fd|::GuestDescriptorSlot>(),
+        paths: |st|::opt_empty::<u8>()
+    }
+}
+
+public machine release(
+    table: Table
+)
+    reaches |vm|::OsPageMemory {
+    let { state, slots, paths } = move table;
+    |st|::opt_release::<u8>(move paths);
+    close_all(|st|::opt_as_slice::<|fd|::GuestDescriptorSlot>(@slots), state.active_length);
+    |st|::opt_release::<|fd|::GuestDescriptorSlot>(move slots);
+}
+
+machine close_all(
+    slots: @[|fd|::GuestDescriptorSlot],
+    count: u64
+)
+    terminates by count {
+    transition {
+        count == 0 || count > slots.length -> {},
+        _ -> {
+            let slot: |fd|::GuestDescriptorSlot = slots[count - 1];
+            match slot.state == |fd|::DESCRIPTOR_SLOT_OPEN {
+                true -> {
+                    _ = |live|::DirectoryHost::close(slot.native_descriptor);
+                },
+                false -> {}
+            };
+            close_all(slots, count - 1)
+        }
+    }
+}
+
+public machine issued(
+    table: @Table,
+    guest: i32
+) -> |fd|::GuestDescriptorSlot {
+    let slots: @[|fd|::GuestDescriptorSlot] = |st|::opt_as_slice::<|fd|::GuestDescriptorSlot>(@table.slots);
+    let count: u64 = table.state.active_length;
+    match count <= slots.length {
+        false -> |fd|::GuestDescriptorSlot { native_descriptor: -1, .. },
+        true -> |fd|::lookup_guest_descriptor(slots, count, guest as i64)
+    }
+}
+
+public machine lookup(
+    table: @Table,
+    guest: i32
+) -> i32 {
+    issued(table, guest).native_descriptor
+}
+
+public machine close(
+    table: @mutable Table,
+    guest: i32
+) -> i64 {
+    let native: i32 = lookup(table, guest);
+    transition @mutable table.slots.inner {
+        |st|::OptionalBufferInner::Empty -> (-9),
+        |st|::OptionalBufferInner::Live { buffer } -> {
+            let slots: @mutable [|fd|::GuestDescriptorSlot] = |db|::as_mut_slice::<|fd|::GuestDescriptorSlot>(@mutable buffer);
+            let state: |fd|::GuestDescriptorTableState = table.state;
+            transition {
+                native < 0 || state.active_length > slots.length || state.first_free_slot > state.active_length -> (-9),
+                _ -> {
+                    let status: i32 = |live|::DirectoryHost::close(native);
+                    match status == 0 {
+                        true -> {
+                            table.state = |fd|::close_guest_descriptor_succeeded(slots, state, guest as i64);
+                        },
+                        false -> |fd|::mark_guest_descriptor_uncertain(slots, state.active_length, guest as i64)
+                    };
+                    status as i64
+                }
+            }
+        }
+    }
+}
+
+// PATH_MAX bytes per descriptor slot, grown on demand. Reopening a
+// slot replaces its name instead of retaining the history of all opens.
+machine remember(
+    paths: @mutable |st|::OptionalBuffer<u8>,
+    slot: @mutable |fd|::GuestDescriptorSlot,
+    index: u64,
+    path: @[u8],
+    writable: bool8
+) -> bool8 {
+    transition @mutable paths.inner {
+        |st|::OptionalBufferInner::Empty -> false,
+        |st|::OptionalBufferInner::Live { buffer } -> {
+            transition index <= 2147483645 && path.length < 4096 {
+                false -> false,
+                true -> {
+                    slot.path_start = index * 4096;
+                    slot.path_len = path.length;
+                    slot.writable_mount = writable;
+                    |db|::copy_bytes_range(path, |db|::as_mut_slice::<u8>(@mutable buffer), 0, slot.path_start, path.length)
+                }
+            }
+        }
+    }
+}
+
+public machine open(
+    table: @mutable Table,
+    location: |mounts|::ResolveResult,
+    path: @[u8],
+    flags: u32,
+    mode: u32
+) -> i64
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks? {
+    let state: |fd|::GuestDescriptorTableState = table.state;
+    transition {
+        state.active_length > 2147483645 || state.first_free_slot > state.active_length -> (-24),
+        path.length >= 4096 || !|st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable table.paths, (state.active_length + 1) * 4096) -> (-24),
+        !|st|::opt_ensure_len_zeroed_in_place::<|fd|::GuestDescriptorSlot>(@mutable table.slots, state.active_length + 1) -> (-24),
+        _ -> {
+            let opened: |roots|::Opened = blocks? |roots|::open(location, path, flags, mode);
+            transition opened.fd < 0 {
+                true -> opened.fd as i64,
+                false -> {
+                    let guest: i64 = retain(table, path, opened);
+                    match guest < 0 {
+                        true -> {
+                            _ = |live|::DirectoryHost::close(opened.fd);
+                        },
+                        false -> {}
+                    };
+                    guest
+                }
+            }
+        }
+    }
+}
+
+machine retain(
+    table: @mutable Table,
+    path: @[u8],
+    opened: |roots|::Opened
+) -> i64 {
+    let state: |fd|::GuestDescriptorTableState = table.state;
+    transition @mutable table.slots.inner {
+        |st|::OptionalBufferInner::Empty -> (-24),
+        |st|::OptionalBufferInner::Live { buffer } -> {
+            let slots: @mutable [|fd|::GuestDescriptorSlot] = |db|::as_mut_slice::<|fd|::GuestDescriptorSlot>(@mutable buffer);
+            transition {
+                state.active_length >= slots.length || state.first_free_slot > state.active_length -> (-24),
+                _ -> {
+                    let acquired: |fd|::GuestDescriptorAcquireResult = |fd|::acquire_guest_descriptor(slots, state, opened.fd as i64);
+                    transition {
+                        !acquired.succeeded || acquired.slot >= slots.length -> (-24),
+                        !remember(@mutable table.paths, @mutable slots[acquired.slot], acquired.slot, path, opened.writable_mount) -> {
+                            slots[acquired.slot] = |fd|::GuestDescriptorSlot { native_descriptor: -1, .. };
+                            (-24)
+                        },
+                        _ -> {
+                            table.state = acquired.table_state;
+                            acquired.guest_descriptor
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

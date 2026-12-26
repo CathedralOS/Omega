@@ -145,16 +145,28 @@ public machine store_fs_result(
     }
 }
 
-// The host never receives a native handle from a guest. Open paths and
-// writes use out_buf. Reads fill the same scratch and commit only the
+// The host never receives a native handle from a guest. Writes use
+// out_buf. Reads fill the same scratch and commit only the
 // returned prefix into the borrowed destination.
 public data Operation [copy] {
     case Refused;
-    case Open(directory: i32, flags: u32, mode: u32);
+    case Named(directory: i32, request: NameRequest);
     case Realpath;
     case Close(fd: i32);
+    case Seek(fd: i32, offset: i64, whence: i32);
+    case Permissions(fd: i32, mode: u32);
+    case Enumerate(fd: i32, length: u64);
+    case Metadata(fd: i32);
     case Read(fd: i32, length: u64);
     case Write(fd: i32);
+}
+
+public data NameRequest [copy] {
+    case Open(flags: u32, mode: u32);
+    case Metadata(flags: i32);
+    case CreateDirectory(mode: i32);
+    case Remove(flags: i32);
+    case Rename(destination: i32);
 }
 
 // An errno reference can outlive the frame that asked for it. Allocate
@@ -208,7 +220,8 @@ machine transfer_place(
     pending: |st|::PendingFilesystem
 ) -> |st|::PlaceBinding {
     mutable place: |st|::PlaceBinding = bytes_at(vm, 0);
-    transition pending.scalar_count == 2 {
+    let counted: bool8 = pending.host_kind == |bounds|::HOST_BOUNDARY_FS_READ || pending.host_kind == |bounds|::HOST_BOUNDARY_FS_WRITE;
+    transition counted && pending.scalar_count == 2 {
         true -> {
             let count: u64 = scalar_lo(vm, 1);
             transition count <= place.len {
@@ -221,6 +234,57 @@ machine transfer_place(
         },
         false -> place
     }
+}
+
+// Path bytes belong to the guest. Copy only through the first NUL so
+// neither host path resolution nor a second operand can change the name.
+public machine path_bytes(
+    artifact: @[u8],
+    vm: @|st|::InterpreterState,
+    index: u64,
+    out: @mutable [u8]
+) -> u64 {
+    let start: u64 = vm.waiting.summary.sections.semantic_start;
+    let size: u64 = vm.waiting.summary.sections.semantic_len;
+    let place: |st|::PlaceBinding = bytes_at(vm, index);
+    transition {
+        index >= vm.pending_file.structural_count || place.kind != |st|::PLACE_HOME || place.access != |tags|::ACCESS_SHARED_BORROW -> out.length,
+        start > artifact.length || size > artifact.length - start -> out.length,
+        _ -> copy_name(@artifact[start..start + size], vm, place, out, 0)
+    }
+
+    machine copy_name(
+        semantic: @[u8],
+        vm: @|st|::InterpreterState,
+        place: |st|::PlaceBinding,
+        out: @mutable [u8],
+        index: u64
+    ) -> u64
+        requires index <= out.length
+        terminates by out.length - index {
+        transition {
+            index == out.length || index >= place.len -> out.length,
+            _ -> {
+                let byte: |st|::ScalarLookupResult = |st|::read_place_byte_at(semantic, vm, place, index);
+                transition {
+                    !byte.found || byte.val.lo > 255 -> out.length,
+                    byte.val.lo == 0 -> index,
+                    _ -> {
+                        out[index] = byte.val.lo as u8;
+                        copy_name(semantic, vm, place, out, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine stat_buffer(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> bool8 {
+    let dest: |st|::PlaceBinding = bytes_at(vm, index);
+    dest.kind == |st|::PLACE_HOME && dest.access == |tags|::ACCESS_MUTABLE_BORROW && dest.len >= 128
 }
 
 public machine prepare(
@@ -238,6 +302,20 @@ public machine prepare(
         !(vm.filesystem in |st|::FilesystemMode::Product) || !vm.waiting.process_stream -> Operation::Refused,
         start > artifact.length || length > artifact.length - start -> Operation::Refused,
         kind == |bounds|::HOST_BOUNDARY_FS_CLOSE && pending.scalar_count == 1 && pending.structural_count == 0 -> Operation::Close { fd: fd },
+        kind == |bounds|::HOST_BOUNDARY_FS_LSEEK && pending.scalar_count == 3 && pending.structural_count == 0 ->
+            Operation::Seek { fd: fd, offset: scalar_i64(vm, 1), whence: scalar_i32(vm, 2) },
+        kind == |bounds|::HOST_BOUNDARY_FS_FCHMOD && pending.scalar_count == 2 && pending.structural_count == 0 ->
+            Operation::Permissions { fd: fd, mode: (scalar_lo(vm, 1) & 4294967295u64) as u32 },
+        kind == |bounds|::HOST_BOUNDARY_FS_RENAMEAT && pending.scalar_count == 2 && pending.structural_count == 2 ->
+            Operation::Named {
+                directory: fd,
+                request: NameRequest::Rename { destination: scalar_i32(vm, 1) }
+            },
+        kind == |bounds|::HOST_BOUNDARY_FS_NEWFSTATAT && pending.scalar_count == 2 && pending.structural_count == 2 && stat_buffer(vm, 1) ->
+            Operation::Named {
+                directory: fd,
+                request: NameRequest::Metadata { flags: scalar_i32(vm, 1) }
+            },
         kind == |bounds|::HOST_BOUNDARY_FS_REALPATH && pending.structural_count == 2 && pending.scalar_count == 0 -> {
             let dest: |st|::PlaceBinding = bytes_at(vm, 1);
             match place.kind == |st|::PLACE_HOME && dest.kind == |st|::PLACE_HOME && dest.access == |tags|::ACCESS_MUTABLE_BORROW
@@ -247,24 +325,82 @@ public machine prepare(
             }
         },
         pending.structural_count != 1 -> Operation::Refused,
-        kind == |bounds|::HOST_BOUNDARY_FS_OPENAT && pending.scalar_count == 3 -> {
-            transition |st|::stage_place_bytes_to_out(@artifact[start..start + length], vm, place, false) {
-                false -> Operation::Refused,
-                true -> Operation::Open {
-                        directory: fd,
-                        flags: (scalar_lo(vm, 1) & 4294967295u64) as u32,
-                        mode: (scalar_lo(vm, 2) & 4294967295u64) as u32
-                    }
-            }
-        },
+        kind == |bounds|::HOST_BOUNDARY_FS_MKDIRAT && pending.scalar_count == 2 ->
+            Operation::Named {
+                directory: fd,
+                request: NameRequest::CreateDirectory { mode: scalar_i32(vm, 1) }
+            },
+        kind == |bounds|::HOST_BOUNDARY_FS_UNLINKAT && pending.scalar_count == 2 ->
+            Operation::Named {
+                directory: fd,
+                request: NameRequest::Remove { flags: scalar_i32(vm, 1) }
+            },
+        kind == |bounds|::HOST_BOUNDARY_FS_FSTAT && pending.scalar_count == 1 && stat_buffer(vm, 0) -> Operation::Metadata { fd: fd },
+        kind == |bounds|::HOST_BOUNDARY_FS_OPENAT && pending.scalar_count == 3 ->
+            Operation::Named {
+                directory: fd,
+                request: NameRequest::Open {
+                    flags: (scalar_lo(vm, 1) & 4294967295u64) as u32,
+                    mode: (scalar_lo(vm, 2) & 4294967295u64) as u32
+                }
+            },
         pending.scalar_count != 1 && pending.scalar_count != 2 -> Operation::Refused,
         pending.scalar_count == 2 && place.kind != |st|::PLACE_HOME -> Operation::Refused,
         kind == |bounds|::HOST_BOUNDARY_FS_WRITE && |st|::stage_place_bytes_to_out(@artifact[start..start + length], vm, place, false) ->
             Operation::Write { fd: fd },
-        kind != |bounds|::HOST_BOUNDARY_FS_READ || place.access != |tags|::ACCESS_MUTABLE_BORROW -> Operation::Refused,
+        kind != |bounds|::HOST_BOUNDARY_FS_READ && (kind != |bounds|::HOST_BOUNDARY_FS_GETDENTS64 || pending.scalar_count != 1) -> Operation::Refused,
+        place.access != |tags|::ACCESS_MUTABLE_BORROW -> Operation::Refused,
         place.kind != |st|::PLACE_BYTES_ARENA && place.kind != |st|::PLACE_ELEM_VIEW && place.kind != |st|::PLACE_HOME -> Operation::Refused,
         place.layout.backing_bytes != 0 || !|st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, place.len) -> Operation::Refused,
+        kind == |bounds|::HOST_BOUNDARY_FS_GETDENTS64 -> Operation::Enumerate { fd: fd, length: place.len },
         _ -> Operation::Read { fd: fd, length: place.len }
+    }
+}
+
+// The host provides the target's stat record only on success. Failed
+// calls publish the error code without touching the borrowed output.
+public machine complete_metadata(
+    vm: @mutable |st|::InterpreterState,
+    result: i32,
+    record: @[u8]
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    let kind: u8 = vm.pending_file.host_kind;
+    let index: u64 = match kind == |bounds|::HOST_BOUNDARY_FS_FSTAT {
+        true -> 0u64,
+        false -> 1u64
+    };
+    let dest: |st|::PlaceBinding = bytes_at(vm, index);
+    transition {
+        kind != |bounds|::HOST_BOUNDARY_FS_FSTAT && kind != |bounds|::HOST_BOUNDARY_FS_NEWFSTATAT -> false,
+        !(vm.filesystem in |st|::FilesystemMode::Product) || !vm.waiting.process_stream -> false,
+        result < 0 -> complete(vm, result as i64),
+        result != 0 || !stat_buffer(vm, index) || record.length > dest.len -> false,
+        record.length != 128 && record.length != 144 -> false,
+        _ -> {
+            let pending: |st|::PendingFilesystem = vm.pending_file;
+            vm.pending_file.host_kind = 0;
+            store(vm, dest, record, 0) && store_fs_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, 0).kind == 0
+        }
+    }
+
+    machine store(
+        vm: @mutable |st|::InterpreterState,
+        dest: |st|::PlaceBinding,
+        bytes: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= bytes.length
+        reaches |vmem|::OsPageMemory
+        terminates by bytes.length - index {
+        transition index == bytes.length {
+            true -> true,
+            false ->
+                match |st|::write_place_byte_at(vm, dest, index, bytes[index]) {
+                    false -> false,
+                    true -> store(vm, dest, bytes, index + 1)
+                }
+        }
     }
 }
 
@@ -290,7 +426,9 @@ public machine complete(
                     && (!pending.has_sres || |st|::frame_set_scalar(vm, pending.sres_id, |vals|::u64_val(1)))
             }
         },
-        pending.host_kind == |bounds|::HOST_BOUNDARY_FS_READ && result > 0 && !commit_bytes(vm, destination, result as u64, 0) -> false,
+        (pending.host_kind == |bounds|::HOST_BOUNDARY_FS_FSTAT || pending.host_kind == |bounds|::HOST_BOUNDARY_FS_NEWFSTATAT) && result >= 0 -> false,
+        (pending.host_kind == |bounds|::HOST_BOUNDARY_FS_READ || pending.host_kind == |bounds|::HOST_BOUNDARY_FS_GETDENTS64) && result > 0 && !commit_bytes(vm, destination, result as u64, 0) ->
+            false,
         pending.host_kind == |bounds|::HOST_BOUNDARY_FS_WRITE && result > 0 && result as u64 > vm.out_len -> false,
         _ -> store_fs_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, result).kind == 0
     }

@@ -3218,7 +3218,7 @@ public machine test_mutable_view_moves_into_one_member(
     let arg: |eng_paths|::StructArgRead = |eng_paths|::eval_structural_argument(@mutable reader, @bufs.semantic[..], @types[..], @bufs.vm);
     require_ok(arg.status == |codec|::CODEC_OK && arg.binding.kind == |st|::PLACE_HOME);
     require_ok(arg.binding.root_id == backing && arg.binding.type_id == 34 && arg.binding.access == |tags|::ACCESS_MUTABLE_BORROW);
-    require_ok(arg.binding.path.len == 1 && |st|::starts_with_index(arg.binding.path) && arg.binding.path.id0 == 5);
+    require_ok(arg.binding.path.len == 1 && |st|::starts_with_index(arg.binding.path) && arg.binding.path.ids[0] == 5);
     require_ok(|st|::frame_set_scalar(@mutable bufs.vm, 1, |vals|::u64_val(4)));
     reader.offset = 0;
     require_ok(|eng_paths|::eval_structural_argument(@mutable reader, @bufs.semantic[..], @types[..], @bufs.vm).status != |codec|::CODEC_OK);
@@ -3307,6 +3307,73 @@ public machine test_stored_scalar_reference_preserves_the_original_signed_cell(
     require_ok(is_malformed(run_stored_reference(bufs, signed, unsigned, signed, 0, referent)));
     require_ok(is_malformed(run_stored_reference(bufs, signed, unsigned, unsigned, 0, |places|::SEG_FIELD)));
     require_ok(run_stored_reference(bufs, signed, unsigned, unsigned, 1, referent) in |eng|::RunEvent::Unavailable);
+}
+
+// Borrow a record directly over a fixed byte array, then read its
+// field through the reference. No host call or copied record is needed.
+machine run_byte_record_loan(
+    bufs: @mutable EngineTestBufs,
+    offset: u64,
+    member: u32
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    write_scalar_types(bufs, @mutable writer, scalar_u8_type(), scalar_u16_type(), 2);
+    let types: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    types[3].header.type_id = 37;
+    types[3].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    types[3].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    write_record_field(@mutable writer, @mutable bufs.semantic[..], 91, 9, 0, scalar_u16_type());
+    types[4].header.type_id = 38;
+    types[4].header.shape.shape_tag = |stype|::TAG_REFERENCE;
+    types[4].header.shape.offset = writer.offset;
+    types[4].target_type = 37;
+    types[4].target_access = |tags|::ACCESS_SHARED_BORROW;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 37);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW);
+
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 6);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 1, 1, scalar_u8_type(), 0x34, 0);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 2, 2, scalar_u8_type(), 0x12, 0);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 3, 3, scalar_u64_type(), offset, 0);
+    write_word_pair(@mutable writer, @mutable bufs.semantic[..], 4, 1, 1, 2, false);
+    write_structural_result(@mutable writer, @mutable bufs.semantic[..], 5, 2, 38, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 111);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 6, 4, scalar_u16_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 89);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: |places|::SEG_REFERENT,.. });
+    _ = |places|::encode_path_segment(
+        @mutable writer,
+        @mutable bufs.semantic[..],
+        |places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: member, .. }
+    );
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 9);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    run_module_with_types(bufs, writer.offset, 0, 0, 5)
+}
+
+public machine test_byte_array_record_loan(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap {
+    require_ok(is_complete_unit(run_byte_record_loan(bufs, 0, 9)));
+    require_ok(vm_scalar(@bufs.vm, 3).lo == 0x1234);
+    require_ok(vm_place(@bufs.vm, 0).root_id == vm_place(@bufs.vm, 1).root_id);
+    require_ok(is_malformed(run_byte_record_loan(bufs, 1, 9)));
+    require_ok(is_malformed(run_byte_record_loan(bufs, 0, 10)));
 }
 
 machine write_word_suffix(
@@ -4549,9 +4616,11 @@ machine check_view_call(
                     match project {
                         true -> {
                             require_ok(arg.binding.kind == |st|::PLACE_HOME && arg.binding.path.len == 1);
-                            require_ok(|st|::starts_with_index(arg.binding.path) && arg.binding.path.id0 == segment.u64_a);
+                            require_ok(|st|::starts_with_index(arg.binding.path) && arg.binding.path.ids[0] == segment.u64_a);
                         },
-                        false -> { require_ok(arg.binding.kind == |st|::PLACE_ELEM_VIEW && arg.binding.len == 2); }
+                        false -> {
+                            require_ok(arg.binding.kind == |st|::PLACE_ELEM_VIEW && arg.binding.len == 2);
+                        }
                     };
                 }
             }
@@ -8433,17 +8502,36 @@ public machine test_path_key_overflow_and_rejected_segments(
     satisfies EngineTests::ops_safety
     terminates?
     crashes? Trap {
-    let depth8: |st|::PathKey = append_field_chain(|st|::empty_path(), 8u64, 1u64);
-    require_ok(|st|::path_is_valid(@depth8) && depth8.len == 8u8);
-    let overflowed: |st|::PathKey = |st|::path_append(depth8, |st|::SEG_KIND_FIELD, 9u64);
+    let first: |st|::PathKey = append_field_chain(|st|::empty_path(), 8, 1);
+    let tail: |st|::PathKey = append_field_chain(|st|::empty_path(), 7, 9);
+    let parent: |st|::PathKey = |st|::path_concat_loop(first, tail, 0);
+    let leaf: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_INDEX, |st|::MAX_U64);
+    let sibling: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_INDEX, 4294967295);
+    let other: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_CASE, |st|::MAX_U64);
+    require_ok(|st|::path_is_valid(@leaf) && leaf.len as u64 == |st|::MAX_PATH_DEPTH);
+    require_ok(!|st|::path_equal_ref(@leaf, @sibling) && !|st|::path_equal_ref(@leaf, @other));
+    require_ok(|st|::has_prefix_ref(@leaf, @parent) && !|st|::has_prefix_ref(@parent, @leaf));
+    |st|::reset_interpreter_state(@mutable bufs.vm);
+    require_ok(|st|::cell_set(@mutable bufs.vm, 1, leaf, |vals|::u64_val(77)));
+    require_ok(|st|::cell_set(@mutable bufs.vm, 1, sibling, |vals|::u64_val(33)));
+    require_ok(|st|::cell_get(@bufs.vm, 1, leaf).val.lo == 77);
+    require_ok(|st|::cell_get(@bufs.vm, 1, sibling).val.lo == 33);
+    require_ok(!|st|::cell_get(@bufs.vm, 1, other).found);
+    let from: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_FIELD, 1);
+    let to: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_FIELD, 42);
+    let rebased: |st|::PathKey = |st|::path_concat_loop(to, leaf, 1);
+    require_ok(|st|::copy_subtree_cells(@mutable bufs.vm, 1, from, 2, to));
+    require_ok(|st|::cell_get(@bufs.vm, 2, rebased).val.lo == 77);
+    require_ok(!|st|::cell_get(@bufs.vm, 2, leaf).found);
+    require_ok(!|st|::copy_subtree_cells(@mutable bufs.vm, 1, from, 3, first));
+    require_ok(!|st|::cell_get(@bufs.vm, 3, first).found);
+    let overflowed: |st|::PathKey = |st|::path_append(leaf, |st|::SEG_KIND_FIELD, 17);
     require_ok(!|st|::path_is_valid(@overflowed) && overflowed.len == |st|::PATH_OVERFLOW_LEN);
     require_ok(!|st|::path_equal_ref(@overflowed, @overflowed));
-    let depth5: |st|::PathKey = append_field_chain(|st|::empty_path(), 5u64, 1u64);
-    let depth4: |st|::PathKey = append_field_chain(|st|::empty_path(), 4u64, 10u64);
-    let concat_overflow: |st|::PathKey = |st|::path_concat_loop(depth5, depth4, 0u64);
+    let concat_overflow: |st|::PathKey = |st|::path_concat_loop(parent, tail, 0);
     require_ok(!|st|::path_is_valid(@concat_overflow));
-    require_ok(!|st|::path_has_prefix_ref_loop(@overflowed, @depth4, 0u64));
-    require_ok(!|st|::path_has_prefix_ref_loop(@depth8, @overflowed, 0u64));
+    require_ok(!|st|::has_prefix_ref(@overflowed, @first));
+    require_ok(!|st|::has_prefix_ref(@leaf, @overflowed));
 
     // Storage accessors fail closed on invalid paths.
     |st|::reset_interpreter_state(@mutable bufs.vm);
@@ -8456,7 +8544,7 @@ public machine test_path_key_overflow_and_rejected_segments(
     require_ok(!|st|::mark_projected_released(@mutable bufs.vm, 1u64, overflowed));
     require_ok(!|st|::mark_decomposed(@mutable bufs.vm, 1u64, overflowed));
 
-    // eval_structural_path rejects FixedByteRange (4), RepresentationView (8), AllElements (10), and depth > 8.
+    // eval_structural_path rejects FixedByteRange (4), RepresentationView (8), AllElements (10), and paths beyond the structural segment window.
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
     _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 4u8, u64_a: 0u64, u64_b: 4u64,.. });
@@ -8503,8 +8591,8 @@ public machine test_path_key_overflow_and_rejected_segments(
     require_ok(all_elems_res.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && !|st|::path_is_valid(@all_elems_res.path));
 
     writer.offset = 0u64;
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 9u32);
-    write_nine_field_segs(@mutable writer, @mutable bufs.semantic[..], 9u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 17u32);
+    write_field_segs(@mutable writer, @mutable bufs.semantic[..], 17u64);
     let deep_end: u64 = writer.offset;
     require_ok(deep_end <= 4096u64);
     seg_reader.offset = 0u64;
@@ -8517,7 +8605,7 @@ public machine test_path_key_overflow_and_rejected_segments(
     );
     require_ok(deep_res.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && !|st|::path_is_valid(@deep_res.path));
 
-    machine write_nine_field_segs(
+    machine write_field_segs(
         out: @mutable |wire|::WireWriter,
         buffer: @mutable [u8],
         remaining: u64
@@ -8527,7 +8615,7 @@ public machine test_path_key_overflow_and_rejected_segments(
             true -> {},
             false -> {
                 _ = |places|::encode_path_segment(out, buffer, |places|::StructuralPathSeg { tag: 1u8, u64_a: remaining,.. });
-                write_nine_field_segs(out, buffer, remaining - 1u64)
+                write_field_segs(out, buffer, remaining - 1u64)
             }
         }
     }
@@ -8948,6 +9036,10 @@ public machine test_published_descriptor_uses_its_exact_boundary(
     row.scalar_parameters_start = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_i32_type());
+    // Close has no loans. Do not retain the earlier descriptor's
+    // structural table when rebuilding the callable in place.
+    row.structural_parameters_start = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     row.result_start = writer.offset;
     row.result_tag = |tags|::CALL_RESULT_SCALAR;
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], row.result_tag);
@@ -8960,6 +9052,11 @@ public machine test_published_descriptor_uses_its_exact_boundary(
     check_install(bufs, @items[..], false);
     bufs.vm.filesystem = |st|::FilesystemMode::Product;
     check_install(bufs, @items[..], true);
+    writer.offset = row.structural_parameters_start;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    check_install(bufs, @items[..], false);
+    writer.offset = row.structural_parameters_start;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     items[0].parameter_count = 3;
     check_install(bufs, @items[..], false);
     items[0].parameter_count = 1;
@@ -9043,6 +9140,88 @@ public machine test_file_read_commits_only_the_returned_prefix(
         require_ok(!|file_io|::complete(vm, 2));
         |st|::reset_interpreter_state(vm);
         require_ok(vm.pending_file.host_kind == 0 && vm.filesystem in |st|::FilesystemMode::Disabled);
+    }
+}
+
+public machine test_metadata_writes_only_the_checked_output(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    exercise(@mutable bufs.vm);
+
+    machine exercise(
+        vm: @mutable |st|::InterpreterState
+    )
+        crashes? Trap {
+        |st|::reset_interpreter_state(vm);
+        vm.frame_depth = 1;
+        set_vm_frame(vm, 0, |st|::CallFrame { .. });
+        vm.waiting.process_stream = true;
+        vm.filesystem = |st|::FilesystemMode::Product;
+        mutable name: |st|::PlaceBinding = |st|::PlaceBinding {
+            root_id: |st|::fresh_root_id(vm),
+            kind: |st|::PLACE_HOME,
+            len: 3,
+            access: |tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        };
+        mutable output: |st|::PlaceBinding = |st|::PlaceBinding {
+            root_id: |st|::fresh_root_id(vm),
+            kind: |st|::PLACE_HOME,
+            len: 145,
+            access: |tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        };
+        require_ok(|st|::write_place_byte_at(vm, name, 0, 97));
+        require_ok(|st|::write_place_byte_at(vm, name, 1, 0));
+        require_ok(|st|::write_place_byte_at(vm, output, 0, 11));
+        require_ok(|st|::write_place_byte_at(vm, output, 144, 22));
+        name.access = |tags|::ACCESS_SHARED_BORROW;
+        set_vm_tmp_place(vm, 0, name);
+        set_vm_tmp_place(vm, 1, output);
+        require_ok(|st|::opt_ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 2));
+        let request: |st|::PendingFilesystem = |st|::PendingFilesystem {
+            host_kind: |bounds|::HOST_BOUNDARY_FS_NEWFSTATAT,
+            scalar_count: 2,
+            structural_count: 2,
+            has_sres: true,
+            sres_id: 9,
+            sres_ty: scalar_i32_type()
+        };
+        vm.pending_file = request;
+        mutable path: [u8; 3];
+        match |file_io|::prepare("", vm) {
+            |file_io|::Operation::Named { request as named,.. } -> require_ok(named in |file_io|::NameRequest::Metadata),
+            _ -> {
+                crash Trap;
+            }
+        };
+        require_ok(|file_io|::path_bytes("", vm, 0, @mutable path[..]) == 1 && path[0] == 97);
+        mutable record: [u8; 144];
+        record[0] = 99;
+        record[143] = 66;
+        require_ok(|file_io|::complete_metadata(vm, -2, @record[..]));
+        require_ok(|st|::read_place_byte_at("", vm, output, 0).val.lo == 11);
+        vm.pending_file = request;
+        require_ok(|file_io|::complete_metadata(vm, 0, @record[..]));
+        require_ok(!|file_io|::complete_metadata(vm, 0, @record[..]));
+        require_ok(|st|::read_place_byte_at("", vm, output, 0).val.lo == 99);
+        require_ok(|st|::read_place_byte_at("", vm, output, 143).val.lo == 66);
+        require_ok(|st|::read_place_byte_at("", vm, output, 144).val.lo == 22);
+        require_ok(|st|::read_place_byte_at("", vm, name, 0).val.lo == 97);
+        vm.pending_file = request;
+        output.len = 127;
+        set_vm_tmp_place(vm, 1, output);
+        require_ok(|file_io|::prepare("", vm) in |file_io|::Operation::Refused);
+        require_ok(!|file_io|::complete_metadata(vm, 0, @record[..]));
+        output.len = 144;
+        output.access = |tags|::ACCESS_SHARED_BORROW;
+        set_vm_tmp_place(vm, 1, output);
+        require_ok(|file_io|::prepare("", vm) in |file_io|::Operation::Refused);
+        require_ok(!|file_io|::complete_metadata(vm, 0, @record[..]));
+        |st|::reset_interpreter_state(vm);
     }
 }
 

@@ -77,9 +77,14 @@ public machine test_guest_descriptor_capacity_and_close_order()
     let full: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], third.table_state, 94i64);
     require_true(!full.succeeded && full.table_state.active_length == 3u64 && full.table_state.first_free_slot == 3u64);
     require_true(|descriptors|::lookup_guest_descriptor(@slots[..], full.table_state.active_length, 3i64).state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN);
+    require_true(second.slot == 1);
+    slots[1].writable_mount = true;
+    slots[1].path_len = 4;
     let released: |descriptors|::GuestDescriptorTableState = |descriptors|::close_guest_descriptor_succeeded(@mutable slots[..], full.table_state, 4i64);
     require_true(|descriptors|::lookup_guest_descriptor(@slots[..], released.active_length, 4i64).state == |descriptors|::DESCRIPTOR_SLOT_EMPTY);
     let reused: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], released, 94i64);
+    require_true(slots[1].path_len == 0);
+    require_true(reused.slot == second.slot && !|descriptors|::lookup_guest_descriptor(@slots[..], reused.table_state.active_length, 4).writable_mount);
     require_true(reused.succeeded && reused.guest_descriptor == 4i64 && reused.table_state.active_length == 3u64);
     require_true(|descriptors|::lookup_guest_descriptor(@slots[..], reused.table_state.active_length, 5i64).native_descriptor == 93i32);
 }
@@ -805,7 +810,7 @@ public machine test_windows_contracts_handles_and_mapped()
 
     // Negative twin: unknown guest descriptor slot state fails closed as uncertain in filesystem.omg.
     mutable bad_fd_slots: [|descriptors|::GuestDescriptorSlot; 2];
-    bad_fd_slots[0u64] = |descriptors|::GuestDescriptorSlot { state: 99u8, native_descriptor: 77i32 };
+    bad_fd_slots[0u64] = |descriptors|::GuestDescriptorSlot { state: 99u8, native_descriptor: 77i32, .. };
     let close_call: |fs_core|::LibcFilesystemCallState = |fs_core|::LibcFilesystemCallState {
         route: |fs_core|::PROCESS,
         admit_status: |fs_core|::LIBC_ADMIT_OK,
@@ -1009,9 +1014,10 @@ public machine test_hardened_tombstones_corrupt_slots_atomic_utf16_and_errno()
     // Corrupt open slot with negative native descriptor and corrupt unknown state tag both normalize to uncertain.
     fd_slots[2u64] = |descriptors|::GuestDescriptorSlot {
         state: |descriptors|::DESCRIPTOR_SLOT_OPEN,
-        native_descriptor: -7i32
+        native_descriptor: -7i32,
+        ..
     };
-    fd_slots[3u64] = |descriptors|::GuestDescriptorSlot { state: 77u8, native_descriptor: 5i32 };
+    fd_slots[3u64] = |descriptors|::GuestDescriptorSlot { state: 77u8, native_descriptor: 5i32, .. };
     let bad_open_lookup: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@fd_slots[..], 4u64, 5i64);
     require_true(bad_open_lookup.state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN && bad_open_lookup.native_descriptor == -1i32);
     let bad_tag_lookup: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@fd_slots[..], 4u64, 6i64);

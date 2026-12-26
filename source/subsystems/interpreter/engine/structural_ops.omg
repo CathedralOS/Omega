@@ -785,7 +785,13 @@ machine establish_stored_reference(
         !has_result || reader.offset == 0 || |references|::decode_establish_reference(@mutable cursor, semantic, @mutable operation) != |codec|::CODEC_OK ->
             invalid,
         !operation.has_storage -> invalid,
-        !operation.storage_view.has_scalar -> exec_rebind_struct_arg(reader, semantic, stypes, vm, has_result, result, reference, multiplicity),
+        !operation.storage_view.has_scalar -> {
+            let source: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
+            transition source.status == |codec|::CODEC_OK {
+                false -> invalid,
+                true -> form_storage_loan(semantic, stypes, vm, source.binding, operation.storage_view, result, reference, multiplicity)
+            }
+        },
         _ -> {
             let source: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
             let offset: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, operation.storage_view.byte_offset);
@@ -817,6 +823,103 @@ machine establish_stored_reference(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// A representation loan borrows the original cells. Keep the reference
+// type for path checking and interpret a selected leaf only at the read.
+machine form_storage_loan(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    source: |st|::PlaceBinding,
+    storage: |references|::ReferenceStorageView,
+    result: u64,
+    reference: u64,
+    multiplicity: u8
+) -> |eng|::OpOutcome {
+    mutable loan: |st|::PlaceBinding = source;
+    let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 87 });
+    transition {
+        |paths|::bind_reference_type(stypes, @mutable loan, reference, multiplicity) ->
+            match |st|::frame_set_place_ref(vm, result, @loan) {
+                true -> |eng|::cont_op(),
+                false -> invalid
+            },
+        storage.has_window || source.kind != |st|::PLACE_HOME || source.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
+        multiplicity != |tags|::MULTIPLICITY_AFFINE || source.layout.projected_size != 0 -> invalid,
+        _ -> {
+            let target: u64 = |paths|::shared_referent(stypes, reference);
+            let offset: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, storage.byte_offset);
+            let array: |st|::ArrayShape = |st|::lookup_array_shape(vm, source.type_id);
+            let byte: |st|::ScalarViewLayout = |paths|::scalar_view_layout(semantic, stypes, vm, array.element);
+            transition {
+                target == 0 || array.element == 0 || byte.tag != |places|::SCALAR_INTEGER || byte.element_bytes != 1 || byte.sub_tag != |places|::INT_WIRE_UNSIGNED ->
+                    invalid,
+                !offset.found || offset.val.tag != |vals|::VAL_INT || offset.val.sign != |places|::INT_WIRE_UNSIGNED || offset.val.hi != 0 -> invalid,
+                offset.val.lo > array.extent || source.path.len as u64 >= |st|::MAX_PATH_DEPTH -> invalid,
+                _ -> {
+                    let layout: |st|::ScalarViewLayout = |paths|::resolved_view_layout(semantic, stypes, vm, target, |st|::MAX_PATH_DEPTH);
+                    let stride: |representation|::CheckedMulRep = |paths|::representation_stride(layout);
+                    transition {
+                        !stride.ok || stride.value == 0 || stride.value > array.extent - offset.val.lo -> invalid,
+                        layout.record_bytes == 0 && layout.array_type == 0 -> invalid,
+                        _ -> {
+                            loan.type_id = reference;
+                            loan.owned_multiplicity = multiplicity;
+                            loan.layout = byte;
+                            loan.layout.backing_bytes = 1;
+                            loan.layout.cells_per_element = 1;
+                            loan.layout.byte_origin = offset.val.lo;
+                            loan.layout.projected_size = stride.value;
+                            loan.layout.writable = false;
+                            match |st|::frame_set_place_ref(vm, result, @loan) {
+                                true -> |eng|::cont_op(),
+                                false -> invalid
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_storage_loan(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    loan: |st|::PlaceBinding,
+    result: |contracts|::ScalarDeclaration
+) -> |eng|::OpOutcome {
+    let target: u64 = |paths|::shared_referent(stypes, loan.type_id);
+    let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52 });
+    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    let first: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    transition {
+        target == 0 || loan.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
+        count.status != |codec|::CODEC_OK || count.value < 2 || count.value as u64 > |st|::MAX_PATH_DEPTH -> invalid,
+        first.status != |codec|::CODEC_OK || first.value != |places|::SEG_REFERENT -> invalid,
+        _ -> {
+            mutable origin: |st|::PlaceBinding = loan;
+            let leaf: |paths|::PathRead = |paths|::eval_path_segments_loop(
+                reader,
+                semantic,
+                stypes,
+                vm,
+                |st|::empty_path(),
+                target,
+                @mutable origin,
+                (count.value as u64) - 1
+            );
+            let layout: |st|::ScalarViewLayout = |paths|::representation_backing_layout(semantic, stypes, vm, target, target, 1, |st|::MAX_PATH_DEPTH);
+            let value: |st|::ScalarLookupResult = |st|::read_projected_scalar(semantic, vm, loan, 0, layout, leaf.path, result.scalar_type);
+            match leaf.status == |codec|::CODEC_OK && value.found && publish_read(vm, result, value.val) {
+                true -> |eng|::cont_op(),
+                false -> invalid
             }
         }
     }

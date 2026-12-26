@@ -1,3 +1,5 @@
+use filesystem/platforms/linux/x86_64/posix_filesystem_io.omg as x64;
+use filesystem/platforms/linux/arm64/posix_filesystem_io.omg as arm64;
 // openat2(2) resolves the complete name beneath the held directory, even
 // when another process renames entries. Never retry as an ambient open.
 use filesystem/platforms/posix/filesystem_host.omg as posix;
@@ -17,6 +19,25 @@ public boundary trait OpenBeneath {
     ) -> i32
         blocks?
         reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation;
+
+    machine create_directory(
+        parent: i32,
+        name: @[u8; 4096],
+        mode: i32
+    ) -> i32
+        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation;
+
+    machine rename_entry(
+        source: i32,
+        from: @[u8; 4096],
+        destination: i32,
+        to: @[u8; 4096]
+    ) -> i32
+        reaches |auth|::FilesystemNamespaceMutation;
+
+    machine metadata_size(
+    ) -> u64
+        reaches none;
 }
 
 // Linux open_how v0 uses three consecutive u64s. Force RESOLVE_BENEATH
@@ -52,6 +73,31 @@ public X86 satisfies OpenBeneath {
         let how: [u64; 3] = options(flags, mode);
         blocks? X86Calls::openat2(root, path, @how, 24)
     }
+
+    machine create_directory(
+        parent: i32,
+        name: @[u8; 4096],
+        mode: i32
+    ) -> i32
+        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        |x64|::PosixFilesystemLinux::mkdirat(parent, name, mode)
+    }
+
+    machine rename_entry(
+        source: i32,
+        from: @[u8; 4096],
+        destination: i32,
+        to: @[u8; 4096]
+    ) -> i32
+        reaches |auth|::FilesystemNamespaceMutation {
+        |x64|::PosixFilesystemLinux::renameat(source, from, destination, to)
+    }
+
+    machine metadata_size(
+    ) -> u64
+        reaches none {
+        144
+    }
 }
 
 boundary trait Arm64Calls: |abi|::Calling<|calls|::LinuxArm64ByteViewCalling> {
@@ -77,6 +123,31 @@ public Arm64 satisfies OpenBeneath {
         reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
         let how: [u64; 3] = options(flags, mode);
         blocks? Arm64Calls::openat2(root, path, @how, 24)
+    }
+
+    machine create_directory(
+        parent: i32,
+        name: @[u8; 4096],
+        mode: i32
+    ) -> i32
+        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        |arm64|::PosixFilesystemLinuxArm64::mkdirat(parent, name, mode)
+    }
+
+    machine rename_entry(
+        source: i32,
+        from: @[u8; 4096],
+        destination: i32,
+        to: @[u8; 4096]
+    ) -> i32
+        reaches |auth|::FilesystemNamespaceMutation {
+        |arm64|::PosixFilesystemLinuxArm64::renameat(source, from, destination, to)
+    }
+
+    machine metadata_size(
+    ) -> u64
+        reaches none {
+        128
     }
 }
 

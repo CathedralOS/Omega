@@ -333,7 +333,7 @@ machine eval_canonical_path_general(
     expected: |vals|::ScalarVal,
     count_res: |wire|::ReadU64Result
 ) -> PathRead {
-    mutable segments: [|fields|::CanonicalStructuralSegment; 8];
+    mutable segments: [|fields|::CanonicalStructuralSegment; 16];
     let seg_ok: bool8 = count_res.status == |codec|::CODEC_OK && count_res.value <= segments.length && decode_canonical_segments_loop(
         reader,
         semantic,
@@ -1117,7 +1117,10 @@ machine representation_leaf_layout(
     let row: |st|::IndexLookupResult = find_structural_row_fast(vm, stypes, element);
     transition {
         !row.found || row.index >= stypes.length || stypes[row.index].header.shape.declares_requires -> |st|::plain_layout(),
-        remaining > 1u64 && stypes[row.index].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED -> |st|::packed_record_layout(vm, element),
+        // The layout walker accepts only naturally aligned fields and an
+        // aligned total size. A target record with implicit gaps is refused.
+        remaining > 1u64 && (stypes[row.index].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED || stypes[row.index].header.shape.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT) ->
+            |st|::packed_record_layout(vm, element),
         _ -> scalar_view_layout(semantic, stypes, vm, element)
     }
 }
@@ -1340,7 +1343,7 @@ machine indexed_path(
         source.offset > |elem_views|::U64_MAX_EV - source.len -> missing,
         _ -> {
             let window: |elem_views|::ElementViewMeta = structural_window(source, |elem_views|::ACCESS_SHARED_BORROW);
-            let selected: |elem_views|::IndexedResult = |elem_views|::element_view_indexed_position(window, |st|::starts_with_index(relative), relative.id0);
+            let selected: |elem_views|::IndexedResult = |elem_views|::element_view_indexed_position(window, |st|::starts_with_index(relative), relative.ids[0]);
             transition selected.ok {
                 false -> missing,
                 true -> {

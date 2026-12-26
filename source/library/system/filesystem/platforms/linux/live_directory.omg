@@ -43,6 +43,123 @@ public Linux satisfies |live|::DirectoryHost {
         reaches none {
         |posix|::PosixFilesystemHost::close(fd)
     }
+
+    machine create_directory(
+        parent: i32,
+        name: @[u8; 4096],
+        mode: i32
+    ) -> i32
+        blocks?
+        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        |linux|::OpenBeneath::create_directory(parent, name, mode)
+    }
+
+    machine rename_entry(
+        source: i32,
+        from: @[u8; 4096],
+        destination: i32,
+        to: @[u8; 4096]
+    ) -> i32
+        blocks?
+        reaches |auth|::FilesystemNamespaceMutation {
+        |linux|::OpenBeneath::rename_entry(source, from, destination, to)
+    }
+
+    machine remove_entry(
+        parent: i32,
+        name: @[u8],
+        flags: i32
+    ) -> i32
+        blocks?
+        reaches |auth|::FilesystemNamespaceMutation {
+        |posix|::PosixFilesystemHost::unlink_at(parent, name, flags)
+    }
+
+    machine seek(
+        fd: i32,
+        offset: i64,
+        whence: i32
+    ) -> i64
+        blocks?
+        reaches none {
+        |posix|::PosixFilesystemHost::seek(fd, offset, whence)
+    }
+
+    machine permissions(
+        fd: i32,
+        mode: u32
+    ) -> i32
+        blocks?
+        reaches |auth|::FilesystemMetadataMutation {
+        |posix|::PosixFilesystemHost::set_file_permissions(fd, mode)
+    }
+
+    machine enumerate(
+        fd: i32,
+        out: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |auth|::DirectoryEnumeration {
+        mutable position: i64 = 0;
+        |posix|::PosixFilesystemHost::read_dir(fd, out, out.length, @mutable position)
+    }
+
+    machine same_directory(
+        held: i32,
+        current: i32
+    ) -> bool8
+        blocks?
+        reaches |auth|::FilesystemMetadataQuery {
+        // Both supported Linux stat records start with dev_t and ino_t.
+        mutable left: [u8; 144];
+        mutable right: [u8; 144];
+        |posix|::PosixFilesystemHost::read_file_metadata(held, @mutable left) == 0 && |posix|::PosixFilesystemHost::read_file_metadata(current, @mutable right) == 0
+            && same_identity(@left, @right, 0)
+    }
+    machine metadata_size(
+    ) -> u64
+        reaches none {
+        |linux|::OpenBeneath::metadata_size()
+    }
+
+    machine metadata(
+        fd: i32,
+        out: @mutable [u8; 144]
+    ) -> i32
+        blocks?
+        reaches |auth|::FilesystemMetadataQuery {
+        |posix|::PosixFilesystemHost::read_file_metadata(fd, out)
+    }
+
+    machine metadata_at(
+        root: i32,
+        relative: @[u8],
+        flags: i32,
+        out: @mutable [u8; 144]
+    ) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
+        transition flags == 0 || flags == 256 {
+            false -> (-22),
+            true -> {
+                // O_PATH with O_NOFOLLOW can describe a final link without
+                // following it. The entire walk still uses openat2 confinement.
+                let options: u32 = match flags == 256 {
+                    true -> 2228224u32,
+                    false -> 2097152u32
+                };
+                let held: i32 = blocks? open_relative(root, relative, options, 0);
+                transition held < 0 {
+                    true -> held,
+                    false -> {
+                        let result: i32 = |posix|::PosixFilesystemHost::read_file_metadata(held, out);
+                        _ = |posix|::PosixFilesystemHost::close(held);
+                        result
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine anchor_root(path: @[u8]) -> i32
@@ -135,5 +252,19 @@ machine reopen(pinned: i32, flags: u32) -> i32
             _ = |posix|::PosixFilesystemHost::close(pinned);
             result
         }
+    }
+}
+
+machine same_identity(
+    left: @[u8; 144],
+    right: @[u8; 144],
+    index: u64
+) -> bool8
+    requires index <= 16
+    terminates by 16 - index {
+    transition {
+        index == 16 -> true,
+        left[index] != right[index] -> false,
+        _ -> same_identity(left, right, index + 1)
     }
 }

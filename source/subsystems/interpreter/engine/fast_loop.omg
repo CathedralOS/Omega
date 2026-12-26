@@ -1780,8 +1780,8 @@ machine hot_find_cell_single(
     transition index >= end {
         true -> |st|::IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match cells[index].root_id == root_id && cells[index].path.len == 1u8 && (cells[index].path.tags & 255u64) == (|st|::SEG_KIND_FIELD as u64)
-                    && cells[index].path.id0 == field_ident {
+            match cells[index].root_id == root_id && cells[index].path.len == 1u8 && (cells[index].path.tags & 15u64) == (|st|::SEG_KIND_FIELD as u64)
+                    && cells[index].path.ids[0] == field_ident {
                 true -> |st|::IndexLookupResult { found: true, index: index },
                 false -> hot_find_cell_single(cells, root_id, field_ident, index + 1u64, end)
             }
@@ -1800,8 +1800,8 @@ machine hot_find_view_single(
     transition index >= end {
         true -> |st|::IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match views[index].root_id == root_id && views[index].path.len == 1u8 && (views[index].path.tags & 255u64) == (|st|::SEG_KIND_FIELD as u64)
-                    && views[index].path.id0 == field_ident {
+            match views[index].root_id == root_id && views[index].path.len == 1u8 && (views[index].path.tags & 15u64) == (|st|::SEG_KIND_FIELD as u64)
+                    && views[index].path.ids[0] == field_ident {
                 true -> |st|::IndexLookupResult { found: true, index: index },
                 false -> hot_find_view_single(views, root_id, field_ident, index + 1u64, end)
             }
@@ -1897,8 +1897,8 @@ machine hot_find_array_cell_loop(
     transition index >= end {
         true -> |st|::IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match cells[index].root_id == root_id && cells[index].path.len == 1u8 && (cells[index].path.tags & 255u64) == (|st|::SEG_KIND_INDEX as u64)
-                    && cells[index].path.id0 == elem_idx {
+            match cells[index].root_id == root_id && cells[index].path.len == 1u8 && (cells[index].path.tags & 15u64) == (|st|::SEG_KIND_INDEX as u64)
+                    && cells[index].path.ids[0] == elem_idx {
                 true -> |st|::IndexLookupResult { found: true, index: index },
                 false -> hot_find_array_cell_loop(cells, root_id, elem_idx, index + 1u64, end)
             }
@@ -1915,8 +1915,8 @@ machine hot_lookup_array_cell(
         true -> cur.last_arr_base +% elem_idx,
         false -> elem_idx
     };
-    transition hint < cur.cell_count && hint < cells.length && cells[hint].root_id == root_id && cells[hint].path.len == 1u8 && (cells[hint].path.tags & 255u64) == (|st|::SEG_KIND_INDEX as u64)
-            && cells[hint].path.id0 == elem_idx {
+    transition hint < cur.cell_count && hint < cells.length && cells[hint].root_id == root_id && cells[hint].path.len == 1u8 && (cells[hint].path.tags & 15u64) == (|st|::SEG_KIND_INDEX as u64)
+            && cells[hint].path.ids[0] == elem_idx {
         true -> {
             match cur.last_arr_root != root_id {
                 true -> {
@@ -2218,7 +2218,7 @@ machine hot_cell_matches_field(
     root: u64,
     fid: u64
 ) -> bool8 {
-    cell.root_id == root && cell.path.len == 1u8 && (cell.path.tags & 255u64) == (|st|::SEG_KIND_FIELD as u64) && cell.path.id0 == fid
+    cell.root_id == root && cell.path.len == 1u8 && (cell.path.tags & 15u64) == (|st|::SEG_KIND_FIELD as u64) && cell.path.ids[0] == fid
 }
 
 machine hot_cell_matches_index(
@@ -2226,7 +2226,7 @@ machine hot_cell_matches_index(
     root: u64,
     elem_idx: u64
 ) -> bool8 {
-    cell.root_id == root && cell.path.len == 1u8 && (cell.path.tags & 255u64) == (|st|::SEG_KIND_INDEX as u64) && cell.path.id0 == elem_idx
+    cell.root_id == root && cell.path.len == 1u8 && (cell.path.tags & 15u64) == (|st|::SEG_KIND_INDEX as u64) && cell.path.ids[0] == elem_idx
 }
 
 machine hot_view_matches_field(
@@ -2234,7 +2234,7 @@ machine hot_view_matches_field(
     root: u64,
     fid: u64
 ) -> bool8 {
-    view.root_id == root && view.path.len == 1u8 && (view.path.tags & 255u64) == (|st|::SEG_KIND_FIELD as u64) && view.path.id0 == fid
+    view.root_id == root && view.path.len == 1u8 && (view.path.tags & 15u64) == (|st|::SEG_KIND_FIELD as u64) && view.path.ids[0] == fid
 }
 
 machine hot_save_caller_frame(

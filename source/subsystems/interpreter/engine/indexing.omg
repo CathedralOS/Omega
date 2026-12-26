@@ -3470,7 +3470,7 @@ machine establish_zero_cases(
     home: |st|::PlaceBinding,
     materialize_input: bool8
 ) -> bool8 {
-    mutable frames: [ZeroFrame; 9];
+    mutable frames: [ZeroFrame; 17];
     frames[0] = ZeroFrame {
         type_id: home.type_id,
         path: home.path,
@@ -3485,7 +3485,7 @@ machine establish_zero_cases(
         stypes: @[|structural|::StructuralRow],
         vm: @mutable |st|::InterpreterState,
         root: u64,
-        frames: @mutable [ZeroFrame; 9],
+        frames: @mutable [ZeroFrame; 17],
         depth: u64,
         remaining: u64
     ) -> bool8
