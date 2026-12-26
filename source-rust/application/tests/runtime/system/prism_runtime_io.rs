@@ -1749,32 +1749,70 @@ machine build(plan: @mutable BuildPlan) {
 fn interpreted_linux_cli_entry_borrows_forwarded_utf8_arguments() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/arguments/run/psi_linux_cli_entry");
-    for target in ["linux_x86_64", "linux_arm64"] {
-        let run = |arguments: &[&str]| {
-            Command::new(omega_bin())
-                .current_dir(&fixture)
-                .env("OMEGA_LIBRARY_ROOT", library_root())
-                .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-                .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
-                .args(["run", "--target", target, "build.omg", "--"])
-                .args(arguments)
-                .output()
-                .unwrap()
-        };
-        for arguments in [&[][..], &["a b", "", "é", ""][..]] {
-            let result = run(arguments);
-            assert!(result.status.success(), "{target}: {}", show(&result));
+    let scratch = TemporaryDirectory::create("linux-cli-entry", false).unwrap();
+    let saved = scratch.path().join("cli.psi");
+    let command = || {
+        let mut command = Command::new(omega_bin());
+        command
+            .current_dir(&fixture)
+            .env("OMEGA_LIBRARY_ROOT", library_root())
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3");
+        command
+    };
+    let targets = ["linux_x86_64", "linux_arm64"];
+    let mut emit = command();
+    for target in targets {
+        emit.args(["--target", target]);
+    }
+    let emitted = emit
+        .args(["--emit-psi"])
+        .arg(&saved)
+        .arg("build.omg")
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{}", show(&emitted));
+    let publication = String::from_utf8_lossy(&emitted.stdout);
+    let manifest = publication
+        .lines()
+        .find_map(|line| line.strip_prefix("Psi manifest "))
+        .unwrap_or_else(|| panic!("missing manifest: {}", show(&emitted)));
+
+    // A dropped argv would pass both successful cases. Require the same guest
+    // traps for a wrong count and for a changed byte in a same-length string.
+    for target in targets {
+        for (program, trusted) in [
+            (Path::new("build.omg"), false),
+            (&saved, false),
+            (&saved, true),
+        ] {
+            for (arguments, expected) in [
+                (&[][..], 0),
+                (&["a b", "", "é", ""][..], 0),
+                (&["short"][..], 203),
+                (&["a b", "", "ñ", ""][..], 203),
+            ] {
+                let mut run = command();
+                run.args(["run", "--target", target]);
+                if trusted {
+                    run.args(["--trusted-artifact", manifest]);
+                }
+                let result = run.arg(program).arg("--").args(arguments).output().unwrap();
+                assert_eq!(
+                    result.status.code(),
+                    Some(expected),
+                    "{target} {program:?} trusted={trusted} {arguments:?}: {}",
+                    show(&result)
+                );
+                if expected == 203 {
+                    assert!(
+                        String::from_utf8_lossy(&result.stderr).contains("Trap"),
+                        "{}",
+                        show(&result)
+                    );
+                }
+            }
         }
-        let rejected = run(&["short"]);
-        assert!(
-            !rejected.status.success(),
-            "{target} ignored the guest's argument-count check"
-        );
-        assert!(
-            String::from_utf8_lossy(&rejected.stderr).contains("Trap"),
-            "{}",
-            show(&rejected)
-        );
     }
 }
 
