@@ -1,0 +1,173 @@
+// A guest path always chooses its mount before the host opens a parent.
+// Rename holds both parents through the operation. Only the last component
+// reaches a namespace syscall and neither side may name a mount itself.
+use commands/run/directories.omg as roots;
+use {platform_custody}/directories/directory_mappings.omg as mounts;
+use {system}/filesystem/live_directory.omg as live;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega_interpreter}/engine/filesystem_io.omg as io;
+use {omega_interpreter}/memory/storage.omg as st;
+
+public machine absolute(
+    artifact: @[u8],
+    state: @|st|::InterpreterState,
+    directory: i32,
+    index: u64,
+    guest: @mutable [u8]
+) -> i32 {
+    mutable spelling: [u8; 4096];
+    let size: u64 = |io|::path_bytes(artifact, state, index, @mutable spelling[..]);
+    let relative: bool8 = spelling[0] != 47;
+    let start: u64 = match relative {
+        true -> 1u64,
+        false -> 0u64
+    };
+    transition {
+        size == 0 -> (-2),
+        size >= spelling.length || start + size > guest.length -> (-36),
+        relative && directory != -100 -> (-9),
+        guest.length == 0 -> (-36),
+        _ -> {
+            guest[0] = 47;
+            match |db|::copy_bytes_range(@spelling[..], guest, 0, start, size) {
+                true -> (start + size) as i32,
+                false -> (-36)
+            }
+        }
+    }
+}
+
+public machine metadata(
+    mounted: @|roots|::Roots,
+    guest: @[u8],
+    flags: i32,
+    record: @mutable [u8; 144]
+) -> i32
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+    blocks? {
+    let path: |mounts|::ResolveResult = |roots|::locate(mounted, guest);
+    transition {
+        path.status != |mounts|::MAP_OK || path.backing_id > 2147483647 -> (-13),
+        path.rel_start > guest.length || path.rel_len > guest.length - path.rel_start -> (-22),
+        path.rel_len == 0 -> blocks? |live|::DirectoryHost::metadata_at(path.backing_id as i32, ".", flags, record),
+        _ -> blocks? |live|::DirectoryHost::metadata_at(path.backing_id as i32, @guest[path.rel_start..path.rel_start + path.rel_len], flags, record)
+    }
+}
+
+machine component(
+    relative: @[u8],
+    end: u64
+) -> u64
+    requires end <= relative.length
+    terminates by end {
+    transition {
+        end == 0 || relative[end - 1] == 47 -> end,
+        _ -> component(relative, end - 1)
+    }
+}
+
+data Parent [copy] {
+    fd: i32;
+    mount: u64;
+    size: u64;
+}
+
+machine pin(
+    mounted: @|roots|::Roots,
+    guest: @[u8],
+    name: @mutable [u8]
+) -> Parent
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+    blocks? {
+    let path: |mounts|::ResolveResult = |roots|::locate(mounted, guest);
+    let denied: Parent = Parent { fd: -13, .. };
+    transition {
+        path.status != |mounts|::MAP_OK || path.backing_id > 2147483647 || path.access != |mounts|::ACCESS_READ_WRITE -> denied,
+        path.rel_len == 0 || path.rel_start > guest.length || path.rel_len > guest.length - path.rel_start -> denied,
+        _ -> {
+            let relative: @[u8] = @guest[path.rel_start..path.rel_start + path.rel_len];
+            let start: u64 = component(relative, relative.length);
+            transition start < relative.length && relative.length - start < name.length {
+                false -> denied,
+                true -> {
+                    let size: u64 = relative.length - start;
+                    transition |db|::copy_bytes_range(relative, name, start, 0, size) && size < name.length {
+                        false -> denied,
+                        true -> {
+                            name[size] = 0;
+                            let fd: i32 = match start > 0 && start <= relative.length {
+                                true -> blocks? |live|::DirectoryHost::open(path.backing_id as i32, @relative[..start - 1], 65536, 0),
+                                false -> blocks? |live|::DirectoryHost::open(path.backing_id as i32, ".", 65536, 0)
+                            };
+                            Parent { fd: fd, mount: path.backing_id, size: size }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine change(
+    mounted: @|roots|::Roots,
+    guest: @[u8],
+    operation: |io|::NameRequest,
+    artifact: @[u8],
+    state: @|st|::InterpreterState
+) -> i32
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+    blocks? {
+    mutable name: [u8; 4096];
+    let parent: Parent = blocks? pin(mounted, guest, @mutable name[..]);
+    transition parent.fd < 0 {
+        true -> parent.fd,
+        false -> {
+            let status: i32 = match operation {
+                |io|::NameRequest::CreateDirectory { mode } -> blocks? |live|::DirectoryHost::create_directory(parent.fd, @name, mode),
+                |io|::NameRequest::Remove { flags } ->
+                    match (flags == 0 || flags == 512) && parent.size < name.length {
+                        true -> blocks? |live|::DirectoryHost::remove_entry(parent.fd, @name[..parent.size], flags),
+                        false -> (-22)
+                    },
+                |io|::NameRequest::Rename { destination } -> blocks? rename(mounted, parent, @name, destination, artifact, state),
+                _ -> (-22)
+            };
+            _ = |live|::DirectoryHost::close(parent.fd);
+            status
+        }
+    }
+}
+
+machine rename(
+    mounted: @|roots|::Roots,
+    parent: Parent,
+    from: @[u8; 4096],
+    directory: i32,
+    artifact: @[u8],
+    state: @|st|::InterpreterState
+) -> i32
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+    blocks? {
+    mutable guest: [u8; 4096];
+    let size: i32 = absolute(artifact, state, directory, 1, @mutable guest[..]);
+    transition {
+        size < 0 -> size,
+        size as u64 > guest.length -> (-36),
+        _ -> {
+            mutable name: [u8; 4096];
+            let target: Parent = blocks? pin(mounted, @guest[..size as u64], @mutable name[..]);
+            transition target.fd < 0 {
+                true -> target.fd,
+                false -> {
+                    let status: i32 = match parent.mount == target.mount {
+                        false -> (-18),
+                        true -> blocks? |live|::DirectoryHost::rename_entry(parent.fd, from, target.fd, @name)
+                    };
+                    _ = |live|::DirectoryHost::close(target.fd);
+                    status
+                }
+            }
+        }
+    }
+}

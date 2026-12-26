@@ -459,6 +459,8 @@ machine exec_op_payload(
             transition {
                 pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52u8 }),
                 pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, true, site.scalar),
+                pl.binding.kind == |st|::PLACE_HOME && pl.binding.layout.projected_size != 0 ->
+                    |struct_ops|::read_storage_loan(reader, semantic, stypes, vm, pl.binding, site.scalar),
                 _ -> {
                     let pr: |paths|::PathRead = |paths|::eval_place_path(reader, semantic, stypes, vm, @mutable pl.binding);
                     transition pr.status == |codec|::CODEC_OK {

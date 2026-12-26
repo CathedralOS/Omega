@@ -1,6 +1,7 @@
 // Each guest owns a separate descriptor table. Only the host can translate
 // its slots to native descriptors, and every exit closes outstanding files.
 use commands/run/directories.omg as roots;
+use commands/run/mapped_names.omg as names;
 use {system}/filesystem/live_directory.omg as live;
 use {interpreter_host_filesystem}/guest_descriptors.omg as fd;
 use {omega_interpreter}/engine/filesystem_io.omg as io;
@@ -104,33 +105,6 @@ machine terminated(
 
 // Absolute names ignore dirfd. AT_FDCWD is the guest root even when
 // explicit mappings have replaced the default working-directory mount.
-machine open(
-    table: @mutable Table,
-    roots: @|roots|::Roots,
-    directory: i32,
-    path: @[u8],
-    flags: u32,
-    mode: u32
-) -> i64
-    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-    blocks? {
-    let size: u64 = terminated(path, 0);
-    transition {
-        size >= path.length || size >= 4096 -> (-36),
-        size == 0 -> (-2),
-        path[0] == 47 -> blocks? open_absolute(table, roots, @path[..size], flags, mode),
-        directory != -100 -> (-9),
-        _ -> {
-            mutable absolute: [u8; 4096];
-            absolute[0] = 47;
-            transition |db|::copy_bytes_range(path, @mutable absolute[..], 0, 1, size) {
-                false -> (-36),
-                true -> blocks? open_absolute(table, roots, @absolute[..size + 1], flags, mode)
-            }
-        }
-    }
-}
-
 machine open_absolute(
     table: @mutable Table,
     roots: @|roots|::Roots,
@@ -152,17 +126,19 @@ machine open_absolute(
                     transition state.active_length < slots.length {
                         false -> (-24),
                         true -> {
-                            let native: i32 = blocks? |roots|::open(roots, path, flags, mode);
+                            let opened: |roots|::Opened = blocks? |roots|::open(roots, path, flags, mode);
+                            let native: i32 = opened.fd;
                             transition native < 0 {
                                 true -> native as i64,
                                 false -> {
                                     let acquired: |fd|::GuestDescriptorAcquireResult = |fd|::acquire_guest_descriptor(slots, state, native as i64);
-                                    transition acquired.succeeded {
+                                    transition acquired.succeeded && acquired.slot < slots.length {
                                         false -> {
                                             _ = |live|::DirectoryHost::close(native);
                                             (-24)
                                         },
                                         true -> {
+                                            slots[acquired.slot].writable_mount = opened.writable_mount;
                                             table.state = acquired.table_state;
                                             acquired.guest_descriptor
                                         }
@@ -180,9 +156,10 @@ machine open_absolute(
 machine read(
     native: i32,
     storage: @mutable |st|::OptionalBuffer<u8>,
-    length: u64
+    length: u64,
+    entries: bool8
 ) -> i64
-    reaches |fs|::FilesystemContentRead
+    reaches |fs|::FilesystemContentRead + |fs|::DirectoryEnumeration
     blocks? {
     transition {
         native < 0 -> (-9),
@@ -193,7 +170,11 @@ machine read(
                 |st|::OptionalBufferInner::Live { buffer } -> {
                     let bytes: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable buffer);
                     match length <= bytes.length {
-                        true -> blocks? |live|::DirectoryHost::read(native, @mutable bytes[..length]),
+                        true ->
+                            match entries {
+                                true -> blocks? |live|::DirectoryHost::enumerate(native, @mutable bytes[..length]),
+                                false -> blocks? |live|::DirectoryHost::read(native, @mutable bytes[..length])
+                            },
                         false -> (-22)
                     }
                 }
@@ -242,30 +223,120 @@ machine realpath(roots: @|roots|::Roots, state: @mutable |st|::InterpreterState)
     }
 }
 
+machine permissions(
+    table: @Table,
+    guest: i32,
+    mode: u32
+) -> i32
+    reaches |fs|::FilesystemMetadataMutation
+    blocks? {
+    let slots: @[|fd|::GuestDescriptorSlot] = |st|::opt_as_slice::<|fd|::GuestDescriptorSlot>(@table.slots);
+    let count: u64 = table.state.active_length;
+    transition count <= slots.length {
+        false -> (-9),
+        true -> {
+            let slot: |fd|::GuestDescriptorSlot = |fd|::lookup_guest_descriptor(slots, count, guest as i64);
+            transition {
+                slot.native_descriptor < 0 -> (-9),
+                !slot.writable_mount -> (-13),
+                _ -> blocks? |live|::DirectoryHost::permissions(slot.native_descriptor, mode)
+            }
+        }
+    }
+}
+
+machine finish_metadata(
+    state: @mutable |st|::InterpreterState,
+    result: i32,
+    record: @[u8]
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let count: u64 = |live|::DirectoryHost::metadata_size();
+    count <= record.length && |io|::complete_metadata(state, result, @record[..count])
+}
+
+machine named(
+    mounted: @|roots|::Roots,
+    table: @mutable Table,
+    artifact: @[u8],
+    state: @mutable |st|::InterpreterState,
+    base: i32,
+    operation: |io|::NameRequest
+) -> bool8
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks? {
+    mutable guest: [u8; 4096];
+    let size: i32 = |names|::absolute(artifact, state, base, 0, @mutable guest[..]);
+    transition {
+        size < 0 -> |io|::complete(state, size as i64),
+        size as u64 > guest.length -> false,
+        _ -> {
+            let path: @[u8] = @guest[..size as u64];
+            transition operation {
+                |io|::NameRequest::Open { flags, mode } -> {
+                    let result: i64 = blocks? open_absolute(table, mounted, path, flags, mode);
+                    |io|::complete(state, result)
+                },
+                |io|::NameRequest::Metadata { flags } -> {
+                    mutable record: [u8; 144];
+                    let result: i32 = blocks? |names|::metadata(mounted, path, flags, @mutable record);
+                    finish_metadata(state, result, @record[..])
+                },
+                _ -> {
+                    let result: i32 = blocks? |names|::change(mounted, path, operation, artifact, state);
+                    |io|::complete(state, result as i64)
+                }
+            }
+        }
+    }
+}
+
 public machine answer(
     active: @|roots|::Installation,
     table: @mutable Table,
     artifact: @[u8],
     state: @mutable |st|::InterpreterState
 ) -> bool8
-    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |fs|::DirectoryEnumeration + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks? {
     transition active {
         |roots|::Installation::Absent -> false,
         |roots|::Installation::Ready { roots as mounted } -> {
-            transition |io|::prepare(artifact, state) {
+            let operation: |io|::Operation = |io|::prepare(artifact, state);
+            transition operation {
                 |io|::Operation::Refused -> false,
                 |io|::Operation::Realpath -> {
                     let result: i64 = blocks? realpath(mounted, state);
                     |io|::complete(state, result)
                 },
-                |io|::Operation::Open { directory, flags, mode } -> {
-                    let result: i64 = blocks? open(table, mounted, directory, |st|::opt_slice_prefix::<u8>(@state.out_buf, state.out_len), flags, mode);
+                |io|::Operation::Seek { fd as guest, offset, whence } -> {
+                    let native: i32 = lookup(table, guest);
+                    let result: i64 = match native < 0 {
+                        true -> (-9),
+                        false -> blocks? |live|::DirectoryHost::seek(native, offset, whence)
+                    };
                     |io|::complete(state, result)
+                },
+                |io|::Operation::Permissions { fd as guest, mode } -> {
+                    let result: i32 = blocks? permissions(table, guest, mode);
+                    |io|::complete(state, result as i64)
+                },
+                |io|::Operation::Enumerate { fd as guest, length } -> {
+                    let result: i64 = blocks? read(lookup(table, guest), @mutable state.out_buf, length, true);
+                    |io|::complete(state, result)
+                },
+                |io|::Operation::Metadata { fd as guest } -> {
+                    mutable record: [u8; 144];
+                    let native: i32 = lookup(table, guest);
+                    let result: i32 = match native < 0 {
+                        true -> (-9),
+                        false -> blocks? |live|::DirectoryHost::metadata(native, @mutable record)
+                    };
+                    finish_metadata(state, result, @record[..])
                 },
                 |io|::Operation::Close { fd as guest } -> |io|::complete(state, close(table, guest)),
                 |io|::Operation::Read { fd as guest, length } -> {
-                    let result: i64 = blocks? read(lookup(table, guest), @mutable state.out_buf, length);
+                    let result: i64 = blocks? read(lookup(table, guest), @mutable state.out_buf, length, false);
                     |io|::complete(state, result)
                 },
                 |io|::Operation::Write { fd as guest } -> {
@@ -275,7 +346,8 @@ public machine answer(
                         false -> blocks? |live|::DirectoryHost::write(native, |st|::opt_slice_prefix::<u8>(@state.out_buf, state.out_len))
                     };
                     |io|::complete(state, result)
-                }
+                },
+                |io|::Operation::Named { directory, request } -> blocks? named(mounted, table, artifact, state, directory, request)
             }
         }
     }

@@ -1117,7 +1117,10 @@ machine representation_leaf_layout(
     let row: |st|::IndexLookupResult = find_structural_row_fast(vm, stypes, element);
     transition {
         !row.found || row.index >= stypes.length || stypes[row.index].header.shape.declares_requires -> |st|::plain_layout(),
-        remaining > 1u64 && stypes[row.index].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED -> |st|::packed_record_layout(vm, element),
+        // The layout walker accepts only naturally aligned fields and an
+        // aligned total size. A target record with implicit gaps is refused.
+        remaining > 1u64 && (stypes[row.index].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED || stypes[row.index].header.shape.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT) ->
+            |st|::packed_record_layout(vm, element),
         _ -> scalar_view_layout(semantic, stypes, vm, element)
     }
 }

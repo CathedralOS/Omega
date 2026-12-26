@@ -103,24 +103,55 @@ machine close_prefix(entries: @[|mounts|::MountEntry], count: u64)
     }
 }
 
-public machine open(roots: @Roots, guest: @[u8], flags: u32, mode: u32) -> i32
+public machine locate(
+    roots: @Roots,
+    guest: @[u8]
+) -> |mounts|::ResolveResult {
+    |mounts|::mappings_resolve_entry_slice(
+        @roots.header,
+        |db|::as_slice::<|mounts|::MountEntry>(@roots.entries),
+        |db|::as_slice::<u8>(@roots.paths),
+        guest,
+        false
+    )
+}
+
+public data Opened [copy] {
+    fd: i32;
+    writable_mount: bool8;
+}
+
+public machine open(
+    roots: @Roots,
+    guest: @[u8],
+    flags: u32,
+    mode: u32
+) -> Opened
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
     blocks? {
-    blocks? resolve(roots, guest, false, flags, mode)
+    let path: |mounts|::ResolveResult = locate(roots, guest);
+    let native: i32 = blocks? resolve(path, guest, false, flags, mode);
+    Opened {
+        fd: native,
+        writable_mount: native >= 0 && path.access == |mounts|::ACCESS_READ_WRITE
+    }
 }
 
 public machine inspect(roots: @Roots, guest: @[u8]) -> i32
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
     blocks? {
-    blocks? resolve(roots, guest, true, 0, 0)
+    blocks? resolve(locate(roots, guest), guest, true, 0, 0)
 }
 
-machine resolve(roots: @Roots, guest: @[u8], probe: bool8, flags: u32, mode: u32) -> i32
+machine resolve(
+    path: |mounts|::ResolveResult,
+    guest: @[u8],
+    probe: bool8,
+    flags: u32,
+    mode: u32
+) -> i32
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
     blocks? {
-    let path: |mounts|::ResolveResult = |mounts|::mappings_resolve_entry_slice(
-        @roots.header, |db|::as_slice::<|mounts|::MountEntry>(@roots.entries), |db|::as_slice::<u8>(@roots.paths), guest, false
-    );
     // Access mode, create, truncate, append and temporary file creation
     // can all affect the host even before a guest issues a write.
     let writes: bool8 = (flags & (3u32 | 64u32 | 512u32 | 1024u32 | 4194304u32)) != 0;
