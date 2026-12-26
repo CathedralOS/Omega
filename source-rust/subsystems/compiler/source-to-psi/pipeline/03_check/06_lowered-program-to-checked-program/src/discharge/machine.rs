@@ -35,6 +35,76 @@ use terminal_check_tables::{
 };
 use terminal_psi::{TerminalMachine, TerminalModule, Terminator};
 
+// Amortize scheduling and scratch initialization over several independent
+// proofs. Small chunks let idle workers take expensive tails of arithmetic chains.
+pub(super) const MIN_PARALLEL_OPERATIONS: usize = 128;
+const OPERATIONS_PER_BATCH: usize = 8;
+
+#[derive(Clone)]
+struct DeferredObligation {
+    index: usize,
+    obligation: ObligationId,
+    point: ProgramPoint,
+    goal: Proposition,
+    mode: SealHintMode,
+}
+
+type DeferredVerdict = (
+    usize,
+    Checked<(Discharged, Option<terminal_codec::ObligationEvidenceSeal>)>,
+);
+
+/// Run a bounded window of independent searches with the same initial budget.
+/// Publish only the serially valid prefix, including the batch that first
+/// exhausted its allowance. The caller checks any remaining suffix in order.
+fn check_operation_batches<Operation: Sync, Output: Send>(
+    operations: &[Operation],
+    activity: &mut ProofSearchActivity,
+    check: impl Fn(&[Operation], &mut ProofSearchActivity) -> Output + Sync,
+    mut publish: impl FnMut(Output),
+) -> usize {
+    use worker_budget::prelude::*;
+    let mut committed = 0;
+    // Each participating worker retains proof scratch. Bound that footprint
+    // even on wide hosts, and divide a costly tail across workers by dealing
+    // consecutive batches to different jobs.
+    let workers = worker_budget::current_workers().min(3);
+    let window_size = OPERATIONS_PER_BATCH * workers * 16;
+    for window in operations.chunks(window_size) {
+        if activity.exhausted_steps() != 0 {
+            break;
+        }
+        let mut batches: Vec<_> = (0..workers)
+            .into_par_iter()
+            .flat_map(|worker| {
+                window
+                    .chunks(OPERATIONS_PER_BATCH)
+                    .enumerate()
+                    .skip(worker)
+                    .step_by(workers)
+                    .map(|(index, chunk)| {
+                        let mut local = activity.continuation();
+                        let output = check(chunk, &mut local);
+                        (index, chunk.len(), local, output)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        batches.sort_unstable_by_key(|batch| batch.0);
+        for (_, count, mut local, output) in batches {
+            if activity.exhausted_steps() == 0 {
+                activity.merge(local);
+                publish(output);
+                committed += count;
+            } else {
+                // Account for discarded work without charging the next goal.
+                activity.record_continuation_work(&mut local);
+            }
+        }
+    }
+    committed
+}
+
 pub(super) fn machine(
     formed: formation::FormedModule<'_>,
     owned_formed: Option<Checked<crate::FormedMachine>>,
@@ -431,19 +501,16 @@ fn check_prepared_machine(
         .knowledge
         .iter()
         .any(|(_, row)| tables.propositions.is_declaration_identity(row.proposition));
-    // In multi-machine batches, keep small machines sequential to avoid nested
-    // Rayon overhead, but allow outlier heavy machines to fan out obligations
-    // across idle workers (reusing the existing `SharedKnowledgeIndex`).
-    const HEAVY_MACHINE_OBLIGATION_THRESHOLD: usize = 16;
-    let can_parallelize_obligations = (allow_nested_parallel
-        || tables.obligations.len() >= HEAVY_MACHINE_OBLIGATION_THRESHOLD)
+    // Keep the established deferral order even for machines that will run
+    // serially. Dependent goals must still be decided as they are formed.
+    const DEFER_THRESHOLD: usize = 16;
+    let can_defer = (allow_nested_parallel || tables.obligations.len() >= DEFER_THRESHOLD)
         && worker_budget::current_workers() > 1
         && activity.has_constant_search_budget()
         && carrier.is_none()
         && !has_call_congruence
         && !identity_known;
-    let mut parallel_obligations: Vec<(usize, ObligationId, ProgramPoint, Proposition)> =
-        Vec::new();
+    let mut deferred = Vec::new();
     let mut deferred_target_ranges: Vec<(
         usize,
         ObligationId,
@@ -685,14 +752,23 @@ fn check_prepared_machine(
             | ObligationKind::WellFoundedness { .. }
             | ObligationKind::RankComparison { .. } => row.created_at,
         };
-        if can_parallelize_obligations
-            && let Ok(goal) = &formed_goal
-            && !matches!(goal, Proposition::DeclarationIdentity(clause) if !clause.is_float_meaning())
-            && !super::contains_non_integer_declaration_identity(goal)
-        {
-            parallel_obligations.push((index, obligation, discharge_point, goal.clone()));
-            continue;
-        }
+        let formed_goal = match formed_goal {
+            Ok(goal)
+                if can_defer
+                    && !matches!(&goal, Proposition::DeclarationIdentity(clause) if !clause.is_float_meaning())
+                    && !super::contains_non_integer_declaration_identity(&goal) =>
+            {
+                deferred.push(DeferredObligation {
+                    index,
+                    obligation,
+                    point: discharge_point,
+                    goal,
+                    mode: seal_hint_mode(retention, tables, obligation, &row.kind),
+                });
+                continue;
+            }
+            other => other,
+        };
         let verdict = formed_goal.and_then(|goal| {
             let expansion_terms = activity.index_expansion_terms();
             let seal_mode = seal_hint_mode(retention, tables, obligation, &row.kind);
@@ -1168,41 +1244,99 @@ fn check_prepared_machine(
         });
         decided[index] = Some(verdict);
     }
-    for (index, obligation, created_at, goal) in parallel_obligations {
-        let seal_mode = tables
-            .obligations
-            .get(obligation)
-            .map_or(SealHintMode::Retained, |row| {
-                seal_hint_mode(retention, tables, obligation, &row.kind)
-            });
+    let check_deferred = |item: DeferredObligation,
+                          knowledge: &mut KnowledgeIndex,
+                          activity: &mut ProofSearchActivity,
+                          proof_hints: Option<super::MachineProofHints<'_>>,
+                          counterexamples: &mut Vec<_>| {
         let verdict = decide_indexed_discharged(
             &mut super::goals::DecisionContext {
                 context,
                 graph,
                 tables,
-                knowledge: &mut knowledge,
+                knowledge,
                 id,
                 activity,
                 proof_hints,
                 verified_goals: Some(&verified_goals),
             },
             super::goals::ObligationTarget {
-                obligation,
-                point: created_at,
-                goal,
+                obligation: item.obligation,
+                point: item.point,
+                goal: item.goal,
                 unreached,
             },
             call_witnesses,
-            Some(&mut counterexamples),
-            seal_mode,
-        )
-        .map(|(discharged, maybe_seal)| {
+            Some(counterexamples),
+            item.mode,
+        );
+        (item.index, verdict)
+    };
+    let mut record = |(index, verdict): DeferredVerdict| {
+        decided[index] = Some(verdict.map(|(discharged, maybe_seal)| {
             if let Some(seal) = maybe_seal {
                 reused_seals.push(seal);
             }
             discharged
-        });
-        decided[index] = Some(verdict);
+        }));
+    };
+    // Sealed operations never read or populate the cache of verified-only
+    // goals. Keep their hints, counterexamples and seals private until commit.
+    let committed = if allow_nested_parallel
+        && deferred.len() >= MIN_PARALLEL_OPERATIONS
+        && deferred
+            .iter()
+            .all(|item| item.mode == SealHintMode::OperationSafety)
+    {
+        let shared = knowledge.shared_handle();
+        check_operation_batches(
+            &deferred,
+            activity,
+            |chunk, local| {
+                let mut scratch = KnowledgeIndex::from_shared(shared.clone());
+                let mut examples = Vec::new();
+                let capture = Default::default();
+                let hints = match proof_hints {
+                    Some(super::MachineProofHints::Capture(_)) => {
+                        Some(super::MachineProofHints::Capture(&capture))
+                    }
+                    other => other,
+                };
+                let results: Vec<_> = chunk
+                    .iter()
+                    .cloned()
+                    .map(|item| check_deferred(item, &mut scratch, local, hints, &mut examples))
+                    .collect();
+                (
+                    results,
+                    examples,
+                    capture
+                        .into_inner()
+                        .expect("private proof hints")
+                        .proof_hints,
+                )
+            },
+            |(results, examples, hints)| {
+                counterexamples.extend(examples);
+                if let Some(super::MachineProofHints::Capture(sink)) = proof_hints
+                    && let Ok(mut guard) = sink.lock()
+                {
+                    guard.proof_hints.extend(hints);
+                }
+                results.into_iter().for_each(&mut record);
+            },
+        )
+    } else {
+        0
+    };
+    for item in deferred.into_iter().skip(committed) {
+        record(check_deferred(
+            item,
+            &mut knowledge,
+            activity,
+            proof_hints,
+            &mut counterexamples,
+        ));
     }
     for (index, obligation, range) in deferred_target_ranges {
         if matches!(
@@ -2902,6 +3036,47 @@ impl StorageUseIndex {
             }
             bucket = (bucket + 1) & slot_mask;
         }
+    }
+}
+
+#[cfg(test)]
+mod operation_batch_tests {
+    use super::{OPERATIONS_PER_BATCH, ProofSearchActivity, check_operation_batches};
+    use worker_budget::ExecutionBudget;
+
+    #[test]
+    fn exhaustions_leave_the_uncommitted_suffix_for_serial_search() {
+        ExecutionBudget::with_workers(3).unwrap().run(|| {
+            let operations: Vec<_> = (0..OPERATIONS_PER_BATCH * 16).collect();
+            let mut activity = ProofSearchActivity::default();
+            activity.set_index_expansion_terms(7);
+            let mut published = Vec::new();
+            let committed = check_operation_batches(
+                &operations,
+                &mut activity,
+                |chunk, local| {
+                    assert_eq!(local.index_expansion_terms(), 7);
+                    assert_eq!(local.exhausted_steps(), 0);
+                    if chunk.contains(&(OPERATIONS_PER_BATCH + 1)) {
+                        local.set_exhausted_steps(1);
+                    }
+                    chunk.to_vec()
+                },
+                |results| published.extend(results),
+            );
+            assert_eq!(committed, 2 * OPERATIONS_PER_BATCH);
+            assert_eq!(published, operations[..committed]);
+            assert_eq!(activity.exhausted_steps(), 1);
+            assert_eq!(
+                check_operation_batches(
+                    &operations[committed..],
+                    &mut activity,
+                    |_, _| panic!("budget already changed"),
+                    |()| unreachable!()
+                ),
+                0
+            );
+        });
     }
 }
 

@@ -2205,8 +2205,14 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             &module.types.structural_types,
         )
     });
-    let parallel_machine_batch =
-        worker_budget::current_workers() > 1 && checking.machines.len() >= 2;
+    // Only one machine can hold a strict majority of all obligations. Keep
+    // ordinary multi-machine batches parallel only at the machine level.
+    let checking_single_machine = checking.machines.len() == 1;
+    let batch_obligations: usize = checking
+        .machines
+        .values()
+        .map(|tables| tables.obligations.len())
+        .sum();
     let mut seals = Vec::new();
     let mut collected_facts = matches!(
         retention,
@@ -2463,6 +2469,9 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             };
             let reuse_loans = reused_body_storage_ref.is_some()
                 && reuse_ref.is_some_and(|reuse| reuse.loans_reusable(machine_slot));
+            let allow_nested_parallel = checking_single_machine
+                || (tables.obligations.len() >= machine::MIN_PARALLEL_OPERATIONS
+                    && tables.obligations.len() > batch_obligations / 2);
             let mut result = machine(
                 formed,
                 owned_formed,
@@ -2482,7 +2491,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 &summaries,
                 borrow_ends,
                 retention,
-                !parallel_machine_batch,
+                allow_nested_parallel,
                 machine_proof_hints,
                 body_storage_flow,
                 precomputed_conditions,
@@ -2545,7 +2554,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                         &summaries,
                         borrow_ends,
                         retention,
-                        !parallel_machine_batch,
+                        allow_nested_parallel,
                         None,
                         None,
                         None,
