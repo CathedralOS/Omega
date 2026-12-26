@@ -285,6 +285,41 @@ public machine test_refuses_unsupported_target_after_psi_publish(
     require_ok(artifact.written > 0u64);
     require_ok(bad_target.status_code == |native|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
     require_ok(bad_target.image_byte_length == 0u64);
+    // The application owns the identity check. A refused target must leave
+    // the same workspace usable for a fresh publication on a supported host.
+    match |application|::emit_published_image(
+            artifact.written,
+            99u8,
+            artifact.entry_machine_id,
+            bad_target.program_fingerprint,
+            @mutable buffers.application_workspace,
+            @buffers.artifact_buf[..],
+            @mutable buffers.image_output[..]
+        ) {
+        |application|::Outcome::EmissionFailed { stage, code, site } ->
+            require_ok(stage == bad_target.failed_stage && code == bad_target.status_code && site == bad_target.refusal_site),
+        _ -> {
+            crash Trap;
+        }
+    };
+    let target: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    let direct: |native|::Emission = compile_target(artifact, target, front_workspace, projection_buf, buffers);
+    require_ok(direct.admitted);
+    let expected: |application|::Outcome = |application|::Outcome::Ready {
+        length: direct.image_byte_length,
+        wit_length: 0u64,
+        entry_machine_id: artifact.entry_machine_id
+    };
+    let replay: |application|::Outcome = |application|::emit_published_image(
+        artifact.written,
+        target,
+        artifact.entry_machine_id,
+        direct.program_fingerprint,
+        @mutable buffers.application_workspace,
+        @buffers.artifact_buf[..],
+        @mutable buffers.retained_bytes[..]
+    );
+    compare_images(expected, replay, @buffers.image_output[..], @buffers.retained_bytes[..])
 }
 
 // Each target supplies its own installed declaration, application, service

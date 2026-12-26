@@ -277,15 +277,6 @@ machine nonempty(
     }
 }
 
-// Start with a fraction of the payload for each retained column. A decode
-// retry can increase that share up to one row per input byte.
-machine initial_rows(
-    bytes: u64
-) -> u64
-    ensures result >= 1u64 {
-    nonempty(bytes / 256u64)
-}
-
 data ManifestScratchBuffers [linear] {
     decl: |dyn|::DynamicBuffer<u8>;
     goals: |dyn|::DynamicBuffer<|evidence|::GoalLink>;
@@ -549,7 +540,7 @@ machine alloc_app_inspection_buffers(
                             AppInspectionBuffersOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as types_buf } ->
-                            alloc_app_inspection_tail(initial_rows(bytes), move decl_buf, move goals_buf, move types_buf)
+                            alloc_app_inspection_tail(nonempty(bytes / 256u64), move decl_buf, move goals_buf, move types_buf)
                     }
             }
     }
@@ -565,33 +556,6 @@ machine release_app_inspection_buffers(
     |dyn|::release::<u32>(move types);
     |dyn|::release::<|scope|::GraphMachine>(move graph_rows);
     release_app_retained_buffers(move retained);
-}
-
-machine grow_column<Element [copy]>(
-    column: @mutable |dyn|::DynamicBuffer<Element>,
-    required: u64
-) -> bool8
-    reaches |vm|::OsPageMemory {
-    |dyn|::ensure_len_zeroed_in_place::<Element>(column, required)
-}
-
-machine grow_inspection(
-    inspection: @mutable AppInspectionBuffers,
-    scalar: @mutable ScalarVerifyBuffers,
-    rows: u64
-) -> bool8
-    reaches |vm|::OsPageMemory {
-    grow_column::<u32>(@mutable inspection.types, rows) && grow_column::<|scope|::GraphMachine>(@mutable inspection.graph_rows, rows) && grow_column::<|retained|::Place>(
-        @mutable inspection.retained.rl_places,
-        rows
-    ) && grow_column::<|retained|::Field>(@mutable inspection.retained.rl_fields, rows) && grow_column::<u64>(@mutable inspection.retained.rl_keys, rows)
-        && grow_column::<|retained|::DomainRow>(@mutable inspection.retained.rl_domains, rows) && grow_column::<|conditions|::Comparison>(
-        @mutable inspection.retained.rl_clauses,
-        rows
-    ) && grow_column::<|scalar_body|::ScalarValue>(@mutable scalar.parameters, rows) && grow_column::<|scalar_body|::ScalarOperation>(
-        @mutable scalar.operations,
-        rows
-    ) && grow_column::<u64>(@mutable scalar.arguments, rows)
 }
 
 // Check the completed publication before retaining its written prefix. The
@@ -868,8 +832,7 @@ machine alloc_verified_block_buffers(
 
 machine admit_for_emit(
     artifact: @[u8],
-    origin: Origin,
-    imports: @|native|::ExternalImports,
+    manifest: [u8; 32],
     target: u8,
     ids: @mutable [|prefix|::IdentitySlot],
     machines: @mutable [|scalar_inspection|::MachineSummary],
@@ -884,95 +847,48 @@ machine admit_for_emit(
     sbufs: @mutable ScalarVerifyBuffers,
     verification: @mutable |verify|::VerificationState
 ) -> Admission {
-    // Both readers populate the same ScalarProgram and rows. For a foreign
-    // file the verifier also checks custody, target and body closure in place.
-    match origin {
-        Origin::Published { entry, fingerprint } -> {
-            let decoded: |native|::Inspection = |native|::inspect_published_program(
-                artifact,
-                |closed|::default_load_limits(),
-                target,
-                imports,
-                machines,
-                |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
-                |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
-                |dyn|::as_mut_slice::<u64>(@mutable sbufs.arguments),
-                block_rows,
-                block_params,
-                block_literals,
-                record_rows,
-                proof_rows,
-                rt_rows,
-                rr_rows,
-                ids,
-                @mutable verification.inspection,
-                |dyn|::as_mut_slice::<u8>(@mutable ibufs.decl),
-                |dyn|::as_mut_slice::<|evidence|::GoalLink>(@mutable ibufs.goals),
-                |dyn|::as_mut_slice::<u32>(@mutable ibufs.types),
-                |dyn|::as_mut_slice::<|scope|::GraphMachine>(@mutable ibufs.graph_rows),
-                |dyn|::as_mut_slice::<|retained|::Place>(@mutable ibufs.retained.rl_places),
-                |dyn|::as_mut_slice::<|retained|::Field>(@mutable ibufs.retained.rl_fields),
-                |dyn|::as_mut_slice::<u64>(@mutable ibufs.retained.rl_keys),
-                |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable ibufs.retained.rl_domains),
-                |dyn|::as_mut_slice::<|conditions|::Comparison>(@mutable ibufs.retained.rl_clauses)
-            );
-            match decoded.ok {
-                true -> Admission::Ready { entry: entry, fingerprint: fingerprint },
-                false ->
-                    Admission::Refused {
-                        outcome: Outcome::EmissionFailed {
-                            stage: |native|::BRIDGE_STAGE_DECODE,
-                            code: decoded.error_code,
-                            site: decoded.error_site
-                        }
-                    }
+    mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+    policy.manifest = |verify|::ManifestRequirement::Identity { digest: manifest };
+    policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
+    match |verify|::verify_psiart_v4_module_with_machines(
+            artifact,
+            @policy,
+            ids,
+            machines,
+            |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
+            |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
+            |dyn|::as_mut_slice::<u64>(@mutable sbufs.arguments),
+            block_rows,
+            block_params,
+            block_literals,
+            record_rows,
+            proof_rows,
+            rt_rows,
+            rr_rows,
+            |dyn|::as_mut_slice::<u8>(@mutable ibufs.decl),
+            |dyn|::as_mut_slice::<|evidence|::GoalLink>(@mutable ibufs.goals),
+            |dyn|::as_mut_slice::<u32>(@mutable ibufs.types),
+            |dyn|::as_mut_slice::<|scope|::GraphMachine>(@mutable ibufs.graph_rows),
+            |dyn|::as_mut_slice::<|retained|::Place>(@mutable ibufs.retained.rl_places),
+            |dyn|::as_mut_slice::<|retained|::Field>(@mutable ibufs.retained.rl_fields),
+            |dyn|::as_mut_slice::<u64>(@mutable ibufs.retained.rl_keys),
+            |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable ibufs.retained.rl_domains),
+            |dyn|::as_mut_slice::<|conditions|::Comparison>(@mutable ibufs.retained.rl_clauses),
+            verification
+        ) {
+        |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
+            Admission::Refused {
+                outcome: match reason {
+                    |refusals|::VerifyRefusal::ManifestCustodyMismatch -> Outcome::ManifestMismatch,
+                    |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
+                    _ -> Outcome::PublicationFailed
+                }
+            },
+        |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
+            Admission::Ready {
+                entry: summary.entry_machine_id,
+                fingerprint: summary.program_fingerprint
             }
-        },
-        Origin::Saved { manifest } -> {
-            mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-            policy.manifest = |verify|::ManifestRequirement::Identity { digest: manifest };
-            policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
-            match |verify|::verify_psiart_v4_module_with_machines(
-                    artifact,
-                    @policy,
-                    ids,
-                    machines,
-                    |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
-                    |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
-                    |dyn|::as_mut_slice::<u64>(@mutable sbufs.arguments),
-                    block_rows,
-                    block_params,
-                    block_literals,
-                    record_rows,
-                    proof_rows,
-                    rt_rows,
-                    rr_rows,
-                    |dyn|::as_mut_slice::<u8>(@mutable ibufs.decl),
-                    |dyn|::as_mut_slice::<|evidence|::GoalLink>(@mutable ibufs.goals),
-                    |dyn|::as_mut_slice::<u32>(@mutable ibufs.types),
-                    |dyn|::as_mut_slice::<|scope|::GraphMachine>(@mutable ibufs.graph_rows),
-                    |dyn|::as_mut_slice::<|retained|::Place>(@mutable ibufs.retained.rl_places),
-                    |dyn|::as_mut_slice::<|retained|::Field>(@mutable ibufs.retained.rl_fields),
-                    |dyn|::as_mut_slice::<u64>(@mutable ibufs.retained.rl_keys),
-                    |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable ibufs.retained.rl_domains),
-                    |dyn|::as_mut_slice::<|conditions|::Comparison>(@mutable ibufs.retained.rl_clauses),
-                    verification
-                ) {
-                |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
-                    Admission::Refused {
-                        outcome: match reason {
-                            |refusals|::VerifyRefusal::ManifestCustodyMismatch -> Outcome::ManifestMismatch,
-                            |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
-                            _ -> Outcome::PublicationFailed
-                        }
-                    },
-                |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
-                    Admission::Ready {
-                        entry: summary.entry_machine_id,
-                        fingerprint: summary.program_fingerprint
-                    }
-            }
-        }
     }
 }
 
@@ -981,66 +897,9 @@ data Admission [copy] {
     case Ready(entry: u64, fingerprint: [u8; 32]);
 }
 
-machine admit_for_emit_with_grow(
+machine decode_and_emit(
     artifact: @[u8],
-    origin: Origin,
-    imports: @|native|::ExternalImports,
-    target: u8,
-    ids: @mutable [|prefix|::IdentitySlot],
-    vbufs: @mutable VerifiedBlockBuffers,
-    ibufs: @mutable AppInspectionBuffers,
-    sbufs: @mutable ScalarVerifyBuffers,
-    verification: @mutable |verify|::VerificationState,
-    rows: u64
-) -> Admission
-    reaches |vm|::OsPageMemory
-    terminates by artifact.length -| rows {
-    let admission: Admission = admit_for_emit(
-        artifact,
-        origin,
-        imports,
-        target,
-        ids,
-        |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable vbufs.machines),
-        |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
-        |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.slab.tree.lo.lo.a),
-        |page_slab|::as_chunk_mut_slice::<u8>(@mutable vbufs.slab.tree.lo.lo.b),
-        |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable vbufs.slab.tree.lo.hi.a),
-        |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable vbufs.slab.tree.lo.hi.b),
-        |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.slab.tree.hi.lo.a),
-        |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable vbufs.slab.tree.hi.lo.b),
-        ibufs,
-        sbufs,
-        verification
-    );
-    let can_grow: bool8 = match admission {
-        Admission::Refused { outcome } ->
-            match outcome {
-                Outcome::EmissionFailed { stage, code, site as _ } -> stage == |native|::BRIDGE_STAGE_DECODE && code == |native|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
-                _ -> false
-            },
-        Admission::Ready { .. } -> false
-    };
-    // Unsupported shape can also denote a real refusal. Bound growth by
-    // the supplied record stream even for malformed or adversarial input.
-    transition !can_grow || rows >= artifact.length {
-        true -> admission,
-        false -> {
-            let next: u64 = match rows <= artifact.length - rows {
-                true -> rows + rows,
-                false -> artifact.length
-            };
-            transition next > rows && next <= artifact.length && grow_inspection(ibufs, sbufs, next) {
-                true -> admit_for_emit_with_grow(artifact, origin, imports, target, ids, vbufs, ibufs, sbufs, verification, next),
-                false -> admission
-            }
-        }
-    }
-}
-
-machine decode_and_emit_with_grow(
-    artifact: @[u8],
-    origin: Origin,
+    manifest: [u8; 32],
     imports: |native|::ExternalImports,
     target: u8,
     optimizations: |native|::OptimizationSelections,
@@ -1049,11 +908,26 @@ machine decode_and_emit_with_grow(
     ibufs: @mutable AppInspectionBuffers,
     sbufs: @mutable ScalarVerifyBuffers,
     workspace: @mutable Workspace,
-    image: @mutable [u8],
-    rows: u64
+    image: @mutable [u8]
 ) -> Outcome
     reaches |vm|::OsPageMemory {
-    match admit_for_emit_with_grow(artifact, origin, @imports, target, ids, vbufs, ibufs, sbufs, @mutable workspace.verification, rows) {
+    match admit_for_emit(
+            artifact,
+            manifest,
+            target,
+            ids,
+            |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable vbufs.machines),
+            |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
+            |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.slab.tree.lo.lo.a),
+            |page_slab|::as_chunk_mut_slice::<u8>(@mutable vbufs.slab.tree.lo.lo.b),
+            |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable vbufs.slab.tree.lo.hi.a),
+            |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable vbufs.slab.tree.lo.hi.b),
+            |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.slab.tree.hi.lo.a),
+            |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable vbufs.slab.tree.hi.lo.b),
+            ibufs,
+            sbufs,
+            @mutable workspace.verification
+        ) {
         Admission::Refused { outcome } -> outcome,
         Admission::Ready { entry, fingerprint } -> {
             let block_literals: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable vbufs.slab.tree.lo.lo.b);
@@ -1092,7 +966,7 @@ machine decode_and_emit_with_grow(
 
 machine emit_with_slots_with_ibufs(
     artifact: @[u8],
-    origin: Origin,
+    manifest: [u8; 32],
     target: u8,
     optimizations: |native|::OptimizationSelections,
     imports: |native|::ExternalImports,
@@ -1103,26 +977,14 @@ machine emit_with_slots_with_ibufs(
     image: @mutable [u8]
 ) -> Outcome
     reaches |vm|::OsPageMemory {
-    let rows: u64 = initial_rows(artifact.length);
-    let scalar_rows: u64 = nonempty(artifact.length / 20u64);
-    match alloc_scalar_verify_buffers(scalar_rows, scalar_rows, nonempty(artifact.length / 8u64)) {
+    // Parameters carry a value ID and a qualification ID. Each operation
+    // and each argument carries at least one wire ID.
+    let rows: u64 = nonempty(artifact.length / 8u64);
+    match alloc_scalar_verify_buffers(nonempty(artifact.length / 16u64), rows, rows) {
         ScalarVerifyBuffersOutcome::Failed -> Outcome::PublicationFailed,
         ScalarVerifyBuffersOutcome::Ok { bufs as ready_sbufs } -> {
             mutable sbufs: ScalarVerifyBuffers = move ready_sbufs;
-            let outcome: Outcome = decode_and_emit_with_grow(
-                artifact,
-                origin,
-                imports,
-                target,
-                optimizations,
-                ids,
-                vbufs,
-                ibufs,
-                @mutable sbufs,
-                workspace,
-                image,
-                rows
-            );
+            let outcome: Outcome = decode_and_emit(artifact, manifest, imports, target, optimizations, ids, vbufs, ibufs, @mutable sbufs, workspace, image);
             release_scalar_verify_buffers(move sbufs);
             outcome
         }
@@ -1131,7 +993,7 @@ machine emit_with_slots_with_ibufs(
 
 machine emit_with_slots_with_vbufs(
     artifact: @[u8],
-    origin: Origin,
+    manifest: [u8; 32],
     target: u8,
     optimizations: |native|::OptimizationSelections,
     imports: |native|::ExternalImports,
@@ -1145,7 +1007,7 @@ machine emit_with_slots_with_vbufs(
         AppInspectionBuffersOutcome::Failed -> Outcome::PublicationFailed,
         AppInspectionBuffersOutcome::Ok { bufs as ready_ibufs } -> {
             mutable ibufs: AppInspectionBuffers = move ready_ibufs;
-            let outcome: Outcome = emit_with_slots_with_ibufs(artifact, origin, target, optimizations, imports, ids, vbufs, @mutable ibufs, workspace, image);
+            let outcome: Outcome = emit_with_slots_with_ibufs(artifact, manifest, target, optimizations, imports, ids, vbufs, @mutable ibufs, workspace, image);
             release_app_inspection_buffers(move ibufs);
             outcome
         }
@@ -1163,14 +1025,31 @@ machine emit_with_slots(
     image: @mutable [u8]
 ) -> Outcome
     reaches |vm|::OsPageMemory {
-    match alloc_verified_block_buffers() {
-        VerifiedBlockBuffersOutcome::Failed -> Outcome::PublicationFailed,
-        VerifiedBlockBuffersOutcome::Ok { bufs as ready_bufs } -> {
-            mutable vbufs: VerifiedBlockBuffers = move ready_bufs;
-            let outcome: Outcome = emit_with_slots_with_vbufs(artifact, origin, target, optimizations, imports, ids, @mutable vbufs, workspace, image);
-            release_verified_block_buffers(move vbufs);
-            outcome
-        }
+    match origin {
+        Origin::Published { entry, fingerprint } -> {
+            let emitted: |native|::Emission = |native|::compile_published_program(
+                artifact,
+                target,
+                optimizations,
+                imports,
+                ids,
+                @mutable workspace.verification.inspection,
+                @mutable workspace.backend_workspace,
+                @mutable workspace.wasm_workspace,
+                image
+            );
+            native_outcome(emitted, target, entry, fingerprint, image.length)
+        },
+        Origin::Saved { manifest } ->
+            match alloc_verified_block_buffers() {
+                VerifiedBlockBuffersOutcome::Failed -> Outcome::PublicationFailed,
+                VerifiedBlockBuffersOutcome::Ok { bufs as ready_bufs } -> {
+                    mutable vbufs: VerifiedBlockBuffers = move ready_bufs;
+                    let outcome: Outcome = emit_with_slots_with_vbufs(artifact, manifest, target, optimizations, imports, ids, @mutable vbufs, workspace, image);
+                    release_verified_block_buffers(move vbufs);
+                    outcome
+                }
+            }
     }
 }
 

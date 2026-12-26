@@ -268,26 +268,40 @@ data RowsOutcome {
     case Ok(rows: SavedRows);
 }
 
+// Parameters carry a value ID and a qualification ID. Each operation
+// and each argument carries at least one wire ID. Keep the ordinary driver
+// reservation as a floor when reading short artifacts.
+machine row_capacity(
+    count: u64,
+    initial: u64
+) -> u64 {
+    match count > initial {
+        true -> count,
+        false -> initial
+    }
+}
+
 machine allocate_rows(
+    bytes: u64
 ) -> RowsOutcome
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical_publish|::CANONICAL_MAX_MACHINES) {
         |dyn|::CreateOutcome::Failed -> RowsOutcome::Failed { code: BRIDGE_ERR_INVALID_PSIART, site: 0u64 },
         |dyn|::CreateOutcome::Ok { buffer as m_ready } ->
-            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(|canonical_publish|::CANONICAL_MAX_PARAMS) {
+            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(row_capacity(bytes / 16u64, |canonical_publish|::CANONICAL_MAX_PARAMS)) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
                     RowsOutcome::Failed { code: BRIDGE_ERR_INVALID_PSIART, site: 0u64 }
                 },
                 |dyn|::CreateOutcome::Ok { buffer as p_ready } ->
-                    match |dyn|::allocate_zeroed::<|scalar_body|::ScalarOperation>(|canonical_publish|::CANONICAL_MAX_OPS) {
+                    match |dyn|::allocate_zeroed::<|scalar_body|::ScalarOperation>(row_capacity(bytes / 8u64, |canonical_publish|::CANONICAL_MAX_OPS)) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
                             |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
                             RowsOutcome::Failed { code: BRIDGE_ERR_INVALID_PSIART, site: 0u64 }
                         },
                         |dyn|::CreateOutcome::Ok { buffer as o_ready } ->
-                            match |dyn|::allocate_zeroed::<u64>(|abstract_ir|::BACKEND_MAX_ARGS) {
+                            match |dyn|::allocate_zeroed::<u64>(row_capacity(bytes / 8u64, |abstract_ir|::BACKEND_MAX_ARGS)) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
                                     |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
@@ -398,7 +412,7 @@ machine load_rows(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> RowsOutcome
     reaches |vm|::OsPageMemory {
-    match allocate_rows() {
+    match allocate_rows(artifact_bytes.length) {
         RowsOutcome::Failed { code, site } -> RowsOutcome::Failed { code: code, site: site },
         RowsOutcome::Ok { rows as storage } -> {
             mutable rows: SavedRows = move storage;
