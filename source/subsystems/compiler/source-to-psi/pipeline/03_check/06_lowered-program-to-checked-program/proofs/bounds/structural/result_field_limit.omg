@@ -118,13 +118,8 @@ machine visit_dynamic(
         |dyn|::CreateOutcome::Ok { buffer } -> {
             mutable pending_buf: |dyn|::DynamicBuffer<Value> = move buffer;
             let slice: @mutable [Value] = |dyn|::as_mut_slice::<Value>(@mutable pending_buf);
-            let ok: bool8 = match slice.length >= 1u64 {
-                false -> false,
-                true -> {
-                    slice[0] = root_item;
-                    visit(program, facts, workspace, verdict, goal, slice, 1, cap)
-                }
-            };
+            slice[0] = root_item;
+            let ok: bool8 = visit(program, facts, workspace, verdict, goal, slice, 1, cap);
             |dyn|::release::<Value>(move pending_buf);
             ok
         }
@@ -1883,13 +1878,8 @@ public machine proves_lower(
                                 |dyn|::CreateOutcome::Ok { buffer } -> {
                                     mutable pending_buf: |dyn|::DynamicBuffer<LowerWork> = move buffer;
                                     let slice: @mutable [LowerWork] = |dyn|::as_mut_slice::<LowerWork>(@mutable pending_buf);
-                                    let ok: bool8 = match slice.length >= 1u64 {
-                                        false -> false,
-                                        true -> {
-                                            slice[0] = LowerWork { id: result_value, block: local_block };
-                                            visit_lower(program, facts, workspace, verdict, owner, goal, slice, 1u64, cap)
-                                        }
-                                    };
+                                    slice[0] = LowerWork { id: result_value, block: local_block };
+                                    let ok: bool8 = visit_lower(program, facts, workspace, verdict, owner, goal, slice, 1u64, cap);
                                     |dyn|::release::<LowerWork>(move pending_buf);
                                     ok
                                 }

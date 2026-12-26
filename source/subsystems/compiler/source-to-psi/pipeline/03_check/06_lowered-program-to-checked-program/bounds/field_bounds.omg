@@ -368,26 +368,21 @@ machine ref_param_unmodified_in_entry_block(
                                 mutable queue_dyn: |dyn|::DynamicBuffer<u32> = move queue_buf;
                                 let visited: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable visited_dyn);
                                 let queue: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable queue_dyn);
-                                let res: bool8 = match b_count <= visited.length && b_count <= queue.length && queue.length < 18446744073709551615u64 {
-                                    false -> false,
-                                    true -> {
-                                        queue[0] = block_idx;
-                                        walk_predecessors(
-                                            program,
-                                            facts,
-                                            b_start,
-                                            b_count,
-                                            block_idx,
-                                            param_local,
-                                            field_offset_plus_one,
-                                            visited,
-                                            queue,
-                                            0u64,
-                                            1u64,
-                                            b_count
-                                        )
-                                    }
-                                };
+                                queue[0] = block_idx;
+                                let res: bool8 = walk_predecessors(
+                                    program,
+                                    facts,
+                                    b_start,
+                                    b_count,
+                                    block_idx,
+                                    param_local,
+                                    field_offset_plus_one,
+                                    visited,
+                                    queue,
+                                    0u64,
+                                    1u64,
+                                    b_count
+                                );
                                 |dyn|::release::<u32>(move queue_dyn);
                                 |dyn|::release::<bool8>(move visited_dyn);
                                 res

@@ -107,17 +107,9 @@ machine collect_contracts(
                     |dyn|::CreateOutcome::Ok { buffer } -> {
                         mutable rows: |dyn|::DynamicBuffer<|s6_crash|::CrashRouteRow> = move buffer;
                         let slice: @mutable [|s6_crash|::CrashRouteRow] = |dyn|::as_mut_slice::<|s6_crash|::CrashRouteRow>(@mutable rows);
-                        let summary: |check_workspace|::CrashContract = match {
-                            indexed -> gather_chain(program, slice, first, 0u64, false),
-                            program.crash_route_count <= slice.length -> gather(program, machine_id, slice, 0, 0, false, verdict),
-                            _ -> {
-                                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
-                                |check_workspace|::CrashContract {
-                                    trap: |s6_crash|::RouteLookupOut { .. },
-                                    abort: |s6_crash|::RouteLookupOut { .. },
-                                    guaranteed: false
-                                }
-                            }
+                        let summary: |check_workspace|::CrashContract = match indexed {
+                            true -> gather_chain(program, slice, first, 0u64, false),
+                            false -> gather(program, machine_id, slice, 0, 0, false, verdict)
                         };
                         |dyn|::release::<|s6_crash|::CrashRouteRow>(move rows);
                         summary
