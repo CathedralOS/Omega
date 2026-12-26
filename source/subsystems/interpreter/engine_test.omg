@@ -5259,6 +5259,22 @@ machine write_cli_entry(
     writer.offset
 }
 
+// The saved program can contain both default and CLI entries. Only the
+// selected application supplies the argument list, even with zero arguments.
+machine saved_cli_input(
+) -> |eng|::EntryInput
+    crashes? Trap {
+    let names: [|prefix|::IdentitySlot; 3] = [
+        |prefix|::IdentitySlot { .. },
+        |prefix|::IdentitySlot { start: 0, end: 7 },
+        |prefix|::IdentitySlot { start: 7, end: 10 }
+    ];
+    require_ok(!|eng|::saved_entry_input("defaultcli", @names[..], 1u32, "cli").linux_cli);
+    require_ok(!|eng|::saved_entry_input("defaultcli", @names[..2], 2u32, "cli").linux_cli);
+    require_ok(!|eng|::saved_entry_input("defaultcli", @names[..], 2u32, "").linux_cli);
+    |eng|::saved_entry_input("defaultcli", @names[..], 2u32, "cli")
+}
+
 public machine test_linux_cli_supplies_empty_list(
     bufs: @mutable EngineTestBufs
 )
@@ -5267,7 +5283,7 @@ public machine test_linux_cli_supplies_empty_list(
     crashes? Trap {
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     summary.counts.structural_type_count = 2;
-    mutable input: |eng|::EntryInput = |eng|::EntryInput { linux_cli: true, .. };
+    mutable input: |eng|::EntryInput = saved_cli_input();
     let simple: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_SHARED_BORROW, false);
     transition simple <= bufs.semantic.length {
         false -> {
@@ -5299,7 +5315,7 @@ public machine test_linux_cli_retains_nested_bytes_across_host_reuse(
     ];
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     summary.counts.structural_type_count = 2;
-    mutable input: |eng|::EntryInput = |eng|::EntryInput { linux_cli: true, .. };
+    mutable input: |eng|::EntryInput = saved_cli_input();
     let length: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_SHARED_BORROW, true);
     transition length <= bufs.semantic.length {
         false -> {

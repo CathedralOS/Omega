@@ -31,6 +31,7 @@ use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as schemas;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as machine_body;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -4498,71 +4499,39 @@ machine step_until_event_slow(
     }
 }
 
-// Strict trusted-producer execution: requires a 64-byte hex manifest digest
-// that matches the artifact's derived `TerminalArtifactManifest` identity.
-public machine execute_trusted_artifact(
-    artifact: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    trusted_manifest: @[u8],
-    target: @[u8],
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declaration_scratch: @mutable [u8],
-    metadata: @mutable |mi|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    catalog_bufs: @mutable |st|::CatalogBuffers,
-    vm: @mutable |st|::InterpreterState
-) -> RunEvent
-    terminates? {
-    begin_launch(vm);
-    transition trusted_manifest.length != 64u64 {
-        true -> RunEvent::ManifestMismatch,
-        false -> {
-            vm.contained = false;
-            execute_artifact_checked(
-                artifact,
-                limits,
-                trusted_manifest,
-                false,
-                target,
-                work_budget,
-                identities,
-                declaration_scratch,
-                metadata,
-                tables,
-                catalog_bufs,
-                vm
-            )
+// Use the admitted schema application, not the number of supplied arguments.
+// Even an empty argument list is a structural input for a Linux CLI entry.
+machine saved_entry_input(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    application: u32,
+    cli_schema: @[u8]
+) -> EntryInput {
+    let index: u64 = application as u64;
+    transition cli_schema.length != 0 && index < identities.length && |prefix|::has_text(semantic, identities, application) {
+        false -> EntryInput { .. },
+        true -> {
+            let name: |prefix|::IdentitySlot = identities[index];
+            let span: |views|::FieldSpan = |views|::FieldSpan { offset: name.start, length: name.end -| name.start };
+            EntryInput {
+                linux_cli: |views|::view_bytes_equal(semantic, span, cli_schema),
+                ..
+            }
         }
     }
 }
 
-// Strict contained-untrusted execution (`execution.rs:644-675`):
-// requires verified seals, nonzero work budget, and no host CPU feature observations.
-public machine execute_contained_artifact(
-    artifact: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    target: @[u8],
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declaration_scratch: @mutable [u8],
-    metadata: @mutable |mi|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    catalog_bufs: @mutable |st|::CatalogBuffers,
-    vm: @mutable |st|::InterpreterState
-) -> RunEvent
-    terminates? {
-    begin_launch(vm);
-    vm.contained = true;
-    execute_artifact_checked(artifact, limits, "", true, target, work_budget, identities, declaration_scratch, metadata, tables, catalog_bufs, vm)
-}
-
-machine execute_artifact_checked(
+// The caller selects the trust policy before reading guest arguments. A missing
+// or malformed pin on a trusted request must never fall back to containment.
+public machine execute_artifact(
     artifact: @[u8],
     limits: |closed|::PsiLoadLimits,
     trusted_manifest: @[u8],
     contained: bool8,
     target: @[u8],
+    cli_schema: @[u8],
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
@@ -4572,11 +4541,14 @@ machine execute_artifact_checked(
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
+    begin_launch(vm);
+    vm.contained = contained;
     let host_cpu_observed: bool8 = match vm.cpu_observations {
         |st|::CpuFeatureObservations::Absent -> false,
         |st|::CpuFeatureObservations::Observed { .. } -> true
     };
     transition {
+        (contained && trusted_manifest.length != 0) || (!contained && trusted_manifest.length != 64u64) -> RunEvent::ManifestMismatch,
         contained && (work_budget == 0u64 || host_cpu_observed) -> RunEvent::SynchronizationRefused,
         _ ->
             match read_catalog_for_execution(artifact, limits, identities, declaration_scratch, metadata, tables, catalog_bufs) {
@@ -4584,31 +4556,38 @@ machine execute_artifact_checked(
                     let start: u64 = summary.sections.semantic_start;
                     let length: u64 = summary.sections.semantic_len;
                     transition {
+                        summary.identity_count > identities.length -> RunEvent::InvalidArtifact,
                         start > artifact.length || length > artifact.length - start -> RunEvent::InvalidArtifact,
                         contained && summary.matched_seal_count != summary.seal_count -> RunEvent::InvalidArtifact,
-                        !contained && trusted_manifest.length != 64u64 -> RunEvent::ManifestMismatch,
-                        !contained && trusted_manifest.length == 64u64 && !verify_trusted_manifest(artifact, @summary, trusted_manifest) ->
-                            RunEvent::ManifestMismatch,
+                        !contained && !verify_trusted_manifest(artifact, @summary, trusted_manifest) -> RunEvent::ManifestMismatch,
                         _ -> {
                             let semantic: @[u8] = @artifact[start..start + length];
-                            let entry: u64 = |contracts|::entry_for_execution(
+                            let names: @[|prefix|::IdentitySlot] = @identities[..summary.identity_count];
+                            let contract: |schemas|::ProgramEntryContractRow = |contracts|::selected_contract(
                                 semantic,
                                 @summary.counts,
                                 tables,
                                 |st|::catalog_calling_abi_signatures(catalog_bufs),
                                 |st|::catalog_calling_policy_requests(catalog_bufs),
                                 |st|::catalog_machines(catalog_bufs),
-                                @identities[..],
-                                summary.identity_count,
-                                target
+                                names,
+                                target,
+                                true
                             );
-                            transition entry == 0u64 {
+                            transition contract.entry == 0u64 {
                                 true -> RunEvent::NoTargetEntry,
                                 false -> {
                                     mutable selected: |mi|::ModuleSummary = summary;
-                                    selected.entry = |prefix|::CallableEntry::Machine { id: entry };
-                                    mutable input: EntryInput = EntryInput { .. };
-                                    mutable empty: [|views|::FieldSpan; 1];
+                                    selected.entry = |prefix|::CallableEntry::Machine { id: contract.entry };
+                                    mutable input: EntryInput = saved_entry_input(semantic, names, contract.schema_application, cli_schema);
+                                    let span_count: u64 = match input.linux_cli {
+                                        true -> spans.length,
+                                        false -> 0
+                                    };
+                                    let byte_count: u64 = match input.linux_cli {
+                                        true -> bytes.length,
+                                        false -> 0
+                                    };
                                     let calls: [|requests|::Site; 0] = [];
                                     first_event(execute_selected(
                                         semantic,
@@ -4618,8 +4597,8 @@ machine execute_artifact_checked(
                                         target,
                                         work_budget,
                                         @mutable input,
-                                        @empty[..0],
-                                        "",
+                                        @spans[..span_count],
+                                        @bytes[..byte_count],
                                         @calls[..],
                                         vm
                                     ))
@@ -4630,47 +4609,5 @@ machine execute_artifact_checked(
                 },
                 _ -> RunEvent::InvalidArtifact
             }
-    }
-}
-
-// The graph and VM are rebuilt from these bytes before every launch.
-// Strictly splits trusted-producer execution (64-byte hex manifest digest)
-// from contained untrusted execution (empty manifest). Never executes unverified
-// bytes uncontained.
-public machine execute_artifact(
-    artifact: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    trusted_manifest: @[u8],
-    target: @[u8],
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declaration_scratch: @mutable [u8],
-    metadata: @mutable |mi|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    catalog_bufs: @mutable |st|::CatalogBuffers,
-    vm: @mutable |st|::InterpreterState
-) -> RunEvent
-    terminates? {
-    transition {
-        trusted_manifest.length == 64u64 ->
-            execute_trusted_artifact(
-                artifact,
-                limits,
-                trusted_manifest,
-                target,
-                work_budget,
-                identities,
-                declaration_scratch,
-                metadata,
-                tables,
-                catalog_bufs,
-                vm
-            ),
-        trusted_manifest.length == 0u64 ->
-            execute_contained_artifact(artifact, limits, target, work_budget, identities, declaration_scratch, metadata, tables, catalog_bufs, vm),
-        _ -> {
-            begin_launch(vm);
-            RunEvent::ManifestMismatch
-        }
     }
 }

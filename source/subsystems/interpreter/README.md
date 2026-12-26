@@ -3,7 +3,12 @@
 The [run command](../../application/commands/run/run.omg) chooses between
 source and saved Psi. Start in [engine.omg](engine.omg) at
 `execute_compilation` for source or `execute_artifact` for a saved program.
-For a trusted manifest, follow `verify_trusted_manifest` before execution.
+The run command captures guest arguments once for a Linux CLI entry.
+Source compilation selects the entry during publication. For saved Psi,
+`execute_artifact` checks the requested trust policy and selects the target
+contract. Its schema application determines whether to supply the shared
+argument list, including when the list is empty. Both routes use the same
+entry initialization and validate the same parameter shape.
 
 The engine lends a buffer to the [artifact inspector](../compiler/psi/artifact/codec/inspection/module_inspection.omg).
 The [run command](../../application/commands/run/run.omg) and
