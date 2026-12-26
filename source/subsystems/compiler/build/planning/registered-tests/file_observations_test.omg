@@ -988,3 +988,200 @@ public machine test_collect_binding_inventory_reverse_heapsort()
         }
     }
 }
+
+public machine test_file_observation_and_comparison_message_formatting()
+    satisfies FileObservationsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable buf: [u8; 256] = zero_value::<[u8; 256]>();
+    let empty_bytes: [u8; 0] = [];
+    let hello: @[u8] = "hello";
+    let hell_lf: [u8; 6] = [104u8, 101u8, 108u8, 108u8, 10u8, 255u8];
+
+    // Description formatting matches observation.rs:35-41.
+    let d_miss: |fo|::ObsFormatResult = |fo|::format_file_observation_description(@mutable buf[..], 0u64, |fo|::FILE_OBS_ABSENT, 0u64);
+    require_true(d_miss.status == |fo|::OBS_FMT_OK && d_miss.len <= buf.length && |fo|::obs_text_equals(@buf[0u64..d_miss.len], "missing"));
+
+    let d_empty: |fo|::ObsFormatResult = |fo|::format_file_observation_description(@mutable buf[..], 0u64, |fo|::FILE_OBS_PRESENT, 0u64);
+    require_true(d_empty.status == |fo|::OBS_FMT_OK && d_empty.len <= buf.length && |fo|::obs_text_equals(@buf[0u64..d_empty.len], "empty file (0 bytes)"));
+
+    let d_bytes: |fo|::ObsFormatResult = |fo|::format_file_observation_description(@mutable buf[..], 0u64, |fo|::FILE_OBS_PRESENT, 12u64);
+    require_true(d_bytes.status == |fo|::OBS_FMT_OK && d_bytes.len <= buf.length && |fo|::obs_text_equals(@buf[0u64..d_bytes.len], "12 bytes"));
+    require_true(|fo|::format_file_observation_description(@mutable buf[..], 0u64, 99u8, 1u64).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
+
+    // Expectation messages match result.rs:54-69, 112-131.
+    let ok_res: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult {
+        verdict: |fo|::CHECK_OK,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let f_ok: |fo|::ObsFormatResult = |fo|::format_file_expectation_message(@mutable buf[..], 0u64, "out.bin", hello, true, hello, ok_res);
+    require_true(f_ok.status == |fo|::OBS_FMT_OK && f_ok.len == 0u64);
+
+    let no_obs: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult {
+        verdict: |fo|::CHECK_NO_OBSERVATION,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let f_no: |fo|::ObsFormatResult = |fo|::format_file_expectation_message(
+        @mutable buf[..],
+        0u64,
+        "out.bin",
+        @empty_bytes[..],
+        false,
+        @empty_bytes[..],
+        no_obs
+    );
+    require_true(f_no.status == |fo|::OBS_FMT_OK && f_no.len <= buf.length && |fo|::obs_text_equals(@buf[0u64..f_no.len], "file `out.bin` has no observation"));
+
+    let exp_miss: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult {
+        verdict: |fo|::CHECK_EXPECTED_MISSING_GOT_PRESENT,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let f_miss: |fo|::ObsFormatResult = |fo|::format_file_expectation_message(@mutable buf[..], 0u64, "a.txt", @empty_bytes[..], true, hello, exp_miss);
+    require_true(f_miss.status == |fo|::OBS_FMT_OK && f_miss.len <= buf.length && |fo|::obs_text_equals(
+        @buf[0u64..f_miss.len],
+        "file `a.txt` expected missing, observed 5 bytes"
+    ));
+
+    let exp_pres: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult {
+        verdict: |fo|::CHECK_EXPECTED_PRESENT_GOT_MISSING,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let f_pres: |fo|::ObsFormatResult = |fo|::format_file_expectation_message(@mutable buf[..], 0u64, "a.txt", hello, false, @empty_bytes[..], exp_pres);
+    require_true(f_pres.status == |fo|::OBS_FMT_OK && f_pres.len <= buf.length && |fo|::obs_text_equals(
+        @buf[0u64..f_pres.len],
+        "file `a.txt` expected 5 bytes, observed missing"
+    ));
+
+    let byte_diff: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult {
+        verdict: |fo|::CHECK_BYTE_DIFF,
+        entry_index: 0u64,
+        diff_offset: 4u64
+    };
+    let f_diff: |fo|::ObsFormatResult = |fo|::format_file_expectation_message(@mutable buf[..], 0u64, "a.txt", hello, true, @hell_lf[..], byte_diff);
+    let exp_diff_msg: @[u8] = "file `a.txt` differs at byte 4: expected 0x6f, observed 0x0a";
+    require_true(f_diff.status == |fo|::OBS_FMT_OK && f_diff.len <= buf.length && |fo|::obs_text_equals(@buf[0u64..f_diff.len], exp_diff_msg));
+
+    let eof_diff: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult {
+        verdict: |fo|::CHECK_BYTE_DIFF,
+        entry_index: 0u64,
+        diff_offset: 5u64
+    };
+    let f_eof: |fo|::ObsFormatResult = |fo|::format_file_expectation_message(@mutable buf[..], 0u64, "a.txt", hello, true, @hell_lf[..], eof_diff);
+    require_true(f_eof.status == |fo|::OBS_FMT_OK && f_eof.len <= buf.length && |fo|::obs_text_equals(
+        @buf[0u64..f_eof.len],
+        "file `a.txt` differs at byte 5: expected end of file, observed 0xff"
+    ));
+
+    // Negative twins: invalid verdict, missing observed bytes for byte diff, 1-byte-short buffer.
+    let bad_verdict: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult { verdict: 99u8, entry_index: 0u64, diff_offset: 0u64 };
+    require_true(|fo|::format_file_expectation_message(@mutable buf[..], 0u64, "a.txt", hello, true, hello, bad_verdict).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|fo|::format_file_expectation_message(@mutable buf[..], 0u64, "a.txt", hello, false, @empty_bytes[..], byte_diff).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|fo|::format_file_expectation_message(@mutable buf[0u64..exp_diff_msg.length - 1u64], 0u64, "a.txt", hello, true, @hell_lf[..], byte_diff).status == |fo|::OBS_FMT_ERR_BUFFER_SMALL);
+
+    // Comparison messages match result.rs:133-152, 184-202.
+    let cmp_names: |fo|::CompareFilesResult = |fo|::CompareFilesResult {
+        verdict: |fo|::CMP_NAMES_DIFFER,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let c_names: |fo|::ObsFormatResult = |fo|::format_file_comparison_message(
+        @mutable buf[..],
+        0u64,
+        "a.txt",
+        |fo|::FILE_OBS_PRESENT,
+        hello,
+        |fo|::FILE_OBS_PRESENT,
+        hello,
+        cmp_names
+    );
+    require_true(c_names.status == |fo|::OBS_FMT_OK && c_names.len <= buf.length && |fo|::obs_text_equals(
+        @buf[0u64..c_names.len],
+        "native/Psi comparison unavailable because the observed file names differ"
+    ));
+
+    let cmp_pres: |fo|::CompareFilesResult = |fo|::CompareFilesResult {
+        verdict: |fo|::CMP_PRESENCE_DIFF,
+        entry_index: 1u64,
+        diff_offset: 0u64
+    };
+    let c_pres: |fo|::ObsFormatResult = |fo|::format_file_comparison_message(
+        @mutable buf[..],
+        0u64,
+        "disk.img",
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |fo|::FILE_OBS_PRESENT,
+        @empty_bytes[..],
+        cmp_pres
+    );
+    require_true(c_pres.status == |fo|::OBS_FMT_OK && c_pres.len <= buf.length && |fo|::obs_text_equals(
+        @buf[0u64..c_pres.len],
+        "native/Psi comparison for file `disk.img`: Psi observed missing, native observed empty file (0 bytes)"
+    ));
+
+    let cmp_byte: |fo|::CompareFilesResult = |fo|::CompareFilesResult {
+        verdict: |fo|::CMP_BYTE_DIFF,
+        entry_index: 0u64,
+        diff_offset: 5u64
+    };
+    let c_byte: |fo|::ObsFormatResult = |fo|::format_file_comparison_message(
+        @mutable buf[..],
+        0u64,
+        "a.txt",
+        |fo|::FILE_OBS_PRESENT,
+        @hell_lf[..],
+        |fo|::FILE_OBS_PRESENT,
+        hello,
+        cmp_byte
+    );
+    require_true(c_byte.status == |fo|::OBS_FMT_OK && c_byte.len <= buf.length && |fo|::obs_text_equals(
+        @buf[0u64..c_byte.len],
+        "native/Psi comparison for file `a.txt`: differs at byte 5: Psi 0xff, native end of file"
+    ));
+
+    let cmp_agrees: |fo|::CompareFilesResult = |fo|::CompareFilesResult {
+        verdict: |fo|::CMP_AGREES,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let c_ok: |fo|::ObsFormatResult = |fo|::format_file_comparison_message(
+        @mutable buf[..],
+        0u64,
+        "a.txt",
+        |fo|::FILE_OBS_PRESENT,
+        hello,
+        |fo|::FILE_OBS_PRESENT,
+        hello,
+        cmp_agrees
+    );
+    require_true(c_ok.status == |fo|::OBS_FMT_OK && c_ok.len == 0u64);
+
+    // Negative twins for comparison formatting.
+    let cmp_bad: |fo|::CompareFilesResult = |fo|::CompareFilesResult { verdict: 99u8, entry_index: 0u64, diff_offset: 0u64 };
+    require_true(|fo|::format_file_comparison_message(@mutable buf[..], 0u64, "a.txt", |fo|::FILE_OBS_PRESENT, hello, |fo|::FILE_OBS_PRESENT, hello, cmp_bad).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|fo|::format_file_comparison_message(@mutable buf[..], 0u64, "a.txt", 99u8, hello, |fo|::FILE_OBS_PRESENT, hello, cmp_pres).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|fo|::format_file_comparison_message(
+        @mutable buf[..],
+        0u64,
+        "a.txt",
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |fo|::FILE_OBS_PRESENT,
+        hello,
+        cmp_byte
+    ).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|fo|::format_file_comparison_message(
+        @mutable buf[0u64..10u64],
+        0u64,
+        "a.txt",
+        |fo|::FILE_OBS_PRESENT,
+        hello,
+        |fo|::FILE_OBS_PRESENT,
+        hello,
+        cmp_names
+    ).status == |fo|::OBS_FMT_ERR_BUFFER_SMALL);
+}

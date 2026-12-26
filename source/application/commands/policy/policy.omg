@@ -82,3 +82,57 @@ public machine inspection_artifact_error_exit(
         false -> 1i32
     }
 }
+
+public const COMPILER_HALT_COMPLETE: i32 = 0i32;
+public const COMPILER_HALT_REJECT: i32 = 1i32;
+public const COMPILER_HALT_INCOMPLETE: i32 = 2i32;
+public const COMPILER_HALT_INTERNAL_FAILURE: i32 = 3i32;
+
+// Mirrors `compiler::CompilerRequestOutcome::of_refusal` (`request_outcome.rs:19-66`).
+// Defect errors always win over provision limits and source errors so internal
+// bugs are never masked as user refusals.
+public machine compiler_refusal_halt_code(
+    has_error: bool8,
+    has_defect_error: bool8,
+    all_errors_incomplete: bool8
+) -> i32 {
+    match {
+        !has_error -> COMPILER_HALT_REJECT,
+        has_defect_error -> COMPILER_HALT_INTERNAL_FAILURE,
+        all_errors_incomplete -> COMPILER_HALT_INCOMPLETE,
+        _ -> COMPILER_HALT_REJECT
+    }
+}
+
+// Mirrors `commands/compile/compile.rs:432`: unused-declaration warnings are
+// emitted only when compilation completed without refusal.
+public machine should_report_unused_declarations(
+    outcome_halt_code: i32
+) -> bool8 {
+    outcome_halt_code == COMPILER_HALT_COMPLETE
+}
+
+// Mirrors `commands/packages/packages.rs:131-170` (`run_source_audit`).
+public machine package_source_audit_exit_status(
+    adapter_valid: bool8,
+    request_valid: bool8,
+    storage_ok: bool8,
+    inspection_ok: bool8
+) -> i32 {
+    match {
+        !adapter_valid || !request_valid -> USAGE_ERROR_EXIT,
+        !storage_ok || !inspection_ok -> 1i32,
+        _ -> 0i32
+    }
+}
+
+// Mirrors `commands/packages/packages.rs:173-177` (`report`): append a
+// trailing newline only when `report` is non-empty and does not end with `\n`.
+public machine package_command_report_needs_newline(
+    report_bytes: @[u8]
+) -> bool8 {
+    match report_bytes.length == 0u64 {
+        true -> false,
+        false -> report_bytes[report_bytes.length - 1u64] != 10u8
+    }
+}
