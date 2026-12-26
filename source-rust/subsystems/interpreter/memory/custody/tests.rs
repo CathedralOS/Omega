@@ -725,20 +725,11 @@ fn decomposition_partitions_custody_without_moving_its_home() {
     }
 }
 
-#[test]
-fn entry_content_follows_the_active_argument_claim() {
-    use crate::boundary::structural_inputs::TerminalStructuralInputs;
-    use crate::boundary::structural_inputs::case_membership::StructuralCaseContents;
-    use crate::boundary::structural_inputs::contents::TerminalStructuralContents;
-    use crate::boundary::values::StructuralRuntimePlace;
-    use semantic_vocabulary::{
-        ContentAlgebra, ContentAlgebraKind, ContentPlaceSegment, ContentPlaceVersion,
-        ContentProjectionIdentity, ContentStructuralPlace, StructuralCaseId,
-    };
+fn guarded_types() -> [terminal_psi::StructuralTypeDeclaration; 2] {
+    use semantic_vocabulary::StructuralCaseId;
     use terminal_psi::{
-        ClaimContentProjection, ContentEntryClaim, StructuralCaseDeclaration,
-        StructuralFieldDeclaration, StructuralFieldType, StructuralTypeDeclaration,
-        StructuralTypeShape, TerminalIdentityIndex,
+        StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
     };
 
     let case = |n| StructuralCaseId::new(n).unwrap();
@@ -791,7 +782,140 @@ fn entry_content_follows_the_active_argument_claim() {
         },
         ..sum.clone()
     };
-    let types = [sum, leaf];
+    [sum, leaf]
+}
+
+fn guarded_argument_program(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    param: &StructuralParameterDeclaration,
+    ordinary: EntryClaim,
+) -> std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram<'static>> {
+    let mut program = crate::engine::calls::frames::tests::empty_program();
+    let module = std::sync::Arc::get_mut(&mut program)
+        .unwrap()
+        .fixture_module_mut();
+    let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+    for name in ["left", "Left", "Right", "Either", "Resource"] {
+        identities.intern(name);
+    }
+    module.identities = identities.build();
+    module.types.structural_types = types.to_vec();
+    let machine = &mut module.machines[0];
+    machine.parameter_order = vec![terminal_psi::BoundaryParameterKind::Structural];
+    machine.structural_parameters = vec![param.clone()];
+    machine.structural_places = vec![terminal_psi::StructuralPlaceDeclaration {
+        id: param.place,
+        kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
+    }];
+    machine.entry_claims = vec![ordinary];
+    program
+}
+
+#[test]
+fn a_linear_move_consumes_an_empty_case_but_requires_the_selected_payload() {
+    use crate::boundary::structural_inputs::contents::TerminalStructuralContents;
+    use crate::engine::execution::TerminalExecution;
+    use semantic_vocabulary::{OperationId, StructuralCaseId};
+    use terminal_psi::{
+        Operation, OperationKind, OperationResult, StructuralOperationResult,
+        StructuralResultClaimBinding,
+    };
+
+    let empty = StructuralCaseId::new(1).unwrap();
+    let full = StructuralCaseId::new(2).unwrap();
+    let input = parameter(2, 0, 1, StructuralMultiplicity::Linear);
+    let path = vec![StructuralPathSegment::Case(full), field("left")];
+    let program = guarded_argument_program(
+        &guarded_types(),
+        &input,
+        EntryClaim {
+            claim: claim(1),
+            input: input.place,
+            path: path.clone(),
+        },
+    );
+    let start = |selected| {
+        TerminalExecution::start_with_program(
+            program.clone(),
+            &[],
+            crate::TerminalStructuralInputs {
+                arguments: &[value(9, 1, Vec::new())],
+                contents: &[TerminalStructuralContents {
+                    argument_index: 0,
+                    values: vec![crate::TerminalBoundaryStorageValue {
+                        path: Vec::new(),
+                        contents: crate::TerminalStorageContents::Case(selected),
+                    }],
+                }],
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap()
+    };
+    let source = StructuralArgument::whole(input.place, StructuralAccess::Owned);
+    let destination = place(3);
+    let operation = Operation::unsuspended(
+        OperationId::new(1).unwrap(),
+        OperationResult::Structural(Box::new(StructuralOperationResult {
+            place: destination,
+            structural_type: input.structural_type,
+            multiplicity: input.multiplicity,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: vec![StructuralResultClaimBinding {
+                claim: claim(1),
+                path,
+            }],
+        })),
+        OperationKind::MoveStructuralValue {
+            source: source.clone(),
+        },
+    );
+
+    let mut vacant = start(empty);
+    let mut consumed = Vec::new();
+    let mut frontier = vacant.live_affine_frontier.clone();
+    assert!(
+        vacant
+            .stage_constructor_operand(&source, &mut frontier, &mut consumed)
+            .unwrap()
+    );
+    assert_eq!(consumed, std::slice::from_ref(&source));
+    assert_eq!(
+        vacant.stage_constructor_operand(&source, &mut frontier, &mut consumed),
+        Err(TerminalInterpretError::ClaimTransferMismatch)
+    );
+    vacant.execute_move_structural_value(&operation).unwrap();
+    assert!(!vacant.result_place_in_use(input.place));
+    let moved = vacant.structural_value(destination).unwrap();
+    assert_eq!(vacant.stored_case_at_value(moved, &[]), Some(empty));
+    assert!(vacant.live_claims.is_empty());
+
+    let mut missing = start(full);
+    assert!(missing.live_claims.remove(&claim(1)).is_some());
+    assert!(missing.execute_move_structural_value(&operation).is_err());
+    assert!(missing.structural_value(input.place).is_ok());
+    assert!(!missing.result_place_in_use(destination));
+}
+
+#[test]
+fn entry_content_follows_the_active_argument_claim() {
+    use crate::boundary::structural_inputs::TerminalStructuralInputs;
+    use crate::boundary::structural_inputs::case_membership::StructuralCaseContents;
+    use crate::boundary::structural_inputs::contents::TerminalStructuralContents;
+    use crate::boundary::values::StructuralRuntimePlace;
+    use semantic_vocabulary::{
+        ContentAlgebra, ContentAlgebraKind, ContentPlaceSegment, ContentPlaceVersion,
+        ContentProjectionIdentity, ContentStructuralPlace, StructuralCaseId,
+    };
+    use terminal_psi::{ClaimContentProjection, ContentEntryClaim};
+
+    let case = |n| StructuralCaseId::new(n).unwrap();
+    let types = guarded_types();
     let value = value(9, 1, Vec::new());
     let param = parameter(2, 0, 1, StructuralMultiplicity::Linear);
     let values = crate::storage::runtime_rows::DensePlaceRows::from_rows(
@@ -840,24 +964,11 @@ fn entry_content_follows_the_active_argument_claim() {
         argument_index: 0,
         path: path.clone(),
     };
-    let mut program = crate::engine::calls::frames::tests::empty_program();
+    let mut program = guarded_argument_program(&types, &param, ordinary.clone());
     let module = std::sync::Arc::get_mut(&mut program)
         .unwrap()
         .fixture_module_mut();
-    let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
-    for name in ["left", "Left", "Right", "Either", "Resource"] {
-        identities.intern(name);
-    }
-    module.identities = identities.build();
-    module.types.structural_types = types.to_vec();
     let machine = &mut module.machines[0];
-    machine.parameter_order = vec![terminal_psi::BoundaryParameterKind::Structural];
-    machine.structural_parameters = vec![param.clone()];
-    machine.structural_places = vec![terminal_psi::StructuralPlaceDeclaration {
-        id: param.place,
-        kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
-    }];
-    machine.entry_claims = vec![ordinary.clone()];
     machine.content_entry_claims = vec![attached.clone(), independent.clone()];
     let start = |contents: &[TerminalStructuralContents]| {
         crate::engine::execution::TerminalExecution::start_with_program(

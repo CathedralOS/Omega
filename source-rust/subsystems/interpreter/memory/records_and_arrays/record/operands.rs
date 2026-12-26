@@ -289,7 +289,7 @@ impl TerminalExecution<'_> {
         frontier: &mut SortedIdSet<StructuralAffineDiscard>,
         consumed: &mut Vec<StructuralArgument>,
     ) -> Result<bool, TerminalInterpretError> {
-        self.require_owned_value_claims(argument)?;
+        let owned = self.require_owned_value_claims(argument)?;
         let affine = self
             .live_affine_frontier
             .range(frontier_place_start(argument.place)..)
@@ -317,26 +317,31 @@ impl TerminalExecution<'_> {
                 return Err(TerminalInterpretError::AffineFrontierMismatch);
             }
             consumed.push(argument.clone());
+            return Ok(true);
         }
+
+        // A linear value can carry its only claim in an unselected case.
+        // Its live source must still move exactly once, even when there is
+        // no active payload to transfer and no affine region to discard.
         let claimed = self.live_claims.values().any(|claim| {
             claim.place == Some(argument.place) && claim.path.starts_with(&argument.path)
         });
-        if claimed {
-            if consumed.iter().any(|previous| {
-                previous.place == argument.place
-                    && (previous.path.starts_with(&argument.path)
-                        || argument.path.starts_with(&previous.path))
-            }) && !affine
-            {
-                return Err(TerminalInterpretError::ClaimTransferMismatch);
-            }
-            if !affine {
-                consumed.push(argument.clone());
-            }
-        } else if !affine && !argument.path.is_empty() {
-            return Err(TerminalInterpretError::AffineFrontierMismatch);
+        if owned != Some(StructuralMultiplicity::Linear) && !claimed {
+            return if argument.path.is_empty() {
+                Ok(false)
+            } else {
+                Err(TerminalInterpretError::AffineFrontierMismatch)
+            };
         }
-        Ok(affine || claimed)
+        if consumed.iter().any(|previous| {
+            previous.place == argument.place
+                && (previous.path.starts_with(&argument.path)
+                    || argument.path.starts_with(&previous.path))
+        }) {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        consumed.push(argument.clone());
+        Ok(true)
     }
 
     pub(crate) fn stage_constructor_claims(
