@@ -342,7 +342,7 @@ impl<'a> Analysis<'a> {
                 true
             };
             if inline && !available {
-                self.unavailable.push(Unavailable {
+                self.plan.unavailable.push(Unavailable {
                     site,
                     place: *root,
                     reason: UnavailableReason::Unrestored,
@@ -392,7 +392,7 @@ impl<'a> Analysis<'a> {
                 ReferenceExit::Ended,
             )?;
             self.vacate(state, argument.place, &affine)?;
-            self.reference_ends.push(ReferenceEnd {
+            self.plan.reference_ends.push(ReferenceEnd {
                 at,
                 source: argument.clone(),
                 structural_type,
@@ -453,7 +453,7 @@ impl<'a> Analysis<'a> {
                     .as_ref()
                     .is_some_and(|stored| stored.available_with(&region, &mut rel))
                 {
-                    self.unavailable.push(Unavailable {
+                    self.plan.unavailable.push(Unavailable {
                         site,
                         place: *root,
                         reason: UnavailableReason::Unrestored,
@@ -582,7 +582,7 @@ impl<'a> Analysis<'a> {
                     &mut flow.resident_claim_words,
                 )?;
             }
-            self.unavailable.extend(fenced);
+            self.plan.unavailable.extend(fenced);
         }
         let at = (
             block.id,
@@ -598,7 +598,7 @@ impl<'a> Analysis<'a> {
                 .ok_or(Error::malformed("terminator has no edge"))?,
         );
         let fenced = self.fenced(&state, fences::terminator(&block.terminator), site)?;
-        self.unavailable.extend(fenced);
+        self.plan.unavailable.extend(fenced);
         if matches!(
             block.terminator,
             Terminator::Return { .. }
@@ -787,7 +787,7 @@ impl<'a> Analysis<'a> {
                         .and_then(|raw| raw.checked_add(1))
                         .and_then(PlaceId::new)
                         .ok_or(Error::malformed("place position is outside its identity"))?;
-                    self.unavailable.push(Unavailable {
+                    self.plan.unavailable.push(Unavailable {
                         site: Site::Edge(edge),
                         place,
                         reason: if borrowed_initializer {
@@ -982,7 +982,7 @@ impl<'a> Analysis<'a> {
                             .and_then(|raw| raw.checked_add(1))
                             .and_then(PlaceId::new)
                             .ok_or(Error::malformed("place position is outside its identity"))?;
-                        self.unavailable.push(Unavailable {
+                        self.plan.unavailable.push(Unavailable {
                             site: Site::Edge(edge),
                             place,
                             reason: if borrowed_initializer {
@@ -1140,7 +1140,7 @@ impl<'a> Analysis<'a> {
                             && (explicit || retired_at_join || target.is_none())
                             && region.initializing_at(&[])
                         {
-                            self.unavailable.push(Unavailable {
+                            self.plan.unavailable.push(Unavailable {
                                 site: Site::Edge(edge),
                                 place,
                                 reason: UnavailableReason::Uninitialized,
@@ -1221,7 +1221,7 @@ impl<'a> Analysis<'a> {
                         assembly_disposed.push(place);
                     } else {
                         if pass.settled() && region.initializing_at(&[]) {
-                            self.unavailable.push(Unavailable {
+                            self.plan.unavailable.push(Unavailable {
                                 site: Site::Edge(edge),
                                 place,
                                 reason: UnavailableReason::Uninitialized,
@@ -1283,7 +1283,7 @@ impl<'a> Analysis<'a> {
                         fences::Reach::Calls(cleanup.cleanup_machine),
                         Site::Edge(edge),
                     )?;
-                    self.unavailable.extend(fenced);
+                    self.plan.unavailable.extend(fenced);
                 }
             }
             if let Some(flow) = &mut self.claim_flow {

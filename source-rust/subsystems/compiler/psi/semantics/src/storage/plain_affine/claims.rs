@@ -72,15 +72,94 @@ use plan_and_catalogues::{
 pub use plan_and_catalogues::{publish_callable_claims, publish_contract_claims};
 
 #[derive(Clone, Debug)]
-struct OperationClaims {
-    operation: OperationId,
+struct BindingTable<K> {
+    entries: Vec<(K, Option<(u32, u32)>)>,
     bindings: Vec<Binding>,
 }
 
-#[derive(Clone, Debug)]
-struct ReturnClaims {
-    edge: EdgeId,
-    bindings: Option<Vec<Binding>>,
+impl<K> Default for BindingTable<K> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            bindings: Vec::new(),
+        }
+    }
+}
+
+impl<K: Copy + Ord> BindingTable<K> {
+    fn from_keys(keys: impl IntoIterator<Item = K>) -> Self {
+        Self {
+            entries: keys.into_iter().map(|key| (key, None)).collect(),
+            bindings: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, key: K, rows: &[Binding]) {
+        if rows.is_empty() {
+            self.entries.push((key, Some((0, 0))));
+            return;
+        }
+        let start = u32::try_from(self.bindings.len()).expect("claim binding pool exceeds u32");
+        let len = u32::try_from(rows.len()).expect("claim binding slice exceeds u32");
+        self.bindings.extend_from_slice(rows);
+        self.entries.push((key, Some((start, len))));
+    }
+
+    fn sort_unique(&mut self, duplicate_detail: &'static str) -> Result<(), Error> {
+        if self.entries.len() > 1 && !self.entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            if !self.entries.is_sorted_by_key(|&(key, _)| key) {
+                self.entries.sort_unstable_by_key(|&(key, _)| key);
+            }
+            if self.entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(Error::malformed(duplicate_detail));
+            }
+        }
+        Ok(())
+    }
+
+    fn position(&self, key: K) -> Option<usize> {
+        self.entries
+            .binary_search_by_key(&key, |&(candidate, _)| candidate)
+            .ok()
+    }
+
+    fn get(&self, key: K) -> Option<&[Binding]> {
+        let position = self.position(key)?;
+        self.get_at(position)
+    }
+
+    fn get_at(&self, position: usize) -> Option<&[Binding]> {
+        let (start, len) = self.entries[position].1?;
+        let start = start as usize;
+        Some(&self.bindings[start..start + len as usize])
+    }
+
+    fn set_at(&mut self, position: usize, rows: &[Binding]) {
+        if rows.is_empty() {
+            self.entries[position].1 = Some((0, 0));
+            return;
+        }
+        let start = u32::try_from(self.bindings.len()).expect("claim binding pool exceeds u32");
+        let len = u32::try_from(rows.len()).expect("claim binding slice exceeds u32");
+        self.bindings.extend_from_slice(rows);
+        self.entries[position].1 = Some((start, len));
+    }
+
+    fn keys(&self) -> impl Iterator<Item = K> + '_ {
+        self.entries.iter().map(|&(key, _)| key)
+    }
+
+    fn all_bindings(&self) -> &[Binding] {
+        &self.bindings
+    }
+
+    fn iter_present(&self) -> impl Iterator<Item = &[Binding]> + '_ {
+        self.entries.iter().filter_map(|&(_, range)| {
+            let (start, len) = range?;
+            let start = start as usize;
+            Some(&self.bindings[start..start + len as usize])
+        })
+    }
 }
 
 const SITE_TABLE_INLINE_LIMIT: usize = 16;
@@ -179,6 +258,10 @@ impl<V> SiteTable<V> {
         }
     }
 
+    pub fn contains(&self, site: InvocationSite) -> bool {
+        self.find_row_position(site).is_some()
+    }
+
     pub fn get(&self, site: InvocationSite) -> Option<&V> {
         let row_position = self.find_row_position(site)?;
         Some(&self.rows[row_position].1)
@@ -195,86 +278,25 @@ impl<V> SiteTable<V> {
     }
 }
 
-/// Flat inline-16-to-open-addressed set keyed by `InvocationSite`.
-#[derive(Clone, Debug, Default)]
-struct SiteSet {
-    rows: Vec<InvocationSite>,
-    slots: Option<Box<[u32]>>,
-}
-
-impl SiteSet {
-    fn contains(&self, site: InvocationSite) -> bool {
-        if let Some(slots) = &self.slots {
-            let mask = slots.len() - 1;
-            let mut slot_position = (invocation_site_hash(site) as usize) & mask;
-            while slots[slot_position] != EMPTY_SITE_SLOT {
-                let row_position = slots[slot_position] as usize;
-                if self.rows[row_position] == site {
-                    return true;
-                }
-                slot_position = (slot_position + 1) & mask;
-            }
-            false
-        } else {
-            self.rows.contains(&site)
-        }
-    }
-
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SITE_SLOT; slot_count].into_boxed_slice();
-        let mask = slot_count - 1;
-        for (row_position, candidate) in self.rows.iter().enumerate() {
-            let mut slot_position = (invocation_site_hash(*candidate) as usize) & mask;
-            while slots[slot_position] != EMPTY_SITE_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = encode_site_slot(row_position);
-        }
-        self.slots = Some(slots);
-    }
-
-    fn insert(&mut self, site: InvocationSite) {
-        if self.contains(site) {
-            return;
-        }
-        let row_position = self.rows.len();
-        self.rows.push(site);
-        if let Some(slots) = &mut self.slots {
-            if self.rows.len() * 2 >= slots.len() {
-                let next_slot_count = slots.len() * 2;
-                self.rebuild_slots(next_slot_count);
-                return;
-            }
-            let mask = slots.len() - 1;
-            let mut slot_position = (invocation_site_hash(site) as usize) & mask;
-            while slots[slot_position] != EMPTY_SITE_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = encode_site_slot(row_position);
-        } else if self.rows.len() > SITE_TABLE_INLINE_LIMIT {
-            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
-            self.rebuild_slots(initial_slot_count);
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct ClaimsPlan {
     pub entry_claims: Vec<EntryClaim>,
     pub block_entry_claims: Vec<EntryClaim>,
-    operation_results: Vec<OperationClaims>,
+    operation_results: BindingTable<OperationId>,
     /// Invocation-site table: claim transfers emitted at each call site.
     pub call_transfers: SiteTable<Vec<ClaimTransfer>>,
     /// Invocation-site table: completion receipts emitted at each boundary call site.
     pub completion_receipts: SiteTable<Vec<CompletionReceipt>>,
-    returned_claims: Vec<ReturnClaims>,
+    returned_claims: BindingTable<EdgeId>,
     loan_completions: Vec<terminal_psi::LoanCompletion>,
     /// Invocation-site table: the claim each activation release consumes.
     released_claims: SiteTable<ClaimId>,
-    /// Invocation-site table: live claim frontier settled at each call site.
-    frontiers: SiteTable<Vec<ClaimLocation>>,
+    /// Flat pool of frontier claim locations indexed by `frontiers`.
+    frontier_locations: Vec<ClaimLocation>,
+    /// Invocation-site table: `(start, len)` range in `frontier_locations` per call site.
+    frontiers: SiteTable<(u32, u32)>,
     /// Invocation sites in unreachable blocks.
-    unreachable: SiteSet,
+    unreachable: SiteTable<()>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -340,10 +362,10 @@ pub(super) struct Flow<'shared, 'types> {
     pub(super) resident_claim_words: Box<[u64]>,
     mode: Mode,
     catalogues: CatalogueLedger<'shared, 'types>,
-    fresh_results: Vec<OperationClaims>,
+    fresh_results: BindingTable<OperationId>,
     /// Publication: fresh names for each runtime-indexed stable store, by
     /// path relative to its array field.
-    indexed_reserved: Vec<(OperationId, Vec<Binding>)>,
+    indexed_reserved: BindingTable<OperationId>,
     /// Verification: the completion rows of runtime-indexed stable transfers.
     indexed_published: Vec<terminal_psi::LoanCompletion>,
     disposable_type_parameters: Vec<PlaceId>,

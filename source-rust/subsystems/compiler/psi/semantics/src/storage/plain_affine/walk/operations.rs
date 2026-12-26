@@ -672,7 +672,7 @@ impl<'a> Analysis<'a> {
                                 }
                                 StoreTarget::AmbiguousIndex => {
                                     if settled {
-                                        self.unavailable.push(Unavailable {
+                                        self.plan.unavailable.push(Unavailable {
                                             site,
                                             place: *destination,
                                             reason: UnavailableReason::AmbiguousIndexStore,
@@ -711,7 +711,7 @@ impl<'a> Analysis<'a> {
                             }
                         }));
                     }
-                    self.stores.push((operation.id, required));
+                    self.plan.stores.push((operation.id, required));
                 }
             }
             kind => {

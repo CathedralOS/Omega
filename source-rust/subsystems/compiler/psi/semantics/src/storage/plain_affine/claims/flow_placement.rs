@@ -363,10 +363,9 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         } else if kind == Kind::Take {
             Vec::new()
         } else {
-            let (_, rows) = self
+            let rows = self
                 .indexed_reserved
-                .iter()
-                .find(|(reserved, _)| *reserved == operation)
+                .get(operation)
                 .ok_or(Error::malformed(
                     "a runtime-indexed stable store has no reserved claim names",
                 ))?;

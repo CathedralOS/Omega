@@ -20,16 +20,26 @@ impl ClaimsPlan {
         self.completion_receipts.insert(site, receipts);
     }
     pub fn call_frontier(&self, site: InvocationSite) -> Option<&[ClaimLocation]> {
-        self.frontiers.get(site).map(Vec::as_slice)
+        let &(start, len) = self.frontiers.get(site)?;
+        let start = start as usize;
+        Some(&self.frontier_locations[start..start + len as usize])
     }
     pub fn call_is_unreachable(&self, site: InvocationSite) -> bool {
         self.unreachable.contains(site)
     }
     pub(super) fn record_frontier(&mut self, site: InvocationSite, claims: Vec<ClaimLocation>) {
-        self.frontiers.insert(site, claims);
+        if claims.is_empty() {
+            self.frontiers.insert(site, (0, 0));
+            return;
+        }
+        let start = u32::try_from(self.frontier_locations.len())
+            .expect("claim frontier location pool exceeds u32");
+        let len = u32::try_from(claims.len()).expect("claim frontier slice exceeds u32");
+        self.frontier_locations.extend(claims);
+        self.frontiers.insert(site, (start, len));
     }
     pub(super) fn mark_unreachable(&mut self, site: InvocationSite) {
-        self.unreachable.insert(site);
+        self.unreachable.insert(site, ());
     }
     pub fn released_claim_at(&self, site: InvocationSite) -> Option<ClaimId> {
         self.released_claims.get(site).copied()
@@ -53,9 +63,8 @@ impl ClaimsPlan {
                 if let terminal_psi::OperationResult::Structural(result) = &mut operation.result {
                     result.claims = self
                         .operation_results
-                        .binary_search_by_key(&operation.id, |row| row.operation)
-                        .ok()
-                        .map(|position| self.operation_results[position].bindings.clone())
+                        .get(operation.id)
+                        .map(<[_]>::to_vec)
                         .unwrap_or_default();
                 }
                 let site = InvocationSite::Operation(operation.id);
@@ -132,9 +141,8 @@ impl ClaimsPlan {
             {
                 *returned_claims = self
                     .returned_claims
-                    .binary_search_by_key(edge, |row| row.edge)
-                    .ok()
-                    .and_then(|position| self.returned_claims[position].bindings.clone())
+                    .get(*edge)
+                    .map(<[_]>::to_vec)
                     .unwrap_or_default();
             }
         }

@@ -568,6 +568,7 @@ pub(super) fn walk(
             },
             parameter,
             exclusive,
+            last_unavailable: None,
         }));
     }
     // Precompute cleanup flags for affine types sparsely before walking blocks.
@@ -839,7 +840,6 @@ pub(super) fn walk(
             }
         }
     }
-    let roots_len = roots.len();
     let mut analysis = Analysis {
         placed_transfers,
         resolving_formations: Vec::new(),
@@ -852,9 +852,13 @@ pub(super) fn walk(
         borrowed_roots,
         lent_window_roots,
         borrowed_headers,
-        unavailable: Vec::new(),
-        unavailable_roots: vec![None; roots_len],
-        stores: Vec::new(),
+        plan: Plan {
+            affine_roots,
+            scheduled_roots,
+            copyable_owned_roots,
+            graphed_machines,
+            ..Plan::default()
+        },
         verify_stores: bound_output,
         references,
         body: Some(machine),
@@ -862,7 +866,6 @@ pub(super) fn walk(
         position: None,
         successor: None,
         reference_candidates,
-        reference_ends: Vec::new(),
         claim_flow,
         index_relations: None,
         assembly_disposed_parameters,
@@ -952,7 +955,9 @@ pub(super) fn walk(
         let state = entering[slot]
             .clone()
             .ok_or(Error::malformed("block has no incoming frontier"))?;
-        analysis.unavailable_roots.fill(None);
+        for root in analysis.roots.iter_mut().flatten() {
+            root.last_unavailable = None;
+        }
         // Do not enforce `bound_output` (the supplied cleanup action bound)
         // during `FindJoins`: before all predecessors have met at a join, an
         // unconverged frontier can temporarily keep a place live that is
@@ -999,11 +1004,11 @@ pub(super) fn walk(
             }
         }
     }
-    analysis.unavailable.clear();
-    analysis.reference_ends.clear();
-    analysis.unavailable_roots.fill(None);
-    let mut cleanup = Vec::new();
-    let mut borrowed_header_ends = Vec::new();
+    analysis.plan.unavailable.clear();
+    analysis.plan.reference_ends.clear();
+    for root in analysis.roots.iter_mut().flatten() {
+        root.last_unavailable = None;
+    }
     for block in &machine.blocks {
         let entry = &mut entering[index(block.id.get())?];
         let state = if straight_line {
@@ -1044,9 +1049,9 @@ pub(super) fn walk(
                 .at(Site::Edge(arrival.edge)));
             }
             if !arrival.actions.is_empty() {
-                cleanup.push((arrival.edge, arrival.actions));
+                analysis.plan.cleanup.push((arrival.edge, arrival.actions));
             }
-            borrowed_header_ends.extend(
+            analysis.plan.borrowed_header_ends.extend(
                 arrival
                     .borrowed_header_ends
                     .into_iter()
@@ -1059,38 +1064,32 @@ pub(super) fn walk(
     // field into a spurious disagreement with the declared result catalogue.
     // Receivers still reconstruct and check all supplied claim rows.
     if claim_mode == Some(claims::Mode::Publish)
-        && let Some(unavailable) = analysis.unavailable.first()
+        && let Some(unavailable) = analysis.plan.unavailable.first()
     {
         return Err(Error::Unavailable(unavailable.clone()));
     }
-    if !cleanup.is_sorted_by_key(|(edge, _)| *edge) {
-        cleanup.sort_by_key(|(edge, _)| *edge);
+    if !analysis.plan.cleanup.is_sorted_by_key(|(edge, _)| *edge) {
+        analysis.plan.cleanup.sort_by_key(|(edge, _)| *edge);
     }
-    if !borrowed_header_ends.is_sorted() {
-        borrowed_header_ends.sort_unstable();
+    if !analysis.plan.borrowed_header_ends.is_sorted() {
+        analysis.plan.borrowed_header_ends.sort_unstable();
     }
     if !analysis
+        .plan
         .stores
         .is_sorted_by_key(|(operation, _)| *operation)
     {
-        analysis.stores.sort_by_key(|(operation, _)| *operation);
+        analysis
+            .plan
+            .stores
+            .sort_by_key(|(operation, _)| *operation);
     }
+    analysis.plan.claims = analysis
+        .claim_flow
+        .map(|flow| flow.finish(machine))
+        .transpose()?;
     Ok(Walked {
-        plan: Plan {
-            affine_roots,
-            scheduled_roots,
-            copyable_owned_roots,
-            cleanup,
-            stores: analysis.stores,
-            unavailable: analysis.unavailable,
-            reference_ends: analysis.reference_ends,
-            borrowed_header_ends,
-            claims: analysis
-                .claim_flow
-                .map(|flow| flow.finish(machine))
-                .transpose()?,
-            graphed_machines,
-        },
+        plan: analysis.plan,
         stops_without_claims,
     })
 }

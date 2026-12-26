@@ -444,6 +444,8 @@ struct Root {
     parameter: bool,
     /// True for machine or block headers lent with `@mutable`.
     exclusive: bool,
+    /// Last site where this root recorded an unavailable-read diagnostic in the current pass.
+    last_unavailable: Option<Site>,
 }
 
 /// How a reference stops naming its backing: handed on to a call or
@@ -525,9 +527,7 @@ struct Analysis<'a> {
     borrowed_roots: Vec<usize>,
     lent_window_roots: Vec<usize>,
     borrowed_headers: Vec<PlaceId>,
-    unavailable: Vec<Unavailable>,
-    unavailable_roots: Vec<Option<Site>>,
-    stores: Vec<(OperationId, StructuralStoreDisposition)>,
+    plan: Plan,
     verify_stores: bool,
     references: Option<crate::descriptor_results::DescriptorAnalysis<'a>>,
     body: Option<&'a TerminalMachine>,
@@ -537,7 +537,6 @@ struct Analysis<'a> {
     position: Option<crate::descriptor_lifetimes::DescriptorPosition>,
     successor: Option<(usize, EdgeId)>,
     reference_candidates: Option<&'a crate::reference_ends::Candidates>,
-    reference_ends: Vec<ReferenceEnd>,
     claim_flow: Option<claims::Flow<'a, 'a>>,
     index_relations: Option<IndexRelations>,
     assembly_disposed_parameters: IdSet<PlaceId>,

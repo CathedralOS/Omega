@@ -561,14 +561,18 @@ impl<'a> Analysis<'a> {
         reason: Option<UnavailableReason>,
     ) -> Result<(), Error> {
         if let Some(reason) = reason {
-            let last = &mut self.unavailable_roots[index(place.get())?];
-            if *last != Some(site) {
-                self.unavailable.push(Unavailable {
+            let root = self
+                .roots
+                .get_mut(index(place.get())?)
+                .and_then(Option::as_mut)
+                .ok_or_else(|| Error::malformed("unavailable read names no tracked root"))?;
+            if root.last_unavailable != Some(site) {
+                self.plan.unavailable.push(Unavailable {
                     site,
                     place,
                     reason,
                 });
-                *last = Some(site);
+                root.last_unavailable = Some(site);
             }
         }
         Ok(())

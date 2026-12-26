@@ -625,9 +625,9 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 let position = self
                     .plan
                     .returned_claims
-                    .binary_search_by_key(edge, |row| row.edge)
-                    .map_err(|_| Error::malformed("claim return names an undeclared edge"))?;
-                self.plan.returned_claims[position].bindings = Some(returned);
+                    .position(*edge)
+                    .ok_or(Error::malformed("claim return names an undeclared edge"))?;
+                self.plan.returned_claims.set_at(position, &returned);
             }
         }
         Ok(())
@@ -691,13 +691,10 @@ impl<'shared, 'types> Flow<'shared, 'types> {
     }
     pub(crate) fn unreachable_block(&mut self, block: &terminal_psi::Block) {
         for operation in &block.operations {
-            if let Ok(position) = self
-                .fresh_results
-                .binary_search_by_key(&operation.id, |row| row.operation)
+            if let Some(position) = self.fresh_results.position(operation.id)
+                && let Some(fresh) = self.fresh_results.get_at(position)
             {
-                self.plan.operation_results[position]
-                    .bindings
-                    .clone_from(&self.fresh_results[position].bindings);
+                self.plan.operation_results.set_at(position, fresh);
             }
             if matches!(
                 operation.kind,
@@ -753,11 +750,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
     fn verify_catalogues(&mut self, machine: &TerminalMachine) -> Result<(), Error> {
         if let Some(result) = machine.result.structural() {
             let paths = self.catalogues.paths(result.structural_type)?;
-            let returns = self
-                .plan
-                .returned_claims
-                .iter()
-                .filter_map(|row| row.bindings.as_deref());
+            let returns = self.plan.returned_claims.iter_present();
             if !crate::result_claim_paths_match_returns(paths, returns) {
                 return Err(Error::malformed(
                     "normal result claim paths differ from the guarded declared result type",

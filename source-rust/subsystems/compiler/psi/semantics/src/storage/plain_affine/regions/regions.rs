@@ -1072,6 +1072,7 @@ mod target_sum_region_tests {
             decomposition: Decomposition::Plain,
             parameter: false,
             exclusive: false,
+            last_unavailable: None,
         };
         assert!(make_root(StructuralMultiplicity::Affine).can_dispose_remaining_fields(&decl));
         assert!(!make_root(StructuralMultiplicity::Linear).can_dispose_remaining_fields(&decl));

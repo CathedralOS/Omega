@@ -113,7 +113,7 @@
 1 source-rust/subsystems/compiler/psi/semantics/src/references/reference_ends.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/scalars/conditions/scalar_target_ranges/storage.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/storage/activation/arrival_storage.rs
-6 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/claims.rs
+5 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/claims.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/regions/index_relations.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/storage/regions/borrowed_storage/borrowed_storage.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/storage/regions/native_borrows/call_inputs.rs
