@@ -81,6 +81,21 @@ data ConjunctCollectResult [copy] {
     count: u64;
 }
 
+data ScalarEqFrame [copy] {
+    left: u32;
+    right: u32;
+    depth: u64;
+}
+
+data ConjunctFrame [copy] {
+    is_list: bool8;
+    prop_handle: u32;
+    start: u64;
+    child_count: u64;
+    child_index: u64;
+    rem: u64;
+}
+
 public machine is_unsigned_fixed_carrier(
     carrier: IntegerCarrier
 ) -> bool8 {
@@ -115,28 +130,74 @@ machine scalar_terms_equal(
     left_handle: u32,
     right_handle: u32,
     remaining_depth: u64
-) -> bool8
-    terminates by remaining_depth {
-    transition {
-        remaining_depth == 0u64 -> false,
-        left_handle == right_handle -> (left_handle as u64) < scalar_nodes.length,
-        (left_handle as u64) >= scalar_nodes.length || (right_handle as u64) >= scalar_nodes.length -> false,
-        _ -> {
-            let left_node: ScalarTermNode = scalar_nodes[left_handle as u64];
-            let right_node: ScalarTermNode = scalar_nodes[right_handle as u64];
-            match {
-                left_node.tag != right_node.tag || !carrier_equal(left_node.carrier, right_node.carrier) -> false,
-                left_node.tag == SCALAR_VALUE || left_node.tag == SCALAR_STRUCTURAL_READ -> left_node.id == right_node.id,
-                left_node.tag == SCALAR_INTEGER ->
-                    left_node.is_unsigned_literal == right_node.is_unsigned_literal && left_node.literal_value == right_node.literal_value,
-                left_node.tag == SCALAR_SAT_ADD || left_node.tag == SCALAR_SAT_SUB || left_node.tag == SCALAR_SAT_MUL || left_node.tag == SCALAR_WRAP_ADD || left_node.tag == SCALAR_WRAP_SUB || left_node.tag == SCALAR_WRAP_MUL || left_node.tag == SCALAR_EXACT_ADD ->
-                    scalar_terms_equal(scalar_nodes, left_node.left, right_node.left, remaining_depth - 1u64) && scalar_terms_equal(
-                        scalar_nodes,
-                        left_node.right,
-                        right_node.right,
-                        remaining_depth - 1u64
-                    ),
-                _ -> false
+) -> bool8 {
+    mutable stack: [ScalarEqFrame; 256];
+    stack[0u64] = ScalarEqFrame {
+        left: left_handle,
+        right: right_handle,
+        depth: remaining_depth
+    };
+    step(scalar_nodes, @mutable stack[..], 1u64, 1048576u64)
+
+    machine step(
+        scalar_nodes: @[ScalarTermNode],
+        stack: @mutable [ScalarEqFrame],
+        sp: u64,
+        budget: u64
+    ) -> bool8
+        requires stack.length == 256u64 && sp <= 256u64
+        terminates by budget {
+        transition {
+            sp == 0u64 -> true,
+            budget == 0u64 -> false,
+            _ -> {
+                let next_sp: u64 = sp - 1u64;
+                let frame: ScalarEqFrame = stack[next_sp];
+                match {
+                    frame.depth == 0u64 -> false,
+                    frame.left == frame.right ->
+                        match (frame.left as u64) < scalar_nodes.length {
+                            true -> step(scalar_nodes, stack, next_sp, budget - 1u64),
+                            false -> false
+                        },
+                    (frame.left as u64) >= scalar_nodes.length || (frame.right as u64) >= scalar_nodes.length -> false,
+                    _ -> {
+                        let left_node: ScalarTermNode = scalar_nodes[frame.left as u64];
+                        let right_node: ScalarTermNode = scalar_nodes[frame.right as u64];
+                        match {
+                            left_node.tag != right_node.tag || !carrier_equal(left_node.carrier, right_node.carrier) -> false,
+                            left_node.tag == SCALAR_VALUE || left_node.tag == SCALAR_STRUCTURAL_READ ->
+                                match left_node.id == right_node.id {
+                                    true -> step(scalar_nodes, stack, next_sp, budget - 1u64),
+                                    false -> false
+                                },
+                            left_node.tag == SCALAR_INTEGER ->
+                                match left_node.is_unsigned_literal == right_node.is_unsigned_literal && left_node.literal_value == right_node.literal_value {
+                                    true -> step(scalar_nodes, stack, next_sp, budget - 1u64),
+                                    false -> false
+                                },
+                            left_node.tag == SCALAR_SAT_ADD || left_node.tag == SCALAR_SAT_SUB || left_node.tag == SCALAR_SAT_MUL || left_node.tag == SCALAR_WRAP_ADD || left_node.tag == SCALAR_WRAP_SUB || left_node.tag == SCALAR_WRAP_MUL || left_node.tag == SCALAR_EXACT_ADD ->
+                                match next_sp <= 254u64 {
+                                    false -> false,
+                                    true -> {
+                                        let child_depth: u64 = frame.depth - 1u64;
+                                        stack[next_sp] = ScalarEqFrame {
+                                            left: left_node.right,
+                                            right: right_node.right,
+                                            depth: child_depth
+                                        };
+                                        stack[next_sp + 1u64] = ScalarEqFrame {
+                                            left: left_node.left,
+                                            right: right_node.left,
+                                            depth: child_depth
+                                        };
+                                        step(scalar_nodes, stack, next_sp + 2u64, budget - 1u64)
+                                    }
+                                },
+                            _ -> false
+                        }
+                    }
+                }
             }
         }
     }
@@ -253,59 +314,103 @@ machine collect_conjuncts(
     out_count: u64,
     remaining_steps: u64
 ) -> ConjunctCollectResult
-    requires out_count <= out_conjuncts.length
-    terminates by remaining_steps {
-    transition {
-        remaining_steps == 0u64 -> ConjunctCollectResult { ok: false, count: out_count },
-        (prop_handle as u64) >= prop_nodes.length -> ConjunctCollectResult { ok: false, count: out_count },
-        _ -> {
-            let node: PropositionNode = prop_nodes[prop_handle as u64];
-            match {
-                node.tag == PROP_TRUTH -> ConjunctCollectResult { ok: true, count: out_count },
-                node.tag == PROP_CONJUNCTION -> {
-                    let start: u64 = node.child_start as u64;
-                    let count: u64 = node.child_count as u64;
-                    match start <= prop_children.length && count <= prop_children.length - start {
-                        false -> ConjunctCollectResult { ok: false, count: out_count },
-                        true -> collect_children(prop_nodes, prop_children, start, count, out_conjuncts, out_count, 0u64, remaining_steps - 1u64)
-                    }
-                },
-                node.tag == PROP_FALSEHOOD || node.tag == PROP_EQUAL || node.tag == PROP_LESS_OR_EQUAL || node.tag == PROP_INT_MATH_LESS_OR_EQUAL || node.tag == PROP_OTHER ->
-                    match out_count < out_conjuncts.length {
-                        false -> ConjunctCollectResult { ok: false, count: out_count },
-                        true -> {
-                            out_conjuncts[out_count] = prop_handle;
-                            ConjunctCollectResult { ok: true, count: out_count + 1u64 }
-                        }
-                    },
-                _ -> ConjunctCollectResult { ok: false, count: out_count }
-            }
-        }
-    }
+    requires out_count <= out_conjuncts.length {
+    mutable stack: [ConjunctFrame; 256];
+    stack[0u64] = ConjunctFrame {
+        is_list: false,
+        prop_handle: prop_handle,
+        start: 0u64,
+        child_count: 0u64,
+        child_index: 0u64,
+        rem: remaining_steps
+    };
+    step(prop_nodes, prop_children, out_conjuncts, @mutable stack[..], 1u64, out_count, 1048576u64)
 
-    machine collect_children(
+    machine step(
         prop_nodes: @[PropositionNode],
         prop_children: @[u32],
-        start: u64,
-        child_count: u64,
         out_conjuncts: @mutable [u32],
+        stack: @mutable [ConjunctFrame],
+        sp: u64,
         out_count: u64,
-        child_index: u64,
-        remaining_steps: u64
+        budget: u64
     ) -> ConjunctCollectResult
-        requires start <= prop_children.length && child_count <= prop_children.length - start
-        requires out_count <= out_conjuncts.length && child_index <= child_count
-        terminates by remaining_steps {
+        requires stack.length == 256u64 && sp <= 256u64 && out_count <= out_conjuncts.length
+        terminates by budget {
         transition {
-            child_index == child_count -> ConjunctCollectResult { ok: true, count: out_count },
-            remaining_steps == 0u64 -> ConjunctCollectResult { ok: false, count: out_count },
+            sp == 0u64 -> ConjunctCollectResult { ok: true, count: out_count },
+            budget == 0u64 -> ConjunctCollectResult { ok: false, count: out_count },
             _ -> {
-                let child_handle: u32 = prop_children[start + child_index];
-                let step: ConjunctCollectResult = collect_conjuncts(prop_nodes, prop_children, child_handle, out_conjuncts, out_count, remaining_steps - 1u64);
-                match step.ok && step.count <= out_conjuncts.length {
-                    false -> ConjunctCollectResult { ok: false, count: out_count },
+                let next_sp: u64 = sp - 1u64;
+                let frame: ConjunctFrame = stack[next_sp];
+                match frame.is_list {
                     true ->
-                        collect_children(prop_nodes, prop_children, start, child_count, out_conjuncts, step.count, child_index + 1u64, remaining_steps - 1u64)
+                        match {
+                            frame.child_index == frame.child_count -> step(prop_nodes, prop_children, out_conjuncts, stack, next_sp, out_count, budget - 1u64),
+                            frame.rem == 0u64 -> ConjunctCollectResult { ok: false, count: out_count },
+                            frame.start <= prop_children.length && frame.child_count <= prop_children.length - frame.start && frame.child_index < frame.child_count && next_sp <= 254u64 -> {
+                                let child_handle: u32 = prop_children[frame.start + frame.child_index];
+                                let child_rem: u64 = frame.rem - 1u64;
+                                stack[next_sp] = ConjunctFrame {
+                                    is_list: true,
+                                    prop_handle: 0u32,
+                                    start: frame.start,
+                                    child_count: frame.child_count,
+                                    child_index: frame.child_index + 1u64,
+                                    rem: child_rem
+                                };
+                                stack[next_sp + 1u64] = ConjunctFrame {
+                                    is_list: false,
+                                    prop_handle: child_handle,
+                                    start: 0u64,
+                                    child_count: 0u64,
+                                    child_index: 0u64,
+                                    rem: child_rem
+                                };
+                                step(prop_nodes, prop_children, out_conjuncts, stack, next_sp + 2u64, out_count, budget - 1u64)
+                            },
+                            _ -> ConjunctCollectResult { ok: false, count: out_count }
+                        },
+                    false -> {
+                        let prop_idx: u64 = frame.prop_handle as u64;
+                        match {
+                            frame.rem == 0u64 -> ConjunctCollectResult { ok: false, count: out_count },
+                            prop_idx >= prop_nodes.length -> ConjunctCollectResult { ok: false, count: out_count },
+                            _ -> {
+                                let node: PropositionNode = prop_nodes[prop_idx];
+                                match {
+                                    node.tag == PROP_TRUTH -> step(prop_nodes, prop_children, out_conjuncts, stack, next_sp, out_count, budget - 1u64),
+                                    node.tag == PROP_CONJUNCTION -> {
+                                        let start: u64 = node.child_start as u64;
+                                        let count: u64 = node.child_count as u64;
+                                        match start <= prop_children.length && count <= prop_children.length - start {
+                                            false -> ConjunctCollectResult { ok: false, count: out_count },
+                                            true -> {
+                                                stack[next_sp] = ConjunctFrame {
+                                                    is_list: true,
+                                                    prop_handle: 0u32,
+                                                    start: start,
+                                                    child_count: count,
+                                                    child_index: 0u64,
+                                                    rem: frame.rem - 1u64
+                                                };
+                                                step(prop_nodes, prop_children, out_conjuncts, stack, next_sp + 1u64, out_count, budget - 1u64)
+                                            }
+                                        }
+                                    },
+                                    node.tag == PROP_FALSEHOOD || node.tag == PROP_EQUAL || node.tag == PROP_LESS_OR_EQUAL || node.tag == PROP_INT_MATH_LESS_OR_EQUAL || node.tag == PROP_OTHER ->
+                                        match out_count < out_conjuncts.length {
+                                            false -> ConjunctCollectResult { ok: false, count: out_count },
+                                            true -> {
+                                                out_conjuncts[out_count] = frame.prop_handle;
+                                                step(prop_nodes, prop_children, out_conjuncts, stack, next_sp, out_count + 1u64, budget - 1u64)
+                                            }
+                                        },
+                                    _ -> ConjunctCollectResult { ok: false, count: out_count }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

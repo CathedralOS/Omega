@@ -149,6 +149,21 @@ data WireEdgesResult [copy] {
     queue_len: u64;
 }
 
+const EVAL_FRAME_NARY: u8 = 0u8;
+const EVAL_FRAME_IMPL_PREM: u8 = 1u8;
+const EVAL_FRAME_IMPL_CONCL: u8 = 2u8;
+
+data EvalPredFrame [copy] {
+    kind: u8;
+    start: u64;
+    count: u64;
+    next_index: u64;
+    is_conj: bool8;
+    saw_unknown: bool8;
+    conclusion: u32;
+    rem: u64;
+}
+
 // Strip a final `SEG_CASE` segment when naming the actual stored value observed
 // by an `EliminateEmpty` terminator.
 public machine observed_storage_path_len(
@@ -229,146 +244,476 @@ public machine eval_predicate_tri(
     subject_root: u64,
     selected_case: u64,
     remaining_steps: u64
-) -> u8
-    terminates by remaining_steps {
-    transition {
-        remaining_steps == 0u64 -> TRI_UNKNOWN,
-        (node_handle as u64) >= pred_nodes.length -> TRI_UNKNOWN,
-        _ -> {
-            let node: PredNode = pred_nodes[node_handle as u64];
-            match {
-                node.tag == PRED_TRUTH -> TRI_TRUE,
-                node.tag == PRED_FALSEHOOD -> TRI_FALSE,
-                node.tag == PRED_EQUAL || node.tag == PRED_LESS_THAN || node.tag == PRED_LESS_OR_EQUAL -> literals_compare(node.tag, node.left, node.right),
-                node.tag == PRED_CASE_MEMBERSHIP ->
-                    match match_case && node.subject_root == subject_root && node.subject_path_empty {
-                        true ->
-                            match node.case_id == selected_case {
-                                true -> TRI_TRUE,
-                                false -> TRI_FALSE
-                            },
-                        false -> TRI_UNKNOWN
-                    },
-                node.tag == PRED_CONJUNCTION || node.tag == PRED_DISJUNCTION -> {
-                    let start: u64 = node.child_start as u64;
-                    let count: u64 = node.child_count as u64;
-                    let is_conj: bool8 = node.tag == PRED_CONJUNCTION;
-                    match start <= pred_children.length && count <= pred_children.length - start {
-                        false -> TRI_UNKNOWN,
-                        true ->
-                            eval_nary(
-                                pred_nodes,
-                                pred_children,
-                                start,
-                                count,
-                                is_conj,
-                                match_case,
-                                subject_root,
-                                selected_case,
-                                0u64,
-                                false,
-                                remaining_steps - 1u64
-                            )
-                    }
-                },
-                node.tag == PRED_IMPLICATION -> {
-                    let prem: u8 = eval_predicate_tri(pred_nodes, pred_children, node.premise, match_case, subject_root, selected_case, remaining_steps - 1u64);
-                    match {
-                        prem == TRI_FALSE -> TRI_TRUE,
-                        prem == TRI_TRUE ->
-                            eval_predicate_tri(pred_nodes, pred_children, node.conclusion, match_case, subject_root, selected_case, remaining_steps - 1u64),
-                        _ -> {
-                            let concl: u8 = eval_predicate_tri(
-                                pred_nodes,
-                                pred_children,
-                                node.conclusion,
-                                match_case,
-                                subject_root,
-                                selected_case,
-                                remaining_steps - 1u64
-                            );
-                            match concl == TRI_TRUE {
-                                true -> TRI_TRUE,
-                                false -> TRI_UNKNOWN
-                            }
-                        }
-                    }
-                },
-                _ -> TRI_UNKNOWN
-            }
-        }
-    }
+) -> u8 {
+    mutable stack: [EvalPredFrame; 256];
+    eval_step(
+        pred_nodes,
+        pred_children,
+        match_case,
+        subject_root,
+        selected_case,
+        @mutable stack[..],
+        0u64,
+        true,
+        node_handle,
+        remaining_steps,
+        TRI_UNKNOWN,
+        1048576u64
+    )
 
-    machine eval_nary(
+    machine eval_step(
         pred_nodes: @[PredNode],
         pred_children: @[u32],
-        start: u64,
-        count: u64,
-        is_conj: bool8,
         match_case: bool8,
         subject_root: u64,
         selected_case: u64,
-        index: u64,
-        saw_unknown: bool8,
-        remaining_steps: u64
+        stack: @mutable [EvalPredFrame],
+        sp: u64,
+        evaluating: bool8,
+        cur_node: u32,
+        cur_rem: u64,
+        cur_val: u8,
+        budget: u64
     ) -> u8
-        requires start <= pred_children.length && count <= pred_children.length - start && index <= count
-        terminates by remaining_steps {
-        let identity: u8 = match is_conj {
-            true -> TRI_TRUE,
-            false -> TRI_FALSE
-        };
-        let absorbing: u8 = match is_conj {
-            true -> TRI_FALSE,
-            false -> TRI_TRUE
-        };
+        requires stack.length == 256u64 && sp <= 256u64
+        terminates by budget {
         transition {
-            index == count ->
-                match saw_unknown {
-                    true -> TRI_UNKNOWN,
-                    false -> identity
+            !evaluating && sp == 0u64 -> cur_val,
+            budget == 0u64 -> TRI_UNKNOWN,
+            evaluating ->
+                match cur_rem == 0u64 || (cur_node as u64) >= pred_nodes.length {
+                    true ->
+                        eval_step(pred_nodes, pred_children, match_case, subject_root, selected_case, stack, sp, false, 0u32, 0u64, TRI_UNKNOWN, budget - 1u64),
+                    false -> {
+                        let node: PredNode = pred_nodes[cur_node as u64];
+                        match {
+                            node.tag == PRED_TRUTH ->
+                                eval_step(
+                                    pred_nodes,
+                                    pred_children,
+                                    match_case,
+                                    subject_root,
+                                    selected_case,
+                                    stack,
+                                    sp,
+                                    false,
+                                    0u32,
+                                    0u64,
+                                    TRI_TRUE,
+                                    budget - 1u64
+                                ),
+                            node.tag == PRED_FALSEHOOD ->
+                                eval_step(
+                                    pred_nodes,
+                                    pred_children,
+                                    match_case,
+                                    subject_root,
+                                    selected_case,
+                                    stack,
+                                    sp,
+                                    false,
+                                    0u32,
+                                    0u64,
+                                    TRI_FALSE,
+                                    budget - 1u64
+                                ),
+                            node.tag == PRED_EQUAL || node.tag == PRED_LESS_THAN || node.tag == PRED_LESS_OR_EQUAL -> {
+                                let cmp_val: u8 = literals_compare(node.tag, node.left, node.right);
+                                eval_step(
+                                    pred_nodes,
+                                    pred_children,
+                                    match_case,
+                                    subject_root,
+                                    selected_case,
+                                    stack,
+                                    sp,
+                                    false,
+                                    0u32,
+                                    0u64,
+                                    cmp_val,
+                                    budget - 1u64
+                                )
+                            },
+                            node.tag == PRED_CASE_MEMBERSHIP -> {
+                                let case_val: u8 = match match_case && node.subject_root == subject_root && node.subject_path_empty {
+                                    true ->
+                                        match node.case_id == selected_case {
+                                            true -> TRI_TRUE,
+                                            false -> TRI_FALSE
+                                        },
+                                    false -> TRI_UNKNOWN
+                                };
+                                eval_step(
+                                    pred_nodes,
+                                    pred_children,
+                                    match_case,
+                                    subject_root,
+                                    selected_case,
+                                    stack,
+                                    sp,
+                                    false,
+                                    0u32,
+                                    0u64,
+                                    case_val,
+                                    budget - 1u64
+                                )
+                            },
+                            node.tag == PRED_CONJUNCTION || node.tag == PRED_DISJUNCTION -> {
+                                let start: u64 = node.child_start as u64;
+                                let count: u64 = node.child_count as u64;
+                                let is_conj: bool8 = node.tag == PRED_CONJUNCTION;
+                                let identity: u8 = match is_conj {
+                                    true -> TRI_TRUE,
+                                    false -> TRI_FALSE
+                                };
+                                let nary_rem: u64 = cur_rem - 1u64;
+                                match {
+                                    start > pred_children.length ->
+                                        eval_step(
+                                            pred_nodes,
+                                            pred_children,
+                                            match_case,
+                                            subject_root,
+                                            selected_case,
+                                            stack,
+                                            sp,
+                                            false,
+                                            0u32,
+                                            0u64,
+                                            TRI_UNKNOWN,
+                                            budget - 1u64
+                                        ),
+                                    count > pred_children.length - start ->
+                                        eval_step(
+                                            pred_nodes,
+                                            pred_children,
+                                            match_case,
+                                            subject_root,
+                                            selected_case,
+                                            stack,
+                                            sp,
+                                            false,
+                                            0u32,
+                                            0u64,
+                                            TRI_UNKNOWN,
+                                            budget - 1u64
+                                        ),
+                                    count == 0u64 ->
+                                        eval_step(
+                                            pred_nodes,
+                                            pred_children,
+                                            match_case,
+                                            subject_root,
+                                            selected_case,
+                                            stack,
+                                            sp,
+                                            false,
+                                            0u32,
+                                            0u64,
+                                            identity,
+                                            budget - 1u64
+                                        ),
+                                    nary_rem == 0u64 || sp >= 256u64 || start >= pred_children.length ->
+                                        eval_step(
+                                            pred_nodes,
+                                            pred_children,
+                                            match_case,
+                                            subject_root,
+                                            selected_case,
+                                            stack,
+                                            sp,
+                                            false,
+                                            0u32,
+                                            0u64,
+                                            TRI_UNKNOWN,
+                                            budget - 1u64
+                                        ),
+                                    _ -> {
+                                        let next_rem: u64 = nary_rem - 1u64;
+                                        let first_child: u32 = pred_children[start];
+                                        stack[sp] = EvalPredFrame {
+                                            kind: EVAL_FRAME_NARY,
+                                            start: start,
+                                            count: count,
+                                            next_index: 1u64,
+                                            is_conj: is_conj,
+                                            saw_unknown: false,
+                                            conclusion: 0u32,
+                                            rem: next_rem
+                                        };
+                                        eval_step(
+                                            pred_nodes,
+                                            pred_children,
+                                            match_case,
+                                            subject_root,
+                                            selected_case,
+                                            stack,
+                                            sp + 1u64,
+                                            true,
+                                            first_child,
+                                            next_rem,
+                                            TRI_UNKNOWN,
+                                            budget - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            node.tag == PRED_IMPLICATION ->
+                                match sp >= 256u64 {
+                                    true ->
+                                        eval_step(
+                                            pred_nodes,
+                                            pred_children,
+                                            match_case,
+                                            subject_root,
+                                            selected_case,
+                                            stack,
+                                            sp,
+                                            false,
+                                            0u32,
+                                            0u64,
+                                            TRI_UNKNOWN,
+                                            budget - 1u64
+                                        ),
+                                    false -> {
+                                        let child_rem: u64 = cur_rem - 1u64;
+                                        stack[sp] = EvalPredFrame {
+                                            kind: EVAL_FRAME_IMPL_PREM,
+                                            start: 0u64,
+                                            count: 0u64,
+                                            next_index: 0u64,
+                                            is_conj: false,
+                                            saw_unknown: false,
+                                            conclusion: node.conclusion,
+                                            rem: child_rem
+                                        };
+                                        eval_step(
+                                            pred_nodes,
+                                            pred_children,
+                                            match_case,
+                                            subject_root,
+                                            selected_case,
+                                            stack,
+                                            sp + 1u64,
+                                            true,
+                                            node.premise,
+                                            child_rem,
+                                            TRI_UNKNOWN,
+                                            budget - 1u64
+                                        )
+                                    }
+                                },
+                            _ ->
+                                eval_step(
+                                    pred_nodes,
+                                    pred_children,
+                                    match_case,
+                                    subject_root,
+                                    selected_case,
+                                    stack,
+                                    sp,
+                                    false,
+                                    0u32,
+                                    0u64,
+                                    TRI_UNKNOWN,
+                                    budget - 1u64
+                                )
+                        }
+                    }
                 },
-            remaining_steps == 0u64 -> TRI_UNKNOWN,
             _ -> {
-                let value: u8 = eval_predicate_tri(
-                    pred_nodes,
-                    pred_children,
-                    pred_children[start + index],
-                    match_case,
-                    subject_root,
-                    selected_case,
-                    remaining_steps - 1u64
-                );
+                let parent_sp: u64 = sp - 1u64;
+                let frame: EvalPredFrame = stack[parent_sp];
                 match {
-                    value == absorbing -> absorbing,
-                    value == TRI_UNKNOWN ->
-                        eval_nary(
+                    frame.kind == EVAL_FRAME_IMPL_PREM ->
+                        match {
+                            cur_val == TRI_FALSE ->
+                                eval_step(
+                                    pred_nodes,
+                                    pred_children,
+                                    match_case,
+                                    subject_root,
+                                    selected_case,
+                                    stack,
+                                    parent_sp,
+                                    false,
+                                    0u32,
+                                    0u64,
+                                    TRI_TRUE,
+                                    budget - 1u64
+                                ),
+                            cur_val == TRI_TRUE ->
+                                eval_step(
+                                    pred_nodes,
+                                    pred_children,
+                                    match_case,
+                                    subject_root,
+                                    selected_case,
+                                    stack,
+                                    parent_sp,
+                                    true,
+                                    frame.conclusion,
+                                    frame.rem,
+                                    TRI_UNKNOWN,
+                                    budget - 1u64
+                                ),
+                            _ -> {
+                                stack[parent_sp] = EvalPredFrame {
+                                    kind: EVAL_FRAME_IMPL_CONCL,
+                                    start: 0u64,
+                                    count: 0u64,
+                                    next_index: 0u64,
+                                    is_conj: false,
+                                    saw_unknown: false,
+                                    conclusion: 0u32,
+                                    rem: 0u64
+                                };
+                                eval_step(
+                                    pred_nodes,
+                                    pred_children,
+                                    match_case,
+                                    subject_root,
+                                    selected_case,
+                                    stack,
+                                    sp,
+                                    true,
+                                    frame.conclusion,
+                                    frame.rem,
+                                    TRI_UNKNOWN,
+                                    budget - 1u64
+                                )
+                            }
+                        },
+                    frame.kind == EVAL_FRAME_IMPL_CONCL -> {
+                        let impl_val: u8 = match cur_val == TRI_TRUE {
+                            true -> TRI_TRUE,
+                            false -> TRI_UNKNOWN
+                        };
+                        eval_step(
                             pred_nodes,
                             pred_children,
-                            start,
-                            count,
-                            is_conj,
                             match_case,
                             subject_root,
                             selected_case,
-                            index + 1u64,
-                            true,
-                            remaining_steps - 1u64
-                        ),
-                    _ ->
-                        eval_nary(
-                            pred_nodes,
-                            pred_children,
-                            start,
-                            count,
-                            is_conj,
-                            match_case,
-                            subject_root,
-                            selected_case,
-                            index + 1u64,
-                            saw_unknown,
-                            remaining_steps - 1u64
+                            stack,
+                            parent_sp,
+                            false,
+                            0u32,
+                            0u64,
+                            impl_val,
+                            budget - 1u64
                         )
+                    },
+                    _ -> {
+                        let identity: u8 = match frame.is_conj {
+                            true -> TRI_TRUE,
+                            false -> TRI_FALSE
+                        };
+                        let absorbing: u8 = match frame.is_conj {
+                            true -> TRI_FALSE,
+                            false -> TRI_TRUE
+                        };
+                        match cur_val == absorbing {
+                            true ->
+                                eval_step(
+                                    pred_nodes,
+                                    pred_children,
+                                    match_case,
+                                    subject_root,
+                                    selected_case,
+                                    stack,
+                                    parent_sp,
+                                    false,
+                                    0u32,
+                                    0u64,
+                                    absorbing,
+                                    budget - 1u64
+                                ),
+                            false -> {
+                                let next_saw_unknown: bool8 = frame.saw_unknown || cur_val == TRI_UNKNOWN;
+                                match {
+                                    frame.next_index == frame.count -> {
+                                        let done_val: u8 = match next_saw_unknown {
+                                            true -> TRI_UNKNOWN,
+                                            false -> identity
+                                        };
+                                        eval_step(
+                                            pred_nodes,
+                                            pred_children,
+                                            match_case,
+                                            subject_root,
+                                            selected_case,
+                                            stack,
+                                            parent_sp,
+                                            false,
+                                            0u32,
+                                            0u64,
+                                            done_val,
+                                            budget - 1u64
+                                        )
+                                    },
+                                    frame.rem == 0u64 ->
+                                        eval_step(
+                                            pred_nodes,
+                                            pred_children,
+                                            match_case,
+                                            subject_root,
+                                            selected_case,
+                                            stack,
+                                            parent_sp,
+                                            false,
+                                            0u32,
+                                            0u64,
+                                            TRI_UNKNOWN,
+                                            budget - 1u64
+                                        ),
+                                    frame.start <= pred_children.length && frame.count <= pred_children.length - frame.start && frame.next_index < frame.count -> {
+                                        let child_handle: u32 = pred_children[frame.start + frame.next_index];
+                                        let next_rem: u64 = frame.rem - 1u64;
+                                        stack[parent_sp] = EvalPredFrame {
+                                            kind: EVAL_FRAME_NARY,
+                                            start: frame.start,
+                                            count: frame.count,
+                                            next_index: frame.next_index + 1u64,
+                                            is_conj: frame.is_conj,
+                                            saw_unknown: next_saw_unknown,
+                                            conclusion: 0u32,
+                                            rem: next_rem
+                                        };
+                                        eval_step(
+                                            pred_nodes,
+                                            pred_children,
+                                            match_case,
+                                            subject_root,
+                                            selected_case,
+                                            stack,
+                                            sp,
+                                            true,
+                                            child_handle,
+                                            next_rem,
+                                            TRI_UNKNOWN,
+                                            budget - 1u64
+                                        )
+                                    },
+                                    _ ->
+                                        eval_step(
+                                            pred_nodes,
+                                            pred_children,
+                                            match_case,
+                                            subject_root,
+                                            selected_case,
+                                            stack,
+                                            parent_sp,
+                                            false,
+                                            0u32,
+                                            0u64,
+                                            TRI_UNKNOWN,
+                                            budget - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
