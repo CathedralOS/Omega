@@ -811,18 +811,38 @@ fn qualified_declaration_identity(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn resolve_product_type_declaration(
-    syntax: &SyntaxTrees,
-    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
-    root_index: &SelectionRootIndex,
-    files: &SourceMap,
+#[derive(Clone, Copy)]
+struct TypeSelectionContext<'a> {
+    syntax: &'a SyntaxTrees,
+    resolved: &'a symbol_resolved_trees::side_table::ResolvedSideTable,
+    root_index: &'a SelectionRootIndex,
+    files: &'a SourceMap,
     scope: DependencyScope,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ConformanceApplicationInputs<'a> {
+    pub(crate) syntax: &'a SyntaxTrees,
+    pub(crate) dense: &'a DenseSyntaxIndex,
+    pub(crate) resolved: &'a symbol_resolved_trees::side_table::ResolvedSideTable,
+    pub(crate) files: &'a SourceMap,
+    pub(crate) scope: DependencyScope,
+}
+
+fn resolve_product_type_declaration(
+    ctx: TypeSelectionContext<'_>,
     author_source: SourceId,
     authored_path: &str,
     expected_type_arguments: usize,
     expected_lifetimes: usize,
 ) -> Result<(SourceSpan, String), Vec<Diagnostic>> {
+    let TypeSelectionContext {
+        syntax,
+        resolved,
+        root_index,
+        files,
+        scope,
+    } = ctx;
     let (target, name) = if authored_path.starts_with('|') {
         super::super::ProductNames {
             sources: files,
@@ -881,19 +901,20 @@ fn resolve_product_type_declaration(
     Ok((span, identity))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn capture_operand_type(
-    syntax: &SyntaxTrees,
-    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
-    root_index: &SelectionRootIndex,
-    files: &SourceMap,
-    scope: DependencyScope,
+    ctx: TypeSelectionContext<'_>,
     author_source: SourceId,
     graph: &mut ProductStaticOperandGraph,
     type_handle: arena::Handle<ProductOperandType>,
     allow_const: bool,
     depth: usize,
 ) -> Result<String, Vec<Diagnostic>> {
+    let TypeSelectionContext {
+        syntax,
+        resolved,
+        root_index,
+        ..
+    } = ctx;
     if depth > 32 {
         return Err(invalid(
             "applied provider type argument exceeds nesting limit",
@@ -924,28 +945,10 @@ fn capture_operand_type(
             if BuiltinTypeAtom::is_builtin_type_spelling(&name_text) {
                 return Ok(name_text.into_string());
             }
-            let (decl_span, identity) = resolve_product_type_declaration(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
-                author_source,
-                &name_text,
-                0,
-                0,
-            )?;
+            let (decl_span, identity) =
+                resolve_product_type_declaration(ctx, author_source, &name_text, 0, 0)?;
             graph.names.get_mut(name_handle).declaration = Some(decl_span);
-            if let Some(expanded) = expand_type_alias_identity(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
-                decl_span,
-                &[],
-                depth + 1,
-            ) {
+            if let Some(expanded) = expand_type_alias_identity(ctx, decl_span, &[], depth + 1) {
                 return Ok(expanded);
             }
             Ok(identity)
@@ -974,11 +977,7 @@ fn capture_operand_type(
                 .ok_or_else(|| invalid("applied provider generic arguments are missing"))?
                 .to_vec();
             let (decl_span, base_identity) = resolve_product_type_declaration(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
+                ctx,
                 author_source,
                 &name_text,
                 arg_handles.len(),
@@ -988,11 +987,7 @@ fn capture_operand_type(
             let mut formatted_type_args = Vec::with_capacity(arg_handles.len());
             for &arg_handle in &arg_handles {
                 formatted_type_args.push(capture_operand_type(
-                    syntax,
-                    resolved,
-                    root_index,
-                    files,
-                    scope,
+                    ctx,
                     author_source,
                     graph,
                     arg_handle,
@@ -1061,16 +1056,9 @@ fn capture_operand_type(
                     }
                 }
             }
-            if let Some(expanded) = expand_type_alias_identity(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
-                decl_span,
-                &formatted_type_args,
-                depth + 1,
-            ) {
+            if let Some(expanded) =
+                expand_type_alias_identity(ctx, decl_span, &formatted_type_args, depth + 1)
+            {
                 return Ok(expanded);
             }
             let mut formatted_parts = lifetime_names;
@@ -1078,18 +1066,8 @@ fn capture_operand_type(
             Ok(format!("{base_identity}<{}>", formatted_parts.join(", ")))
         }
         ProductOperandType::Array { element, length } => {
-            let element_identity = capture_operand_type(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
-                author_source,
-                graph,
-                element,
-                false,
-                depth + 1,
-            )?;
+            let element_identity =
+                capture_operand_type(ctx, author_source, graph, element, false, depth + 1)?;
             let ProductArrayLength::Literal(count) = length else {
                 return Err(invalid(
                     "applied provider array type argument requires a resolved constant length",
@@ -1098,18 +1076,8 @@ fn capture_operand_type(
             Ok(format!("[{element_identity}; {count}]"))
         }
         ProductOperandType::Slice(element) => {
-            let element_identity = capture_operand_type(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
-                author_source,
-                graph,
-                element,
-                false,
-                depth + 1,
-            )?;
+            let element_identity =
+                capture_operand_type(ctx, author_source, graph, element, false, depth + 1)?;
             Ok(format!("[{element_identity}]"))
         }
         ProductOperandType::Reference {
@@ -1117,18 +1085,8 @@ fn capture_operand_type(
             access,
             lifetime,
         } => {
-            let referee_identity = capture_operand_type(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
-                author_source,
-                graph,
-                referee,
-                false,
-                depth + 1,
-            )?;
+            let referee_identity =
+                capture_operand_type(ctx, author_source, graph, referee, false, depth + 1)?;
             let lifetime_prefix = match lifetime {
                 Some(handle) => {
                     let text: &str = graph
@@ -1151,18 +1109,8 @@ fn capture_operand_type(
             ))
         }
         ProductOperandType::Constrained { base, constraints } => {
-            let base_identity = capture_operand_type(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
-                author_source,
-                graph,
-                base,
-                false,
-                depth + 1,
-            )?;
+            let base_identity =
+                capture_operand_type(ctx, author_source, graph, base, false, depth + 1)?;
             let constraint_nodes: Vec<ProductOperandConstraint> = graph
                 .constraints
                 .span(constraints)
@@ -1183,17 +1131,8 @@ fn capture_operand_type(
                             .ok_or_else(|| invalid("applied provider domain name is missing"))?
                             .text
                             .clone();
-                        let (decl_span, identity) = resolve_product_type_declaration(
-                            syntax,
-                            resolved,
-                            root_index,
-                            files,
-                            scope,
-                            author_source,
-                            &name_text,
-                            0,
-                            0,
-                        )?;
+                        let (decl_span, identity) =
+                            resolve_product_type_declaration(ctx, author_source, &name_text, 0, 0)?;
                         graph.names.get_mut(name_handle).declaration = Some(decl_span);
                         if let Some(base_decl_span) =
                             graph.types.try_get(base).and_then(|node| match node {
@@ -1252,11 +1191,7 @@ fn capture_operand_type(
                             })?
                             .to_vec();
                         let (decl_span, base_domain_identity) = resolve_product_type_declaration(
-                            syntax,
-                            resolved,
-                            root_index,
-                            files,
-                            scope,
+                            ctx,
                             author_source,
                             &name_text,
                             arg_handles.len(),
@@ -1266,11 +1201,7 @@ fn capture_operand_type(
                         let mut formatted_args = Vec::with_capacity(arg_handles.len());
                         for arg_handle in arg_handles {
                             formatted_args.push(capture_operand_type(
-                                syntax,
-                                resolved,
-                                root_index,
-                                files,
-                                scope,
+                                ctx,
                                 author_source,
                                 graph,
                                 arg_handle,
@@ -1334,17 +1265,19 @@ pub(crate) fn canonicalize_applied_provider_operand_with_graph(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn format_conformance_satisfied_application(
-    syntax: &SyntaxTrees,
-    dense: &DenseSyntaxIndex,
-    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
-    files: &SourceMap,
-    scope: DependencyScope,
+    inputs: ConformanceApplicationInputs<'_>,
     conformance: &syntax_trees::item::ConformanceItem,
     provider_symbol: symbol_resolved_trees::side_table::SymbolId,
     provider_graph: Option<&ProductStaticOperandGraph>,
 ) -> Option<(symbol_resolved_trees::side_table::SymbolId, String)> {
+    let ConformanceApplicationInputs {
+        syntax,
+        dense,
+        resolved,
+        files,
+        scope,
+    } = inputs;
     let root_index = SelectionRootIndex::new(syntax, dense, resolved);
     let conf_source = conformance.trait_name.source_span().source_id;
     let conf_scope = files
@@ -1439,17 +1372,20 @@ pub(crate) fn format_conformance_satisfied_application(
         .iter()
         .map(|lt| format!("'{}", lt.as_str(syntax)))
         .collect();
+    let ctx = TypeSelectionContext {
+        syntax,
+        resolved,
+        root_index: &root_index,
+        files,
+        scope: conf_scope,
+    };
     for &arg_ref in syntax
         .type_references
         .type_reference_handles(conformance.trait_arguments)
     {
         parts.push(format_syntax_type_ref_identity(
-            syntax,
+            ctx,
             dense,
-            resolved,
-            &root_index,
-            files,
-            conf_scope,
             conf_source,
             arg_ref,
             &param_subst,
@@ -1463,17 +1399,15 @@ pub(crate) fn format_conformance_satisfied_application(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn expand_type_alias_identity(
-    syntax: &SyntaxTrees,
-    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
-    root_index: &SelectionRootIndex,
-    files: &SourceMap,
-    scope: DependencyScope,
+    ctx: TypeSelectionContext<'_>,
     decl_span: SourceSpan,
     formatted_args: &[String],
     depth: usize,
 ) -> Option<String> {
+    let TypeSelectionContext {
+        syntax, root_index, ..
+    } = ctx;
     if depth > 32 {
         return None;
     }
@@ -1496,11 +1430,7 @@ fn expand_type_alias_identity(
         .map(|(param, arg)| (param.name.as_str(syntax), arg.clone()))
         .collect();
     format_alias_expansion_identity(
-        syntax,
-        resolved,
-        root_index,
-        files,
-        scope,
+        ctx,
         decl_span.source_id,
         alias.expansion,
         &param_subst,
@@ -1508,19 +1438,15 @@ fn expand_type_alias_identity(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn format_alias_expansion_identity(
-    syntax: &SyntaxTrees,
-    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
-    root_index: &SelectionRootIndex,
-    files: &SourceMap,
-    scope: DependencyScope,
+    ctx: TypeSelectionContext<'_>,
     author_source: SourceId,
     handle: syntax_trees::types::TypeReferenceHandle,
     param_subst: &[(&str, String)],
     depth: usize,
 ) -> Option<String> {
     use syntax_trees::types::TypeReferenceNode;
+    let syntax = ctx.syntax;
     if depth > 32 || !handle.is_valid() {
         return None;
     }
@@ -1534,28 +1460,9 @@ fn format_alias_expansion_identity(
             if BuiltinTypeAtom::is_builtin_type_spelling(name) {
                 return Some(name.to_owned());
             }
-            let (decl_span, id) = resolve_product_type_declaration(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
-                author_source,
-                name,
-                0,
-                0,
-            )
-            .ok()?;
-            if let Some(expanded) = expand_type_alias_identity(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
-                decl_span,
-                &[],
-                depth + 1,
-            ) {
+            let (decl_span, id) =
+                resolve_product_type_declaration(ctx, author_source, name, 0, 0).ok()?;
+            if let Some(expanded) = expand_type_alias_identity(ctx, decl_span, &[], depth + 1) {
                 return Some(expanded);
             }
             Some(id)
@@ -1567,11 +1474,7 @@ fn format_alias_expansion_identity(
         } => {
             let arg_handles = syntax.type_references.type_reference_handles(*arguments);
             let (decl_span, base_id) = resolve_product_type_declaration(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
+                ctx,
                 author_source,
                 base_name.as_str(syntax),
                 arg_handles.len(),
@@ -1581,27 +1484,16 @@ fn format_alias_expansion_identity(
             let mut formatted_args = Vec::with_capacity(arg_handles.len());
             for &arg in arg_handles {
                 formatted_args.push(format_alias_expansion_identity(
-                    syntax,
-                    resolved,
-                    root_index,
-                    files,
-                    scope,
+                    ctx,
                     author_source,
                     arg,
                     param_subst,
                     depth + 1,
                 )?);
             }
-            if let Some(expanded) = expand_type_alias_identity(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
-                decl_span,
-                &formatted_args,
-                depth + 1,
-            ) {
+            if let Some(expanded) =
+                expand_type_alias_identity(ctx, decl_span, &formatted_args, depth + 1)
+            {
                 return Some(expanded);
             }
             let mut parts: Vec<String> = lifetime_arguments
@@ -1617,11 +1509,7 @@ fn format_alias_expansion_identity(
             referee,
         } => {
             let referee_id = format_alias_expansion_identity(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
+                ctx,
                 author_source,
                 *referee,
                 param_subst,
@@ -1642,28 +1530,14 @@ fn format_alias_expansion_identity(
             element_type: element,
         } => Some(format!(
             "[{}]",
-            format_alias_expansion_identity(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
-                author_source,
-                *element,
-                param_subst,
-                depth + 1,
-            )?
+            format_alias_expansion_identity(ctx, author_source, *element, param_subst, depth + 1)?
         )),
         TypeReferenceNode::FixedArray {
             element_type: element,
             length,
         } => {
             let elem = format_alias_expansion_identity(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
+                ctx,
                 author_source,
                 *element,
                 param_subst,
@@ -1859,20 +1733,22 @@ fn format_anchored_operand_type(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn format_syntax_type_ref_identity(
-    syntax: &SyntaxTrees,
+    ctx: TypeSelectionContext<'_>,
     dense: &DenseSyntaxIndex,
-    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
-    root_index: &SelectionRootIndex,
-    files: &SourceMap,
-    scope: DependencyScope,
     author_source: SourceId,
     handle: syntax_trees::types::TypeReferenceHandle,
     param_subst: &[(&str, String)],
     depth: usize,
 ) -> Option<String> {
     use syntax_trees::types::TypeReferenceNode;
+    let TypeSelectionContext {
+        syntax,
+        resolved,
+        root_index,
+        files,
+        ..
+    } = ctx;
     if depth > 32 || !handle.is_valid() {
         return None;
     }
@@ -1904,39 +1780,29 @@ fn format_syntax_type_ref_identity(
             {
                 return qualified_declaration_identity(files, span, decl_name).ok();
             }
-            resolve_product_type_declaration(
-                syntax,
-                resolved,
-                root_index,
-                files,
-                scope,
-                author_source,
-                name,
-                0,
-                0,
-            )
-            .ok()
-            .map(|(_, id)| id)
-            .or_else(|| {
-                let mut local = root_index.iter_type_decls_named(name).filter_map(|item| {
-                    let (span, decl_name) = match syntax.root_item(item) {
-                        Item::Data(data) => (data.name.source_span(), data.name.as_str(syntax)),
-                        Item::TypeAlias(alias) => {
-                            (alias.name.source_span(), alias.name.as_str(syntax))
-                        }
-                        Item::Trait(tr) => (tr.name.source_span(), tr.name.as_str(syntax)),
-                        Item::Domain(dom) => (dom.name.source_span(), dom.name.as_str(syntax)),
-                        _ => return None,
-                    };
-                    (span.source_id == author_source && decl_name == name)
-                        .then_some((span, decl_name))
-                });
-                let (span, decl_name) = local.next()?;
-                local
-                    .next()
-                    .is_none()
-                    .then(|| qualified_declaration_identity(files, span, decl_name).ok())?
-            })
+            resolve_product_type_declaration(ctx, author_source, name, 0, 0)
+                .ok()
+                .map(|(_, id)| id)
+                .or_else(|| {
+                    let mut local = root_index.iter_type_decls_named(name).filter_map(|item| {
+                        let (span, decl_name) = match syntax.root_item(item) {
+                            Item::Data(data) => (data.name.source_span(), data.name.as_str(syntax)),
+                            Item::TypeAlias(alias) => {
+                                (alias.name.source_span(), alias.name.as_str(syntax))
+                            }
+                            Item::Trait(tr) => (tr.name.source_span(), tr.name.as_str(syntax)),
+                            Item::Domain(dom) => (dom.name.source_span(), dom.name.as_str(syntax)),
+                            _ => return None,
+                        };
+                        (span.source_id == author_source && decl_name == name)
+                            .then_some((span, decl_name))
+                    });
+                    let (span, decl_name) = local.next()?;
+                    local
+                        .next()
+                        .is_none()
+                        .then(|| qualified_declaration_identity(files, span, decl_name).ok())?
+                })
         }
         TypeReferenceNode::Generic {
             base_name,
@@ -1950,11 +1816,7 @@ fn format_syntax_type_ref_identity(
                 qualified_declaration_identity(files, span, decl_name).ok()?
             } else {
                 resolve_product_type_declaration(
-                    syntax,
-                    resolved,
-                    root_index,
-                    files,
-                    scope,
+                    ctx,
                     author_source,
                     base_name.as_str(syntax),
                     arg_handles.len(),
@@ -1969,12 +1831,8 @@ fn format_syntax_type_ref_identity(
                 .collect();
             for &arg in arg_handles {
                 parts.push(format_syntax_type_ref_identity(
-                    syntax,
+                    ctx,
                     dense,
-                    resolved,
-                    root_index,
-                    files,
-                    scope,
                     author_source,
                     arg,
                     param_subst,
@@ -1989,12 +1847,8 @@ fn format_syntax_type_ref_identity(
             referee,
         } => {
             let referee_id = format_syntax_type_ref_identity(
-                syntax,
+                ctx,
                 dense,
-                resolved,
-                root_index,
-                files,
-                scope,
                 author_source,
                 *referee,
                 param_subst,
@@ -2013,12 +1867,8 @@ fn format_syntax_type_ref_identity(
         TypeReferenceNode::Slice { element_type } => Some(format!(
             "[{}]",
             format_syntax_type_ref_identity(
-                syntax,
+                ctx,
                 dense,
-                resolved,
-                root_index,
-                files,
-                scope,
                 author_source,
                 *element_type,
                 param_subst,
@@ -2030,12 +1880,8 @@ fn format_syntax_type_ref_identity(
             length,
         } => {
             let elem = format_syntax_type_ref_identity(
-                syntax,
+                ctx,
                 dense,
-                resolved,
-                root_index,
-                files,
-                scope,
                 author_source,
                 *element_type,
                 param_subst,
@@ -2066,12 +1912,8 @@ fn format_syntax_type_ref_identity(
             constraints,
         } => {
             let base_id = format_syntax_type_ref_identity(
-                syntax,
+                ctx,
                 dense,
-                resolved,
-                root_index,
-                files,
-                scope,
                 author_source,
                 *base_type,
                 param_subst,
@@ -2088,11 +1930,7 @@ fn format_syntax_type_ref_identity(
                     .type_references
                     .type_reference_handles(constraint.arguments);
                 let dom_id = resolve_product_type_declaration(
-                    syntax,
-                    resolved,
-                    root_index,
-                    files,
-                    scope,
+                    ctx,
                     author_source,
                     name_text,
                     arg_handles.len(),
@@ -2127,12 +1965,8 @@ fn format_syntax_type_ref_identity(
                     let mut parts = Vec::with_capacity(arg_handles.len());
                     for &arg in arg_handles {
                         parts.push(format_syntax_type_ref_identity(
-                            syntax,
+                            ctx,
                             dense,
-                            resolved,
-                            root_index,
-                            files,
-                            scope,
                             author_source,
                             arg,
                             param_subst,
@@ -2370,12 +2204,15 @@ fn capture_applied_provider_operand(
                 if arg_operand.structural_type.is_valid() {
                     let root_index =
                         root_index.get_or_insert_with(|| SelectionRootIndex::from_spans(syntax));
-                    let formatted = capture_operand_type(
+                    let ctx = TypeSelectionContext {
                         syntax,
                         resolved,
                         root_index,
                         files,
                         scope,
+                    };
+                    let formatted = capture_operand_type(
+                        ctx,
                         author_source,
                         &mut captured_graph,
                         arg_operand.structural_type,
@@ -2726,12 +2563,15 @@ pub(crate) fn validate_native_access_provider_arguments(
     )> {
         let scope = files.get(author_source)?.dependency_scope;
         if authored_path.starts_with('|') {
-            let (decl_span, _) = resolve_product_type_declaration(
+            let ctx = TypeSelectionContext {
                 syntax,
                 resolved,
-                &root_index,
+                root_index: &root_index,
                 files,
                 scope,
+            };
+            let (decl_span, _) = resolve_product_type_declaration(
+                ctx,
                 author_source,
                 authored_path,
                 expected_type_arguments,

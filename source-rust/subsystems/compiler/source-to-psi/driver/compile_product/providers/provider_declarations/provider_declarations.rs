@@ -291,11 +291,13 @@ pub(crate) fn form_provider_selection_from_side_tables_indexed(
     if let Some(selected) = slot_application_identity {
         let satisfied =
             crate::compile_product::package_selections::format_conformance_satisfied_application(
-                syntax,
-                dense_index,
-                resolved,
-                sources,
-                scope,
+                crate::compile_product::package_selections::ConformanceApplicationInputs {
+                    syntax,
+                    dense: dense_index,
+                    resolved,
+                    files: sources,
+                    scope,
+                },
                 conformance,
                 provider.symbol,
                 provider.application_graph.as_deref(),
