@@ -232,8 +232,7 @@ pub fn validate_wasm_binary(
 #[derive(Default)]
 struct DecodedModule {
     types: Vec<FuncType>,
-    imported_func_types: Vec<u32>,
-    imported_funcs: Vec<ExpectedWasmImport>,
+    imported_funcs: Vec<(u32, ExpectedWasmImport)>,
     defined_func_types: Vec<u32>,
     tables: Vec<TableType>,
     memories: Vec<LimitsHolder>,
@@ -251,16 +250,16 @@ struct LimitsHolder {
 
 impl DecodedModule {
     fn total_funcs(&self) -> usize {
-        self.imported_func_types.len() + self.defined_func_types.len()
+        self.imported_funcs.len() + self.defined_func_types.len()
     }
 
     fn func_type_index(&self, func_idx: u32) -> Option<u32> {
         let i = func_idx as usize;
-        if i < self.imported_func_types.len() {
-            Some(self.imported_func_types[i])
+        if i < self.imported_funcs.len() {
+            Some(self.imported_funcs[i].0)
         } else {
             self.defined_func_types
-                .get(i - self.imported_func_types.len())
+                .get(i - self.imported_funcs.len())
                 .copied()
         }
     }
@@ -475,13 +474,15 @@ fn decode_import_section(
                         format!("import function type index {type_idx} out of bounds"),
                     )
                 })?;
-                module.imported_func_types.push(type_idx);
-                module.imported_funcs.push(ExpectedWasmImport {
-                    module: mod_name.into(),
-                    name: field_name.into(),
-                    params: ft.params.clone(),
-                    results: ft.results.clone(),
-                });
+                module.imported_funcs.push((
+                    type_idx,
+                    ExpectedWasmImport {
+                        module: mod_name.into(),
+                        name: field_name.into(),
+                        params: ft.params.clone(),
+                        results: ft.results.clone(),
+                    },
+                ));
             }
             0x01 => {
                 let table = read_table_type(bytes, pos, base_off)?;
@@ -1027,7 +1028,7 @@ fn validate_exact_imports(
             ),
         ));
     }
-    for (idx, actual) in module.imported_funcs.iter().enumerate() {
+    for (idx, (_, actual)) in module.imported_funcs.iter().enumerate() {
         if !contract.expected_imports.contains(actual) {
             return Err(ValidationError::new(
                 0,
@@ -1127,9 +1128,7 @@ struct ValidatorScratch<'a> {
 
 struct TypeChecker<'a, 's> {
     module: &'a DecodedModule,
-    locals: &'s mut Vec<ValType>,
-    val_stack: &'s mut Vec<StackVal>,
-    ctrl_stack: &'s mut Vec<ControlFrame<'a>>,
+    scratch: &'s mut ValidatorScratch<'a>,
     addr_type: ValType,
     base_off: usize,
     last_op: u8,
@@ -1137,7 +1136,7 @@ struct TypeChecker<'a, 's> {
 
 impl<'a> TypeChecker<'a, '_> {
     fn push_val(&mut self, vt: ValType) {
-        self.val_stack.push(StackVal::Known(vt));
+        self.scratch.val_stack.push(StackVal::Known(vt));
     }
 
     fn push_vals(&mut self, types: &[ValType]) {
@@ -1148,10 +1147,11 @@ impl<'a> TypeChecker<'a, '_> {
 
     fn pop_val(&mut self, off: usize) -> Result<StackVal, ValidationError> {
         let frame = self
+            .scratch
             .ctrl_stack
             .last()
             .ok_or_else(|| ValidationError::new(off, "empty control stack"))?;
-        if self.val_stack.len() == frame.height {
+        if self.scratch.val_stack.len() == frame.height {
             if frame.unreachable {
                 return Ok(StackVal::Unknown);
             }
@@ -1159,11 +1159,11 @@ impl<'a> TypeChecker<'a, '_> {
                 off,
                 format!(
                     "operand stack underflow at op {:#04x} (frame={:?}, height={}, stack={:?})",
-                    self.last_op, frame.kind, frame.height, self.val_stack
+                    self.last_op, frame.kind, frame.height, self.scratch.val_stack
                 ),
             ));
         }
-        Ok(self.val_stack.pop().unwrap())
+        Ok(self.scratch.val_stack.pop().unwrap())
     }
 
     fn pop_expect(&mut self, expected: ValType, off: usize) -> Result<StackVal, ValidationError> {
@@ -1191,29 +1191,30 @@ impl<'a> TypeChecker<'a, '_> {
 
     fn pop_frame(&mut self, off: usize) -> Result<ControlFrame<'a>, ValidationError> {
         let frame = *self
+            .scratch
             .ctrl_stack
             .last()
             .ok_or_else(|| ValidationError::new(off, "empty control stack"))?;
         self.pop_expect_slice(frame.end_types.as_slice(), off)?;
-        if self.val_stack.len() != frame.height {
+        if self.scratch.val_stack.len() != frame.height {
             return Err(ValidationError::new(
                 off,
                 format!(
                     "control frame stack height mismatch at end: expected {}, got {} (val_stack={:?}, kind={:?})",
                     frame.height,
-                    self.val_stack.len(),
-                    self.val_stack,
+                    self.scratch.val_stack.len(),
+                    self.scratch.val_stack,
                     frame.kind
                 ),
             ));
         }
-        self.ctrl_stack.pop();
+        self.scratch.ctrl_stack.pop();
         Ok(frame)
     }
 
     fn push_frame(&mut self, kind: ControlKind, params: FrameTypes<'a>, results: FrameTypes<'a>) {
-        let height = self.val_stack.len();
-        self.ctrl_stack.push(ControlFrame {
+        let height = self.scratch.val_stack.len();
+        self.scratch.ctrl_stack.push(ControlFrame {
             kind,
             start_types: params,
             end_types: results,
@@ -1225,23 +1226,24 @@ impl<'a> TypeChecker<'a, '_> {
 
     fn unreachable(&mut self, off: usize) -> Result<(), ValidationError> {
         let frame = self
+            .scratch
             .ctrl_stack
             .last_mut()
             .ok_or_else(|| ValidationError::new(off, "empty control stack"))?;
-        self.val_stack.truncate(frame.height);
+        self.scratch.val_stack.truncate(frame.height);
         frame.unreachable = true;
         Ok(())
     }
 
     fn label_frame(&self, depth: u32, off: usize) -> Result<ControlFrame<'a>, ValidationError> {
         let idx_from_top = depth as usize;
-        if idx_from_top >= self.ctrl_stack.len() {
+        if idx_from_top >= self.scratch.ctrl_stack.len() {
             return Err(ValidationError::new(
                 off,
                 format!("branch label depth {depth} out of bounds"),
             ));
         }
-        Ok(self.ctrl_stack[self.ctrl_stack.len() - 1 - idx_from_top])
+        Ok(self.scratch.ctrl_stack[self.scratch.ctrl_stack.len() - 1 - idx_from_top])
     }
 
     fn block_sig(
@@ -1425,9 +1427,7 @@ fn validate_function_body<'a>(
 
     let mut tc = TypeChecker {
         module,
-        locals: &mut scratch.locals,
-        val_stack: &mut scratch.val_stack,
-        ctrl_stack: &mut scratch.ctrl_stack,
+        scratch,
         addr_type,
         base_off,
         last_op: 0,
@@ -1478,7 +1478,7 @@ fn validate_function_body<'a>(
                     ));
                 }
                 tc.push_vals(frame.end_types.as_slice());
-                if tc.ctrl_stack.is_empty() {
+                if tc.scratch.ctrl_stack.is_empty() {
                     break;
                 }
             }
@@ -1503,10 +1503,10 @@ fn validate_function_body<'a>(
                         "br_table label count exceeds remaining bytes",
                     ));
                 }
-                scratch.br_table_labels.clear();
-                scratch.br_table_labels.reserve(n as usize);
+                tc.scratch.br_table_labels.clear();
+                tc.scratch.br_table_labels.reserve(n as usize);
                 for _ in 0..n {
-                    scratch
+                    tc.scratch
                         .br_table_labels
                         .push(decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?);
                 }
@@ -1514,7 +1514,8 @@ fn validate_function_body<'a>(
                 tc.pop_expect(ValType::I32, op_off)?;
                 let default_lbl = tc.label_frame(default, op_off)?.label_types();
                 let arity = default_lbl.as_slice().len();
-                for &lbl in &scratch.br_table_labels {
+                for label_idx in 0..tc.scratch.br_table_labels.len() {
+                    let lbl = tc.scratch.br_table_labels[label_idx];
                     let target = tc.label_frame(lbl, op_off)?.label_types();
                     if target.as_slice().len() != arity {
                         return Err(ValidationError::new(
@@ -1614,7 +1615,9 @@ fn validate_function_body<'a>(
                     (StackVal::Known(ta), StackVal::Known(tb)) if ta == tb => tc.push_val(ta),
                     (StackVal::Known(t), StackVal::Unknown)
                     | (StackVal::Unknown, StackVal::Known(t)) => tc.push_val(t),
-                    (StackVal::Unknown, StackVal::Unknown) => tc.val_stack.push(StackVal::Unknown),
+                    (StackVal::Unknown, StackVal::Unknown) => {
+                        tc.scratch.val_stack.push(StackVal::Unknown)
+                    }
                     (StackVal::Known(ta), StackVal::Known(tb)) => {
                         return Err(ValidationError::new(
                             op_off,
@@ -1639,21 +1642,21 @@ fn validate_function_body<'a>(
             }
             0x20 => {
                 let lidx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                let vt = *tc.locals.get(lidx as usize).ok_or_else(|| {
+                let vt = *tc.scratch.locals.get(lidx as usize).ok_or_else(|| {
                     ValidationError::new(op_off, format!("local.get {lidx} out of bounds"))
                 })?;
                 tc.push_val(vt);
             }
             0x21 => {
                 let lidx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                let vt = *tc.locals.get(lidx as usize).ok_or_else(|| {
+                let vt = *tc.scratch.locals.get(lidx as usize).ok_or_else(|| {
                     ValidationError::new(op_off, format!("local.set {lidx} out of bounds"))
                 })?;
                 tc.pop_expect(vt, op_off)?;
             }
             0x22 => {
                 let lidx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                let vt = *tc.locals.get(lidx as usize).ok_or_else(|| {
+                let vt = *tc.scratch.locals.get(lidx as usize).ok_or_else(|| {
                     ValidationError::new(op_off, format!("local.tee {lidx} out of bounds"))
                 })?;
                 tc.pop_expect(vt, op_off)?;
@@ -2353,7 +2356,7 @@ fn validate_function_body<'a>(
         }
     }
 
-    if !tc.ctrl_stack.is_empty() {
+    if !tc.scratch.ctrl_stack.is_empty() {
         return Err(ValidationError::new(
             base_off + pos,
             "unclosed control block at end of function body",
