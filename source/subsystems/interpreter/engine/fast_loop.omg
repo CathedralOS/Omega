@@ -69,7 +69,7 @@ machine decode_one_struct_param(
         true -> |wire|::read_u8(reader, semantic),
         false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
     };
-    match access.status == |codec|::CODEC_OK && empty_qual_span(reader, semantic) {
+    match access.status == |codec|::CODEC_OK && |idx|::can_copy_parameter(access.value, mult.value) && empty_qual_span(reader, semantic) {
         false -> DecodedStructParam { .. },
         true -> DecodedStructParam {
                 ok: true,
