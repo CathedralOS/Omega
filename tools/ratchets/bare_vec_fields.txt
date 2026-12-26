@@ -884,10 +884,10 @@
 5 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/bounded_denotation.rs
 4 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/data_subjects.rs
 7 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation.rs
-11 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/elaboration.rs
+7 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/elaboration.rs
 2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/propositions/booleans.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/propositions/equality.rs
-5 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/propositions/equality/transport.rs
+1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/propositions/equality/transport.rs
 20 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/propositions/float_meaning.rs
 5 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/propositions/logical.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/theorems.rs
