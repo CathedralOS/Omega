@@ -246,12 +246,12 @@ pub(crate) fn decide_validated_primitive_after_size_check(
             },
         ) if **conclusion == Proposition::Falsehood => {
             crate::closed_float_integer_relation(premise)
-                .map_err(|error| KernelError::FloatInteger(Box::new(error)))?
+                .map_err(|error| KernelError::FloatInteger(std::sync::Arc::new(error)))?
                 == Some(false)
         }
         (PrimitiveJudgment::ClosedFloatIntegerRelation, relation) => {
             crate::closed_float_integer_relation(relation)
-                .map_err(|error| KernelError::FloatInteger(Box::new(error)))?
+                .map_err(|error| KernelError::FloatInteger(std::sync::Arc::new(error)))?
                 == Some(true)
         }
         _ => false,
@@ -517,7 +517,7 @@ fn compare_fixed_integer_relation(
 pub enum KernelError {
     MalformedProposition(semantic_vocabulary::PropositionError),
     ClosedIntegerEvaluation(ClosedIntegerEvaluationError),
-    FloatInteger(Box<crate::FloatIntegerError>),
+    FloatInteger(std::sync::Arc<crate::FloatIntegerError>),
     JudgmentDoesNotEstablishGoal { judgment: PrimitiveJudgment },
 }
 

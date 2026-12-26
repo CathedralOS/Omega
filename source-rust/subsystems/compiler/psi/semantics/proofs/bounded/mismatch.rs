@@ -5,22 +5,22 @@ use semantic_vocabulary::{IntegerMathTerm, IntegerSign, IntegerValue, Propositio
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatementMismatch {
-    pub required: Box<str>, // Truncated to `EXCERPT_LIMIT` bytes (+ ellipsis) so huge premises stay readable.
-    pub supplied: Box<str>, // Same bound; falls back to `{:?}` when short forms collide.
+    pub required: std::sync::Arc<str>, // Truncated to `EXCERPT_LIMIT` bytes (+ ellipsis) so huge premises stay readable.
+    pub supplied: std::sync::Arc<str>, // Same bound; falls back to `{:?}` when short forms collide.
 }
 
 impl StatementMismatch {
-    pub(crate) fn between(required: &Proposition, supplied: &Proposition) -> Box<Self> {
+    pub(crate) fn between(required: &Proposition, supplied: &Proposition) -> std::sync::Arc<Self> {
         let brief = Self {
             required: Excerpt::render(|out| write_statement(out, required)),
             supplied: Excerpt::render(|out| write_statement(out, supplied)),
         };
         if brief.required != brief.supplied {
-            return Box::new(brief);
+            return std::sync::Arc::new(brief);
         }
         // A scalar and its mathematical embedding can have the same spelling.
         // Include the representation when the short form hides the distinction.
-        Box::new(Self {
+        std::sync::Arc::new(Self {
             required: Excerpt::render(|out| write!(out, "{required:?}")),
             supplied: Excerpt::render(|out| write!(out, "{supplied:?}")),
         })
@@ -53,7 +53,7 @@ impl Write for Excerpt {
 }
 
 impl Excerpt {
-    fn render(write: impl FnOnce(&mut Self) -> fmt::Result) -> Box<str> {
+    fn render(write: impl FnOnce(&mut Self) -> fmt::Result) -> std::sync::Arc<str> {
         // Reserve room on the stack for up to EXCERPT_LIMIT bytes plus the 3-byte UTF-8 ellipsis.
         let mut out = Self {
             buf: [0; EXCERPT_LIMIT + ELLIPSIS.len()],
@@ -66,7 +66,7 @@ impl Excerpt {
         }
         let text = std::str::from_utf8(&out.buf[..out.len])
             .expect("Excerpt only writes valid UTF-8 slices");
-        Box::from(text)
+        std::sync::Arc::from(text)
     }
 }
 

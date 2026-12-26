@@ -34,7 +34,7 @@ enum SeenValueIds {
     },
     Dense {
         words: Vec<u64>, // Bitset covering raw `ValueId` values `< DENSE_VALUE_ID_BITSET_LIMIT`.
-        overflow_slots: Option<Box<[u64]>>, // Open-addressed power-of-two table for IDs `>= DENSE_VALUE_ID_BITSET_LIMIT`; 0 marks empty (`ValueId` is non-zero).
+        overflow_slots: Option<std::sync::Arc<[u64]>>, // Open-addressed power-of-two table for IDs `>= DENSE_VALUE_ID_BITSET_LIMIT`; 0 marks empty (`ValueId` is non-zero).
         overflow_count: usize, // Occupied entries in `overflow_slots`; grown at 75% load.
     },
 }
@@ -98,7 +98,7 @@ impl SeenValueIds {
 }
 
 fn insert_open_u64(
-    overflow_slots: &mut Option<Box<[u64]>>,
+    overflow_slots: &mut Option<std::sync::Arc<[u64]>>,
     overflow_count: &mut usize,
     raw: u64,
 ) -> bool {
@@ -109,9 +109,12 @@ fn insert_open_u64(
     } else if (*overflow_count + 1) * 4 >= capacity * 3 {
         grow_open_u64(overflow_slots, capacity * 2);
     }
-    let slots = overflow_slots
-        .as_mut()
-        .expect("overflow value id table initialized");
+    let slots = std::sync::Arc::get_mut(
+        overflow_slots
+            .as_mut()
+            .expect("overflow value id table initialized"),
+    )
+    .expect("overflow value id table is uniquely owned");
     let slot_mask = slots.len() - 1;
     let mut slot_position = (mix_value_id_raw(raw) as usize) & slot_mask;
     loop {
@@ -128,8 +131,8 @@ fn insert_open_u64(
     }
 }
 
-fn grow_open_u64(overflow_slots: &mut Option<Box<[u64]>>, next_capacity: usize) {
-    let mut next_slots = vec![0u64; next_capacity].into_boxed_slice();
+fn grow_open_u64(overflow_slots: &mut Option<std::sync::Arc<[u64]>>, next_capacity: usize) {
+    let mut next_slots = vec![0u64; next_capacity];
     let slot_mask = next_capacity - 1;
     if let Some(previous_slots) = overflow_slots.take() {
         for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
@@ -140,7 +143,7 @@ fn grow_open_u64(overflow_slots: &mut Option<Box<[u64]>>, next_capacity: usize) 
             next_slots[slot_position] = existing;
         }
     }
-    *overflow_slots = Some(next_slots);
+    *overflow_slots = Some(std::sync::Arc::from(next_slots));
 }
 
 #[inline]

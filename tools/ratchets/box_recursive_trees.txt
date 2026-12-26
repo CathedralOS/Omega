@@ -78,11 +78,6 @@
 1 source-rust/subsystems/compiler/psi/layouts/target_layouts.rs
 1 source-rust/subsystems/compiler/psi/machines/operations/operation_result.rs
 4 source-rust/subsystems/compiler/psi/proofs/proof_evidence.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/floating_point/integer_conversion/integer_conversion.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/integer_shift/integer_shift.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/kernel/kernel.rs
-5 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/predicate_denotation/value_equalities.rs
-7 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/proof.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/term/term.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/unit_tests/level_worklists.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs
