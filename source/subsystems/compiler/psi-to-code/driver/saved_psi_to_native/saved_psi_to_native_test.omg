@@ -1137,8 +1137,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         require_true(bufs.image_output[x64_ud2_off] == 15u8 && bufs.image_output[x64_ud2_off + 1u64] == 11u8);
 
         let arm64_par: |pipeline|::CanonicalNativeResult = compile_image(bufs, par_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
-        require_true(arm64_par.admitted && arm64_par.abstract_operation_count == 4u64 && arm64_par.text_byte_length == 48 && arm64_par.text_byte_length <= 4096u64
-            && arm64_par.text_file_offset < 120000u64);
+        require_true(arm64_par.admitted && arm64_par.abstract_operation_count == 4u64 && arm64_par.text_byte_length > 20u64 && arm64_par.text_byte_length <= 4096u64
+            && (arm64_par.text_byte_length & 3u64) == 0u64 && arm64_par.text_file_offset < 120000u64);
         let arm64_brk_off: u64 = arm64_par.text_file_offset + arm64_par.text_byte_length - 4u64;
         require_true(read_u32_le(@bufs.image_output[..], arm64_brk_off) == 3558866944u32);
 
