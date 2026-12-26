@@ -1880,19 +1880,22 @@ machine emit_literal(
                                     child as u64,
                                     offset as u32
                                 );
-                                inserted.status == |dp|::DIRECT_PROBE_OK && !inserted.replaced && collect_indexed_loop(
-                                    source,
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    program,
-                                    owner,
-                                    values,
-                                    base,
-                                    offset + 1,
-                                    count
-                                )
+                                transition inserted.status == |dp|::DIRECT_PROBE_OK && !inserted.replaced {
+                                    false -> false,
+                                    true -> collect_indexed_loop(
+                                        source,
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        program,
+                                        owner,
+                                        values,
+                                        base,
+                                        offset + 1,
+                                        count
+                                    )
+                                }
                             }
                         }
                     }
