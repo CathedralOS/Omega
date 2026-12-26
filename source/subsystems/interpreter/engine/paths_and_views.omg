@@ -859,10 +859,11 @@ machine eval_arguments(
                             ) {
                             false -> false,
                             true -> {
-                                // A successor reuses this frame. Relinquish the
-                                // transferred name after saving the binding and
-                                // evidence, before any destination is rebound.
-                                let consume: bool8 = edge_id != 0 && source.path_length == 0 && consumes_whole(@arg_binding);
+                                // Calls and successor edges both transfer whole affine
+                                // and linear arguments. Keep the value and its evidence
+                                // in the argument buffer, but retire the caller's name
+                                // before another iteration can bind that result again.
+                                let consume: bool8 = source.path_length == 0 && consumes_whole(@arg_binding);
                                 match !consume || |st|::frame_release_place(vm, source.place) {
                                     false -> false,
                                     true -> eval_structural_arguments_step(reader, semantic, stypes, vm, changes, machine_id, edge_id, has_quals, index + 1u64, total)

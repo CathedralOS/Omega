@@ -275,6 +275,15 @@ data BlockFastParams [copy] {
     st_type: u64;
 }
 
+// Compact jumps and calls copy bindings. Whole affine and linear owners
+// need the ordinary argument path to retire the source place.
+machine can_copy_parameter(
+    access: u8,
+    multiplicity: u8
+) -> bool8 {
+    access != |tags|::ACCESS_OWNED || multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+}
+
 machine read_block_fast_params(
     semantic: @[u8],
     after_blk_id: u64,
@@ -359,8 +368,7 @@ machine read_block_fast_params(
                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
                     };
                     let q2_empty: bool8 = q2_st == |codec|::CODEC_OK && (r.offset -| q2_start) == 4u64;
-                    // The compact jump cannot consume an owned argument.
-                    match q2_empty && (sp_acc.value != |tags|::ACCESS_OWNED || sp_mult.value == |tags|::MULTIPLICITY_UNRESTRICTED) {
+                    match q2_empty && can_copy_parameter(sp_acc.value, sp_mult.value) {
                         false -> slow,
                         true ->
                             BlockFastParams {
