@@ -546,7 +546,7 @@
 5 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/legality/memory_index.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/model.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/compute/fragments.rs
-15 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/compute/from_flow.rs
+13 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/compute/from_flow.rs
 8 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/compute/interference.rs
 6 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/compute/scalar.rs
 5 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/liveness/compute/compute.rs
@@ -564,7 +564,7 @@
 2 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_split_requirements/compute/cuts.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_split_requirements/compute/partition.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_split_requirements/compute/topology.rs
-13 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/recovery/recovery_reanalysis.rs
+9 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/recovery/recovery_reanalysis.rs
 3 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/src/admit_foreign_call.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/physical-recipes/src/callable_entry.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/physical-recipes/src/fixed_activation.rs
