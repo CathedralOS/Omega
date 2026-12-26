@@ -1,5 +1,6 @@
 use codecs/machines/records/edge_predicates.omg as guarantees;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
+use {omega}/language/core/float/float.omg;
 use codecs/layout/place_set.omg as sets;
 // Decode a machine's ordered predicates once. Caller substitution operates
 // on typed operands and never has to reopen a wire span.
@@ -832,6 +833,7 @@ machine read_predicate(
     let row: |proposition|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
     cursor_position.offset = reader.offset;
     transition {
+        row.tag == 17u8 -> ieee_requirement(bytes, row),
         row.tag != |proposition|::CASE_MEMBERSHIP -> comparison(bytes, locals, formals, row),
         row.status != |err|::CODEC_OK || row.rows != 1 -> Comparison { .. },
         _ -> {
@@ -1024,7 +1026,7 @@ public machine proved(
         goal.relation == |proposition|::TRUTH -> true,
         goal.left in Term::Invalid || goal.right in Term::Invalid || goal.relation == 0 -> false,
         goal.left in Term::Constant && goal.right in Term::Constant -> closed_comparison(goal),
-        same(goal.left, goal.right) -> goal.relation != |proposition|::LESS,
+        !|scalar|::is_float(goal.ty) && same(goal.left, goal.right) -> goal.relation != |proposition|::LESS,
         _ -> implied(caller, caller.count, goal)
     }
 
@@ -1045,6 +1047,74 @@ public machine proved(
                     |scalar|::same_type(goal.ty, fact.ty) && (fact.relation == goal.relation || goal.relation == |proposition|::LESS_OR_EQUAL) && (ordered || reversed) ->
                         true,
                     _ -> implied(caller, remaining - 1, goal)
+                }
+            }
+        }
+    }
+}
+
+// Keep IEEE relations disjoint from integer order and unconditional truth.
+// The framed reader checked the wire grammar. Only single-node operands
+// with the comparison's exact format can become native call obligations.
+const IEEE_BASE: u8 = 16u8;
+
+machine ieee_requirement(
+    bytes: @[u8],
+    row: |proposition|::Statement
+) -> Comparison {
+    transition {
+        row.status != |err|::CODEC_OK || row.rows != 1 || row.end > bytes.length -> Comparison { .. },
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.start +| 1 };
+            let kind: u8 = |wire|::read_u8(@mutable reader, bytes).value;
+            let format: u8 = |wire|::read_u8(@mutable reader, bytes).value;
+            let width: u16 = match format {
+                |places|::FLOAT_BINARY32 -> 32,
+                |places|::FLOAT_BINARY64 -> 64,
+                _ -> 0
+            };
+            let ty: |scalar|::ScalarType = |scalar|::float_type(width);
+            let left: Term = operand(bytes, @mutable reader, format, ty);
+            let right: Term = operand(bytes, @mutable reader, format, ty);
+            transition {
+                kind < |paths|::IEEE_CMP_EQUAL || kind > |paths|::IEEE_CMP_NOT_LESS_OR_EQUAL || width == 0 -> Comparison { .. },
+                left in Term::Invalid || right in Term::Invalid || reader.offset != row.end -> Comparison { .. },
+                _ -> Comparison { relation: IEEE_BASE + kind, ty: ty, left: left, right: right }
+            }
+        }
+    }
+
+    machine operand(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        format: u8,
+        ty: |scalar|::ScalarType
+    ) -> Term {
+        let size: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+        let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+        transition {
+            size.value != 1 || tag.status != |err|::CODEC_OK -> Term::Invalid,
+            tag.value == 1 -> {
+                let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                let input: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+                match id.value != 0 && input.status == |err|::CODEC_OK && |scalar|::same_type(ty, |scalar|::admitted_type(input.value)) {
+                    true -> Term::Value { id: id.value },
+                    false -> Term::Invalid
+                }
+            },
+            tag.value != 37 || |wire|::read_u8(reader, bytes).value != format -> Term::Invalid,
+            format == |places|::FLOAT_BINARY32 -> {
+                let bits: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                match bits.status == |err|::CODEC_OK {
+                    true -> Term::Constant { bits: bits.value as u64 },
+                    false -> Term::Invalid
+                }
+            },
+            _ -> {
+                let bits: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+                match bits.status == |err|::CODEC_OK {
+                    true -> Term::Constant { bits: bits.value },
+                    false -> Term::Invalid
                 }
             }
         }
