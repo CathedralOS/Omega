@@ -471,15 +471,16 @@ fn parse_json_profile(text: &str) -> Result<PgoBlockProfile, PgoProfileParseErro
 /// When no empirical profile is active (`Static`), edge weights are computed in
 /// O(1) directly from `is_cold` and `in_loop` without allocating, sorting, or
 /// binary-searching a per-edge vector.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 enum EdgeWeightTable {
+    #[default]
     Empty,
     Static,
     Empirical(Vec<((u32, u32), u64)>),
 }
 
 /// Resolved per-block coldness and per-edge execution weights for one function.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct FunctionBranchWeights {
     pub(crate) is_cold: Vec<bool>, // Indexed by block position; entry block (0) is never cold.
     pub(crate) in_loop: Vec<bool>, // Indexed by block position; true for natural loop headers and bodies.
@@ -491,285 +492,6 @@ const UNPROFILED_SAMPLED_WEIGHT: u32 = u32::MAX;
 const EMPIRICAL_UNPROFILED: u8 = 0;
 const EMPIRICAL_ZERO: u8 = 1;
 const EMPIRICAL_NONZERO: u8 = 2;
-
-/// Recycled scratch buffers for `analyze_static_into` so multi-block
-/// functions avoid per-function heap allocations.
-#[derive(Default)]
-pub(crate) struct AnalyzeScratch {
-    block_index: Vec<(SelectedBlockId, u32)>,
-    succ_offsets: Vec<u32>,
-    succ_targets: Vec<u32>,
-    state: Vec<u8>,
-    back_edges: Vec<(u32, u32)>,
-    dfs_stack: Vec<(u32, u32)>,
-    pred_offsets: Vec<u32>,
-    pred_targets: Vec<u32>,
-    loop_worklist: Vec<u32>,
-    cold_worklist: Vec<u32>,
-    warm_succ_counts: Vec<u32>,
-}
-
-/// Borrowed result view from `analyze_static_into` when reusing `PgoScratch`
-/// buffers across functions.
-pub(crate) struct StaticBranchWeights<'a> {
-    pub(crate) is_cold: &'a [bool],
-    pub(crate) in_loop: &'a [bool],
-}
-
-impl StaticBranchWeights<'_> {
-    #[inline]
-    pub(crate) fn edge_weight(&self, source: usize, destination: usize) -> u64 {
-        if source >= self.in_loop.len() || destination >= self.is_cold.len() {
-            return WEIGHT_WARM;
-        }
-        if self.is_cold[destination] {
-            WEIGHT_COLD
-        } else if self.in_loop[source] && self.in_loop[destination] {
-            WEIGHT_HOT
-        } else {
-            WEIGHT_WARM
-        }
-    }
-}
-
-/// Fill recycled `is_cold`/`in_loop` slices using static loop/cold priors
-/// when no empirical PGO profile is loaded (zero per-function heap allocation).
-pub(crate) fn analyze_static_into<'a>(
-    fragment: &FunctionFragment,
-    scratch: &mut AnalyzeScratch,
-    is_cold: &'a mut Vec<bool>,
-    in_loop: &'a mut Vec<bool>,
-) -> StaticBranchWeights<'a> {
-    let count = fragment.blocks.len();
-    is_cold.clear();
-    is_cold.resize(count, false);
-    in_loop.clear();
-    in_loop.resize(count, false);
-    if count == 0 || count >= u32::MAX as usize {
-        return StaticBranchWeights { is_cold, in_loop };
-    }
-    let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-    if !blocks_sorted {
-        scratch.block_index.clear();
-        scratch.block_index.reserve(count);
-        for (block_pos, block) in fragment.blocks.iter().enumerate() {
-            scratch.block_index.push((block.block, block_pos as u32));
-        }
-        scratch.block_index.sort_unstable_by_key(|(id, _)| *id);
-    }
-    let index_of = |id: SelectedBlockId| -> Option<u32> {
-        if blocks_sorted {
-            let direct = id.0 as usize;
-            if fragment
-                .blocks
-                .get(direct)
-                .is_some_and(|block| block.block == id)
-            {
-                return Some(direct as u32);
-            }
-            fragment
-                .blocks
-                .binary_search_by_key(&id, |block| block.block)
-                .ok()
-                .map(|position| position as u32)
-        } else {
-            scratch
-                .block_index
-                .binary_search_by_key(&id, |(block_id, _)| *block_id)
-                .ok()
-                .map(|position| scratch.block_index[position].1)
-        }
-    };
-
-    scratch.succ_offsets.clear();
-    scratch.succ_offsets.reserve(count + 1);
-    scratch.succ_offsets.push(0);
-    scratch.succ_targets.clear();
-    let mut any_directly_cold = false;
-
-    for (source, block) in fragment.blocks.iter().enumerate() {
-        let mut terminated = false;
-        for row in &block.instructions {
-            if source > 0 && is_cold_control(&row.control) {
-                is_cold[source] = true;
-                any_directly_cold = true;
-            }
-            if is_exiting_control(&row.control) {
-                terminated = true;
-            }
-            if let Some(branch) = row.branch.as_deref() {
-                terminated = true;
-                match branch {
-                    FunctionFragmentBranchEvidence::Jump(jump) => {
-                        if let Some(destination) = index_of(jump.target_block) {
-                            scratch.succ_targets.push(destination);
-                        }
-                    }
-                    FunctionFragmentBranchEvidence::Conditional(cond) => {
-                        if let Some(taken) = index_of(cond.when_taken_block) {
-                            scratch.succ_targets.push(taken);
-                        }
-                        if let Some(fall) = index_of(cond.when_fallthrough_block) {
-                            scratch.succ_targets.push(fall);
-                        }
-                    }
-                }
-            }
-        }
-        if !terminated && source + 1 < count {
-            scratch.succ_targets.push((source + 1) as u32);
-        }
-        let Ok(offset) = u32::try_from(scratch.succ_targets.len()) else {
-            return StaticBranchWeights { is_cold, in_loop };
-        };
-        scratch.succ_offsets.push(offset);
-    }
-
-    if scratch.succ_targets.is_empty() {
-        return StaticBranchWeights { is_cold, in_loop };
-    }
-
-    let mut has_pred_csr = false;
-    if any_directly_cold {
-        fill_predecessor_csr_into(
-            count,
-            &scratch.succ_offsets,
-            &scratch.succ_targets,
-            &mut scratch.pred_offsets,
-            &mut scratch.pred_targets,
-        );
-        has_pred_csr = true;
-        scratch.warm_succ_counts.clear();
-        scratch.warm_succ_counts.resize(count, 0);
-        scratch.cold_worklist.clear();
-        for source in 0..count {
-            scratch.warm_succ_counts[source] =
-                scratch.succ_offsets[source + 1] - scratch.succ_offsets[source];
-            if is_cold[source] {
-                scratch.cold_worklist.push(source as u32);
-            }
-        }
-        while let Some(cold_block) = scratch.cold_worklist.pop() {
-            let start = scratch.pred_offsets[cold_block as usize] as usize;
-            let end = scratch.pred_offsets[cold_block as usize + 1] as usize;
-            for &pred in &scratch.pred_targets[start..end] {
-                let pred_idx = pred as usize;
-                let remaining = &mut scratch.warm_succ_counts[pred_idx];
-                if *remaining > 0 {
-                    *remaining -= 1;
-                    if pred_idx > 0 && !is_cold[pred_idx] && *remaining == 0 {
-                        is_cold[pred_idx] = true;
-                        scratch.cold_worklist.push(pred);
-                    }
-                }
-            }
-        }
-    }
-
-    scratch.state.clear();
-    scratch.state.resize(count, 0);
-    scratch.back_edges.clear();
-    scratch.dfs_stack.clear();
-    scratch.dfs_stack.push((0, scratch.succ_offsets[0]));
-    scratch.state[0] = 1;
-    while let Some((src_block, edge_cursor)) = scratch.dfs_stack.pop() {
-        let end_cursor = scratch.succ_offsets[src_block as usize + 1];
-        if edge_cursor < end_cursor {
-            scratch.dfs_stack.push((src_block, edge_cursor + 1));
-            let dst_block = scratch.succ_targets[edge_cursor as usize];
-            match scratch.state[dst_block as usize] {
-                0 => {
-                    scratch.state[dst_block as usize] = 1;
-                    scratch
-                        .dfs_stack
-                        .push((dst_block, scratch.succ_offsets[dst_block as usize]));
-                }
-                1 => {
-                    scratch.back_edges.push((src_block, dst_block));
-                }
-                _ => {}
-            }
-        } else {
-            scratch.state[src_block as usize] = 2;
-        }
-    }
-
-    for (cold, &visit) in is_cold.iter_mut().zip(&scratch.state) {
-        *cold |= visit == 0;
-    }
-
-    if !scratch.back_edges.is_empty() {
-        if !has_pred_csr {
-            fill_predecessor_csr_into(
-                count,
-                &scratch.succ_offsets,
-                &scratch.succ_targets,
-                &mut scratch.pred_offsets,
-                &mut scratch.pred_targets,
-            );
-        }
-        for &(tail, header) in &scratch.back_edges {
-            in_loop[header as usize] = true;
-            if !in_loop[tail as usize] {
-                in_loop[tail as usize] = true;
-                scratch.loop_worklist.clear();
-                scratch.loop_worklist.push(tail);
-                while let Some(curr) = scratch.loop_worklist.pop() {
-                    let start = scratch.pred_offsets[curr as usize] as usize;
-                    let end = scratch.pred_offsets[curr as usize + 1] as usize;
-                    for &pred_block in &scratch.pred_targets[start..end] {
-                        if !in_loop[pred_block as usize] && pred_block != header {
-                            in_loop[pred_block as usize] = true;
-                            scratch.loop_worklist.push(pred_block);
-                        }
-                    }
-                }
-            }
-        }
-        mark_loop_side_paths(
-            fragment,
-            &scratch.succ_offsets,
-            &scratch.succ_targets,
-            &scratch.pred_offsets,
-            in_loop,
-            is_cold,
-        );
-    }
-
-    StaticBranchWeights { is_cold, in_loop }
-}
-
-fn fill_predecessor_csr_into(
-    count: usize,
-    succ_offsets: &[u32],
-    succ_targets: &[u32],
-    pred_offsets: &mut Vec<u32>,
-    pred_targets: &mut Vec<u32>,
-) {
-    pred_offsets.clear();
-    pred_offsets.resize(count + 1, 0);
-    for &destination in succ_targets {
-        pred_offsets[destination as usize + 1] += 1;
-    }
-    for index in 1..=count {
-        pred_offsets[index] += pred_offsets[index - 1];
-    }
-    pred_targets.clear();
-    pred_targets.resize(succ_targets.len(), 0);
-    for source in 0..count {
-        let start = succ_offsets[source] as usize;
-        let end = succ_offsets[source + 1] as usize;
-        for &destination in &succ_targets[start..end] {
-            let slot = pred_offsets[destination as usize] as usize;
-            pred_targets[slot] = source as u32;
-            pred_offsets[destination as usize] += 1;
-        }
-    }
-    for index in (1..=count).rev() {
-        pred_offsets[index] = pred_offsets[index - 1];
-    }
-    pred_offsets[0] = 0;
-}
 
 impl FunctionBranchWeights {
     // Use sampled incoming counts where present. Keep the existing layout
@@ -849,13 +571,20 @@ impl FunctionBranchWeights {
     }
 
     pub(crate) fn analyze(fragment: &FunctionFragment, profile: &PgoProfile) -> Self {
+        let mut weights = Self::default();
+        weights.analyze_into(fragment, profile);
+        weights
+    }
+
+    pub(crate) fn analyze_into(&mut self, fragment: &FunctionFragment, profile: &PgoProfile) {
         let count = fragment.blocks.len();
+        self.is_cold.clear();
+        self.is_cold.resize(count, false);
+        self.in_loop.clear();
+        self.in_loop.resize(count, false);
         if count == 0 || count >= u32::MAX as usize {
-            return Self {
-                is_cold: vec![false; count],
-                in_loop: vec![false; count],
-                edge_weights: EdgeWeightTable::Empty,
-            };
+            self.edge_weights = EdgeWeightTable::Empty;
+            return;
         }
         let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
         let block_index: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
@@ -896,14 +625,13 @@ impl FunctionBranchWeights {
         let mut succ_offsets: Vec<u32> = Vec::with_capacity(count + 1);
         succ_offsets.push(0);
         let mut succ_targets: Vec<u32> = Vec::with_capacity(count.saturating_mul(2));
-        let mut directly_cold = vec![false; count];
         let mut any_directly_cold = false;
 
         for (source, block) in fragment.blocks.iter().enumerate() {
             let mut terminated = false;
             for row in &block.instructions {
                 if source > 0 && is_cold_control(&row.control) {
-                    directly_cold[source] = true;
+                    self.is_cold[source] = true;
                     any_directly_cold = true;
                 }
                 if is_exiting_control(&row.control) {
@@ -932,26 +660,21 @@ impl FunctionBranchWeights {
                 succ_targets.push((source + 1) as u32);
             }
             let Ok(offset) = u32::try_from(succ_targets.len()) else {
-                return Self {
-                    is_cold: directly_cold,
-                    in_loop: vec![false; count],
-                    edge_weights: EdgeWeightTable::Empty,
-                };
+                self.edge_weights = EdgeWeightTable::Empty;
+                return;
             };
             succ_offsets.push(offset);
         }
 
         if succ_targets.is_empty() {
-            return Self {
-                is_cold: directly_cold,
-                in_loop: vec![false; count],
-                edge_weights: EdgeWeightTable::Empty,
-            };
+            self.edge_weights = EdgeWeightTable::Empty;
+            return;
         }
 
         // Returning calls can be hot. Seed backward propagation only from
         // explicit cold controls, then consider optional loop arms below.
-        let mut is_cold = directly_cold;
+        let is_cold = &mut self.is_cold;
+        let in_loop = &mut self.in_loop;
         let mut pred_csr: Option<(Vec<u32>, Vec<u32>)> = None;
 
         // O(B + E) Kahn-style backward cold propagation: a non-entry block whose every
@@ -964,7 +687,7 @@ impl FunctionBranchWeights {
                 &succ_offsets,
                 pred_offsets,
                 pred_targets,
-                &mut is_cold,
+                is_cold,
             );
         }
 
@@ -1001,7 +724,6 @@ impl FunctionBranchWeights {
             *cold |= visit == 0;
         }
 
-        let mut in_loop = vec![false; count];
         if !back_edges.is_empty() {
             // Reuse flat CSR predecessors if already built for cold propagation, or build lazily.
             let (pred_offsets, pred_targets) = pred_csr
@@ -1032,8 +754,8 @@ impl FunctionBranchWeights {
                     &succ_offsets,
                     &succ_targets,
                     pred_offsets,
-                    &in_loop,
-                    &mut is_cold,
+                    in_loop,
+                    is_cold,
                 );
             }
         }
@@ -1042,10 +764,18 @@ impl FunctionBranchWeights {
         // When no empirical profile is active, `EdgeWeightTable::Static` resolves
         // every edge in O(1) directly from `is_cold` and `in_loop` without
         // allocating or sorting a per-edge vector.
-        let edge_weights = if profile.is_empty() {
-            EdgeWeightTable::Static
+        if profile.is_empty() {
+            self.edge_weights = EdgeWeightTable::Static;
         } else {
-            let mut edge_weights = Vec::with_capacity(succ_targets.len());
+            let mut edge_weights = match std::mem::take(&mut self.edge_weights) {
+                EdgeWeightTable::Empirical(mut existing) => {
+                    existing.clear();
+                    existing
+                }
+                EdgeWeightTable::Empty | EdgeWeightTable::Static => {
+                    Vec::with_capacity(succ_targets.len())
+                }
+            };
             let mut empirical_in_state = vec![EMPIRICAL_UNPROFILED; count];
             for source in 0..count {
                 let source_id = fragment.blocks[source].block;
@@ -1085,13 +815,7 @@ impl FunctionBranchWeights {
                 }
             }
             finalize_sorted_last_wins(&mut edge_weights);
-            EdgeWeightTable::Empirical(edge_weights)
-        };
-
-        Self {
-            is_cold,
-            in_loop,
-            edge_weights,
+            self.edge_weights = EdgeWeightTable::Empirical(edge_weights);
         }
     }
 }
