@@ -636,26 +636,21 @@ impl ComponentExportDef {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ComponentSection {
-    Custom {
-        name: std::sync::Arc<str>,
-        payload: Vec<u8>,
-    },
-    CoreModule(Vec<u8>),
-    CoreInstance(Vec<CoreInstanceDef>),
-    CoreType(Vec<Vec<u8>>),
-    ComponentInstance(Vec<ComponentInstanceDef>),
-    Alias(Vec<ComponentAlias>),
-    ComponentType(Vec<ComponentTypeDef>),
-    Canonical(Vec<CanonicalDef>),
-    Import(Vec<ComponentImportDef>),
-    Export(Vec<ComponentExportDef>),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EncodedSection {
+    id: u8,
+    /// `Some(count)` for coalescable vector sections; `None` for raw sections (`Custom`, `CoreModule`).
+    count: Option<u32>,
+    start: u32,
+    len: u32,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct ComponentBuilder {
-    sections: Vec<ComponentSection>, // Consecutive pushes of the same section kind coalesce into one section.
+    // Consecutive pushes of the same counted section kind coalesce into one section header
+    // backed by one flat byte buffer.
+    sections: Vec<EncodedSection>,
+    payload: Vec<u8>,
     // Component Model maintains separate 0-based index spaces for core and component entities;
     // every `push_*` method returns the newly assigned index in the corresponding space.
     pub next_core_module: u32,
@@ -674,22 +669,51 @@ impl ComponentBuilder {
         Self::default()
     }
 
+    fn push_raw_section(&mut self, id: ComponentSectionId, write: impl FnOnce(&mut Vec<u8>)) {
+        let start = u32::try_from(self.payload.len()).expect("component payload fits u32");
+        write(&mut self.payload);
+        let len = u32::try_from(self.payload.len()).expect("component payload fits u32") - start;
+        self.sections.push(EncodedSection {
+            id: id as u8,
+            count: None,
+            start,
+            len,
+        });
+    }
+
+    fn push_counted_item(&mut self, id: ComponentSectionId, write_item: impl FnOnce(&mut Vec<u8>)) {
+        let start = u32::try_from(self.payload.len()).expect("component payload fits u32");
+        write_item(&mut self.payload);
+        let added = u32::try_from(self.payload.len()).expect("component payload fits u32") - start;
+        if let Some(last) = self.sections.last_mut()
+            && last.id == id as u8
+            && let Some(count) = &mut last.count
+        {
+            *count += 1;
+            last.len += added;
+        } else {
+            self.sections.push(EncodedSection {
+                id: id as u8,
+                count: Some(1),
+                start,
+                len: added,
+            });
+        }
+    }
+
     pub fn push_core_module(&mut self, bytes: Vec<u8>) -> u32 {
         let idx = self.next_core_module;
         self.next_core_module += 1;
-        self.sections.push(ComponentSection::CoreModule(bytes));
+        self.push_raw_section(ComponentSectionId::CoreModule, |buf| {
+            buf.extend_from_slice(&bytes);
+        });
         idx
     }
 
     pub fn push_type(&mut self, def: ComponentTypeDef) -> u32 {
         let idx = self.next_type;
         self.next_type += 1;
-        if let Some(ComponentSection::ComponentType(list)) = self.sections.last_mut() {
-            list.push(def);
-        } else {
-            self.sections
-                .push(ComponentSection::ComponentType(vec![def]));
-        }
+        self.push_counted_item(ComponentSectionId::ComponentType, |buf| def.encode(buf));
         idx
     }
 
@@ -717,11 +741,7 @@ impl ComponentBuilder {
             }
             ExternDesc::Component(_) => 0,
         };
-        if let Some(ComponentSection::Import(list)) = self.sections.last_mut() {
-            list.push(imp);
-        } else {
-            self.sections.push(ComponentSection::Import(vec![imp]));
-        }
+        self.push_counted_item(ComponentSectionId::Import, |buf| imp.encode(buf));
         idx
     }
 
@@ -774,35 +794,23 @@ impl ComponentBuilder {
             }
             ComponentSort::Core(_) | ComponentSort::Value | ComponentSort::Component => 0,
         };
-        if let Some(ComponentSection::Alias(list)) = self.sections.last_mut() {
-            list.push(alias);
-        } else {
-            self.sections.push(ComponentSection::Alias(vec![alias]));
-        }
+        self.push_counted_item(ComponentSectionId::Alias, |buf| alias.encode(buf));
         idx
     }
 
     pub fn push_core_instance(&mut self, inst: CoreInstanceDef) -> u32 {
         let idx = self.next_core_instance;
         self.next_core_instance += 1;
-        if let Some(ComponentSection::CoreInstance(list)) = self.sections.last_mut() {
-            list.push(inst);
-        } else {
-            self.sections
-                .push(ComponentSection::CoreInstance(vec![inst]));
-        }
+        self.push_counted_item(ComponentSectionId::CoreInstance, |buf| inst.encode(buf));
         idx
     }
 
     pub fn push_component_instance(&mut self, inst: ComponentInstanceDef) -> u32 {
         let idx = self.next_instance;
         self.next_instance += 1;
-        if let Some(ComponentSection::ComponentInstance(list)) = self.sections.last_mut() {
-            list.push(inst);
-        } else {
-            self.sections
-                .push(ComponentSection::ComponentInstance(vec![inst]));
-        }
+        self.push_counted_item(ComponentSectionId::ComponentInstance, |buf| {
+            inst.encode(buf);
+        });
         idx
     }
 
@@ -822,11 +830,7 @@ impl ComponentBuilder {
                 i
             }
         };
-        if let Some(ComponentSection::Canonical(list)) = self.sections.last_mut() {
-            list.push(canon);
-        } else {
-            self.sections.push(ComponentSection::Canonical(vec![canon]));
-        }
+        self.push_counted_item(ComponentSectionId::Canonical, |buf| canon.encode(buf));
         idx
     }
 
@@ -849,141 +853,36 @@ impl ComponentBuilder {
             }
             ComponentSort::Core(_) | ComponentSort::Value | ComponentSort::Component => 0,
         };
-        if let Some(ComponentSection::Export(list)) = self.sections.last_mut() {
-            list.push(exp);
-        } else {
-            self.sections.push(ComponentSection::Export(vec![exp]));
-        }
+        self.push_counted_item(ComponentSectionId::Export, |buf| exp.encode(buf));
         idx
     }
 
     pub fn push_custom(&mut self, name: impl Into<std::sync::Arc<str>>, payload: Vec<u8>) {
-        self.sections.push(ComponentSection::Custom {
-            name: name.into(),
-            payload,
+        let name: std::sync::Arc<str> = name.into();
+        self.push_raw_section(ComponentSectionId::Custom, |buf| {
+            encode_name(buf, &name);
+            buf.extend_from_slice(&payload);
         });
     }
 
     pub fn encode(&self) -> Vec<u8> {
-        let estimated_payload: usize = self
-            .sections
-            .iter()
-            .map(|section| match section {
-                ComponentSection::CoreModule(bytes) => bytes.len() + 8,
-                ComponentSection::Custom { name, payload } => name.len() + payload.len() + 16,
-                ComponentSection::CoreInstance(_)
-                | ComponentSection::CoreType(_)
-                | ComponentSection::ComponentInstance(_)
-                | ComponentSection::Alias(_)
-                | ComponentSection::ComponentType(_)
-                | ComponentSection::Canonical(_)
-                | ComponentSection::Import(_)
-                | ComponentSection::Export(_) => 64,
-            })
-            .sum();
-        let mut out = Vec::with_capacity(estimated_payload.max(4096));
+        let estimated = COMPONENT_MAGIC.len()
+            + COMPONENT_VERSION.len()
+            + self.payload.len()
+            + self.sections.len() * 12;
+        let mut out = Vec::with_capacity(estimated.max(4096));
         out.extend_from_slice(&COMPONENT_MAGIC);
         out.extend_from_slice(&COMPONENT_VERSION);
 
-        let mut section_scratch = Vec::new();
-
         for sec in &self.sections {
-            match sec {
-                ComponentSection::Custom { name, payload } => {
-                    let name_len = name.len() as u32;
-                    let section_payload_len =
-                        uleb128_u32_len(name_len) + name.len() + payload.len();
-                    out.push(ComponentSectionId::Custom as u8);
-                    encode_u32(&mut out, section_payload_len as u32);
-                    encode_name(&mut out, name);
-                    out.extend_from_slice(payload);
-                }
-                ComponentSection::CoreModule(bytes) => {
-                    encode_section(&mut out, ComponentSectionId::CoreModule as u8, bytes);
-                }
-                ComponentSection::CoreInstance(list) => {
-                    section_scratch.clear();
-                    encode_u32(&mut section_scratch, list.len() as u32);
-                    for item in list {
-                        item.encode(&mut section_scratch);
-                    }
-                    encode_section(
-                        &mut out,
-                        ComponentSectionId::CoreInstance as u8,
-                        &section_scratch,
-                    );
-                }
-                ComponentSection::CoreType(list) => {
-                    section_scratch.clear();
-                    encode_u32(&mut section_scratch, list.len() as u32);
-                    for item in list {
-                        section_scratch.extend_from_slice(item);
-                    }
-                    encode_section(
-                        &mut out,
-                        ComponentSectionId::CoreType as u8,
-                        &section_scratch,
-                    );
-                }
-                ComponentSection::ComponentInstance(list) => {
-                    section_scratch.clear();
-                    encode_u32(&mut section_scratch, list.len() as u32);
-                    for item in list {
-                        item.encode(&mut section_scratch);
-                    }
-                    encode_section(
-                        &mut out,
-                        ComponentSectionId::ComponentInstance as u8,
-                        &section_scratch,
-                    );
-                }
-                ComponentSection::Alias(list) => {
-                    section_scratch.clear();
-                    encode_u32(&mut section_scratch, list.len() as u32);
-                    for item in list {
-                        item.encode(&mut section_scratch);
-                    }
-                    encode_section(&mut out, ComponentSectionId::Alias as u8, &section_scratch);
-                }
-                ComponentSection::ComponentType(list) => {
-                    section_scratch.clear();
-                    encode_u32(&mut section_scratch, list.len() as u32);
-                    for item in list {
-                        item.encode(&mut section_scratch);
-                    }
-                    encode_section(
-                        &mut out,
-                        ComponentSectionId::ComponentType as u8,
-                        &section_scratch,
-                    );
-                }
-                ComponentSection::Canonical(list) => {
-                    section_scratch.clear();
-                    encode_u32(&mut section_scratch, list.len() as u32);
-                    for item in list {
-                        item.encode(&mut section_scratch);
-                    }
-                    encode_section(
-                        &mut out,
-                        ComponentSectionId::Canonical as u8,
-                        &section_scratch,
-                    );
-                }
-                ComponentSection::Import(list) => {
-                    section_scratch.clear();
-                    encode_u32(&mut section_scratch, list.len() as u32);
-                    for item in list {
-                        item.encode(&mut section_scratch);
-                    }
-                    encode_section(&mut out, ComponentSectionId::Import as u8, &section_scratch);
-                }
-                ComponentSection::Export(list) => {
-                    section_scratch.clear();
-                    encode_u32(&mut section_scratch, list.len() as u32);
-                    for item in list {
-                        item.encode(&mut section_scratch);
-                    }
-                    encode_section(&mut out, ComponentSectionId::Export as u8, &section_scratch);
+            let slice = &self.payload[sec.start as usize..(sec.start + sec.len) as usize];
+            match sec.count {
+                None => encode_section(&mut out, sec.id, slice),
+                Some(count) => {
+                    out.push(sec.id);
+                    encode_u32(&mut out, (uleb128_u32_len(count) + slice.len()) as u32);
+                    encode_u32(&mut out, count);
+                    out.extend_from_slice(slice);
                 }
             }
         }

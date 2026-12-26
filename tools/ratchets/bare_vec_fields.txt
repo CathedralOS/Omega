@@ -694,10 +694,10 @@
 1 source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/memory_inspection.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/abi/frame_protocol.rs
 2 source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/generated_entry.rs
-23 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/cfg/stackifier.rs
+19 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/cfg/stackifier.rs
 21 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/codec/module.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/mod.rs
-24 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/model.rs
+14 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/model.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wasi_p2.rs
 3 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs
 3 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/emit.rs
@@ -712,7 +712,7 @@
 2 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/memory/arena.rs
 4 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/memory/layout.rs
 2 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/validate/component_validator.rs
-18 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/validate/validator.rs
+14 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/validate/validator.rs
 9 source-rust/subsystems/compiler/psi-to-code/verification/behavior-exclusions/closure.rs
 5 source-rust/subsystems/compiler/psi-to-code/verification/behavior-exclusions/exclusions.rs
 4 source-rust/subsystems/compiler/psi-to-code/verification/behavior-exclusions/receipt.rs

@@ -850,15 +850,19 @@ fn compute_loop_contiguous_rpo<Op>(
     let mut active_stamp = vec![0u32; block_count];
     let mut scc_member_stamp = vec![0u32; block_count];
     let mut indices = vec![NO_INDEX; block_count];
-    let mut lowlink = vec![0u32; block_count];
+    let mut lowlink = vec![NO_INDEX; block_count];
     let mut on_stack = vec![false; block_count];
     let mut tarjan_stack: Vec<u32> = Vec::with_capacity(block_count);
-    let mut loop_headers: Vec<usize> = Vec::new();
-    let mut loop_parents: Vec<u32> = Vec::new();
-    let mut loop_member_offsets: Vec<usize> = vec![0];
-    let mut loop_members: Vec<usize> = Vec::new();
     let mut innermost_loop: Vec<u32> = vec![NO_INDEX; block_count];
     let mut header_loop: Vec<u32> = vec![NO_INDEX; block_count];
+
+    #[derive(Clone, Copy)]
+    struct LoopRecord {
+        header: usize,
+        parent: u32,
+        members_start: usize,
+        members_end: usize,
+    }
 
     struct DiscoveryContext<'a, Op> {
         entry_idx: usize,
@@ -872,11 +876,8 @@ fn compute_loop_contiguous_rpo<Op>(
         indices: &'a mut [u32],
         lowlink: &'a mut [u32],
         on_stack: &'a mut [bool],
-        tarjan_stack: &'a mut Vec<u32>,
-        loop_headers: &'a mut Vec<usize>,
-        loop_parents: &'a mut Vec<u32>,
-        loop_member_offsets: &'a mut Vec<usize>,
-        loop_members: &'a mut Vec<usize>,
+        loops: Vec<LoopRecord>,
+        loop_members: Vec<usize>,
         innermost_loop: &'a mut [u32],
         header_loop: &'a mut [u32],
     }
@@ -885,6 +886,7 @@ fn compute_loop_contiguous_rpo<Op>(
         vertex_index: usize,
         region_stamp: u32,
         context: &mut DiscoveryContext<'_, Op>,
+        tarjan_stack: &mut Vec<u32>,
         next_dfs_index: &mut u32,
         scc_offsets: &mut Vec<usize>,
         scc_nodes: &mut Vec<usize>,
@@ -893,9 +895,7 @@ fn compute_loop_contiguous_rpo<Op>(
         *next_dfs_index += 1;
         context.indices[vertex_index] = dfs_index;
         context.lowlink[vertex_index] = dfs_index;
-        context
-            .tarjan_stack
-            .push(u32::try_from(vertex_index).expect("block index fits u32"));
+        tarjan_stack.push(u32::try_from(vertex_index).expect("block index fits u32"));
         context.on_stack[vertex_index] = true;
 
         for_each_terminator_succ(&context.blocks[vertex_index].terminator, |succ_id| {
@@ -910,6 +910,7 @@ fn compute_loop_contiguous_rpo<Op>(
                     target_index,
                     region_stamp,
                     context,
+                    tarjan_stack,
                     next_dfs_index,
                     scc_offsets,
                     scc_nodes,
@@ -927,7 +928,7 @@ fn compute_loop_contiguous_rpo<Op>(
         if context.lowlink[vertex_index] == context.indices[vertex_index] {
             let start = scc_nodes.len();
             loop {
-                let popped_index = context.tarjan_stack.pop().unwrap() as usize;
+                let popped_index = tarjan_stack.pop().unwrap() as usize;
                 context.on_stack[popped_index] = false;
                 scc_nodes.push(popped_index);
                 if popped_index == vertex_index {
@@ -946,6 +947,7 @@ fn compute_loop_contiguous_rpo<Op>(
         region: &[usize],
         parent_loop: u32,
         context: &mut DiscoveryContext<'_, Op>,
+        tarjan_stack: &mut Vec<u32>,
     ) -> bool {
         if region.len() < 2 {
             return true;
@@ -957,7 +959,7 @@ fn compute_loop_contiguous_rpo<Op>(
             context.indices[vertex_index] = NO_INDEX;
             context.on_stack[vertex_index] = false;
         }
-        context.tarjan_stack.clear();
+        tarjan_stack.clear();
         let mut next_dfs_index = 0u32;
         let mut scc_offsets: Vec<usize> = vec![0];
         let mut scc_nodes: Vec<usize> = Vec::new();
@@ -968,6 +970,7 @@ fn compute_loop_contiguous_rpo<Op>(
                     vertex_index,
                     region_stamp,
                     context,
+                    tarjan_stack,
                     &mut next_dfs_index,
                     &mut scc_offsets,
                     &mut scc_nodes,
@@ -1003,23 +1006,28 @@ fn compute_loop_contiguous_rpo<Op>(
             let Some(header_index) = header else {
                 return false;
             };
-            let loop_index = u32::try_from(context.loop_headers.len()).expect("loop id fits u32");
+            let loop_index = u32::try_from(context.loops.len()).expect("loop id fits u32");
             for &vertex_index in scc {
                 context.innermost_loop[vertex_index] = loop_index;
             }
             // A node can only be the header of one loop because `header_index` is excluded below.
             context.header_loop[header_index] = loop_index;
-            context.loop_headers.push(header_index);
-            context.loop_parents.push(parent_loop);
+            let members_start = context.loop_members.len();
             context.loop_members.extend_from_slice(scc);
-            context.loop_member_offsets.push(context.loop_members.len());
+            let members_end = context.loop_members.len();
+            context.loops.push(LoopRecord {
+                header: header_index,
+                parent: parent_loop,
+                members_start,
+                members_end,
+            });
 
             let inner_region: Vec<usize> = scc
                 .iter()
                 .copied()
                 .filter(|&vertex_index| vertex_index != header_index)
                 .collect();
-            if !discover_loops(&inner_region, loop_index, context) {
+            if !discover_loops(&inner_region, loop_index, context, tarjan_stack) {
                 return false;
             }
         }
@@ -1027,7 +1035,7 @@ fn compute_loop_contiguous_rpo<Op>(
     }
 
     let reachable_nodes: Vec<usize> = (0..block_count).filter(|&idx| reachable[idx]).collect();
-    {
+    let (loops, loop_members) = {
         let mut discovery = DiscoveryContext {
             entry_idx,
             blocks,
@@ -1040,31 +1048,31 @@ fn compute_loop_contiguous_rpo<Op>(
             indices: &mut indices,
             lowlink: &mut lowlink,
             on_stack: &mut on_stack,
-            tarjan_stack: &mut tarjan_stack,
-            loop_headers: &mut loop_headers,
-            loop_parents: &mut loop_parents,
-            loop_member_offsets: &mut loop_member_offsets,
-            loop_members: &mut loop_members,
+            loops: Vec::new(),
+            loop_members: Vec::new(),
             innermost_loop: &mut innermost_loop,
             header_loop: &mut header_loop,
         };
-        if !discover_loops(&reachable_nodes, NO_INDEX, &mut discovery) {
+        if !discover_loops(
+            &reachable_nodes,
+            NO_INDEX,
+            &mut discovery,
+            &mut tarjan_stack,
+        ) {
             return None;
         }
-    }
+        (discovery.loops, discovery.loop_members)
+    };
 
     struct EmitContext<'a, Op> {
         blocks: &'a [CfgBlock<Op>],
         by_id: &'a FlatIdMap<CfgBlockId, usize>,
         reachable: &'a [bool],
-        loop_headers: &'a [usize],
-        loop_parents: &'a [u32],
-        loop_member_offsets: &'a [usize],
+        loops: &'a [LoopRecord],
         loop_members: &'a [usize],
         innermost_loop: &'a [u32],
         header_loop: &'a [u32],
         visited_unit: &'a mut [bool],
-        order: &'a mut Vec<CfgBlockId>,
     }
 
     fn unit_in_scope<Op>(
@@ -1077,11 +1085,11 @@ fn compute_loop_contiguous_rpo<Op>(
             return Some(vertex_index);
         }
         while current_loop != NO_INDEX {
-            let parent_loop = context.loop_parents[current_loop as usize];
-            if parent_loop == scope_loop {
-                return Some(context.loop_headers[current_loop as usize]);
+            let record = context.loops[current_loop as usize];
+            if record.parent == scope_loop {
+                return Some(record.header);
             }
-            current_loop = parent_loop;
+            current_loop = record.parent;
         }
         None
     }
@@ -1098,11 +1106,10 @@ fn compute_loop_contiguous_rpo<Op>(
         context.visited_unit[unit_index] = true;
         let child_loop = context.header_loop[unit_index];
         let is_child_loop =
-            child_loop != NO_INDEX && context.loop_parents[child_loop as usize] == scope_loop;
+            child_loop != NO_INDEX && context.loops[child_loop as usize].parent == scope_loop;
         if is_child_loop {
-            let start = context.loop_member_offsets[child_loop as usize];
-            let end = context.loop_member_offsets[child_loop as usize + 1];
-            for member_offset in start..end {
+            let record = context.loops[child_loop as usize];
+            for member_offset in record.members_start..record.members_end {
                 let member_index = context.loop_members[member_offset];
                 for_each_terminator_succ(&context.blocks[member_index].terminator, |succ_id| {
                     let Some(&target_index) = context.by_id.get(&succ_id) else {
@@ -1136,7 +1143,12 @@ fn compute_loop_contiguous_rpo<Op>(
         unit_postorder.push(unit_index);
     }
 
-    fn emit_scope_rpo<Op>(scope_loop: u32, scope_entry: usize, context: &mut EmitContext<'_, Op>) {
+    fn emit_scope_rpo<Op>(
+        scope_loop: u32,
+        scope_entry: usize,
+        context: &mut EmitContext<'_, Op>,
+        order: &mut Vec<CfgBlockId>,
+    ) {
         let Some(root_unit) = unit_in_scope(scope_entry, scope_loop, context) else {
             return;
         };
@@ -1149,11 +1161,11 @@ fn compute_loop_contiguous_rpo<Op>(
         }
         for &unit_index in unit_postorder.iter().rev() {
             let child_loop = context.header_loop[unit_index];
-            if child_loop != NO_INDEX && context.loop_parents[child_loop as usize] == scope_loop {
-                let child_header = context.loop_headers[child_loop as usize];
-                emit_scope_rpo(child_loop, child_header, context);
+            if child_loop != NO_INDEX && context.loops[child_loop as usize].parent == scope_loop {
+                let child_header = context.loops[child_loop as usize].header;
+                emit_scope_rpo(child_loop, child_header, context, order);
             } else {
-                context.order.push(context.blocks[unit_index].id);
+                order.push(context.blocks[unit_index].id);
             }
         }
     }
@@ -1164,16 +1176,13 @@ fn compute_loop_contiguous_rpo<Op>(
         blocks,
         by_id,
         reachable,
-        loop_headers: &loop_headers,
-        loop_parents: &loop_parents,
-        loop_member_offsets: &loop_member_offsets,
+        loops: &loops,
         loop_members: &loop_members,
         innermost_loop: &innermost_loop,
         header_loop: &header_loop,
         visited_unit: &mut visited_unit,
-        order: &mut order,
     };
-    emit_scope_rpo(NO_INDEX, entry_idx, &mut emit_context);
+    emit_scope_rpo(NO_INDEX, entry_idx, &mut emit_context, &mut order);
     Some(order)
 }
 
