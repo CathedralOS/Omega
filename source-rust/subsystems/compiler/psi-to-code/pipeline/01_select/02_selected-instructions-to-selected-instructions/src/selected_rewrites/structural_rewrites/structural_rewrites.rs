@@ -146,15 +146,16 @@ impl StructuralRewrite {
                         // The surviving intervals name this exact input until we rewrite it.
                         let ranges =
                             crate::aegraph::EntryRanges::for_machine(contracts, function.machine);
-                        if crate::aegraph::optimize_function_aegraph_with_scratch(
+                        if aegraph_scratch.optimize_function(
                             function,
-                            environment,
-                            &keys,
-                            class,
-                            ranges,
-                            &model,
-                            machine,
-                            aegraph_scratch,
+                            crate::aegraph::AeGraphTarget {
+                                environment,
+                                keys: &keys,
+                                gpr64_class: class,
+                                proved_value_ranges: ranges,
+                                model: &model,
+                                machine,
+                            },
                         ) {
                             selected_instructions::compaction::prune_dead_metadata(function);
                             selected_instructions::compaction::renumber_function(function);

@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn pre_fused_integer_rows_can_split_only_when_both_rows_are_legal() {
-        use crate::aegraph::{EmitRows, RegionScratch, optimize_pure_region};
+        use crate::aegraph::{EmitRows, RegionContext, RegionScratch};
         use register_environment::baseline_target_register_environment;
         use selected_instructions::{SelectedInstructionId, SelectedInstructionProvenance};
         use target::NativeTarget;
@@ -276,21 +276,22 @@ mod tests {
             rows.vec.add_u32x4 = if available { add } else { None };
             let mut next_instruction = 2;
             let mut next_register = 6;
-            let candidate = optimize_pure_region(
+            let candidate = scratch.optimize_pure_region(
                 &region,
-                None,
-                6,
-                &[1; 6],
-                &[None; 6],
-                &[None; 6],
-                &[true; 6],
-                &rows,
-                &model,
-                gpr,
-                &mut next_instruction,
-                &mut next_register,
+                RegionContext {
+                    known_flags: None,
+                    virtual_register_capacity: 6,
+                    total_uses: &[1; 6],
+                    known_consts: &[None; 6],
+                    entry_ranges: &[None; 6],
+                    entry_range_lanes: None,
+                    is_vec128: &[true; 6],
+                    emit_rows: &rows,
+                    model: &model,
+                    gpr64_class: gpr,
+                },
+                (&mut next_instruction, &mut next_register),
                 &mut Vec::new(),
-                &mut scratch,
                 #[cfg(feature = "dag-profile")]
                 None,
                 #[cfg(feature = "dag-bytes")]
@@ -361,7 +362,7 @@ mod tests {
 
     #[test]
     fn x86_shared_product_must_pay_for_every_live_output_copy() {
-        use crate::aegraph::{EmitRows, RegionScratch, optimize_pure_region};
+        use crate::aegraph::{EmitRows, RegionContext, RegionScratch};
         use register_environment::baseline_target_register_environment;
         use selected_instructions::{SelectedInstructionId, SelectedInstructionProvenance};
         use target::NativeTarget;
@@ -407,21 +408,22 @@ mod tests {
             uses[..2].fill(count);
             let mut next_instruction = count;
             let mut next_register = count + 2;
-            let result = optimize_pure_region(
+            let result = RegionScratch::new(capacity).optimize_pure_region(
                 &region,
-                None,
-                capacity,
-                &uses,
-                &vec![None; capacity],
-                &vec![None; capacity],
-                &vec![true; capacity],
-                &rows,
-                &model,
-                gpr,
-                &mut next_instruction,
-                &mut next_register,
+                RegionContext {
+                    known_flags: None,
+                    virtual_register_capacity: capacity,
+                    total_uses: &uses,
+                    known_consts: &vec![None; capacity],
+                    entry_ranges: &vec![None; capacity],
+                    entry_range_lanes: None,
+                    is_vec128: &vec![true; capacity],
+                    emit_rows: &rows,
+                    model: &model,
+                    gpr64_class: gpr,
+                },
+                (&mut next_instruction, &mut next_register),
                 &mut Vec::new(),
-                &mut RegionScratch::new(capacity),
                 #[cfg(feature = "dag-profile")]
                 None,
                 #[cfg(feature = "dag-bytes")]
@@ -445,7 +447,7 @@ mod tests {
 
     #[test]
     fn removing_one_vector_copy_reports_the_deployment_latency() {
-        use crate::aegraph::{EmitRows, RegionScratch, optimize_pure_region};
+        use crate::aegraph::{EmitRows, RegionContext, RegionScratch};
         use register_environment::baseline_target_register_environment;
         use selected_instructions::{SelectedInstructionId, SelectedInstructionProvenance};
         use target::NativeTarget;
@@ -470,27 +472,29 @@ mod tests {
             });
             let mut next_instruction = 2;
             let mut next_register = 3;
-            let (selected, saving) = optimize_pure_region(
-                &region,
-                None,
-                3,
-                &[1; 3],
-                &[None; 3],
-                &[None; 3],
-                &[true; 3],
-                &rows,
-                &TargetCostModel::for_target(target),
-                gpr,
-                &mut next_instruction,
-                &mut next_register,
-                &mut Vec::new(),
-                &mut RegionScratch::new(3),
-                #[cfg(feature = "dag-profile")]
-                None,
-                #[cfg(feature = "dag-bytes")]
-                None,
-            )
-            .expect("a single copy issues less work");
+            let (selected, saving) = RegionScratch::new(3)
+                .optimize_pure_region(
+                    &region,
+                    RegionContext {
+                        known_flags: None,
+                        virtual_register_capacity: 3,
+                        total_uses: &[1; 3],
+                        known_consts: &[None; 3],
+                        entry_ranges: &[None; 3],
+                        entry_range_lanes: None,
+                        is_vec128: &[true; 3],
+                        emit_rows: &rows,
+                        model: &TargetCostModel::for_target(target),
+                        gpr64_class: gpr,
+                    },
+                    (&mut next_instruction, &mut next_register),
+                    &mut Vec::new(),
+                    #[cfg(feature = "dag-profile")]
+                    None,
+                    #[cfg(feature = "dag-bytes")]
+                    None,
+                )
+                .expect("a single copy issues less work");
             assert_eq!(selected.len(), 1);
             assert_eq!(saving, saved_cycles, "{target:?}");
         }

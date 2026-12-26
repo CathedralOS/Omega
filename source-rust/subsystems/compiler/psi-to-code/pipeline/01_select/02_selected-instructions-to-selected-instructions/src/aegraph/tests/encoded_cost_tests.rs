@@ -48,21 +48,22 @@ fn optimize_with_range<const REGISTERS: usize>(
     let mut ranges = [None; REGISTERS];
     ranges[0] = input_range;
     let mut scratch = Vec::new();
-    let proposal = optimize_pure_region(
+    let proposal = RegionScratch::new(REGISTERS).optimize_pure_region(
         &region,
-        None,
-        REGISTERS,
-        &uses,
-        &known,
-        &ranges,
-        &[false; REGISTERS],
-        &rows,
-        &TargetCostModel::for_architecture(target.architecture),
-        class,
-        &mut next_instruction,
-        &mut next_register,
+        RegionContext {
+            known_flags: None,
+            virtual_register_capacity: REGISTERS,
+            total_uses: &uses,
+            known_consts: &known,
+            entry_ranges: &ranges,
+            entry_range_lanes: None,
+            is_vec128: &[false; REGISTERS],
+            emit_rows: &rows,
+            model: &TargetCostModel::for_architecture(target.architecture),
+            gpr64_class: class,
+        },
+        (&mut next_instruction, &mut next_register),
         &mut scratch,
-        &mut RegionScratch::new(REGISTERS),
         #[cfg(feature = "dag-profile")]
         None,
         #[cfg(feature = "dag-bytes")]
@@ -155,27 +156,29 @@ fn equal_addends_after_rebuild_preserve_both_exact_actions() {
     let region = [immediate, addition];
     let mut ranges = [None; 4];
     ranges[0] = operation_evidence::value_ranges::ValueRange::new(65536, 65536);
-    let (selected, _) = optimize_pure_region(
-        &region,
-        None,
-        4,
-        &[1, 2, 1, 1],
-        &[None; 4],
-        &ranges,
-        &[false; 4],
-        &rows,
-        &TargetCostModel::for_architecture(target.architecture),
-        class,
-        &mut 2,
-        &mut 4,
-        &mut Vec::new(),
-        &mut RegionScratch::new(4),
-        #[cfg(feature = "dag-profile")]
-        None,
-        #[cfg(feature = "dag-bytes")]
-        None,
-    )
-    .expect("both demanded outputs must remain extractable");
+    let (selected, _) = RegionScratch::new(4)
+        .optimize_pure_region(
+            &region,
+            RegionContext {
+                known_flags: None,
+                virtual_register_capacity: 4,
+                total_uses: &[1, 2, 1, 1],
+                known_consts: &[None; 4],
+                entry_ranges: &ranges,
+                entry_range_lanes: None,
+                is_vec128: &[false; 4],
+                emit_rows: &rows,
+                model: &TargetCostModel::for_architecture(target.architecture),
+                gpr64_class: class,
+            },
+            (&mut 2, &mut 4),
+            &mut Vec::new(),
+            #[cfg(feature = "dag-profile")]
+            None,
+            #[cfg(feature = "dag-bytes")]
+            None,
+        )
+        .expect("both demanded outputs must remain extractable");
     let tokens = |instructions: &[SelectedInstruction]| {
         let mut identities = instructions
             .iter()

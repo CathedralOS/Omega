@@ -229,58 +229,60 @@ pub(super) fn collect(
     equivs: &mut Vec<(EClassId, ENode)>,
     unions: &mut Vec<(EClassId, EClassId)>,
 ) {
-    let mut scratch = KnownBitsScratch::default();
-    collect_with_scratch(eg, &mut scratch, equivs, unions);
+    KnownBitsScratch::default().collect(eg, equivs, unions);
 }
 
-pub(super) fn collect_with_scratch(
-    eg: &AeGraph,
-    scratch: &mut KnownBitsScratch,
-    equivs: &mut Vec<(EClassId, ENode)>,
-    unions: &mut Vec<(EClassId, EClassId)>,
-) {
-    let class_count = eg.class_count();
-    if class_count == 0 {
-        return;
-    }
-    scratch.facts.clear();
-    scratch.facts.resize(class_count, KnownBits::default());
-    eg.topological_order_into(
-        &mut scratch.topo_state,
-        &mut scratch.topo_stack,
-        &mut scratch.topo_order,
-    );
-    let facts = &mut scratch.facts;
-    for &class in &scratch.topo_order {
-        let nodes = eg.class_nodes(class);
-        if !nodes
-            .first()
-            .is_some_and(|&id| eg.node(id).reg_class() == RegFileClass::Gpr)
-        {
-            continue;
+impl KnownBitsScratch {
+    pub(super) fn collect(
+        &mut self,
+        eg: &AeGraph,
+        equivs: &mut Vec<(EClassId, ENode)>,
+        unions: &mut Vec<(EClassId, EClassId)>,
+    ) {
+        let scratch = self;
+        let class_count = eg.class_count();
+        if class_count == 0 {
+            return;
         }
-        let get = |id| facts[eg.find_const(id).0 as usize];
-        let mut result = eg
-            .value_range(class)
-            .and_then(|range| {
-                Some(KnownBits::from_bounds(
-                    u64::try_from(range.min).ok()?,
-                    u64::try_from(range.max).ok()?,
-                ))
-            })
-            .unwrap_or_default();
-        for &id in nodes {
-            let node = eg.node(id);
-            let bits = KnownBits::transfer(node, get);
-            result.known_zeros |= bits.known_zeros;
-            result.known_ones |= bits.known_ones;
-            collect_identities(node, class, get, equivs, unions);
+        scratch.facts.clear();
+        scratch.facts.resize(class_count, KnownBits::default());
+        eg.topological_order_into(
+            &mut scratch.topo_state,
+            &mut scratch.topo_stack,
+            &mut scratch.topo_order,
+        );
+        let facts = &mut scratch.facts;
+        for &class in &scratch.topo_order {
+            let nodes = eg.class_nodes(class);
+            if !nodes
+                .first()
+                .is_some_and(|&id| eg.node(id).reg_class() == RegFileClass::Gpr)
+            {
+                continue;
+            }
+            let get = |id| facts[eg.find_const(id).0 as usize];
+            let mut result = eg
+                .value_range(class)
+                .and_then(|range| {
+                    Some(KnownBits::from_bounds(
+                        u64::try_from(range.min).ok()?,
+                        u64::try_from(range.max).ok()?,
+                    ))
+                })
+                .unwrap_or_default();
+            for &id in nodes {
+                let node = eg.node(id);
+                let bits = KnownBits::transfer(node, get);
+                result.known_zeros |= bits.known_zeros;
+                result.known_ones |= bits.known_ones;
+                collect_identities(node, class, get, equivs, unions);
+            }
+            result = result.sanitize();
+            if result.known_zeros | result.known_ones == u64::MAX && eg.const_val(class).is_none() {
+                equivs.push((class, ENode::Const(result.known_ones)));
+            }
+            facts[class.0 as usize] = result;
         }
-        result = result.sanitize();
-        if result.known_zeros | result.known_ones == u64::MAX && eg.const_val(class).is_none() {
-            equivs.push((class, ENode::Const(result.known_ones)));
-        }
-        facts[class.0 as usize] = result;
     }
 }
 
