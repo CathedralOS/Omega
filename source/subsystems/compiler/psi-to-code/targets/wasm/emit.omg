@@ -3500,6 +3500,18 @@ public machine validate_function_wasm_ops(
                             stack_vals,
                             ctrl_frames
                         ),
+                    |atomics|::OP_I32_GE_S ->
+                        check_binary_op(
+                            checker_state,
+                            |atomics|::VALTYPE_I32,
+                            |atomics|::VALTYPE_I32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
                     |atomics|::OP_I32_GE_U ->
                         check_binary_op(
                             checker_state,
@@ -3669,6 +3681,18 @@ public machine validate_function_wasm_ops(
                             ctrl_frames
                         ),
                     |atomics|::OP_I64_LT_S ->
+                        check_binary_op(
+                            checker_state,
+                            |atomics|::VALTYPE_I64,
+                            |atomics|::VALTYPE_I32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_I64_GT_S ->
                         check_binary_op(
                             checker_state,
                             |atomics|::VALTYPE_I64,

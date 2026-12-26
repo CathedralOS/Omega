@@ -1,9 +1,10 @@
 // 1:1 port of `targets/wasm/src/peephole.rs`: in-place O(N) stack-prefix
 // compaction of lowered Wasm function bodies (`local.set`/`local.get` ->
 // `local.tee`, `local.tee`/`drop` -> `local.set`, `local.tee`/`local.set` ->
-// `local.set`, dead constant/local drop elision, and identity `local.get`/
-// `local.set`/`local.tee` elision on valid locals) without hiding invalid local
-// indices from binary validation.
+// `local.set`, dead constant/local drop elision, identity `local.get`/
+// `local.set`/`local.tee` elision on valid locals, integer `<cmp>; i32.eqz`
+// inversion, and zero-constant `i32.eq`/`i64.eq` -> `eqz` folding) without
+// hiding invalid local indices from binary validation.
 
 use lowering/atomics_and_memory64.omg as am;
 
@@ -19,12 +20,20 @@ machine invert_int_compare(
     match kind {
         |am|::OP_I32_EQ -> |am|::OP_I32_NE,
         |am|::OP_I32_NE -> |am|::OP_I32_EQ,
+        |am|::OP_I32_LT_S -> |am|::OP_I32_GE_S,
+        |am|::OP_I32_GE_S -> |am|::OP_I32_LT_S,
+        |am|::OP_I32_GT_S -> |am|::OP_I32_LE_S,
+        |am|::OP_I32_LE_S -> |am|::OP_I32_GT_S,
         |am|::OP_I32_LT_U -> |am|::OP_I32_GE_U,
         |am|::OP_I32_GE_U -> |am|::OP_I32_LT_U,
         |am|::OP_I32_GT_U -> |am|::OP_I32_LE_U,
         |am|::OP_I32_LE_U -> |am|::OP_I32_GT_U,
         |am|::OP_I64_EQ -> |am|::OP_I64_NE,
         |am|::OP_I64_NE -> |am|::OP_I64_EQ,
+        |am|::OP_I64_LT_S -> |am|::OP_I64_GE_S,
+        |am|::OP_I64_GE_S -> |am|::OP_I64_LT_S,
+        |am|::OP_I64_GT_S -> |am|::OP_I64_LE_S,
+        |am|::OP_I64_LE_S -> |am|::OP_I64_GT_S,
         |am|::OP_I64_LT_U -> |am|::OP_I64_GE_U,
         |am|::OP_I64_GE_U -> |am|::OP_I64_LT_U,
         |am|::OP_I64_GT_U -> |am|::OP_I64_LE_U,
@@ -63,6 +72,14 @@ machine compact_step_loop(
                     transition {
                         current.kind == |am|::OP_I32_EQZ && inverted_cmp != prev.kind -> {
                             ops[prev_idx] = |am|::wasm_op_simple(inverted_cmp);
+                            compact_step_loop(ops, op_count, local_count, read_off + 1u64, written)
+                        },
+                        prev.kind == |am|::OP_I32_CONST && prev.imm_u32 == 0u32 && current.kind == |am|::OP_I32_EQ -> {
+                            ops[prev_idx] = |am|::wasm_op_simple(|am|::OP_I32_EQZ);
+                            compact_step_loop(ops, op_count, local_count, read_off + 1u64, written)
+                        },
+                        prev.kind == |am|::OP_I64_CONST && prev.imm_u64 == 0u64 && current.kind == |am|::OP_I64_EQ -> {
+                            ops[prev_idx] = |am|::wasm_op_simple(|am|::OP_I64_EQZ);
                             compact_step_loop(ops, op_count, local_count, read_off + 1u64, written)
                         },
                         prev.kind == |am|::OP_LOCAL_SET && current.kind == |am|::OP_LOCAL_GET && same_local -> {
