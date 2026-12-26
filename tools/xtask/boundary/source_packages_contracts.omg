@@ -58,18 +58,6 @@ machine build_result_path(
     "build/evaluation/result"
 }
 
-machine demands_path(
-) -> @[u8]
-    reaches none {
-    "source-to-psi/compile_time_invocations/demands_and_frontier"
-}
-
-machine handoff_path(
-) -> @[u8]
-    reaches none {
-    "source-to-psi/driver/registered_tests_and_package_handoff"
-}
-
 machine selection_path(
 ) -> @[u8]
     reaches none {
@@ -843,9 +831,6 @@ machine permits_compiler_pair_part_one(
         tail,
         "/executed_bindings.omg"
     ) || |byte_buffers|::slice_equal(tail, "/executed_bindings_test.omg")) && reads_one(has_imported, imported, "binding_names.omg")))) || (|byte_buffers|::slice_equal(
-        consumer,
-        handoff_path()
-    ) && |byte_buffers|::slice_equal(input, demands_path()) && reads_one(has_imported, imported, "demands.omg")) || (|byte_buffers|::slice_equal(
         consumer,
         "facade/build_entry"
     ) && |byte_buffers|::slice_equal(input, "source-to-psi/representations/typed-trees/type_records/type_system_indices") && reads_one(

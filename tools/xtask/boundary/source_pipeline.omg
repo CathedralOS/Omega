@@ -1813,8 +1813,7 @@ machine aligned_bucket_allowlist_text(
             "access, closed-predicates, default-integer-layouts, descriptors, execution, invocations, proofs, references, scalars, storage, storage-bounds, structural, supply, verifiers, work",
         6u64 ->
             "calls, candidates_and_scopes, constants, demand_order, demanded_values, demands_and_frontier, domain_access_plans, fixed_layouts, orchestration",
-        7u64 ->
-            "advisories, compile_build, compile_product, parse_source_batch, registered_tests_and_package_handoff, resolve_and_type, rewrite_analysis, source_batch",
+        7u64 -> "advisories, compile_product, parse_source_batch, rewrite_analysis, source_batch",
         8u64 -> "declarations, lookup_and_source_queries, source_inputs, symbol-table",
         9u64 -> "callables, definitions, expressions, proofs, selection, services, storage, type_records",
         10u64 -> "assembly, contracts, declarations, errors, expressions, literals, parameters, patterns, statements, token_input, transitions, types",

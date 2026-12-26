@@ -784,7 +784,6 @@
 72 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/validation/validation.omg
 72 source/subsystems/compiler/source-to-psi/compile_time_invocations/orchestration/constants.omg
 80 source/subsystems/compiler/source-to-psi/compile_time_invocations/orchestration/fixed_layouts.omg
-56 source/subsystems/compiler/source-to-psi/driver/compile_build/compile_build.omg
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/entry_contracts.omg
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/entry_shapes.omg
 68 source/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_files/parsed_unit_table.omg
