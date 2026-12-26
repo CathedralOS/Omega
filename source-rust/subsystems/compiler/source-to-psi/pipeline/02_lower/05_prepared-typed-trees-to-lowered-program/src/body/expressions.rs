@@ -4,11 +4,23 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CompletedValueCapture;
 
+use std::sync::Arc;
+
 use super::{DomainInstance, Policy, Statement, Strict, ValueType};
 use crate::SourceOrigin;
 use semantic_vocabulary::{
     IntegerValue, MachineId, Proposition, StructuralFieldId, StructuralTypeId, ValueId,
 };
+
+pub(crate) fn mutate_arc_slice<T: Clone>(slice: &mut Arc<[T]>, f: impl FnOnce(&mut [T])) {
+    if let Some(items) = Arc::get_mut(slice) {
+        f(items);
+    } else {
+        let mut owned = slice.to_vec();
+        f(&mut owned);
+        *slice = Arc::from(owned);
+    }
+}
 
 /// A temporary belongs to one machine and one producing expression. Keep
 /// the complete arena coordinate after the frontend drops its expression nodes.
@@ -60,9 +72,9 @@ pub enum AtomicOperation {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AtomicAccess {
-    pub place: Box<Expression>,
+    pub place: Arc<Expression>,
     pub event: terminal_psi::AtomicAccessEvent<usize>,
-    pub operands: Vec<Expression>,
+    pub operands: Arc<[Expression]>,
     pub result: language_core::atomic::AtomicExpressionResultCustody,
     /// What a read-modify-write on a cell whose resident has domains must
     /// establish of the value it installs: the predicates a cast adding
@@ -74,15 +86,15 @@ pub struct AtomicAccess {
 /// them reads them (`establish_domains`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResidentEstablishment {
-    pub clauses: Vec<Proposition>,
-    pub const_values: Vec<ValueId>,
+    pub clauses: Arc<[Proposition]>,
+    pub const_values: Arc<[ValueId]>,
     pub stated: Option<terminal_check_tables::program::EstablishedCondition>,
 }
 
 impl AtomicOperation {
     pub(crate) fn inputs(&self) -> impl Iterator<Item = &Expression> {
         let (place, operands) = match self {
-            Self::Access(access) => (Some(access.place.as_ref()), access.operands.as_slice()),
+            Self::Access(access) => (Some(access.place.as_ref()), access.operands.as_ref()),
             Self::Fence(_) => (None, &[][..]),
         };
         place.into_iter().chain(operands)
@@ -120,19 +132,19 @@ pub enum DescriptorControlOperation {
     ReloadSegmentDescriptors {
         kind: language_core::descriptor_tables::SegmentReload,
         entries: u16,
-        gdt: Box<Expression>,
-        selector: Box<Expression>,
-        scratch: Box<Expression>,
+        gdt: Arc<Expression>,
+        selector: Arc<Expression>,
+        scratch: Arc<Expression>,
         source_service: semantic_vocabulary::ServiceReachId,
         service: semantic_vocabulary::ServiceId,
     },
     ActivateTaskRegister {
         entries: u16,
-        gdt: Box<Expression>,
-        task_state: Box<Expression>,
+        gdt: Arc<Expression>,
+        task_state: Arc<Expression>,
         task_state_access: language_core::ReferenceAccess,
-        selector: Box<Expression>,
-        scratch: Box<Expression>,
+        selector: Arc<Expression>,
+        scratch: Arc<Expression>,
         source_service: semantic_vocabulary::ServiceReachId,
         service: semantic_vocabulary::ServiceId,
     },
@@ -188,8 +200,8 @@ impl DescriptorControlOperation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CollectionContract {
     pub primitive: language_core::sealed_intrinsics::CollectionPrimitive,
-    pub requires: Vec<Proposition>,
-    pub ensures: Vec<Proposition>,
+    pub requires: Arc<[Proposition]>,
+    pub ensures: Arc<[Proposition]>,
     pub extent: Option<semantic_vocabulary::ScalarTerm>,
 }
 
@@ -201,8 +213,8 @@ pub enum BorrowWindow {
         end: u64,
     },
     Runtime {
-        start: Box<Expression>,
-        end: Box<Expression>,
+        start: Arc<Expression>,
+        end: Arc<Expression>,
     },
 }
 
@@ -215,7 +227,7 @@ pub enum ExpressionKind {
     /// Value-producing inline assembly read (`in`, `read_cr*`, `rdmsr`, `pushfq`, system registers).
     RegisterAccess {
         operation: language_core::inline_assembly::AsmRegisterOperation,
-        inputs: Vec<Expression>,
+        inputs: Arc<[Expression]>,
         source_service: Option<semantic_vocabulary::ServiceReachId>,
         service: Option<semantic_vocabulary::ServiceId>,
     },
@@ -225,35 +237,35 @@ pub enum ExpressionKind {
     /// Read only by the mathematical signature; emits no runtime op.
     Applied {
         head: AppliedHead,
-        machines: Vec<PassedMachine>,
-        arguments: Vec<Expression>,
+        machines: Arc<[PassedMachine]>,
+        arguments: Arc<[Expression]>,
     },
     /// Fact-only theorem application without a runtime call (`source` is a
     /// proof parameter or a pure named theorem machine).
     TheoremApplication {
         source: terminal_psi::TheoremSource,
-        arguments: Vec<Expression>,
+        arguments: Arc<[Expression]>,
         /// Field path for each proof-parameter argument (empty for scalars or
         /// named theorem machines).
-        fields: Vec<Vec<semantic_vocabulary::CanonicalStructuralPathSegment>>,
+        fields: Arc<[Arc<[semantic_vocabulary::CanonicalStructuralPathSegment]>]>,
         /// Sum parameter for each sum subject of a proof parameter (empty for
         /// named theorem machines).
-        sums: Vec<Expression>,
+        sums: Arc<[Expression]>,
         /// Proof arguments for the applied theorem's own proof parameters
         /// (e.g. `inner` in `Step::<inner>(n)`).
-        instantiation: Vec<terminal_psi::TheoremSource>,
+        instantiation: Arc<[terminal_psi::TheoremSource]>,
     },
     /// Reference to an enclosing match's already-captured place.
     SavedSubject(arena::Handle<crate::body::expressions::CompletedValueCapture>),
     /// Requires prior nominal domain evidence for `subject` even if `predicate` does not read it.
     TestMembership {
-        subject: Box<Expression>,
+        subject: Arc<Expression>,
         domain: DomainInstance,
-        predicate: Box<Expression>,
+        predicate: Arc<Expression>,
     },
     Integer(IntegerValue),
     /// Fixed-width integer literal exceeding `i128`/`u128`.
-    WideInteger(Box<bignum::BigInt>),
+    WideInteger(Arc<bignum::BigInt>),
     /// Exact IEEE float value rounded once at its target type.
     Float(semantic_vocabulary::IeeeFloatValue),
     Boolean(bool),
@@ -265,32 +277,34 @@ pub enum ExpressionKind {
         descriptor: semantic_vocabulary::MachineDescriptorId,
     },
     /// Immutable byte slice literal.
-    ByteLiteral(Vec<u8>),
+    ByteLiteral(Arc<[u8]>),
     /// Queries a storage location without changing its borrow or projection.
     StorageLocation {
         query: terminal_psi::StorageLocationQuery,
-        place: Box<Expression>,
+        place: Arc<Expression>,
         home: Option<std::sync::Arc<str>>,
         first_element: Option<StructuralTypeId>,
-        first_element_contract: Option<Box<CollectionContract>>,
+        first_element_contract: Option<Arc<CollectionContract>>,
     },
     /// Builtin collection length/measure query. Always evaluates `base` even
     /// when the length is statically known; neither moves nor borrows backing.
     CollectionMeasure {
-        base: Box<Expression>,
+        base: Arc<Expression>,
         measure: crate::declaration_selection::CollectionMeasure,
     },
     PackedInteger {
-        obligations: Vec<(
-            language_core::cpu_features::CpuFeature,
-            language_core::cpu_features::CpuFeaturePolicy,
-        )>,
+        obligations: Arc<
+            [(
+                language_core::cpu_features::CpuFeature,
+                language_core::cpu_features::CpuFeaturePolicy,
+            )],
+        >,
         operation: PackedIntegerOperation,
-        operands: Vec<Expression>,
+        operands: Arc<[Expression]>,
     },
     /// Tests a predicate on a borrowed byte view (tied to the view, not its whole backing).
     ByteSequencePredicate {
-        base: Box<Expression>,
+        base: Arc<Expression>,
         predicate: semantic_vocabulary::ByteSequencePredicate,
     },
     /// Erased declaration application whose value leaves reference body slots.
@@ -302,66 +316,66 @@ pub enum ExpressionKind {
     /// Reads one byte from a borrowed byte view at `index`, requiring
     /// `index < length` (`ByteSequenceRead`, byte_views.md). Produces a value, not a place.
     ByteElement {
-        base: Box<Expression>,
-        index: Box<Expression>,
+        base: Arc<Expression>,
+        index: Arc<Expression>,
         /// Concrete byte element type for value reads and address queries.
         element: StructuralTypeId,
-        contract: Box<CollectionContract>,
+        contract: Arc<CollectionContract>,
     },
     /// Reads an unaligned little-endian 32-bit or 64-bit unsigned integer from a
     /// byte view at `index`, requiring `embed(index) + (bits / 8) <= embed(length)`.
     ByteWordLoad {
-        base: Box<Expression>,
-        index: Box<Expression>,
+        base: Arc<Expression>,
+        index: Arc<Expression>,
         bits: u16,
     },
     /// A sealed cache or spin operation with its checked memory operands.
     CpuHint {
         primitive: language_core::sealed_intrinsics::CpuHintPrimitive,
-        operands: Vec<Expression>,
+        operands: Arc<[Expression]>,
     },
     /// Writes an unaligned little-endian 32-bit or 64-bit unsigned integer to a
     /// mutable byte view at `index`, requiring `embed(index) + (bits / 8) <= embed(length)`.
     ByteWordStore {
-        base: Box<Expression>,
-        index: Box<Expression>,
-        value: Box<Expression>,
+        base: Arc<Expression>,
+        index: Arc<Expression>,
+        value: Arc<Expression>,
         bits: u16,
     },
     /// Subslice over the same backing; omitted bounds default to `0` and `base.len`.
     CollectionSubslice {
-        base: Box<Expression>,
-        start: Option<Box<Expression>>,
-        end: Option<Box<Expression>>,
-        contract: Box<CollectionContract>,
+        base: Arc<Expression>,
+        start: Option<Arc<Expression>>,
+        end: Option<Arc<Expression>>,
+        contract: Arc<CollectionContract>,
     },
     /// Borrows `base` whole as `@[T; extent]`, requiring `base.len == extent` without copying.
     CollectionFixedArray {
-        base: Box<Expression>,
+        base: Arc<Expression>,
         extent: u64,
     },
     /// Creates an element or representation view borrowing `base` under a new borrow.
     CollectionView {
-        base: Box<Expression>,
+        base: Arc<Expression>,
         access: language_core::ReferenceAccess,
         element: StructuralTypeId,
         /// Set for `core::indexing::view`/`view_mut`; `None` for recasts and internal reborrows.
-        contract: Option<Box<CollectionContract>>,
+        contract: Option<Arc<CollectionContract>>,
     },
     Array {
-        elements: Vec<Expression>,
+        elements: Arc<[Expression]>,
     },
     Index {
-        base: Box<Expression>,
-        index: Box<Expression>,
-        contract: Box<CollectionContract>,
+        base: Arc<Expression>,
+        index: Arc<Expression>,
+        contract: Arc<CollectionContract>,
     },
     /// Local or parameter slot: SSA value, home read (uninitialized local), or record root place.
     Slot(usize),
     /// Temporary storage owned by this invocation, creating a fresh root per evaluation.
     OwnedTemporary {
         occurrence: TemporaryOccurrence,
-        value: Box<Expression>,
+        value: Arc<Expression>,
         scalar_home: Option<StructuralTypeId>,
     },
     /// `R { a: x, b: y }`: evaluates operands in source order, then initializes
@@ -370,13 +384,13 @@ pub enum ExpressionKind {
     Record {
         /// Count of authored operands before generated defaults (only for mutable init).
         mutable_omission: Option<usize>,
-        package_witnesses: Vec<StructuralTypeId>,
-        fields: Vec<(usize, Expression)>,
-        erased: Vec<(StructuralFieldId, Expression)>,
+        package_witnesses: Arc<[StructuralTypeId]>,
+        fields: Arc<[(usize, Expression)]>,
+        erased: Arc<[(StructuralFieldId, Expression)]>,
     },
     /// `base.field`: data field projection (`wiki/spec/language/expressions.md`).
     Field {
-        base: Box<Expression>,
+        base: Arc<Expression>,
         field: usize,
     },
     /// `S::C { p: x }`, `S::C {}`, or `S::C`: evaluates payload operands in
@@ -386,83 +400,83 @@ pub enum ExpressionKind {
         /// Count of authored operands before generated defaults, as in `Record`.
         mutable_omission: Option<usize>,
         case: usize,
-        fields: Vec<(usize, Expression)>,
-        erased: Vec<(StructuralFieldId, Expression)>,
+        fields: Arc<[(usize, Expression)]>,
+        erased: Arc<[(StructuralFieldId, Expression)]>,
     },
     /// Payload field `field` of sum `base`'s case `case`; active-case checking
     /// happens in `terminal-psi-to-terminal-psi` (`places`).
     Payload {
-        base: Box<Expression>,
+        base: Arc<Expression>,
         case: usize,
         field: usize,
     },
     /// `subject in S::C`: Boolean check whether sum `subject` holds `case`.
     IsCase {
-        subject: Box<Expression>,
+        subject: Arc<Expression>,
         case: usize,
     },
     /// Evaluates subjects left to right, then dispatches by scalar/sum tag or
     /// short-circuit guards. Without a wildcard `default`, the checker must
     /// prove the final arm covers all remaining paths.
     Match {
-        subjects: Vec<MatchOperand>,
-        arms: Vec<(Selector, Expression)>,
-        default: Option<Box<Expression>>,
+        subjects: Arc<[MatchOperand]>,
+        arms: Arc<[(Selector, Expression)]>,
+        default: Option<Arc<Expression>>,
     },
     /// Block-valued arm: runs `statements`, then evaluates `value` (`None` = Unit).
     /// Local storage cleans up on arm exit (`wiki/spec/language/expressions.md`).
     Block {
-        statements: Vec<Statement>,
-        value: Option<Box<Expression>>,
+        statements: Arc<[Statement]>,
+        value: Option<Arc<Expression>>,
     },
     /// Binary operation evaluated left to right under its selected overflow policy.
     Strict {
         operation: Strict,
         policy: Option<Policy>,
-        left: Box<Expression>,
-        right: Box<Expression>,
+        left: Arc<Expression>,
+        right: Arc<Expression>,
     },
-    Not(Box<Expression>),
-    BitwiseNot(Box<Expression>),
+    Not(Arc<Expression>),
+    BitwiseNot(Arc<Expression>),
     IntegerBitOp {
         operation: semantic_vocabulary::ScalarBitOperation,
-        operand: Box<Expression>,
+        operand: Arc<Expression>,
     },
     /// `operand as T` between plain integer types: total widening, or exact
     /// narrowing with representability proved (`wiki/spec/language/domains.md`).
-    Cast(Box<Expression>),
+    Cast(Arc<Expression>),
     /// Policy-only cast (`x as +Wrapping`, `w as -Wrapping`): changes only
     /// `result`'s policy without emitting an operation.
-    Requalify(Box<Expression>),
+    Requalify(Arc<Expression>),
     /// Proves `clauses` (over formal `ValueId(1)` plus any `const_values`) on
     /// `operand` before continuing—used for domain additions and exact narrowing.
     Establish {
-        operand: Box<Expression>,
-        clauses: Vec<Proposition>,
+        operand: Arc<Expression>,
+        clauses: Arc<[Proposition]>,
         /// Extra machine-parameter scalar values referenced as `ValueId(2..)`
         /// in `clauses` (e.g. const width parameters in generic casts).
-        const_values: Vec<ValueId>,
+        const_values: Arc<[ValueId]>,
         /// Diagnostic description of the condition to establish.
         stated: terminal_check_tables::program::EstablishedCondition,
     },
     /// Checks that a runtime-indexed record's erased value-index fields match
     /// the destination's index expressions (`generics.md`).
     RequireValueIndices {
-        operand: Box<Expression>,
-        indices: Vec<(StructuralFieldId, ValueIndexExpectation)>,
+        operand: Arc<Expression>,
+        indices: Arc<[(StructuralFieldId, ValueIndexExpectation)]>,
     },
     /// Short-circuit `&&` (`conjunction == true`) or `||`: evaluates `right` lazily.
     ShortCircuit {
         conjunction: bool,
-        left: Box<Expression>,
-        right: Box<Expression>,
+        left: Arc<Expression>,
+        right: Arc<Expression>,
     },
     /// `@place` or `@mutable place` argument (or reborrow) capturing a place
     /// for a call (`wiki/spec/terminal-psi/loans.md`). When lending an SSA
     /// scalar local, `home` gives the type name for its temporary storage home.
     Borrow {
         access: language_core::ReferenceAccess,
-        place: Box<Expression>,
+        place: Arc<Expression>,
         home: Option<std::sync::Arc<str>>,
         /// `@items[start..end] as @T`: the literal element window of the
         /// fixed-array `place` that a same-backing recast presents
@@ -473,16 +487,16 @@ pub enum ExpressionKind {
     /// Borrows RAM into an `AccessView` without copying (`view`, `view_mut`).
     EstablishAccessReference {
         access: language_core::ReferenceAccess,
-        place: Box<Expression>,
+        place: Arc<Expression>,
     },
     /// Dereferences a reference into its backing without moving or dropping the borrow.
-    Referent(Box<Expression>),
+    Referent(Arc<Expression>),
     /// Checked call to a core native borrow intrinsic.
     NativeBorrow {
         operation: language_core::sealed_intrinsics::NativeBorrow,
-        operand: Box<Expression>,
-        element_count: Option<Box<Expression>>,
-        services: Vec<semantic_vocabulary::ServiceReachId>,
+        operand: Arc<Expression>,
+        element_count: Option<Arc<Expression>>,
+        services: Arc<[semantic_vocabulary::ServiceReachId]>,
     },
     /// `Activation::try_claim::<Bound>(committed)`: claims `committed`
     /// zero-initialized bytes of the calling activation's storage under the
@@ -491,13 +505,13 @@ pub enum ExpressionKind {
     /// the owned byte row that reserves the whole bound.
     EstablishActivationClaim {
         bound: u64,
-        committed: Box<Expression>,
+        committed: Arc<Expression>,
         backing: StructuralTypeId,
     },
     /// `ActivationClaim::release(claim)`: consumes the newest live claim of
     /// this activation (resources/activation_storage.md, "Custody").
     ReleaseActivationClaim {
-        claim: Box<Expression>,
+        claim: Arc<Expression>,
     },
     /// Late-native code-layout query (`code_layout::<SelectedMachine<Args>>()`).
     NativeCodeLayout {
@@ -512,10 +526,10 @@ pub enum ExpressionKind {
         callee: CallTarget,
         required_contract: Option<semantic_vocabulary::ContractId>,
         static_reach_binding: Option<u32>,
-        static_reach_arguments: Vec<terminal_psi::static_reach::StaticReachArgument>,
-        forwarded_binders: Vec<(u32, u32)>,
-        proof_arguments: Vec<ProofSupply>,
-        arguments: Vec<Expression>,
+        static_reach_arguments: Arc<[terminal_psi::static_reach::StaticReachArgument]>,
+        forwarded_binders: Arc<[(u32, u32)]>,
+        proof_arguments: Arc<[ProofSupply]>,
+        arguments: Arc<[Expression]>,
         designated: Option<DesignatedOperands>,
     },
 }
@@ -524,7 +538,7 @@ pub enum ExpressionKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProofSupply {
     pub source: terminal_psi::TheoremSource,
-    pub instantiation: Vec<terminal_psi::TheoremSource>,
+    pub instantiation: Arc<[terminal_psi::TheoremSource]>,
 }
 
 /// Target of a mathematical application (`ExpressionKind::Applied`).
@@ -559,7 +573,7 @@ pub enum PassedMachine {
 pub enum CallTarget {
     Machine(MachineId),
     Selected {
-        callable: Box<Expression>,
+        callable: Arc<Expression>,
         contract: semantic_vocabulary::CallableContractId,
     },
     Boundary {
@@ -627,7 +641,7 @@ impl Selector {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CaseSelector {
     pub case: usize,
-    pub condition: Option<Box<Expression>>,
+    pub condition: Option<Arc<Expression>>,
 }
 
 impl CaseSelector {

@@ -33,12 +33,13 @@ impl BodyLowerer<'_, '_> {
             ExpressionKind::Index { contract, .. }
             | ExpressionKind::ByteElement { contract, .. }
             | ExpressionKind::CollectionSubslice { contract, .. } => {
+                let contract = std::sync::Arc::make_mut(contract);
                 let extent = contract.extent.take();
-                **contract = declared.clone();
+                *contract = declared.clone();
                 contract.extent = extent;
             }
             ExpressionKind::CollectionView { contract, .. } => {
-                *contract = Some(Box::new(declared.clone()));
+                *contract = Some(std::sync::Arc::new(declared.clone()));
             }
             _ => return Err(missing()),
         }
@@ -53,7 +54,7 @@ impl BodyLowerer<'_, '_> {
     ) -> Checked<Expression> {
         let raw_base = self.lower_expression(collection)?;
         let base = match raw_base.kind {
-            ExpressionKind::Borrow { place, .. } => *place,
+            ExpressionKind::Borrow { place, .. } => std::sync::Arc::unwrap_or_clone(place),
             _ => raw_base,
         };
         let Some(ValueType::Record(base_record_id, _, _)) = base.result else {
@@ -83,10 +84,10 @@ impl BodyLowerer<'_, '_> {
             Selection::Element(index) => index,
             Selection::Range(start, end) => {
                 let start = start
-                    .map(|handle| self.lower_collection_index(handle).map(Box::new))
+                    .map(|handle| self.lower_collection_index(handle).map(std::sync::Arc::new))
                     .transpose()?;
                 let end = end
-                    .map(|handle| self.lower_collection_index(handle).map(Box::new))
+                    .map(|handle| self.lower_collection_index(handle).map(std::sync::Arc::new))
                     .transpose()?;
                 let slice_result = match base_shape {
                     StorageShape::ByteSequence(
@@ -132,7 +133,7 @@ impl BodyLowerer<'_, '_> {
                     let view_expr = Expression {
                         call_context: None,
                         kind: ExpressionKind::CollectionView {
-                            base: Box::new(self.shared_borrow_place(collection, base)),
+                            base: std::sync::Arc::new(self.shared_borrow_place(collection, base)),
                             access: language_core::ReferenceAccess::Shared,
                             element,
                             contract: None,
@@ -148,11 +149,11 @@ impl BodyLowerer<'_, '_> {
                     base
                 };
                 let subslice_result = view_base.result.or(slice_result);
-                let contract = Box::new(default_range_contract());
+                let contract = std::sync::Arc::new(default_range_contract());
                 return Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::CollectionSubslice {
-                        base: Box::new(view_base),
+                        base: std::sync::Arc::new(view_base),
                         start,
                         end,
                         contract,
@@ -170,12 +171,13 @@ impl BodyLowerer<'_, '_> {
                 let element = self
                     .context
                     .intern_scalar_element_record(u8_scalar, crate::body::Qualification::NONE);
-                let contract = Box::new(default_index_contract(CollectionPrimitive::Read));
+                let contract =
+                    std::sync::Arc::new(default_index_contract(CollectionPrimitive::Read));
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::ByteElement {
-                        base: Box::new(base),
-                        index: Box::new(index),
+                        base: std::sync::Arc::new(base),
+                        index: std::sync::Arc::new(index),
                         element,
                         contract,
                     },
@@ -215,12 +217,12 @@ impl BodyLowerer<'_, '_> {
                     }
                     terminal_psi::ArrayExtent::Parameter { .. } => {}
                 }
-                let contract = Box::new(contract);
+                let contract = std::sync::Arc::new(contract);
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Index {
-                        base: Box::new(base),
-                        index: Box::new(index),
+                        base: std::sync::Arc::new(base),
+                        index: std::sync::Arc::new(index),
                         contract,
                     },
                     result: elem_result,
@@ -243,12 +245,13 @@ impl BodyLowerer<'_, '_> {
                     (Some(base_ty), _) => Some(base_ty),
                     (None, rt) => rt,
                 };
-                let contract = Box::new(default_index_contract(CollectionPrimitive::Read));
+                let contract =
+                    std::sync::Arc::new(default_index_contract(CollectionPrimitive::Read));
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Index {
-                        base: Box::new(base),
-                        index: Box::new(index),
+                        base: std::sync::Arc::new(base),
+                        index: std::sync::Arc::new(index),
                         contract,
                     },
                     result: elem_result,
@@ -290,7 +293,7 @@ impl BodyLowerer<'_, '_> {
                 Expression {
                     kind: ExpressionKind::CollectionSubslice { base, .. },
                     ..
-                } => base.as_mut(),
+                } => std::sync::Arc::make_mut(base),
                 whole => whole,
             };
             if let ExpressionKind::CollectionView {
@@ -342,7 +345,7 @@ impl BodyLowerer<'_, '_> {
                     call_context: None,
                     kind: ExpressionKind::Borrow {
                         access: requested,
-                        place: Box::new(place),
+                        place: std::sync::Arc::new(place),
                         home: None,
                         window: None,
                     },
@@ -376,7 +379,7 @@ impl BodyLowerer<'_, '_> {
             call_context: None,
             kind: ExpressionKind::Borrow {
                 access: requested,
-                place: Box::new(place),
+                place: std::sync::Arc::new(place),
                 home,
                 window: None,
             },

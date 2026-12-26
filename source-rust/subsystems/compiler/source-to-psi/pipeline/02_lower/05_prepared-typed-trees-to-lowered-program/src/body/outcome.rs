@@ -670,7 +670,7 @@ impl<'b> Walk<'b> {
                 Ok(true)
             }
             ExpressionKind::RegisterAccess { inputs, .. } => {
-                for input in inputs {
+                for input in inputs.iter() {
                     if !self.expression(machine, input)? {
                         return Ok(false);
                     }
@@ -716,7 +716,7 @@ impl<'b> Walk<'b> {
                 {
                     return Ok(false);
                 }
-                for &service in services {
+                for &service in services.iter() {
                     if let Some(id) = ServiceId::new(u64::from(service.0)) {
                         self.contributed[Axis::Reach as usize].services.push(id);
                     }
@@ -776,7 +776,7 @@ impl<'b> Walk<'b> {
                 default,
                 ..
             } => {
-                for subject in subjects {
+                for subject in subjects.iter() {
                     if !self.expression(machine, &subject.value)? {
                         return Ok(false);
                     }
@@ -785,7 +785,7 @@ impl<'b> Walk<'b> {
                 let mut ended_cases =
                     CaseProgress::new(arms.iter().filter_map(|(selector, _)| selector.case()));
                 let mut reaches_default = true;
-                for (selector, arm) in arms {
+                for (selector, arm) in arms.iter() {
                     let flag = selector.case().map(|case| ended_cases.flag(case));
                     if flag.as_ref().is_some_and(CaseFlag::closed) {
                         continue;
@@ -818,7 +818,7 @@ impl<'b> Walk<'b> {
             // Operands in authored order; the establishment itself cannot
             // crash or fail to complete.
             ExpressionKind::Array { elements } => {
-                for element in elements {
+                for element in elements.iter() {
                     if !self.expression(machine, element)? {
                         return Ok(false);
                     }
@@ -834,7 +834,7 @@ impl<'b> Walk<'b> {
             | ExpressionKind::PackedInteger {
                 operands: elements, ..
             } => {
-                for element in elements {
+                for element in elements.iter() {
                     if !self.expression(machine, element)? {
                         return Ok(false);
                     }
@@ -867,7 +867,7 @@ impl<'b> Walk<'b> {
                 && self.expression(machine, index)?
                 && self.expression(machine, value)?),
             ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
-                for (_, operand) in fields {
+                for (_, operand) in fields.iter() {
                     if !self.expression(machine, operand)? {
                         return Ok(false);
                     }
@@ -917,7 +917,7 @@ impl<'b> Walk<'b> {
                 {
                     return Ok(false);
                 }
-                for argument in arguments {
+                for argument in arguments.iter() {
                     if !self.expression(machine, argument)? {
                         return Ok(false);
                     }
@@ -1122,11 +1122,11 @@ mod tests {
         };
         let crash = |cause| {
             expression(ExpressionKind::Block {
-                statements: vec![Statement::Arm {
+                statements: std::sync::Arc::from([Statement::Arm {
                     guard: ArmGuard::Always,
                     target: Target::Crash(cause),
                     source: source(),
-                }],
+                }]),
                 value: None,
             })
         };
@@ -1154,7 +1154,9 @@ mod tests {
             .unwrap();
             let guarded = CaseSelector {
                 case,
-                condition: Some(Box::new(expression(ExpressionKind::Boolean(false)))),
+                condition: Some(std::sync::Arc::new(expression(ExpressionKind::Boolean(
+                    false,
+                )))),
             };
             let subject = expression(ExpressionKind::Slot(0));
             let dispatch = Statement::Dispatch {
@@ -1181,11 +1183,11 @@ mod tests {
 
             walk.causes.clear();
             let matched = expression(ExpressionKind::Match {
-                subjects: vec![MatchOperand {
+                subjects: std::sync::Arc::from([MatchOperand {
                     capture: arena::Handle::from_arena_index(1),
                     value: subject,
-                }],
-                arms: vec![
+                }]),
+                arms: std::sync::Arc::from([
                     (
                         Selector::Case(guarded),
                         expression(ExpressionKind::Boolean(true)),
@@ -1198,7 +1200,7 @@ mod tests {
                         Selector::Case(CaseSelector::tag(case)),
                         crash(CrashCause::Abort),
                     ),
-                ],
+                ]),
                 default: None,
             });
             assert!(walk.expression(machine, &matched).unwrap());

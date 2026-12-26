@@ -1357,10 +1357,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 callee: CallTarget::Machine(op_machine_id),
                 required_contract: None,
                 static_reach_binding: None,
-                static_reach_arguments: Vec::new(),
-                forwarded_binders: Vec::new(),
-                proof_arguments: Vec::new(),
-                arguments,
+                static_reach_arguments: std::sync::Arc::from([]),
+                forwarded_binders: std::sync::Arc::from([]),
+                proof_arguments: std::sync::Arc::from([]),
+                arguments: std::sync::Arc::from(arguments),
                 designated: None,
             },
             result: op_sig_info
@@ -1472,15 +1472,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             arguments.push(arg_expr);
         }
-        let fields = vec![Vec::new(); arguments.len()];
+        let fields: std::sync::Arc<[_]> = (0..arguments.len())
+            .map(|_| std::sync::Arc::from([]))
+            .collect();
         Ok(Some(Expression {
             call_context: None,
             kind: ExpressionKind::TheoremApplication {
                 source: terminal_psi::TheoremSource::Formal(proof_position),
-                arguments,
+                arguments: std::sync::Arc::from(arguments),
                 fields,
-                sums: Vec::new(),
-                instantiation: Vec::new(),
+                sums: std::sync::Arc::from([]),
+                instantiation: std::sync::Arc::from([]),
             },
             result: None,
             source,
@@ -1599,7 +1601,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     expr = Expression {
                         call_context: None,
                         kind: ExpressionKind::Field {
-                            base: Box::new(expr),
+                            base: std::sync::Arc::new(expr),
                             field: field_index,
                         },
                         result: current_ty,
@@ -1694,8 +1696,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             kind: ExpressionKind::Case {
                                 mutable_omission: None,
                                 case: ordinal as usize,
-                                fields: Vec::new(),
-                                erased: Vec::new(),
+                                fields: std::sync::Arc::from([]),
+                                erased: std::sync::Arc::from([]),
                             },
                             result: result_type,
                             source,
@@ -1852,8 +1854,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     kind: ExpressionKind::Case {
                         mutable_omission: None,
                         case: ordinal as usize,
-                        fields: Vec::new(),
-                        erased: Vec::new(),
+                        fields: std::sync::Arc::from([]),
+                        erased: std::sync::Arc::from([]),
                     },
                     result: result_type,
                     source,
@@ -1933,7 +1935,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .collect::<Option<_>>()?;
                     ExpressionKind::Array { elements }
                 } else {
-                    ExpressionKind::ByteLiteral(bytes.to_vec())
+                    ExpressionKind::ByteLiteral(std::sync::Arc::from(bytes.as_ref()))
                 }
             }
             PreparedPayload::Record {
@@ -1989,9 +1991,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     call_context: None,
                     kind: ExpressionKind::Record {
                         mutable_omission: None,
-                        package_witnesses: Vec::new(),
-                        erased: Vec::new(),
-                        fields: lowered,
+                        package_witnesses: std::sync::Arc::from([]),
+                        erased: std::sync::Arc::from([]),
+                        fields: std::sync::Arc::from(lowered),
                     },
                     result: Some(ValueType::record(record)),
                     source,
@@ -1999,7 +2001,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if let ValueType::Record(_, qual, _) = expected
                     && !qual.is_none()
                 {
-                    ExpressionKind::Requalify(Box::new(bare))
+                    ExpressionKind::Requalify(std::sync::Arc::new(bare))
                 } else {
                     bare.kind
                 }

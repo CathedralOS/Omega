@@ -1061,7 +1061,7 @@ impl Lowering<'_> {
             statements, value, ..
         } = &expression.kind
         {
-            for statement in statements {
+            for statement in statements.iter() {
                 if let Reached::Ended(_) = self.statement(statement)? {
                     return Ok(());
                 }
@@ -1753,7 +1753,7 @@ impl Lowering<'_> {
                 value: Some(tail),
             } = &value.kind
             {
-                for statement in statements {
+                for statement in statements.iter() {
                     if let Reached::Ended(call) = self.statement(statement)? {
                         arrivals.ended = Some(call);
                         return Ok(());

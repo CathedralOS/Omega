@@ -139,7 +139,7 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
         };
         let subject = self.lower_expression(*subject_handle)?;
         let subject = match subject.kind {
-            ExpressionKind::Borrow { place, .. } => *place,
+            ExpressionKind::Borrow { place, .. } => std::sync::Arc::unwrap_or_clone(place),
             _ => subject,
         };
         let context = self.lower_expression(*context_handle)?;
@@ -292,7 +292,7 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
                     source,
                     result: Some(value_type),
                     kind: ExpressionKind::Payload {
-                        base: Box::new(subject.clone()),
+                        base: std::sync::Arc::new(subject.clone()),
                         case,
                         field: runtime_index,
                     },
@@ -313,7 +313,7 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
                     source,
                     result: None,
                     kind: ExpressionKind::Block {
-                        statements,
+                        statements: std::sync::Arc::from(statements),
                         value: None,
                     },
                 },
@@ -325,11 +325,11 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
                 source,
                 result: None,
                 kind: ExpressionKind::Match {
-                    subjects: vec![MatchOperand {
+                    subjects: std::sync::Arc::from([MatchOperand {
                         capture: Handle::invalid(),
                         value: subject,
-                    }],
-                    arms,
+                    }]),
+                    arms: std::sync::Arc::from(arms),
                     default: None,
                 },
             },
@@ -359,7 +359,7 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
             kind: ExpressionKind::Borrow {
                 access,
                 home: place.result.and_then(super::super::scalar_identity),
-                place: Box::new(place),
+                place: std::sync::Arc::new(place),
                 window: None,
             },
         };
@@ -409,10 +409,10 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
                     callee: CallTarget::Machine(visitor),
                     required_contract: None,
                     static_reach_binding: None,
-                    static_reach_arguments: Vec::new(),
-                    forwarded_binders: Vec::new(),
-                    proof_arguments: Vec::new(),
-                    arguments,
+                    static_reach_arguments: std::sync::Arc::from([]),
+                    forwarded_binders: std::sync::Arc::from([]),
+                    proof_arguments: std::sync::Arc::from([]),
+                    arguments: std::sync::Arc::from(arguments),
                     designated: None,
                 },
             },
@@ -456,7 +456,7 @@ impl Description<'_> {
         };
         let text = |value: &str| {
             expression(
-                ExpressionKind::ByteLiteral(value.as_bytes().to_vec()),
+                ExpressionKind::ByteLiteral(std::sync::Arc::from(value.as_bytes())),
                 self.bytes,
             )
         };
@@ -489,15 +489,15 @@ impl Description<'_> {
         members.push(number(self.number.unwrap_or(0)));
         if field.is_some() {
             members.push(expression(
-                ExpressionKind::ByteLiteral(revision.to_vec()),
+                ExpressionKind::ByteLiteral(std::sync::Arc::from(revision)),
                 self.bytes,
             ));
         }
         expression(
             ExpressionKind::Record {
                 mutable_omission: None,
-                package_witnesses: Vec::new(),
-                erased: Vec::new(),
+                package_witnesses: std::sync::Arc::from([]),
+                erased: std::sync::Arc::from([]),
                 fields: members.into_iter().enumerate().collect(),
             },
             record,

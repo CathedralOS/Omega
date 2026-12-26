@@ -46,7 +46,7 @@ impl<'a> Lowering<'a> {
     pub(in crate::lower) fn record(&mut self, expression: &Expression) -> Evaluation<PlaceId> {
         // A block's value is its final value, formed after its statements.
         if let ExpressionKind::Block { statements, value } = &expression.kind {
-            for statement in statements {
+            for statement in statements.iter() {
                 continuing!(self.statement(statement));
             }
             let Some(value) = value else {
@@ -437,7 +437,7 @@ impl<'a> Lowering<'a> {
             self.capture_view_element(root, steps, exact, StructuralAccess::SharedBorrow, source)?
         };
         let mut values = Vec::with_capacity(access.operands.len());
-        for operand in &access.operands {
+        for operand in access.operands.iter() {
             values.push(continuing!(self.scalar(operand)));
         }
         // A dynamic index is proved at the actual atomic access after the

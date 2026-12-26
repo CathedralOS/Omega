@@ -951,7 +951,7 @@ fn lower_block_instructions(
                     call_context: None,
                     kind: ExpressionKind::RegisterAccess {
                         operation,
-                        inputs: Vec::new(),
+                        inputs: std::sync::Arc::from([]),
                         source_service: None,
                         service: None,
                     },
@@ -981,7 +981,7 @@ fn lower_block_instructions(
                     call_context: None,
                     kind: ExpressionKind::RegisterAccess {
                         operation,
-                        inputs: Vec::new(),
+                        inputs: std::sync::Arc::from([]),
                         source_service: None,
                         service: None,
                     },
@@ -1148,7 +1148,7 @@ fn lower_block_instructions(
                 }
                 out.push(Statement::FxState {
                     operation,
-                    operand: *place,
+                    operand: std::sync::Arc::unwrap_or_clone(place),
                     access,
                     source: instr_source,
                 });
@@ -1180,7 +1180,7 @@ fn lower_block_instructions(
                             call_context: None,
                             kind: ExpressionKind::Borrow {
                                 access: language_core::ReferenceAccess::Shared,
-                                place: Box::new(input_expr),
+                                place: std::sync::Arc::new(input_expr),
                                 window: None,
                                 home: None,
                             },
@@ -1231,9 +1231,9 @@ fn lower_block_instructions(
                 let packed_expr = Expression {
                     call_context: None,
                     kind: ExpressionKind::PackedInteger {
-                        obligations,
+                        obligations: std::sync::Arc::from(obligations),
                         operation,
-                        operands,
+                        operands: std::sync::Arc::from(operands),
                     },
                     result: dst_expr.result,
                     source: instr_source,
@@ -1352,7 +1352,7 @@ fn lower_block_instructions(
                     call_context: None,
                     kind: ExpressionKind::RegisterAccess {
                         operation,
-                        inputs: vec![port_expr],
+                        inputs: std::sync::Arc::from([port_expr]),
                         source_service,
                         service,
                     },
@@ -1502,7 +1502,7 @@ fn lower_block_instructions(
                     call_context: None,
                     kind: ExpressionKind::RegisterAccess {
                         operation: AsmRegisterOperation::ModelSpecificRead,
-                        inputs: vec![index_expr],
+                        inputs: std::sync::Arc::from([index_expr]),
                         source_service,
                         service,
                     },
@@ -1617,7 +1617,7 @@ fn lower_block_instructions(
                     call_context: None,
                     kind: ExpressionKind::RegisterAccess {
                         operation: AsmRegisterOperation::SystemRead(sys_reg),
-                        inputs: Vec::new(),
+                        inputs: std::sync::Arc::from([]),
                         source_service,
                         service,
                     },
@@ -1687,7 +1687,7 @@ fn lower_block_instructions(
                     call_context: None,
                     kind: ExpressionKind::RegisterAccess {
                         operation: AsmRegisterOperation::SystemRead(sys_reg),
-                        inputs: Vec::new(),
+                        inputs: std::sync::Arc::from([]),
                         source_service,
                         service,
                     },
@@ -1788,7 +1788,7 @@ fn lower_block_instructions(
                 };
                 out.push(Statement::GlobalDescriptorTable {
                     operation,
-                    operand: *place,
+                    operand: std::sync::Arc::unwrap_or_clone(place),
                     access,
                     source_service,
                     service,
@@ -1850,7 +1850,7 @@ fn lower_block_instructions(
                                 format!("{mnemonic} requires a shared [u64; {count}] for {label}"),
                             ));
                         }
-                        Ok((*place, access))
+                        Ok((std::sync::Arc::unwrap_or_clone(place), access))
                     };
                 let (kind, operands, frame, restored_registers) = match base_kind {
                     AsmPrivilegeExitKind::InterruptReturn
@@ -2028,7 +2028,7 @@ fn emit_arithmetic_flags(
     let dest_u32 = || slot_expr(result_slot, u32_ty, source);
     let widen = |expr: Expression| Expression {
         call_context: None,
-        kind: ExpressionKind::Cast(Box::new(expr)),
+        kind: ExpressionKind::Cast(std::sync::Arc::new(expr)),
         result: Some(u64_ty),
         source,
     };
@@ -2921,8 +2921,8 @@ fn strict_bin(
         kind: ExpressionKind::Strict {
             operation,
             policy,
-            left: Box::new(left),
-            right: Box::new(right),
+            left: std::sync::Arc::new(left),
+            right: std::sync::Arc::new(right),
         },
         result: Some(result),
         source,

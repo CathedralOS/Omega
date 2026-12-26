@@ -1757,13 +1757,15 @@ pub(super) fn register_specialized_generic_boundary_machines(
                             // A single terminal obligation must cover the entire bound.
                             // Restore the conjunction flattened by signature lowering.
                             requires: if signature.requires.len() > 1 {
-                                vec![semantic_vocabulary::Proposition::Conjunction(
-                                    signature.requires,
-                                )]
+                                std::sync::Arc::from([
+                                    semantic_vocabulary::Proposition::Conjunction(
+                                        signature.requires,
+                                    ),
+                                ])
                             } else {
-                                signature.requires
+                                std::sync::Arc::from(signature.requires)
                             },
-                            ensures: signature.ensures,
+                            ensures: std::sync::Arc::from(signature.ensures),
                             extent: None,
                         },
                     ));

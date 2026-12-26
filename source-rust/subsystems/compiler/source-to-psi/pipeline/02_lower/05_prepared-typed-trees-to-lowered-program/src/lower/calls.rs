@@ -721,7 +721,7 @@ impl<'a> Lowering<'a> {
                     .enumerate()
                     .all(|(index, (position, _))| *position == index)
                 {
-                    for (position, operand) in fields {
+                    for (position, operand) in fields.iter() {
                         let field = declared.get(*position).ok_or_else(unsupported)?;
                         supplied.push(ProofTermField {
                             field_identity: std::sync::Arc::clone(&field.identity),

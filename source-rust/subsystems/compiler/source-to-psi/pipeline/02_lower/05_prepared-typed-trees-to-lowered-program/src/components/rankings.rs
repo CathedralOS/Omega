@@ -244,24 +244,24 @@ fn substitute(
         } => ExpressionKind::Strict {
             operation: *operation,
             policy: *policy,
-            left: Box::new(substitute(left, owner, caller, actuals)?),
-            right: Box::new(substitute(right, owner, caller, actuals)?),
+            left: std::sync::Arc::new(substitute(left, owner, caller, actuals)?),
+            right: std::sync::Arc::new(substitute(right, owner, caller, actuals)?),
         },
-        ExpressionKind::Requalify(inner) => {
-            ExpressionKind::Requalify(Box::new(substitute(inner, owner, caller, actuals)?))
-        }
-        ExpressionKind::Cast(inner) => {
-            ExpressionKind::Cast(Box::new(substitute(inner, owner, caller, actuals)?))
-        }
+        ExpressionKind::Requalify(inner) => ExpressionKind::Requalify(std::sync::Arc::new(
+            substitute(inner, owner, caller, actuals)?,
+        )),
+        ExpressionKind::Cast(inner) => ExpressionKind::Cast(std::sync::Arc::new(substitute(
+            inner, owner, caller, actuals,
+        )?)),
         ExpressionKind::Field { base, field } => ExpressionKind::Field {
-            base: Box::new(substitute_place(base, owner, caller, actuals)?),
+            base: std::sync::Arc::new(substitute_place(base, owner, caller, actuals)?),
             field: *field,
         },
         ExpressionKind::CollectionMeasure {
             base,
             measure: crate::declaration_selection::CollectionMeasure::Length,
         } => ExpressionKind::CollectionMeasure {
-            base: Box::new(substitute_place(base, owner, caller, actuals)?),
+            base: std::sync::Arc::new(substitute_place(base, owner, caller, actuals)?),
             measure: crate::declaration_selection::CollectionMeasure::Length,
         },
         _ => return None,
@@ -286,7 +286,7 @@ fn substitute_place(
                 Expression {
                     kind: ExpressionKind::Borrow { place: inner, .. },
                     ..
-                } => *inner,
+                } => std::sync::Arc::unwrap_or_clone(inner),
                 actual => actual,
             };
             let ExpressionKind::Slot(input) = actual.kind else {
@@ -304,7 +304,7 @@ fn substitute_place(
         ExpressionKind::Field { base, field } => Some(Expression {
             call_context: place.call_context,
             kind: ExpressionKind::Field {
-                base: Box::new(substitute_place(base, owner, caller, actuals)?),
+                base: std::sync::Arc::new(substitute_place(base, owner, caller, actuals)?),
                 field: *field,
             },
             result: place.result,
@@ -473,7 +473,7 @@ mod tests {
             call_context: None,
             kind: ExpressionKind::Borrow {
                 access: language_core::ReferenceAccess::Shared,
-                place: Box::new(formal(0, view(1))),
+                place: std::sync::Arc::new(formal(0, view(1))),
                 home: None,
                 window: None,
             },
@@ -492,7 +492,7 @@ mod tests {
         let length = |base| Expression {
             call_context: None,
             kind: ExpressionKind::CollectionMeasure {
-                base: Box::new(base),
+                base: std::sync::Arc::new(base),
                 measure: crate::declaration_selection::CollectionMeasure::Length,
             },
             result: Some(ValueType::plain(ScalarType::Integer(

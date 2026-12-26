@@ -187,8 +187,13 @@ impl BodyLowerer<'_, '_> {
                 place,
                 home,
                 window,
-            } => (place, home, window, Some(access)),
-            _ => (Box::new(operand), None, None, None),
+            } => (
+                std::sync::Arc::unwrap_or_clone(place),
+                home,
+                window,
+                Some(access),
+            ),
+            _ => (operand, None, None, None),
         };
         if let Some(selected) = self.storage_window(handle, &place, target, access, source)? {
             // Move the original place out of the checked window. Its projections
@@ -196,10 +201,12 @@ impl BodyLowerer<'_, '_> {
             let ExpressionKind::CollectionSubslice { base: view, .. } = place.kind else {
                 unreachable!("storage_window matched a subslice")
             };
-            let ExpressionKind::CollectionView { base, .. } = view.kind else {
+            let ExpressionKind::CollectionView { base, .. } =
+                std::sync::Arc::unwrap_or_clone(view).kind
+            else {
                 unreachable!("storage_window matched an array view")
             };
-            place = base;
+            place = std::sync::Arc::unwrap_or_clone(base);
             window = Some(selected);
         }
         let requested = borrowed_access(access);
@@ -269,12 +276,16 @@ impl BodyLowerer<'_, '_> {
             };
             let ExpressionKind::CollectionView {
                 base: array_base, ..
-            } = subslice_base.kind
+            } = std::sync::Arc::unwrap_or_clone(subslice_base).kind
             else {
                 unreachable!("matched CollectionView above");
             };
-            let start_expr = start.map(|expr| *expr).unwrap_or_else(|| literal(0));
-            let end_expr = end.map(|expr| *expr).unwrap_or_else(|| literal(length));
+            let start_expr = start
+                .map(std::sync::Arc::unwrap_or_clone)
+                .unwrap_or_else(|| literal(0));
+            let end_expr = end
+                .map(std::sync::Arc::unwrap_or_clone)
+                .unwrap_or_else(|| literal(length));
             let borrow_window = match (&start_expr.kind, &end_expr.kind) {
                 (
                     ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(first)),
@@ -319,8 +330,8 @@ impl BodyLowerer<'_, '_> {
                         ));
                     }
                     crate::body::BorrowWindow::Runtime {
-                        start: Box::new(start_expr),
-                        end: Box::new(end_expr),
+                        start: std::sync::Arc::new(start_expr),
+                        end: std::sync::Arc::new(end_expr),
                     }
                 }
             };
@@ -382,7 +393,7 @@ impl BodyLowerer<'_, '_> {
                         StorageShape::ByteSequence(_) => self.byte_element_record(),
                         _ => return Err(mismatch()),
                     };
-                    let (base, _) = self.project_record(*place, backing);
+                    let (base, _) = self.project_record(place, backing);
                     return Ok(collection_view(base, access, element, target, source));
                 }
                 (
@@ -398,7 +409,7 @@ impl BodyLowerer<'_, '_> {
                     {
                         return Err(mismatch());
                     }
-                    let (base, _) = self.project_record(*place, backing);
+                    let (base, _) = self.project_record(place, backing);
                     return Ok(collection_view(base, access, *element, target, source));
                 }
                 (
@@ -417,7 +428,7 @@ impl BodyLowerer<'_, '_> {
                         )
                     })?;
                     let (element, qualification) = (*element, *qualification);
-                    let (mut base, _) = self.project_record(*place, backing);
+                    let (mut base, _) = self.project_record(place, backing);
                     // A bare formal carries authority on its slot. Reborrow the
                     // same backing into a descriptor with explicit permission.
                     if matches!(
@@ -457,7 +468,7 @@ impl BodyLowerer<'_, '_> {
                     return Ok(Expression {
                         call_context: None,
                         kind: ExpressionKind::CollectionFixedArray {
-                            base: Box::new(base),
+                            base: std::sync::Arc::new(base),
                             extent,
                         },
                         result: Some(ValueType::record(reference)),
@@ -497,15 +508,15 @@ impl BodyLowerer<'_, '_> {
                     StructuralAccess::SharedBorrow,
                 )?;
                 let (base, _) = if backing != backing_referent {
-                    self.project_record(*place, backing)
+                    self.project_record(place, backing)
                 } else {
-                    (*place, backing)
+                    (place, backing)
                 };
                 let borrow = Expression {
                     call_context: None,
                     kind: ExpressionKind::Borrow {
                         access: ReferenceAccess::Shared,
-                        place: Box::new(base),
+                        place: std::sync::Arc::new(base),
                         home,
                         window: None,
                     },
@@ -514,13 +525,13 @@ impl BodyLowerer<'_, '_> {
                 };
                 let parent = Expression {
                     call_context: None,
-                    kind: ExpressionKind::Requalify(Box::new(borrow)),
+                    kind: ExpressionKind::Requalify(std::sync::Arc::new(borrow)),
                     result: Some(ValueType::Record(descriptor, target_qual, target_regions)),
                     source,
                 };
                 let narrowed_place = Expression {
                     call_context: None,
-                    kind: ExpressionKind::Referent(Box::new(parent)),
+                    kind: ExpressionKind::Referent(std::sync::Arc::new(parent)),
                     result: Some(referent_target),
                     source,
                 };
@@ -528,7 +539,7 @@ impl BodyLowerer<'_, '_> {
                     call_context: None,
                     kind: ExpressionKind::Borrow {
                         access: ReferenceAccess::Shared,
-                        place: Box::new(narrowed_place),
+                        place: std::sync::Arc::new(narrowed_place),
                         home: None,
                         window: None,
                     },
@@ -563,7 +574,7 @@ impl BodyLowerer<'_, '_> {
             call_context: None,
             kind: ExpressionKind::Borrow {
                 access,
-                place,
+                place: std::sync::Arc::new(place),
                 home,
                 window,
             },
@@ -613,7 +624,7 @@ fn collection_view(
     Expression {
         call_context: None,
         kind: ExpressionKind::CollectionView {
-            base: Box::new(base),
+            base: std::sync::Arc::new(base),
             access,
             element,
             contract: None,

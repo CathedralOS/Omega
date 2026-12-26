@@ -419,7 +419,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         E::Block {
             statements, value, ..
         } => {
-            for statement in statements {
+            for statement in statements.iter() {
                 collect_statement(statement, calls);
             }
             if let Some(value) = value {
@@ -458,7 +458,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             } else {
                 Vec::new()
             };
-            for argument in arguments {
+            for argument in arguments.iter() {
                 collect_expression(argument, calls);
             }
             calls.sites.push(Use {
@@ -489,7 +489,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             if let Some(service) = source_service {
                 union_services(&mut calls.services, &[*service]);
             }
-            for input in inputs {
+            for input in inputs.iter() {
                 collect_expression(input, calls);
             }
         }
@@ -532,7 +532,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             }
         }
         E::Record { fields, .. } | E::Case { fields, .. } => {
-            for (_, field) in fields {
+            for (_, field) in fields.iter() {
                 collect_expression(field, calls);
             }
         }
@@ -541,10 +541,10 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             arms,
             default,
         } => {
-            for subject in subjects {
+            for subject in subjects.iter() {
                 collect_expression(&subject.value, calls);
             }
-            for (selector, arm) in arms {
+            for (selector, arm) in arms.iter() {
                 if let Some(pattern) = selector.test() {
                     collect_expression(pattern, calls);
                 }
@@ -571,7 +571,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             operands: elements, ..
         }
         | E::Array { elements } => {
-            for element in elements {
+            for element in elements.iter() {
                 collect_expression(element, calls);
             }
         }

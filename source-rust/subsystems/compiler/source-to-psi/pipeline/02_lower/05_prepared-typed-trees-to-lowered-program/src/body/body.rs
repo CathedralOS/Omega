@@ -17,7 +17,7 @@
 // node in a `Body` is already semantically admitted.
 
 mod content_contracts;
-mod expressions;
+pub(crate) mod expressions;
 pub(crate) mod inhabitation;
 pub(crate) mod outcome;
 mod signatures;

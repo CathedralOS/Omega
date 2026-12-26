@@ -84,7 +84,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     ),
                 ));
             }
-            Ok(Box::new(expression))
+            Ok(std::sync::Arc::new(expression))
         };
         Ok(Some(Expression {
             call_context: None,
@@ -383,7 +383,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             };
             let raw_recv = self.lower_expression(call.receiver)?;
             let base_recv = match raw_recv.kind {
-                ExpressionKind::Borrow { place, .. } => *place,
+                ExpressionKind::Borrow { place, .. } => std::sync::Arc::unwrap_or_clone(place),
                 _ => raw_recv,
             };
             let Some(ValueType::Record(recv_rec_id, _, _)) = base_recv.result else {
@@ -450,10 +450,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             receiver_consumed_by_callable_field = true;
             self.has_selected_call = true;
             CallTarget::Selected {
-                callable: Box::new(Expression {
+                callable: std::sync::Arc::new(Expression {
                     call_context: None,
                     kind: ExpressionKind::Field {
-                        base: Box::new(base_recv),
+                        base: std::sync::Arc::new(base_recv),
                         field: field_index,
                     },
                     result: Some(field_ty),
@@ -544,13 +544,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             kind: ExpressionKind::Strict {
                                 operation: Strict::Equal,
                                 policy: None,
-                                left: Box::new(Expression {
+                                left: std::sync::Arc::new(Expression {
                                     kind: ExpressionKind::Slot(slot),
                                     result,
                                     source,
                                     call_context: None,
                                 }),
-                                right: Box::new(Expression {
+                                right: std::sync::Arc::new(Expression {
                                     kind: ExpressionKind::Integer(IntegerValue::Unsigned(
                                         value.into(),
                                     )),
@@ -584,9 +584,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     )?;
                     return Ok(Expression {
                         kind: ExpressionKind::Match {
-                            subjects: Vec::new(),
-                            arms,
-                            default: Some(Box::new(remaining)),
+                            subjects: std::sync::Arc::from([]),
+                            arms: std::sync::Arc::from(arms),
+                            default: Some(std::sync::Arc::new(remaining)),
                         },
                         result: result_type,
                         source,
@@ -627,7 +627,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 callable_expr = Expression {
                     kind: ExpressionKind::Field {
-                        base: Box::new(callable_expr),
+                        base: std::sync::Arc::new(callable_expr),
                         field,
                     },
                     call_context: None,
@@ -648,7 +648,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             };
             self.has_selected_call = true;
             CallTarget::Selected {
-                callable: Box::new(callable_expr),
+                callable: std::sync::Arc::new(callable_expr),
                 contract,
             }
         } else {
@@ -1204,7 +1204,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let proof_source = self.resolve_theorem_static_arg(static_arg)?;
                     proof_arguments.push(crate::body::ProofSupply {
                         source: proof_source,
-                        instantiation: Vec::new(),
+                        instantiation: std::sync::Arc::from([]),
                     });
                     continue;
                 }
@@ -1261,10 +1261,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 call_context: None,
                 kind: ExpressionKind::TheoremApplication {
                     source: terminal_psi::TheoremSource::Named(target),
-                    arguments,
-                    fields: Vec::new(),
-                    sums: Vec::new(),
-                    instantiation: Vec::new(),
+                    arguments: std::sync::Arc::from(arguments),
+                    fields: std::sync::Arc::from([]),
+                    sums: std::sync::Arc::from([]),
+                    instantiation: std::sync::Arc::from([]),
                 },
                 result: None,
                 source,
@@ -1276,10 +1276,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 callee,
                 required_contract: None,
                 static_reach_binding: None,
-                static_reach_arguments: Vec::new(),
-                forwarded_binders: Vec::new(),
-                proof_arguments,
-                arguments,
+                static_reach_arguments: std::sync::Arc::from([]),
+                forwarded_binders: std::sync::Arc::from([]),
+                proof_arguments: std::sync::Arc::from(proof_arguments),
+                arguments: std::sync::Arc::from(arguments),
                 designated: None,
             },
             result: callee_result_type.or(result_type),
