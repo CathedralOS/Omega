@@ -25,6 +25,7 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {backend_target}/target_profile.omg as profile;
 use {wire}/hashes/digest_encoder.omg as digest;
 use engine/indexing.omg as idx;
+use engine/clock.omg as host_clock;
 use memory/storage.omg as st;
 
 public data Binding [copy] {
@@ -32,6 +33,7 @@ public data Binding [copy] {
     case Refused;
     case Filesystem(kind: u8);
     case Timer;
+    case ClockRead;
     case Input;
     case Output;
 }
@@ -111,11 +113,18 @@ machine from_plan(
         row.predicates.requires_start == 0 || row.predicates.ensures_end -| row.predicates.ensures_start != 4 -> Binding::Refused,
         _ ->
             match plan {
-                |plans|::Resolution::Syscall { number,.. } ->
-                    match target == |profile|::PROFILE_LINUX_X64 && |clock|::select_clock_syscall(|clock|::TARGET_LINUX_X64, number as u64).implementation == |clock|::CLOCK_IMPL_POLL {
-                        true -> timer_signature(semantic, row),
+                |plans|::Resolution::Syscall { number,.. } -> {
+                    let platform: u8 = match target {
+                        |profile|::PROFILE_LINUX_X64 -> |clock|::TARGET_LINUX_X64,
+                        |profile|::PROFILE_LINUX_ARM64 -> |clock|::TARGET_LINUX_ARM64,
+                        _ -> |clock|::TARGET_OTHER
+                    };
+                    let selected: |clock|::ClockSelectionResult = |clock|::select_clock_syscall(platform, number as u64);
+                    match selected.implementation == |clock|::CLOCK_IMPL_POLL || selected.implementation == |clock|::CLOCK_IMPL_READ_TIMESPEC {
+                        true -> clock_signature(semantic, types, row, selected),
                         false -> system_call(semantic, types, row, target, number as i64)
-                    },
+                    }
+                },
                 |plans|::Resolution::Import { locator,.. } -> {
                     mutable encoder: |digest|::DomainDigestEncoder;
                     let kind: u8 = |file|::libc(semantic, types, row, target, storage, raw);
@@ -281,22 +290,113 @@ machine validate(
     }
 }
 
-// Match the raw system declaration poll(u64, u32, i32) -> unit.
-// The host accepts only its timer form and checks the values at the call.
-machine timer_signature(
+// Decode the declared ABI in wire order. Only the installed Linux clock
+// implementation decides which of these carriers form a valid signature.
+machine clock_signature(
     bytes: @[u8],
-    row: @|calling|::BoundaryMachineRow
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    selected: |clock|::ClockSelectionResult
 ) -> Binding {
+    mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
     mutable params: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable params, bytes, 2);
+    mutable result: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1);
+    let scalars: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable params, bytes, 2);
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable result, bytes);
     transition {
-        row.parameter_count != 3 || row.scalar_parameter_count != 3 || row.structural_parameter_count != 0 -> Binding::Refused,
-        row.result_tag != |tags|::CALL_RESULT_UNIT || !ordered(bytes, row.parameter_order_start, 0) -> Binding::Refused,
-        count.status != |codec|::CODEC_OK || count.value != 3 -> Binding::Refused,
-        !integer(|places|::decode_scalar_type_wire(@mutable params, bytes), |places|::INT_WIRE_UNSIGNED, 64) -> Binding::Refused,
-        !integer(|places|::decode_scalar_type_wire(@mutable params, bytes), |places|::INT_WIRE_UNSIGNED, 32) -> Binding::Refused,
-        !integer(|places|::decode_scalar_type_wire(@mutable params, bytes), |places|::INT_WIRE_SIGNED, 32) -> Binding::Refused,
-        _ -> Binding::Timer
+        count.status != |codec|::CODEC_OK || count.value != row.parameter_count || count.value < 2 || count.value > 3 -> Binding::Refused,
+        scalars.status != |codec|::CODEC_OK || scalars.value != row.scalar_parameter_count || (scalars.value != 1 && scalars.value != 3) || scalars.value > count.value -> Binding::Refused,
+        row.structural_parameter_count != count.value - scalars.value || row.structural_parameter_count > 1 -> Binding::Refused,
+        tag.status != |codec|::CODEC_OK || tag.value != row.result_tag -> Binding::Refused,
+        _ -> {
+            mutable input: |clock|::ClockValidationInput = |clock|::ClockValidationInput {
+                namespace: selected.namespace, implementation: selected.implementation,
+                param_order_count: count.value, scalar_param_count: scalars.value, structural_param_count: row.structural_parameter_count,
+                result_kind: status_kind(bytes, @mutable result, tag.value), ..
+            };
+            input.param_order_0 = slot(bytes, @mutable order);
+            input.param_order_1 = slot(bytes, @mutable order);
+            match count.value == 3 {
+                true -> { input.param_order_2 = slot(bytes, @mutable order); },
+                false -> {}
+            };
+            input.scalar_param_0 = carrier(bytes, @mutable params);
+            match scalars.value == 3 {
+                true -> {
+                    input.scalar_param_1 = carrier(bytes, @mutable params);
+                    input.scalar_param_2 = carrier(bytes, @mutable params);
+                },
+                false -> {}
+            };
+            input.closed_types_available = row.structural_parameter_count == 0 || capture_timespec(bytes, types, row.structural_parameters_start, @mutable input);
+            input.exact_foreign_call_admitted = selected.matched;
+            transition {
+                |clock|::validate_clock_admission(input) != |clock|::CLOCK_ADMIT_OK -> Binding::Refused,
+                selected.implementation == |clock|::CLOCK_IMPL_POLL -> Binding::Timer,
+                selected.implementation == |clock|::CLOCK_IMPL_READ_TIMESPEC -> Binding::ClockRead,
+                _ -> Binding::Refused
+            }
+        }
+    }
+
+    machine slot(bytes: @[u8], reader: @mutable |wire|::WireReader) -> u8 {
+        let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+        match {
+            tag.status != |codec|::CODEC_OK -> 0,
+            tag.value == 0 -> |clock|::CLOCK_PARAM_SCALAR,
+            tag.value == 1 -> |clock|::CLOCK_PARAM_STRUCTURAL,
+            _ -> 0
+        }
+    }
+
+    machine carrier(bytes: @[u8], reader: @mutable |wire|::WireReader) -> u8 {
+        let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+        match {
+            integer(ty, |places|::INT_WIRE_UNSIGNED, 64) -> |clock|::CLOCK_CARRIER_U64,
+            integer(ty, |places|::INT_WIRE_UNSIGNED, 32) -> |clock|::CLOCK_CARRIER_U32,
+            integer(ty, |places|::INT_WIRE_SIGNED, 32) -> |clock|::CLOCK_CARRIER_I32,
+            _ -> |clock|::CLOCK_CARRIER_OTHER
+        }
+    }
+
+    machine status_kind(bytes: @[u8], reader: @mutable |wire|::WireReader, tag: u8) -> u8 {
+        transition {
+            tag == |tags|::CALL_RESULT_UNIT -> |clock|::CLOCK_RESULT_UNIT,
+            tag != |tags|::CALL_RESULT_SCALAR -> |clock|::CLOCK_RESULT_OTHER,
+            _ -> {
+                let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+                match {
+                    integer(ty, |places|::INT_WIRE_SIGNED, 32) -> |clock|::CLOCK_RESULT_I32,
+                    integer(ty, |places|::INT_WIRE_SIGNED, 64) -> |clock|::CLOCK_RESULT_I64,
+                    _ -> |clock|::CLOCK_RESULT_OTHER
+                }
+            }
+        }
+    }
+
+    machine capture_timespec(
+        bytes: @[u8],
+        types: @[|structural|::StructuralRow],
+        start: u64,
+        input: @mutable |clock|::ClockValidationInput
+    ) -> bool8 {
+        mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+        let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1);
+        let formal: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable reader, bytes, 0, true);
+        transition {
+            count.status != |codec|::CODEC_OK || count.value != 1 || formal.status != |codec|::CODEC_OK -> false,
+            formal.access != |tags|::ACCESS_MUTABLE_BORROW || !|host_clock|::timespec(bytes, types, formal.storage).active -> false,
+            _ -> {
+                input.structural_access = |clock|::CLOCK_ACCESS_MUTABLE_BORROW;
+                input.structural_is_unrestricted = formal.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED;
+                input.structural_has_qualifications = formal.qualified;
+                input.timespec_layout_found = true;
+                input.timespec_byte_size = 16;
+                input.timespec_alignment = 8;
+                true
+            }
+        }
     }
 }
 
@@ -417,6 +517,7 @@ machine install_slot(
         Binding::Missing -> true,
         Binding::Refused -> false,
         Binding::Filesystem { kind } -> vm.filesystem in |st|::FilesystemMode::Product && |st|::install_host_boundary_slot(vm, id, kind, true),
+        Binding::ClockRead -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_CLOCK_READ, true),
         Binding::Timer -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_TIMER_WAIT, true),
         Binding::Input -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
         Binding::Output -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true)

@@ -49,7 +49,7 @@ use installed_providers.omg as providers;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use engine/indexing.omg as eng_idx;
 use engine/descriptor_io.omg as descriptor;
-use engine/timer_wait.omg;
+use engine/clock.omg as host_clock;
 use engine/argument_memberships.omg as domains;
 use engine/paths_and_views.omg as eng_paths;
 use engine/structural_ops.omg as struct_ops;
@@ -8730,6 +8730,61 @@ public machine test_selected_argument_memberships(
     }
 }
 
+public machine test_clock_read_supplies_only_the_pending_loan(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    write_record_field(@mutable writer, @mutable bufs.semantic[..], 1, 7, 0, scalar_i64_type());
+    write_record_field(@mutable writer, @mutable bufs.semantic[..], 2, 13, 0, scalar_i64_type());
+    mutable types: [|structural|::StructuralRow; 1];
+    types[0] = |structural|::StructuralRow { field_count: 2, payload_end: writer.offset, .. };
+    types[0].header.type_id = 21;
+    types[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    exercise(@bufs.semantic[..], @types[..], @mutable bufs.vm);
+    types[0].field_count = 1;
+    require_ok(!|host_clock|::timespec(@bufs.semantic[..], @types[..], 21).active);
+
+    machine exercise(bytes: @[u8], types: @[|structural|::StructuralRow], vm: @mutable |st|::InterpreterState)
+        crashes? Trap {
+        |st|::reset_interpreter_state(vm);
+        vm.frame_depth = 1;
+        set_vm_frame(vm, 0, |st|::CallFrame { .. });
+        let root: u64 = |st|::fresh_root_id(vm);
+        let parent: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 3);
+        mutable loan: |st|::PlaceBinding = |st|::PlaceBinding {
+            type_id: 21, root_id: root, kind: |st|::PLACE_HOME, path: parent, access: |tags|::ACCESS_SHARED_BORROW, ..
+        };
+        let status: |callable|::ScalarDeclaration = |callable|::ScalarDeclaration { identity: 5, scalar_type: scalar_i64_type(), .. };
+        require_ok(|st|::opt_ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 1));
+        require_ok(|st|::opt_ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, 1));
+        require_ok(|st|::opt_set_at::<|st|::PlaceBinding>(@mutable vm.tmp_places, 0, loan));
+        require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 0, |vals|::int_val_from_type(scalar_u32_type(), 1, 0)));
+        require_ok(|host_clock|::read(bytes, types, vm, 1, 1, status).event in |eng|::RunEvent::SynchronizationRefused);
+        loan.access = |tags|::ACCESS_MUTABLE_BORROW;
+        require_ok(|st|::opt_set_at::<|st|::PlaceBinding>(@mutable vm.tmp_places, 0, loan));
+        require_ok(|host_clock|::read(bytes, types, vm, 1, 1, status).event in |eng|::RunEvent::ReadClock);
+        require_ok(!vm.pending_clock.wall && !|host_clock|::supply(vm, 9, 12));
+        vm.waiting.process_stream = true;
+        require_ok(!|host_clock|::supply(vm, 9, 1000000000));
+        require_ok(|host_clock|::supply(vm, 9, 12));
+        require_ok(!|host_clock|::supply(vm, 10, 15));
+        require_ok(|st|::cell_get(vm, root, |st|::path_append(parent, |st|::SEG_KIND_FIELD, 7)).val.lo == 9);
+        require_ok(|st|::cell_get(vm, root, |st|::path_append(parent, |st|::SEG_KIND_FIELD, 13)).val.lo == 12);
+        require_ok(|st|::frame_get_scalar(vm, 5).found && |st|::frame_get_scalar(vm, 5).val.lo == 0);
+        require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 0, |vals|::int_val_from_type(scalar_u32_type(), 2, 0)));
+        require_ok(|host_clock|::read(bytes, types, vm, 1, 1, status).event in |eng|::RunEvent::SynchronizationRefused);
+        require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 0, |vals|::int_val_from_type(scalar_u32_type(), 0, 0)));
+        require_ok(|host_clock|::read(bytes, types, vm, 1, 1, |callable|::ScalarDeclaration { .. }).event in |eng|::RunEvent::ReadClock);
+        require_ok(vm.pending_clock.wall);
+        |eng|::begin_launch(vm);
+        require_ok(!vm.pending_clock.active);
+    }
+}
+
 public machine test_finite_poll_has_one_wait_budget(
     bufs: @mutable EngineTestBufs
 )
@@ -8772,7 +8827,7 @@ public machine test_finite_poll_has_one_wait_budget(
         require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 0, |vals|::u64_val(address)));
         require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 1, |vals|::int_val_from_type(scalar_u32_type(), count, 0)));
         require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 2, |vals|::int_val_from_type(scalar_i32_type(), delay, 0)));
-        |timer_wait|::execute(vm, 3, 0, false).event
+        |host_clock|::poll(vm, 3, 0, |callable|::ScalarDeclaration { .. }).event
     }
 }
 
@@ -8865,6 +8920,20 @@ public machine test_published_descriptor_uses_its_exact_boundary(
     let timer_rows: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     timer_rows[0] = row;
     check_install(bufs, @items[..], true);
+    // The bundled TimeHost checks the signed status before returning.
+    writer.offset = row.result_start;
+    row.result_tag = |tags|::CALL_RESULT_SCALAR;
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], row.result_tag);
+    let result_type: u64 = writer.offset;
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_i32_type());
+    let status_rows: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    status_rows[0] = row;
+    check_install(bufs, @items[..], true);
+    writer.offset = result_type;
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u32_type());
+    check_install(bufs, @items[..], false);
+    writer.offset = result_type;
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_i32_type());
     writer.offset = timeout_type;
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u32_type());
     check_install(bufs, @items[..], false);
