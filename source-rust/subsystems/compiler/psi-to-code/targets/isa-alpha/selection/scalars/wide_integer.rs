@@ -27,16 +27,14 @@ const W11: Register = Fixed(FIRST_STAGING + 11);
 
 impl Selector<'_> {
     pub(super) fn is_wide_value(&self, value: ValueId) -> bool {
-        self.wide_values
-            .binary_search_by_key(&value, |&(id, _)| id)
-            .is_ok()
+        self.value_meta(value)
+            .is_some_and(|meta| meta.wide_slot.is_some())
     }
 
     pub(super) fn wide_value_slot(&self, value: ValueId) -> Result<usize, String> {
-        self.wide_values
-            .binary_search_by_key(&value, |&(id, _)| id)
-            .map(|position| self.wide_values[position].1)
-            .map_err(|_| format!("missing Alpha 128-bit frame slot for {value:?}"))
+        self.value_meta(value)
+            .and_then(|meta| meta.wide_slot)
+            .ok_or_else(|| format!("missing Alpha 128-bit frame slot for {value:?}"))
     }
 
     pub(super) fn load_wide_pair(
@@ -205,17 +203,12 @@ impl Selector<'_> {
                 self.store_wide_pair(destination, TEMP1, TEMP2)
             }
             (false, true) => {
-                let src_signed = self
-                    .value_types
-                    .binary_search_by_key(&operand, |&(id, _)| id)
-                    .ok()
-                    .map(|index| self.value_types[index].1)
-                    .is_some_and(|ty| {
-                        matches!(
-                            ty,
-                            ClosedScalarType::Integer(int) if int.sign() == IntegerSign::Signed
-                        )
-                    });
+                let src_signed = self.value_type(operand).is_some_and(|ty| {
+                    matches!(
+                        ty,
+                        ClosedScalarType::Integer(int) if int.sign() == IntegerSign::Signed
+                    )
+                });
                 self.code.push(Instruction::Mov(TEMP1, Value(operand)));
                 self.emit_extend_u64_to_wide_hi(TEMP1, TEMP2, src_signed);
                 self.store_wide_pair(destination, TEMP1, TEMP2)

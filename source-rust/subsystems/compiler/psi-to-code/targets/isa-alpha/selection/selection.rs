@@ -187,6 +187,29 @@ enum OwnedArgPassing {
     IndirectCopy { home: ArgHome, byte_size: u32 },
 }
 
+#[derive(Clone, Copy, Debug)]
+struct PlaceMeta {
+    place: PlaceId,
+    slot: Option<usize>,
+    structural_type: Option<StructuralTypeId>,
+    param_pointer: bool,
+    readonly_param: bool,
+    scalar_ref_descriptor: bool,
+    primitive_scalar: Option<ClosedScalarType>,
+    block_param: Option<BlockParamKind>,
+    array_local: Option<ScalarArrayStorage>,
+    structural_array: Option<StructuralArrayLayout>,
+    element_view: Option<LocalElementView>,
+    byte_local: Option<LocalByteSequence>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ValueMeta {
+    id: ValueId,
+    scalar_type: Option<ClosedScalarType>,
+    wide_slot: Option<usize>,
+}
+
 struct Selector<'a> {
     machine: MachineId,
     descriptors: &'a [(MachineDescriptorId, MachineId)],
@@ -195,27 +218,16 @@ struct Selector<'a> {
     native_geometry: Option<NativeGeometry<'a>>,
     result_passing: AlphaResultPassing,
     sret_slot: Option<usize>,
-    locals: Vec<(PlaceId, usize)>,
-    param_pointers: Vec<PlaceId>,
-    readonly_param_places: Vec<PlaceId>,
-    scalar_ref_descriptors: Vec<PlaceId>,
-    primitive_locals: Vec<(PlaceId, ClosedScalarType)>,
-    block_structural_params: Vec<(PlaceId, BlockParamKind)>,
+    places: Vec<PlaceMeta>,
     call_descriptor_base: usize,
     call_descriptor_count: usize,
     call_copy_base: usize,
     call_copy_words: usize,
     owned_binding_scratch_base: usize,
     owned_binding_scratch_words: usize,
-    place_types: Vec<(PlaceId, StructuralTypeId)>,
-    array_locals: Vec<(PlaceId, ScalarArrayStorage)>,
-    structural_arrays: Vec<(PlaceId, StructuralArrayLayout)>,
-    element_views: Vec<(PlaceId, LocalElementView)>,
     record_fields: Vec<(FieldKey, FieldLayout)>,
     sum_cases: Vec<((PlaceId, StructuralCaseId), usize)>,
-    byte_locals: Vec<(PlaceId, LocalByteSequence)>,
-    value_types: Vec<(ValueId, ClosedScalarType)>,
-    wide_values: Vec<(ValueId, usize)>,
+    values: Vec<ValueMeta>,
     indirect_targets: Vec<MachineId>,
     uses_indirect_dispatch: bool,
     code: Vec<Instruction>,
@@ -333,18 +345,30 @@ pub(crate) fn select_with_descriptors(
         }
     });
     valid?;
-    let mut value_types = Vec::new();
+    let mut values: Vec<ValueMeta> = Vec::new();
     let mut known_constants: Vec<(ValueId, u64)> = Vec::new();
     for parameter in &function.parameters {
-        value_types.push((parameter.value, parameter.scalar_type));
+        values.push(ValueMeta {
+            id: parameter.value,
+            scalar_type: Some(parameter.scalar_type),
+            wide_slot: None,
+        });
     }
     for block in &function.blocks {
         for parameter in &block.parameters {
-            value_types.push((parameter.value, parameter.scalar_type));
+            values.push(ValueMeta {
+                id: parameter.value,
+                scalar_type: Some(parameter.scalar_type),
+                wide_slot: None,
+            });
         }
         for instruction in &block.instructions {
             if let Some(result) = &instruction.result {
-                value_types.push((result.value, result.scalar_type));
+                values.push(ValueMeta {
+                    id: result.value,
+                    scalar_type: Some(result.scalar_type),
+                    wide_slot: None,
+                });
                 if !integer::is_wide_integer(result.scalar_type)
                     && let Operation::Constant(value) = &instruction.kind
                 {
@@ -361,8 +385,8 @@ pub(crate) fn select_with_descriptors(
             }
         }
     }
-    sort_by_key_if_needed(&mut value_types, |&(id, _)| id);
-    value_types.dedup_by_key(|(id, _)| *id);
+    sort_by_key_if_needed(&mut values, |entry| entry.id);
+    values.dedup_by_key(|entry| entry.id);
     sort_by_key_if_needed(&mut known_constants, |&(id, _)| id);
     known_constants.dedup_by_key(|(id, _)| *id);
     let native_geometry = function
@@ -413,32 +437,14 @@ pub(crate) fn select_with_descriptors(
         })
     };
 
-    let mut locals: Vec<(PlaceId, usize)> = Vec::new();
-    let mut param_pointers: Vec<PlaceId> = Vec::new();
-    let mut readonly_param_places: Vec<PlaceId> = Vec::new();
-    let mut scalar_ref_descriptors: Vec<PlaceId> = Vec::new();
-    let mut primitive_locals: Vec<(PlaceId, ClosedScalarType)> = Vec::new();
-    let mut block_structural_params: Vec<(PlaceId, BlockParamKind)> = Vec::new();
+    let mut places: Vec<PlaceMeta> = Vec::new();
     let mut structural_param_moves: Vec<(PlaceId, ArgHome)> = Vec::new();
-    let mut place_types: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
-    let mut array_locals: Vec<(PlaceId, ScalarArrayStorage)> = Vec::new();
-    let mut structural_arrays: Vec<(PlaceId, StructuralArrayLayout)> = Vec::new();
-    let mut element_views: Vec<(PlaceId, LocalElementView)> = Vec::new();
     let mut record_fields: Vec<(FieldKey, FieldLayout)> = Vec::new();
     let mut sum_cases: Vec<((PlaceId, StructuralCaseId), usize)> = Vec::new();
-    let mut byte_locals: Vec<(PlaceId, LocalByteSequence)> = Vec::new();
     let mut next_local_word = 0usize;
-    let mut reserve_words = |place: PlaceId, byte_size: usize| -> Result<(), String> {
-        let words = byte_size.div_ceil(WORD_BYTES as usize).max(1);
-        locals.push((place, next_local_word));
-        next_local_word = next_local_word
-            .checked_add(words)
-            .ok_or("Alpha local frame slot count overflow")?;
-        Ok(())
-    };
     if let Some(contract) = &function.structural {
         for parameter in &contract.parameters {
-            match parameter.target.access {
+            let meta = match parameter.target.access {
                 StructuralAccess::SharedBorrow
                 | StructuralAccess::MutableBorrow
                 | StructuralAccess::WriteOnlyBorrow
@@ -448,34 +454,60 @@ pub(crate) fn select_with_descriptors(
                     ) =>
                 {
                     let home = borrowed_argument(&parameter.target.placement)?;
-                    reserve_words(parameter.target.place, WORD_BYTES as usize)?;
-                    param_pointers.push(parameter.target.place);
+                    let meta = reserve_place(
+                        &mut places,
+                        &mut next_local_word,
+                        parameter.target.place,
+                        parameter.target.structural_type,
+                        WORD_BYTES as usize,
+                    )?;
+                    meta.param_pointer = true;
                     if parameter.target.shape.class == ValueClass::BorrowedScalarReference {
-                        scalar_ref_descriptors.push(parameter.target.place);
+                        meta.scalar_ref_descriptor = true;
                     }
                     if parameter.target.access == StructuralAccess::SharedBorrow {
-                        readonly_param_places.push(parameter.target.place);
+                        meta.readonly_param = true;
                     }
                     structural_param_moves.push((parameter.target.place, home));
+                    meta
                 }
                 StructuralAccess::Owned if parameter.target.shape.class == ValueClass::Integer => {
-                    match owned_argument(&parameter.target.placement)? {
-                        OwnedArgPassing::ZeroSized => {
-                            reserve_words(parameter.target.place, 0)?;
-                        }
+                    let meta = match owned_argument(&parameter.target.placement)? {
+                        OwnedArgPassing::ZeroSized => reserve_place(
+                            &mut places,
+                            &mut next_local_word,
+                            parameter.target.place,
+                            parameter.target.structural_type,
+                            0,
+                        )?,
                         OwnedArgPassing::DirectWord { home, .. } => {
-                            reserve_words(parameter.target.place, WORD_BYTES as usize)?;
+                            let meta = reserve_place(
+                                &mut places,
+                                &mut next_local_word,
+                                parameter.target.place,
+                                parameter.target.structural_type,
+                                WORD_BYTES as usize,
+                            )?;
                             structural_param_moves.push((parameter.target.place, home));
+                            meta
                         }
                         OwnedArgPassing::IndirectCopy { home, .. } => {
-                            reserve_words(parameter.target.place, WORD_BYTES as usize)?;
-                            param_pointers.push(parameter.target.place);
+                            let meta = reserve_place(
+                                &mut places,
+                                &mut next_local_word,
+                                parameter.target.place,
+                                parameter.target.structural_type,
+                                WORD_BYTES as usize,
+                            )?;
+                            meta.param_pointer = true;
                             structural_param_moves.push((parameter.target.place, home));
+                            meta
                         }
-                    }
+                    };
                     if is_scalar_reference_type(parameter.target.structural_type) {
-                        scalar_ref_descriptors.push(parameter.target.place);
+                        meta.scalar_ref_descriptor = true;
                     }
+                    meta
                 }
                 StructuralAccess::Owned
                 | StructuralAccess::SharedBorrow
@@ -488,24 +520,18 @@ pub(crate) fn select_with_descriptors(
                         parameter.target.place
                     ));
                 }
-            }
-            place_types.push((parameter.target.place, parameter.target.structural_type));
+            };
             register_local_structural_metadata(
-                parameter.target.place,
-                parameter.target.structural_type,
+                meta,
                 Some(parameter.target.access),
                 structural_geometry.as_ref(),
-                &mut array_locals,
-                &mut structural_arrays,
-                &mut element_views,
                 &mut record_fields,
                 &mut sum_cases,
-                &mut byte_locals,
             )?;
         }
     }
     for param in function.block_structural_parameters() {
-        match param.access {
+        let meta = match param.access {
             StructuralAccess::SharedBorrow
             | StructuralAccess::MutableBorrow
             | StructuralAccess::WriteOnlyBorrow
@@ -513,33 +539,41 @@ pub(crate) fn select_with_descriptors(
             {
                 // Store borrowed scalar block descriptors inline as 2 words `{ address, codec }`
                 // so edge bindings and swaps never alias across iterations.
-                reserve_words(param.place, (WORD_BYTES as usize) * 2)?;
-                scalar_ref_descriptors.push(param.place);
-                if param.access == StructuralAccess::SharedBorrow {
-                    readonly_param_places.push(param.place);
-                }
-                block_structural_params.push((
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
                     param.place,
-                    BlockParamKind::BorrowedScalar {
-                        access: param.access,
-                    },
-                ));
+                    param.structural_type,
+                    (WORD_BYTES as usize) * 2,
+                )?;
+                meta.scalar_ref_descriptor = true;
+                if param.access == StructuralAccess::SharedBorrow {
+                    meta.readonly_param = true;
+                }
+                meta.block_param = Some(BlockParamKind::BorrowedScalar {
+                    access: param.access,
+                });
+                meta
             }
             StructuralAccess::SharedBorrow
             | StructuralAccess::MutableBorrow
             | StructuralAccess::WriteOnlyBorrow => {
-                reserve_words(param.place, WORD_BYTES as usize)?;
-                param_pointers.push(param.place);
-                if param.access == StructuralAccess::SharedBorrow {
-                    readonly_param_places.push(param.place);
-                }
-                block_structural_params.push((
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
                     param.place,
-                    BlockParamKind::Borrowed {
-                        access: param.access,
-                        structural_type: param.structural_type,
-                    },
-                ));
+                    param.structural_type,
+                    WORD_BYTES as usize,
+                )?;
+                meta.param_pointer = true;
+                if param.access == StructuralAccess::SharedBorrow {
+                    meta.readonly_param = true;
+                }
+                meta.block_param = Some(BlockParamKind::Borrowed {
+                    access: param.access,
+                    structural_type: param.structural_type,
+                });
+                meta
             }
             StructuralAccess::Owned => {
                 let (resolver, _) = structural_geometry
@@ -550,30 +584,28 @@ pub(crate) fn select_with_descriptors(
                     .map_err(|error| format!("invalid Alpha block parameter shape: {error:?}"))?;
                 let byte_size = usize::try_from(shape.byte_size)
                     .map_err(|_| "Alpha owned block parameter exceeds frame geometry")?;
-                reserve_words(param.place, byte_size)?;
-                if is_scalar_reference_type(param.structural_type) {
-                    scalar_ref_descriptors.push(param.place);
-                }
-                block_structural_params.push((
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
                     param.place,
-                    BlockParamKind::Owned {
-                        byte_size: shape.byte_size,
-                    },
-                ));
+                    param.structural_type,
+                    byte_size,
+                )?;
+                if is_scalar_reference_type(param.structural_type) {
+                    meta.scalar_ref_descriptor = true;
+                }
+                meta.block_param = Some(BlockParamKind::Owned {
+                    byte_size: shape.byte_size,
+                });
+                meta
             }
-        }
-        place_types.push((param.place, param.structural_type));
+        };
         register_local_structural_metadata(
-            param.place,
-            param.structural_type,
+            meta,
             Some(param.access),
             structural_geometry.as_ref(),
-            &mut array_locals,
-            &mut structural_arrays,
-            &mut element_views,
             &mut record_fields,
             &mut sum_cases,
-            &mut byte_locals,
         )?;
     }
     let mut max_call_descriptors = 0usize;
@@ -630,9 +662,14 @@ pub(crate) fn select_with_descriptors(
                 } else {
                     WORD_BYTES as usize
                 };
-                reserve_words(result.place, bytes)?;
-                place_types.push((result.place, result.structural_type));
-                primitive_locals.push((result.place, closed));
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
+                    result.place,
+                    result.structural_type,
+                    bytes,
+                )?;
+                meta.primitive_scalar = Some(closed);
             }
             Operation::PackedIntegerUnary { result, .. }
             | Operation::PackedIntegerBinary { result, .. }
@@ -648,19 +685,19 @@ pub(crate) fn select_with_descriptors(
                 })?;
                 let byte_size = usize::try_from(shape.byte_size)
                     .map_err(|_| "Alpha packed integer result exceeds frame geometry")?;
-                reserve_words(result.place, byte_size)?;
-                place_types.push((result.place, result.structural_type));
-                register_local_structural_metadata(
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
                     result.place,
                     result.structural_type,
+                    byte_size,
+                )?;
+                register_local_structural_metadata(
+                    meta,
                     None,
                     structural_geometry.as_ref(),
-                    &mut array_locals,
-                    &mut structural_arrays,
-                    &mut element_views,
                     &mut record_fields,
                     &mut sum_cases,
-                    &mut byte_locals,
                 )?;
             }
             Operation::EstablishScalarArray {
@@ -668,26 +705,41 @@ pub(crate) fn select_with_descriptors(
             } => {
                 let byte_size = usize::try_from(storage.shape().byte_size)
                     .map_err(|_| "Alpha local array exceeds frame geometry")?;
-                reserve_words(result.place, byte_size)?;
-                place_types.push((result.place, result.structural_type));
-                array_locals.push((result.place, *storage));
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
+                    result.place,
+                    result.structural_type,
+                    byte_size,
+                )?;
+                meta.array_local = Some(*storage);
             }
             Operation::EstablishStructuralArray { result, shape, .. } => {
                 let byte_size = usize::try_from(shape.byte_size)
                     .map_err(|_| "Alpha local structural array exceeds frame geometry")?;
-                reserve_words(result.place, byte_size)?;
-                place_types.push((result.place, result.structural_type));
                 let (resolver, _) = structural_geometry
                     .as_ref()
                     .ok_or("missing structural contract for Alpha structural array")?;
                 let layout = resolve_structural_array_layout(resolver, result.structural_type)?;
-                structural_arrays.push((result.place, layout));
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
+                    result.place,
+                    result.structural_type,
+                    byte_size,
+                )?;
+                meta.structural_array = Some(layout);
             }
             Operation::EstablishRecord { result, shape, .. } => {
                 let byte_size = usize::try_from(shape.byte_size)
                     .map_err(|_| "Alpha local record exceeds frame geometry")?;
-                reserve_words(result.place, byte_size)?;
-                place_types.push((result.place, result.structural_type));
+                reserve_place(
+                    &mut places,
+                    &mut next_local_word,
+                    result.place,
+                    result.structural_type,
+                    byte_size,
+                )?;
                 let (resolver, _) = structural_geometry
                     .as_ref()
                     .ok_or("missing structural contract for Alpha local record")?;
@@ -705,8 +757,13 @@ pub(crate) fn select_with_descriptors(
             } => {
                 let byte_size = usize::try_from(layout.shape.byte_size)
                     .map_err(|_| "Alpha local sum exceeds frame geometry")?;
-                reserve_words(result.place, byte_size)?;
-                place_types.push((result.place, result.structural_type));
+                reserve_place(
+                    &mut places,
+                    &mut next_local_word,
+                    result.place,
+                    result.structural_type,
+                    byte_size,
+                )?;
                 let (resolver, _) = structural_geometry
                     .as_ref()
                     .ok_or("missing structural contract for Alpha local sum")?;
@@ -724,19 +781,19 @@ pub(crate) fn select_with_descriptors(
             | Operation::StructuralLeafCopy { result, shape, .. } => {
                 let byte_size = usize::try_from(shape.byte_size)
                     .map_err(|_| "Alpha local structural slot exceeds frame geometry")?;
-                reserve_words(result.place, byte_size)?;
-                place_types.push((result.place, result.structural_type));
-                register_local_structural_metadata(
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
                     result.place,
                     result.structural_type,
+                    byte_size,
+                )?;
+                register_local_structural_metadata(
+                    meta,
                     None,
                     structural_geometry.as_ref(),
-                    &mut array_locals,
-                    &mut structural_arrays,
-                    &mut element_views,
                     &mut record_fields,
                     &mut sum_cases,
-                    &mut byte_locals,
                 )?;
             }
             Operation::EstablishByteSequenceLiteral {
@@ -744,16 +801,16 @@ pub(crate) fn select_with_descriptors(
                 structural_type,
                 ..
             } => {
-                reserve_words(destination.id, 16)?;
-                place_types.push((destination.id, structural_type.id));
-                byte_locals.push((
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
                     destination.id,
-                    LocalByteSequence::ViewSlot { writable: false },
-                ));
+                    structural_type.id,
+                    16,
+                )?;
+                meta.byte_local = Some(LocalByteSequence::ViewSlot { writable: false });
             }
             Operation::ByteSequenceSubslice { result, .. } => {
-                reserve_words(result.place, 16)?;
-                place_types.push((result.place, result.structural_type));
                 let writable = structural_geometry.as_ref().is_some_and(|(resolver, _)| {
                     resolver
                         .declaration(result.structural_type)
@@ -769,7 +826,14 @@ pub(crate) fn select_with_descriptors(
                             )
                         })
                 });
-                byte_locals.push((result.place, LocalByteSequence::ViewSlot { writable }));
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
+                    result.place,
+                    result.structural_type,
+                    16,
+                )?;
+                meta.byte_local = Some(LocalByteSequence::ViewSlot { writable });
             }
             Operation::EstablishByteSequenceConcatenation { result, .. } => {
                 let (resolver, _) = structural_geometry
@@ -780,19 +844,19 @@ pub(crate) fn select_with_descriptors(
                 })?;
                 let byte_size = usize::try_from(shape.byte_size)
                     .map_err(|_| "Alpha byte concatenation exceeds frame geometry")?;
-                reserve_words(result.place, byte_size)?;
-                place_types.push((result.place, result.structural_type));
-                register_local_structural_metadata(
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
                     result.place,
                     result.structural_type,
+                    byte_size,
+                )?;
+                register_local_structural_metadata(
+                    meta,
                     None,
                     structural_geometry.as_ref(),
-                    &mut array_locals,
-                    &mut structural_arrays,
-                    &mut element_views,
                     &mut record_fields,
                     &mut sum_cases,
-                    &mut byte_locals,
                 )?;
             }
             Operation::ElementViewFixedArray { result, source, .. }
@@ -804,36 +868,41 @@ pub(crate) fn select_with_descriptors(
                     .declaration(result.structural_type)
                     .map_err(|error| format!("unknown Alpha element view type: {error:?}"))?;
                 if let StructuralTypeShape::Reference { access, .. } = decl.shape {
-                    reserve_words(result.place, WORD_BYTES as usize)?;
-                    place_types.push((result.place, result.structural_type));
+                    let meta = reserve_place(
+                        &mut places,
+                        &mut next_local_word,
+                        result.place,
+                        result.structural_type,
+                        WORD_BYTES as usize,
+                    )?;
                     if access == StructuralAccess::SharedBorrow {
-                        readonly_param_places.push(result.place);
+                        meta.readonly_param = true;
                     }
                 } else {
-                    reserve_words(result.place, 16)?;
-                    place_types.push((result.place, result.structural_type));
                     let view = resolve_local_element_view_with_access(
                         resolver,
                         result.structural_type,
                         Some(source.access),
                     )?;
+                    let meta = reserve_place(
+                        &mut places,
+                        &mut next_local_word,
+                        result.place,
+                        result.structural_type,
+                        16,
+                    )?;
                     if matches!(
                         decl.shape,
                         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
                     ) {
-                        byte_locals.push((
-                            result.place,
-                            LocalByteSequence::ViewSlot {
-                                writable: view.writable,
-                            },
-                        ));
+                        meta.byte_local = Some(LocalByteSequence::ViewSlot {
+                            writable: view.writable,
+                        });
                     }
-                    element_views.push((result.place, view));
+                    meta.element_view = Some(view);
                 }
             }
             Operation::EstablishElementView { result, source, .. } => {
-                reserve_words(result.place, 16)?;
-                place_types.push((result.place, result.structural_type));
                 let (resolver, _) = structural_geometry
                     .as_ref()
                     .ok_or("missing structural contract for Alpha element view")?;
@@ -847,17 +916,28 @@ pub(crate) fn select_with_descriptors(
                             result.structural_type,
                             Some(source.access),
                         )?;
-                        element_views.push((result.place, view));
+                        let meta = reserve_place(
+                            &mut places,
+                            &mut next_local_word,
+                            result.place,
+                            result.structural_type,
+                            16,
+                        )?;
+                        meta.element_view = Some(view);
                     }
                     StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                         access,
                     }) => {
-                        byte_locals.push((
+                        let meta = reserve_place(
+                            &mut places,
+                            &mut next_local_word,
                             result.place,
-                            LocalByteSequence::ViewSlot {
-                                writable: access == Some(StructuralAccess::MutableBorrow),
-                            },
-                        ));
+                            result.structural_type,
+                            16,
+                        )?;
+                        meta.byte_local = Some(LocalByteSequence::ViewSlot {
+                            writable: access == Some(StructuralAccess::MutableBorrow),
+                        });
                     }
                     StructuralTypeShape::Opaque
                     | StructuralTypeShape::BorrowingOpaque { .. }
@@ -891,10 +971,15 @@ pub(crate) fn select_with_descriptors(
                 } else {
                     WORD_BYTES as usize
                 };
-                reserve_words(result.place, byte_size)?;
-                place_types.push((result.place, result.structural_type));
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
+                    result.place,
+                    result.structural_type,
+                    byte_size,
+                )?;
                 if is_scalar_reference_type(result.structural_type) {
-                    scalar_ref_descriptors.push(result.place);
+                    meta.scalar_ref_descriptor = true;
                 }
             }
             Operation::UpgradeMutability { result, .. } => {
@@ -906,22 +991,31 @@ pub(crate) fn select_with_descriptors(
                     .map_err(|error| format!("unknown Alpha UpgradeMutability type: {error:?}"))?;
                 match decl.shape {
                     StructuralTypeShape::ElementView { .. } => {
-                        reserve_words(result.place, 16)?;
-                        place_types.push((result.place, result.structural_type));
                         let view = resolve_local_element_view_with_access(
                             resolver,
                             result.structural_type,
                             Some(StructuralAccess::MutableBorrow),
                         )?;
-                        element_views.push((result.place, view));
+                        let meta = reserve_place(
+                            &mut places,
+                            &mut next_local_word,
+                            result.place,
+                            result.structural_type,
+                            16,
+                        )?;
+                        meta.element_view = Some(view);
                     }
                     StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                         ..
                     }) => {
-                        reserve_words(result.place, 16)?;
-                        place_types.push((result.place, result.structural_type));
-                        byte_locals
-                            .push((result.place, LocalByteSequence::ViewSlot { writable: true }));
+                        let meta = reserve_place(
+                            &mut places,
+                            &mut next_local_word,
+                            result.place,
+                            result.structural_type,
+                            16,
+                        )?;
+                        meta.byte_local = Some(LocalByteSequence::ViewSlot { writable: true });
                     }
                     StructuralTypeShape::Reference { .. } => {
                         let byte_size = usize::try_from(
@@ -933,10 +1027,15 @@ pub(crate) fn select_with_descriptors(
                                 .byte_size,
                         )
                         .map_err(|_| "Alpha reference exceeds frame geometry")?;
-                        reserve_words(result.place, byte_size)?;
-                        place_types.push((result.place, result.structural_type));
+                        let meta = reserve_place(
+                            &mut places,
+                            &mut next_local_word,
+                            result.place,
+                            result.structural_type,
+                            byte_size,
+                        )?;
                         if is_scalar_reference_type(result.structural_type) {
-                            scalar_ref_descriptors.push(result.place);
+                            meta.scalar_ref_descriptor = true;
                         }
                     }
                     StructuralTypeShape::Opaque
@@ -969,8 +1068,6 @@ pub(crate) fn select_with_descriptors(
                     .declaration(result.structural_type)
                     .map_err(|error| format!("unknown Alpha BorrowAt type: {error:?}"))?;
                 if element_count.is_some() {
-                    reserve_words(result.place, 16)?;
-                    place_types.push((result.place, result.structural_type));
                     match decl.shape {
                         StructuralTypeShape::ElementView { .. } => {
                             let view = resolve_local_element_view_with_access(
@@ -978,17 +1075,28 @@ pub(crate) fn select_with_descriptors(
                                 result.structural_type,
                                 Some(StructuralAccess::SharedBorrow),
                             )?;
-                            element_views.push((result.place, view));
+                            let meta = reserve_place(
+                                &mut places,
+                                &mut next_local_word,
+                                result.place,
+                                result.structural_type,
+                                16,
+                            )?;
+                            meta.element_view = Some(view);
                         }
                         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                             access,
                         }) => {
-                            byte_locals.push((
+                            let meta = reserve_place(
+                                &mut places,
+                                &mut next_local_word,
                                 result.place,
-                                LocalByteSequence::ViewSlot {
-                                    writable: access == Some(StructuralAccess::MutableBorrow),
-                                },
-                            ));
+                                result.structural_type,
+                                16,
+                            )?;
+                            meta.byte_local = Some(LocalByteSequence::ViewSlot {
+                                writable: access == Some(StructuralAccess::MutableBorrow),
+                            });
                         }
                         StructuralTypeShape::Opaque
                         | StructuralTypeShape::BorrowingOpaque { .. }
@@ -1031,13 +1139,18 @@ pub(crate) fn select_with_descriptors(
                             .byte_size,
                     )
                     .map_err(|_| "Alpha BorrowAt reference exceeds frame geometry")?;
-                    reserve_words(result.place, byte_size)?;
-                    place_types.push((result.place, result.structural_type));
+                    let meta = reserve_place(
+                        &mut places,
+                        &mut next_local_word,
+                        result.place,
+                        result.structural_type,
+                        byte_size,
+                    )?;
                     if is_scalar_reference_type(result.structural_type) {
-                        scalar_ref_descriptors.push(result.place);
+                        meta.scalar_ref_descriptor = true;
                     }
                     if access == StructuralAccess::SharedBorrow {
-                        readonly_param_places.push(result.place);
+                        meta.readonly_param = true;
                     }
                 }
             }
@@ -1053,22 +1166,22 @@ pub(crate) fn select_with_descriptors(
             } => {
                 let slot_size = usize::try_from((*result_byte_size).max(1))
                     .map_err(|_| "Alpha core::memory::resident result exceeds frame geometry")?;
-                reserve_words(result.place, slot_size)?;
-                place_types.push((result.place, result.structural_type));
-                if is_scalar_reference_type(result.structural_type) {
-                    scalar_ref_descriptors.push(result.place);
-                }
-                register_local_structural_metadata(
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
                     result.place,
                     result.structural_type,
+                    slot_size,
+                )?;
+                if is_scalar_reference_type(result.structural_type) {
+                    meta.scalar_ref_descriptor = true;
+                }
+                register_local_structural_metadata(
+                    meta,
                     None,
                     structural_geometry.as_ref(),
-                    &mut array_locals,
-                    &mut structural_arrays,
-                    &mut element_views,
                     &mut record_fields,
                     &mut sum_cases,
-                    &mut byte_locals,
                 )?;
             }
             Operation::CoreResidentProject {
@@ -1088,8 +1201,6 @@ pub(crate) fn select_with_descriptors(
                     address_source,
                     target_vocabulary::CoreResidentAddressSource::Slice { .. }
                 ) {
-                    reserve_words(result.place, 16)?;
-                    place_types.push((result.place, result.structural_type));
                     match decl.shape {
                         StructuralTypeShape::ElementView { .. } => {
                             let view = resolve_local_element_view_with_access(
@@ -1097,17 +1208,28 @@ pub(crate) fn select_with_descriptors(
                                 result.structural_type,
                                 Some(StructuralAccess::SharedBorrow),
                             )?;
-                            element_views.push((result.place, view));
+                            let meta = reserve_place(
+                                &mut places,
+                                &mut next_local_word,
+                                result.place,
+                                result.structural_type,
+                                16,
+                            )?;
+                            meta.element_view = Some(view);
                         }
                         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                             access,
                         }) => {
-                            byte_locals.push((
+                            let meta = reserve_place(
+                                &mut places,
+                                &mut next_local_word,
                                 result.place,
-                                LocalByteSequence::ViewSlot {
-                                    writable: access == Some(StructuralAccess::MutableBorrow),
-                                },
-                            ));
+                                result.structural_type,
+                                16,
+                            )?;
+                            meta.byte_local = Some(LocalByteSequence::ViewSlot {
+                                writable: access == Some(StructuralAccess::MutableBorrow),
+                            });
                         }
                         StructuralTypeShape::Opaque
                         | StructuralTypeShape::BorrowingOpaque { .. }
@@ -1152,13 +1274,18 @@ pub(crate) fn select_with_descriptors(
                             .byte_size,
                     )
                     .map_err(|_| "Alpha CoreResidentProject reference exceeds frame geometry")?;
-                    reserve_words(result.place, byte_size)?;
-                    place_types.push((result.place, result.structural_type));
+                    let meta = reserve_place(
+                        &mut places,
+                        &mut next_local_word,
+                        result.place,
+                        result.structural_type,
+                        byte_size,
+                    )?;
                     if is_scalar_reference_type(result.structural_type) {
-                        scalar_ref_descriptors.push(result.place);
+                        meta.scalar_ref_descriptor = true;
                     }
                     if access == StructuralAccess::SharedBorrow {
-                        readonly_param_places.push(result.place);
+                        meta.readonly_param = true;
                     }
                 }
             }
@@ -1182,19 +1309,19 @@ pub(crate) fn select_with_descriptors(
                     .ok_or("Alpha activation claim total size overflow")?;
                 let byte_size = usize::try_from(total)
                     .map_err(|_| "Alpha activation claim exceeds frame geometry")?;
-                reserve_words(result.place, byte_size)?;
-                place_types.push((result.place, result.structural_type));
-                register_local_structural_metadata(
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
                     result.place,
                     result.structural_type,
+                    byte_size,
+                )?;
+                register_local_structural_metadata(
+                    meta,
                     None,
                     structural_geometry.as_ref(),
-                    &mut array_locals,
-                    &mut structural_arrays,
-                    &mut element_views,
                     &mut record_fields,
                     &mut sum_cases,
-                    &mut byte_locals,
                 )?;
             }
             Operation::SplitActivationClaim { result, layout, .. }
@@ -1202,19 +1329,19 @@ pub(crate) fn select_with_descriptors(
             | Operation::IeeeFloatClassify { result, layout, .. } => {
                 let byte_size = usize::try_from(layout.shape.byte_size)
                     .map_err(|_| "Alpha structural sum exceeds frame geometry")?;
-                reserve_words(result.place, byte_size)?;
-                place_types.push((result.place, result.structural_type));
-                register_local_structural_metadata(
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
                     result.place,
                     result.structural_type,
+                    byte_size,
+                )?;
+                register_local_structural_metadata(
+                    meta,
                     None,
                     structural_geometry.as_ref(),
-                    &mut array_locals,
-                    &mut structural_arrays,
-                    &mut element_views,
                     &mut record_fields,
                     &mut sum_cases,
-                    &mut byte_locals,
                 )?;
             }
             Operation::Call(call) => {
@@ -1227,22 +1354,22 @@ pub(crate) fn select_with_descriptors(
                     })?;
                     let byte_size = usize::try_from(shape.byte_size)
                         .map_err(|_| "Alpha structural call result exceeds frame geometry")?;
-                    reserve_words(result.place, byte_size)?;
-                    place_types.push((result.place, result.structural_type));
-                    if is_scalar_reference_type(result.structural_type) {
-                        scalar_ref_descriptors.push(result.place);
-                    }
-                    register_local_structural_metadata(
+                    let meta = reserve_place(
+                        &mut places,
+                        &mut next_local_word,
                         result.place,
                         result.structural_type,
+                        byte_size,
+                    )?;
+                    if is_scalar_reference_type(result.structural_type) {
+                        meta.scalar_ref_descriptor = true;
+                    }
+                    register_local_structural_metadata(
+                        meta,
                         None,
                         structural_geometry.as_ref(),
-                        &mut array_locals,
-                        &mut structural_arrays,
-                        &mut element_views,
                         &mut record_fields,
                         &mut sum_cases,
-                        &mut byte_locals,
                     )?;
                 }
                 max_call_descriptors = max_call_descriptors.max(count_call_descriptors(call));
@@ -1259,27 +1386,32 @@ pub(crate) fn select_with_descriptors(
             } => {
                 let byte_size = usize::try_from(shape.byte_size)
                     .map_err(|_| "Alpha accessor displaced value exceeds frame geometry")?;
-                reserve_words(result.place, byte_size)?;
-                place_types.push((result.place, result.structural_type));
-                register_local_structural_metadata(
+                let meta = reserve_place(
+                    &mut places,
+                    &mut next_local_word,
                     result.place,
                     result.structural_type,
+                    byte_size,
+                )?;
+                register_local_structural_metadata(
+                    meta,
                     None,
                     structural_geometry.as_ref(),
-                    &mut array_locals,
-                    &mut structural_arrays,
-                    &mut element_views,
                     &mut record_fields,
                     &mut sum_cases,
-                    &mut byte_locals,
                 )?;
             }
             Operation::EstablishTrivialAffineLocal {
                 place,
                 structural_type,
             } => {
-                reserve_words(place.id, 0)?;
-                place_types.push((place.id, structural_type.id));
+                reserve_place(
+                    &mut places,
+                    &mut next_local_word,
+                    place.id,
+                    structural_type.id,
+                    0,
+                )?;
             }
             Operation::InstallStaticInterrupt { .. }
             | Operation::StaticInterrupt { .. }
@@ -1358,15 +1490,18 @@ pub(crate) fn select_with_descriptors(
             | Operation::Compare { .. } => {}
         }
     }
-    sort_by_key_if_needed(&mut block_structural_params, |&(place, _)| place);
+    sort_by_key_if_needed(&mut places, |entry| entry.place);
+    if places.windows(2).any(|pair| pair[0].place == pair[1].place) {
+        return Err("duplicate Alpha local place establishment".into());
+    }
     let mut max_owned_binding_scratch_words = 0usize;
     let mut record_edge_bindings = |bindings: &[LegalizedStructuralBinding]| -> Result<(), String> {
         let mut owned_count = 0usize;
         let mut owned_words = 0usize;
         for binding in bindings {
-            if let Ok(position) = block_structural_params
-                .binary_search_by_key(&binding.semantic.parameter, |&(place, _)| place)
-                && let BlockParamKind::Owned { byte_size } = block_structural_params[position].1
+            if let Ok(position) =
+                places.binary_search_by_key(&binding.semantic.parameter, |entry| entry.place)
+                && let Some(BlockParamKind::Owned { byte_size }) = places[position].block_param
             {
                 owned_count += 1;
                 let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);
@@ -1459,30 +1594,15 @@ pub(crate) fn select_with_descriptors(
         }
         AlphaResultPassing::NoneOrZeroSized | AlphaResultPassing::DirectWord { .. } => None,
     };
-    sort_by_key_if_needed(&mut locals, |&(place, _)| place);
-    if locals.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err("duplicate Alpha local place establishment".into());
-    }
-    sort_if_needed(&mut param_pointers);
-    sort_if_needed(&mut readonly_param_places);
-    sort_if_needed(&mut scalar_ref_descriptors);
-    scalar_ref_descriptors.dedup();
-    sort_by_key_if_needed(&mut primitive_locals, |&(place, _)| place);
-    sort_by_key_if_needed(&mut place_types, |&(place, _)| place);
-    sort_by_key_if_needed(&mut array_locals, |&(place, _)| place);
-    sort_by_key_if_needed(&mut structural_arrays, |&(place, _)| place);
-    sort_by_key_if_needed(&mut element_views, |&(place, _)| place);
     sort_by_key_if_needed(&mut record_fields, |&(key, _)| key);
     sort_by_key_if_needed(&mut sum_cases, |&(key, _)| key);
-    sort_by_key_if_needed(&mut byte_locals, |&(place, _)| place);
-    let mut wide_values: Vec<(ValueId, usize)> = Vec::new();
-    for &(id, scalar_type) in &value_types {
-        if integer::is_wide_integer(scalar_type) {
+    for entry in &mut values {
+        if entry.scalar_type.is_some_and(integer::is_wide_integer) {
             let slot = next_local_word;
             next_local_word = next_local_word
                 .checked_add(2)
                 .ok_or("Alpha 128-bit value frame slot overflow")?;
-            wide_values.push((id, slot));
+            entry.wide_slot = Some(slot);
         }
     }
     let mut selector = Selector {
@@ -1493,27 +1613,16 @@ pub(crate) fn select_with_descriptors(
         native_geometry,
         result_passing,
         sret_slot,
-        locals,
-        param_pointers,
-        readonly_param_places,
-        scalar_ref_descriptors,
-        primitive_locals,
-        block_structural_params,
+        places,
         call_descriptor_base,
         call_descriptor_count: max_call_descriptors,
         call_copy_base,
         call_copy_words: max_call_copy_words,
         owned_binding_scratch_base,
         owned_binding_scratch_words: max_owned_binding_scratch_words,
-        place_types,
-        array_locals,
-        structural_arrays,
-        element_views,
         record_fields,
         sum_cases,
-        byte_locals,
-        value_types,
-        wide_values,
+        values,
         indirect_targets: Vec::new(),
         uses_indirect_dispatch: false,
         code: vec![
@@ -1655,12 +1764,63 @@ impl<'a> Selector<'a> {
         self.code
             .push(Instruction::Call(Label::RuntimeHelper(helper)));
     }
+
+    pub(super) fn place_meta(&self, place: PlaceId) -> Option<&PlaceMeta> {
+        self.places
+            .binary_search_by_key(&place, |entry| entry.place)
+            .ok()
+            .map(|position| &self.places[position])
+    }
+
+    pub(super) fn is_param_pointer(&self, place: PlaceId) -> bool {
+        self.place_meta(place)
+            .is_some_and(|meta| meta.param_pointer)
+    }
+
+    pub(super) fn is_readonly_param(&self, place: PlaceId) -> bool {
+        self.place_meta(place)
+            .is_some_and(|meta| meta.readonly_param)
+    }
+
+    pub(super) fn value_meta(&self, value: ValueId) -> Option<&ValueMeta> {
+        self.values
+            .binary_search_by_key(&value, |entry| entry.id)
+            .ok()
+            .map(|position| &self.values[position])
+    }
+
+    pub(super) fn value_type(&self, value: ValueId) -> Option<ClosedScalarType> {
+        self.value_meta(value).and_then(|meta| meta.scalar_type)
+    }
 }
 
-fn sort_if_needed<T: Ord>(items: &mut [T]) {
-    if items.len() > 1 && !items.is_sorted() {
-        items.sort_unstable();
-    }
+fn reserve_place<'p>(
+    places: &'p mut Vec<PlaceMeta>,
+    next_local_word: &mut usize,
+    place: PlaceId,
+    structural_type: StructuralTypeId,
+    byte_size: usize,
+) -> Result<&'p mut PlaceMeta, String> {
+    let words = byte_size.div_ceil(WORD_BYTES as usize).max(1);
+    let slot = *next_local_word;
+    *next_local_word = next_local_word
+        .checked_add(words)
+        .ok_or("Alpha local frame slot count overflow")?;
+    places.push(PlaceMeta {
+        place,
+        slot: Some(slot),
+        structural_type: Some(structural_type),
+        param_pointer: false,
+        readonly_param: false,
+        scalar_ref_descriptor: false,
+        primitive_scalar: None,
+        block_param: None,
+        array_local: None,
+        structural_array: None,
+        element_view: None,
+        byte_local: None,
+    });
+    Ok(places.last_mut().expect("just pushed PlaceMeta"))
 }
 
 fn sort_by_key_if_needed<T, K: Ord>(items: &mut [T], mut key_of: impl FnMut(&T) -> K) {

@@ -6,14 +6,13 @@ use super::*;
 
 impl Selector<'_> {
     pub(super) fn is_scalar_ref_descriptor(&self, place: PlaceId) -> bool {
-        self.scalar_ref_descriptors.binary_search(&place).is_ok()
+        self.place_meta(place)
+            .is_some_and(|meta| meta.scalar_ref_descriptor)
     }
 
     pub(super) fn primitive_local_scalar(&self, place: PlaceId) -> Option<ClosedScalarType> {
-        self.primitive_locals
-            .binary_search_by_key(&place, |&(slot, _)| slot)
-            .ok()
-            .map(|position| self.primitive_locals[position].1)
+        self.place_meta(place)
+            .and_then(|meta| meta.primitive_scalar)
     }
 
     pub(super) fn scalar_type_for_place(&self, place: PlaceId) -> Result<ClosedScalarType, String> {
@@ -201,7 +200,7 @@ impl Selector<'_> {
                     ..
                 }
             )
-            && self.readonly_param_places.binary_search(&source).is_ok()
+            && self.is_readonly_param(source)
         {
             return Err("Alpha cannot establish a mutable reference from a shared borrow".into());
         }
@@ -243,7 +242,7 @@ impl Selector<'_> {
         }
         let copy_local_ref_ptr = path.is_empty()
             && indices.is_empty()
-            && self.param_pointers.binary_search(&source).is_err()
+            && !self.is_param_pointer(source)
             && self
                 .place_type(source)
                 .ok()
@@ -321,28 +320,24 @@ impl Selector<'_> {
         if matches!(
             access,
             StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
-        ) && self.readonly_param_places.binary_search(&source).is_ok()
+        ) && self.is_readonly_param(source)
         {
             return Err(
                 "Alpha cannot establish a mutable storage reference from a shared borrow".into(),
             );
         }
-        if let Ok(type_index) = self
-            .value_types
-            .binary_search_by_key(&storage.byte_offset, |&(id, _)| id)
-        {
-            let offset_type = self.value_types[type_index].1;
-            if !matches!(
+        if let Some(offset_type) = self.value_type(storage.byte_offset)
+            && !matches!(
                 offset_type,
                 ClosedScalarType::Integer(integer)
                     if integer.sign() == IntegerSign::Unsigned && integer.bits() == 64
-            ) {
-                return Err("Alpha storage reference byte offset must be u64".into());
-            }
+            )
+        {
+            return Err("Alpha storage reference byte offset must be u64".into());
         }
         if path.is_empty() && indices.is_empty() {
             let deref_local_ref = self.is_scalar_ref_descriptor(source)
-                || (self.param_pointers.binary_search(&source).is_err()
+                || (!self.is_param_pointer(source)
                     && self.place_type(source).ok().is_some_and(|src_ty| {
                         self.resolver.as_ref().is_some_and(|resolver| {
                             matches!(
@@ -451,10 +446,7 @@ impl Selector<'_> {
             access,
             StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
         ) && (source.access == StructuralAccess::SharedBorrow
-            || self
-                .readonly_param_places
-                .binary_search(&source.place)
-                .is_ok())
+            || self.is_readonly_param(source.place))
         {
             return Err(
                 "Alpha cannot establish a mutable access reference from a shared borrow".into(),
@@ -864,20 +856,16 @@ impl Selector<'_> {
         {
             return Err("Alpha activation claim layout does not match fixed two-case ABI".into());
         }
-        if let Ok(type_index) = self
-            .value_types
-            .binary_search_by_key(&committed, |&(id, _)| id)
-        {
-            let committed_type = self.value_types[type_index].1;
-            if !matches!(
+        if let Some(committed_type) = self.value_type(committed)
+            && !matches!(
                 committed_type,
                 ClosedScalarType::Integer(integer)
                     if integer.bits() == 64
                         && integer.sign() == IntegerSign::Unsigned
                         && integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-            ) {
-                return Err("Alpha activation claim committed length must be fixed u64".into());
-            }
+            )
+        {
+            return Err("Alpha activation claim committed length must be fixed u64".into());
         }
         let bound_bytes = u32::try_from(bound)
             .map_err(|_| "Alpha activation claim bound exceeds frame geometry")?;

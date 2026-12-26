@@ -103,12 +103,7 @@ impl Selector<'_> {
                 let ClosedScalarType::Integer(integer) = definition()?.scalar_type else {
                     return Err("Alpha shift requires an integer result".into());
                 };
-                let count_signed = match self
-                    .value_types
-                    .binary_search_by_key(count, |&(id, _)| id)
-                    .ok()
-                    .map(|index| self.value_types[index].1)
-                {
+                let count_signed = match self.value_type(*count) {
                     Some(ClosedScalarType::Integer(count_type)) => {
                         count_type.as_checking().sign() == semantic_vocabulary::IntegerSign::Signed
                     }
@@ -804,11 +799,7 @@ impl Selector<'_> {
                 self.nearest_ieee_float_arithmetic(result()?, *realization, arguments)?;
             }
             Operation::PrimitiveLocalStore { destination, value } => {
-                if self
-                    .readonly_param_places
-                    .binary_search(destination)
-                    .is_ok()
-                {
+                if self.is_readonly_param(*destination) {
                     return Err("Alpha cannot write through a shared scalar borrow".into());
                 }
                 self.local_address(*destination)?;
@@ -859,11 +850,7 @@ impl Selector<'_> {
                 indices,
             } => {
                 let target_place = destination.place();
-                if self
-                    .readonly_param_places
-                    .binary_search(&target_place)
-                    .is_ok()
-                {
+                if self.is_readonly_param(target_place) {
                     return Err("Alpha cannot write through a shared borrow".into());
                 }
                 if path.is_empty()

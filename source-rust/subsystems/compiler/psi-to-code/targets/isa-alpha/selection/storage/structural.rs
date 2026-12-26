@@ -25,10 +25,9 @@ fn resolve_container_field(
 impl Selector<'_> {
     pub(super) fn raw_local_slot_address(&mut self, place: PlaceId) -> Result<(), String> {
         let index = self
-            .locals
-            .binary_search_by_key(&place, |&(slot, _)| slot)
-            .map(|position| self.locals[position].1)
-            .map_err(|_| {
+            .place_meta(place)
+            .and_then(|meta| meta.slot)
+            .ok_or_else(|| {
                 format!(
                     "unknown Alpha primitive local {place:?} in {:?}",
                     self.machine
@@ -39,20 +38,26 @@ impl Selector<'_> {
     }
 
     pub(super) fn local_address(&mut self, place: PlaceId) -> Result<(), String> {
-        self.raw_local_slot_address(place)?;
+        let meta = self.place_meta(place).copied();
+        let slot = meta.and_then(|meta| meta.slot).ok_or_else(|| {
+            format!(
+                "unknown Alpha primitive local {place:?} in {:?}",
+                self.machine
+            )
+        })?;
+        self.code.push(Instruction::LocalAddress(slot));
         // Borrowed structural parameters store a pointer to the caller's
         // storage in their local slot, so one extra load reaches the value.
-        if self.param_pointers.binary_search(&place).is_ok() {
+        if meta.is_some_and(|meta| meta.param_pointer) {
             self.code.push(Instruction::Load(SCRATCH, SCRATCH));
         }
         Ok(())
     }
 
     pub(super) fn place_type(&self, place: PlaceId) -> Result<StructuralTypeId, String> {
-        self.place_types
-            .binary_search_by_key(&place, |&(slot, _)| slot)
-            .map(|position| self.place_types[position].1)
-            .map_err(|_| format!("unknown Alpha structural place type {place:?}"))
+        self.place_meta(place)
+            .and_then(|meta| meta.structural_type)
+            .ok_or_else(|| format!("unknown Alpha structural place type {place:?}"))
     }
 
     pub(super) fn resolve_local_path(
@@ -448,10 +453,9 @@ impl Selector<'_> {
     }
 
     pub(super) fn array_storage(&self, place: PlaceId) -> Result<ScalarArrayStorage, String> {
-        self.array_locals
-            .binary_search_by_key(&place, |&(slot, _)| slot)
-            .map(|position| self.array_locals[position].1)
-            .map_err(|_| format!("unsupported Alpha non-local scalar array {place:?}"))
+        self.place_meta(place)
+            .and_then(|meta| meta.array_local)
+            .ok_or_else(|| format!("unsupported Alpha non-local scalar array {place:?}"))
     }
 
     pub(super) fn establish_scalar_array(

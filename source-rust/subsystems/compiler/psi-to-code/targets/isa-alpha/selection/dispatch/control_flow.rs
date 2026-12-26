@@ -76,11 +76,7 @@ impl Selector<'_> {
                     return Err("Alpha ProcessExit cannot carry structural arguments".into());
                 }
                 let source = argument.source.source_value();
-                let source_type = self
-                    .value_types
-                    .binary_search_by_key(&source, |&(id, _)| id)
-                    .ok()
-                    .map(|position| self.value_types[position].1);
+                let source_type = self.value_type(source);
                 if !matches!(
                     source_type,
                     Some(ClosedScalarType::Integer(integer))
@@ -223,10 +219,9 @@ impl Selector<'_> {
             let parameter = binding.semantic.parameter;
             let argument = &binding.semantic.argument;
             let kind = self
-                .block_structural_params
-                .binary_search_by_key(&parameter, |&(place, _)| place)
-                .map(|position| self.block_structural_params[position].1)
-                .map_err(|_| format!("unknown Alpha structural block parameter {parameter:?}"))?;
+                .place_meta(parameter)
+                .and_then(|meta| meta.block_param)
+                .ok_or_else(|| format!("unknown Alpha structural block parameter {parameter:?}"))?;
             match kind {
                 BlockParamKind::Borrowed {
                     access,
@@ -236,10 +231,7 @@ impl Selector<'_> {
                         access,
                         StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
                     ) && (argument.access == StructuralAccess::SharedBorrow
-                        || self
-                            .readonly_param_places
-                            .binary_search(&argument.place)
-                            .is_ok())
+                        || self.is_readonly_param(argument.place))
                     {
                         return Err(
                             "Alpha cannot bind a shared borrow to a mutable block parameter".into(),
@@ -282,10 +274,7 @@ impl Selector<'_> {
                         access,
                         StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
                     ) && (argument.access == StructuralAccess::SharedBorrow
-                        || self
-                            .readonly_param_places
-                            .binary_search(&argument.place)
-                            .is_ok())
+                        || self.is_readonly_param(argument.place))
                     {
                         return Err(
                             "Alpha cannot bind a shared borrow to a mutable scalar block parameter"
@@ -741,10 +730,7 @@ impl Selector<'_> {
                             if matches!(
                                 target.access,
                                 StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
-                            ) && self
-                                .readonly_param_places
-                                .binary_search(&semantic.place)
-                                .is_ok()
+                            ) && self.is_readonly_param(semantic.place)
                             {
                                 return Err(
                                     "Alpha cannot pass a shared parameter as a mutable borrow"

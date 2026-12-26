@@ -220,18 +220,16 @@ impl Selector<'_> {
     ) -> Result<(), String> {
         let expected_float = ClosedScalarType::IeeeFloat(format);
         for operand in [left, right] {
-            if let Ok(type_index) = self
-                .value_types
-                .binary_search_by_key(&operand, |&(id, _)| id)
-                && self.value_types[type_index].1 != expected_float
+            if self
+                .value_type(operand)
+                .is_some_and(|ty| ty != expected_float)
             {
                 return Err("Alpha IeeeFloatCompare operand type mismatch".into());
             }
         }
-        if let Ok(type_index) = self
-            .value_types
-            .binary_search_by_key(&destination, |&(id, _)| id)
-            && self.value_types[type_index].1 != ClosedScalarType::Boolean
+        if self
+            .value_type(destination)
+            .is_some_and(|ty| ty != ClosedScalarType::Boolean)
         {
             return Err("Alpha IeeeFloatCompare result must be Boolean".into());
         }
@@ -325,10 +323,9 @@ impl Selector<'_> {
                 return Err("Alpha IeeeFloatClassify declaration does not match FloatClass".into());
             }
         }
-        if let Ok(type_index) = self
-            .value_types
-            .binary_search_by_key(&argument, |&(id, _)| id)
-            && self.value_types[type_index].1 != ClosedScalarType::IeeeFloat(format)
+        if self
+            .value_type(argument)
+            .is_some_and(|ty| ty != ClosedScalarType::IeeeFloat(format))
         {
             return Err("Alpha IeeeFloatClassify argument type mismatch".into());
         }
@@ -345,8 +342,9 @@ impl Selector<'_> {
         let expected_float = ClosedScalarType::IeeeFloat(format);
         let raw_result = policy.raw_result();
         for value in [raw_result, destination] {
-            if let Ok(type_index) = self.value_types.binary_search_by_key(&value, |&(id, _)| id)
-                && self.value_types[type_index].1 != expected_float
+            if self
+                .value_type(value)
+                .is_some_and(|ty| ty != expected_float)
             {
                 return Err("Alpha FloatResultPolicy float operand/result type mismatch".into());
             }
@@ -369,10 +367,9 @@ impl Selector<'_> {
                 ]);
             }
             terminal_psi::FloatResultPolicy::Saturating { eligible, .. } => {
-                if let Ok(type_index) = self
-                    .value_types
-                    .binary_search_by_key(&eligible, |&(id, _)| id)
-                    && self.value_types[type_index].1 != ClosedScalarType::Boolean
+                if self
+                    .value_type(eligible)
+                    .is_some_and(|ty| ty != ClosedScalarType::Boolean)
                 {
                     return Err(
                         "Alpha FloatResultPolicy saturating eligibility must be Boolean".into(),
@@ -404,9 +401,7 @@ impl Selector<'_> {
         expected: ClosedScalarType,
         msg: &str,
     ) -> Result<(), String> {
-        if let Ok(type_index) = self.value_types.binary_search_by_key(&value, |&(id, _)| id)
-            && self.value_types[type_index].1 != expected
-        {
+        if self.value_type(value).is_some_and(|ty| ty != expected) {
             return Err(msg.to_string());
         }
         Ok(())
@@ -423,9 +418,9 @@ impl Selector<'_> {
         } else {
             IntegerSign::Unsigned
         };
-        if let Ok(type_index) = self.value_types.binary_search_by_key(&value, |&(id, _)| id) {
+        if let Some(ty) = self.value_type(value) {
             let matches = matches!(
-                self.value_types[type_index].1,
+                ty,
                 ClosedScalarType::Integer(int)
                     if int.sign() == expected_sign && int.bits() == carrier.bits()
             );
