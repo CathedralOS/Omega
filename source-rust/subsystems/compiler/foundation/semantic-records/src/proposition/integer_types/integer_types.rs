@@ -35,17 +35,37 @@ pub enum IntegerCarrier {
     Unbounded,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct IntegerType {
-    kind: IntegerKind, // `Address` is always `Unsigned`; `Fixed(Bits(b))` has `1 <= b <= 4096`.
-    sign: IntegerSign,
+    kind: IntegerKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Store the sign alongside the width so it fits beside the discriminant even
+// for a two-ID symbolic width. An address has no choice of sign.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum IntegerKind {
-    Fixed(IntegerWidth),
+    Fixed(IntegerSign, IntegerWidth),
     Address(u16),
-    Unbounded,
+    Unbounded(IntegerSign),
+}
+
+// Psi inspection and selection traces render the kind and sign separately.
+impl std::fmt::Debug for IntegerType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut integer = f.debug_struct("IntegerType");
+        match self.kind {
+            IntegerKind::Fixed(_, width) => integer.field(
+                "kind",
+                &std::fmt::from_fn(|f| f.debug_tuple("Fixed").field(&width).finish()),
+            ),
+            IntegerKind::Address(bits) => integer.field(
+                "kind",
+                &std::fmt::from_fn(|f| f.debug_tuple("Address").field(&bits).finish()),
+            ),
+            IntegerKind::Unbounded(_) => integer.field("kind", &format_args!("Unbounded")),
+        };
+        integer.field("sign", &self.sign()).finish()
+    }
 }
 
 // A value identity is local to its machine. Imported signatures must
@@ -121,7 +141,7 @@ impl record_storage::Record for IntegerType {
 impl std::hash::Hash for IntegerType {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.carrier().hash(state);
-        self.sign.hash(state);
+        self.sign().hash(state);
         match self.width() {
             // Preserve the hash stream of existing fixed and address types.
             Some(IntegerWidth::Bits(bits)) => bits.hash(state),
@@ -207,8 +227,7 @@ macro_rules! wrapping_arith {
 impl IntegerType {
     pub fn admits_exact_add_operands(self, left: Self, right: Self) -> bool {
         let count = Self {
-            kind: IntegerKind::Fixed(IntegerWidth::Bits(64)),
-            sign: IntegerSign::Unsigned,
+            kind: IntegerKind::Fixed(IntegerSign::Unsigned, IntegerWidth::Bits(64)),
         };
         if self.is_address() {
             (left == self && right == count) || (left == count && right == self)
@@ -291,7 +310,7 @@ impl IntegerType {
         if !self.can_exact_cast_to(target) || !self.admits(value) {
             return None;
         }
-        let converted = match (target.sign, value) {
+        let converted = match (target.sign(), value) {
             (IntegerSign::Signed, IntegerValue::Signed(value)) => IntegerValue::Signed(value),
             (IntegerSign::Signed, IntegerValue::Unsigned(value)) => {
                 IntegerValue::Signed(i128::try_from(value).ok()?)
@@ -305,14 +324,14 @@ impl IntegerType {
     }
 
     pub const fn zero(self) -> IntegerValue {
-        match self.sign {
+        match self.sign() {
             IntegerSign::Signed => IntegerValue::Signed(0),
             IntegerSign::Unsigned => IntegerValue::Unsigned(0),
         }
     }
 
     pub const fn one(self) -> IntegerValue {
-        match self.sign {
+        match self.sign() {
             IntegerSign::Signed => IntegerValue::Signed(1),
             IntegerSign::Unsigned => IntegerValue::Unsigned(1),
         }
@@ -321,11 +340,11 @@ impl IntegerType {
     /// The least value of a closed width that fits a compact `IntegerValue`;
     /// `None` at a parameter width or when the signed minimum exceeds `i128`.
     pub fn minimum_value(self) -> Option<IntegerValue> {
-        if self.kind == IntegerKind::Unbounded && self.sign == IntegerSign::Unsigned {
+        if self.is_unbounded() && self.sign() == IntegerSign::Unsigned {
             return Some(self.zero());
         }
         let bits = self.bits()?;
-        match self.sign {
+        match self.sign() {
             IntegerSign::Unsigned => Some(IntegerValue::Unsigned(0)),
             IntegerSign::Signed if bits == 128 => Some(IntegerValue::Signed(i128::MIN)),
             IntegerSign::Signed if bits < 128 => {
@@ -342,7 +361,7 @@ impl IntegerType {
         if bits > 128 {
             return None;
         }
-        Some(match self.sign {
+        Some(match self.sign() {
             IntegerSign::Signed if bits == 128 => IntegerValue::Signed(i128::MAX),
             IntegerSign::Signed => IntegerValue::Signed((1_i128 << (bits - 1)) - 1),
             IntegerSign::Unsigned if bits == 128 => IntegerValue::Unsigned(u128::MAX),
@@ -352,11 +371,11 @@ impl IntegerType {
 
     /// The least value of any concrete integer type as an exact `BigInt`.
     pub fn minimum_big(self) -> Option<bignum::BigInt> {
-        if self.kind == IntegerKind::Unbounded {
-            return (self.sign == IntegerSign::Unsigned).then(bignum::BigInt::zero);
+        if self.is_unbounded() {
+            return (self.sign() == IntegerSign::Unsigned).then(bignum::BigInt::zero);
         }
         let bits = usize::from(self.bits()?);
-        Some(match self.sign {
+        Some(match self.sign() {
             IntegerSign::Unsigned => bignum::BigInt::zero(),
             IntegerSign::Signed => bignum::BigInt::from_u64(1).shl_bits(bits - 1).negate(),
         })
@@ -365,7 +384,7 @@ impl IntegerType {
     /// The greatest value of any concrete integer type as an exact `BigInt`.
     pub fn maximum_big(self) -> Option<bignum::BigInt> {
         let bits = usize::from(self.bits()?);
-        let exponent = match self.sign {
+        let exponent = match self.sign() {
             IntegerSign::Unsigned => bits,
             IntegerSign::Signed => bits - 1,
         };
@@ -389,17 +408,17 @@ impl IntegerType {
                     return false;
                 };
                 bits < target_bits
-                    && (self.sign == target.sign
+                    && (self.sign() == target.sign()
                         || matches!(
-                            (self.sign, target.sign),
+                            (self.sign(), target.sign()),
                             (IntegerSign::Unsigned, IntegerSign::Signed)
                         ))
             }
             (IntegerCarrier::Fixed, IntegerCarrier::Unbounded) => {
-                target.sign == IntegerSign::Signed || self.sign == IntegerSign::Unsigned
+                target.sign() == IntegerSign::Signed || self.sign() == IntegerSign::Unsigned
             }
             (IntegerCarrier::Unbounded, IntegerCarrier::Unbounded) => {
-                self.sign == IntegerSign::Unsigned && target.sign == IntegerSign::Signed
+                self.sign() == IntegerSign::Unsigned && target.sign() == IntegerSign::Signed
             }
             _ => false,
         }
@@ -409,7 +428,7 @@ impl IntegerType {
         if !self.can_widen_to(target) || !self.admits(value) {
             return None;
         }
-        match (target.sign, value) {
+        match (target.sign(), value) {
             (IntegerSign::Signed, IntegerValue::Unsigned(value)) => {
                 Some(IntegerValue::Signed(i128::try_from(value).ok()?))
             }
@@ -426,8 +445,7 @@ impl IntegerType {
             return Err(PropositionError::InvalidIntegerWidth(bits));
         }
         Ok(Self {
-            kind: IntegerKind::Fixed(IntegerWidth::Bits(bits)),
-            sign,
+            kind: IntegerKind::Fixed(sign, IntegerWidth::Bits(bits)),
         })
     }
 
@@ -435,8 +453,7 @@ impl IntegerType {
     /// positive; formation remains an ordinary proof check with no host bounds.
     pub const fn parameterized(sign: IntegerSign, parameter: WidthParameter) -> Self {
         Self {
-            kind: IntegerKind::Fixed(IntegerWidth::Parameter(parameter)),
-            sign,
+            kind: IntegerKind::Fixed(sign, IntegerWidth::Parameter(parameter)),
         }
     }
 
@@ -444,8 +461,7 @@ impl IntegerType {
     /// "Integer carrier constraints").
     pub const fn width_binder() -> Self {
         Self {
-            kind: IntegerKind::Fixed(IntegerWidth::Bits(64)),
-            sign: IntegerSign::Unsigned,
+            kind: IntegerKind::Fixed(IntegerSign::Unsigned, IntegerWidth::Bits(64)),
         }
     }
 
@@ -461,31 +477,28 @@ impl IntegerType {
         }
         Ok(Self {
             kind: IntegerKind::Address(bits),
-            sign: IntegerSign::Unsigned,
         })
     }
 
     pub const fn supported_address_representation() -> Self {
         Self {
             kind: IntegerKind::Address(64),
-            sign: IntegerSign::Unsigned,
         }
     }
 
     /// The computational integer named by a bare `i` or `u`.
     pub const fn unbounded(sign: IntegerSign) -> Self {
         Self {
-            kind: IntegerKind::Unbounded,
-            sign,
+            kind: IntegerKind::Unbounded(sign),
         }
     }
 
     #[inline]
     pub const fn carrier(self) -> IntegerCarrier {
         match self.kind {
-            IntegerKind::Fixed(_) => IntegerCarrier::Fixed,
+            IntegerKind::Fixed(_, _) => IntegerCarrier::Fixed,
             IntegerKind::Address(_) => IntegerCarrier::Address,
-            IntegerKind::Unbounded => IntegerCarrier::Unbounded,
+            IntegerKind::Unbounded(_) => IntegerCarrier::Unbounded,
         }
     }
 
@@ -496,27 +509,33 @@ impl IntegerType {
 
     #[inline]
     pub const fn is_unbounded(self) -> bool {
-        matches!(self.kind, IntegerKind::Unbounded)
+        matches!(self.kind, IntegerKind::Unbounded(_))
     }
 
     /// Fixed-width or unbounded computational integer (excludes address).
     #[inline]
     pub const fn is_computational(self) -> bool {
-        matches!(self.kind, IntegerKind::Fixed(_) | IntegerKind::Unbounded)
+        matches!(
+            self.kind,
+            IntegerKind::Fixed(_, _) | IntegerKind::Unbounded(_)
+        )
     }
 
     #[inline]
     pub const fn sign(self) -> IntegerSign {
-        self.sign
+        match self.kind {
+            IntegerKind::Fixed(sign, _) | IntegerKind::Unbounded(sign) => sign,
+            IntegerKind::Address(_) => IntegerSign::Unsigned,
+        }
     }
 
     /// An unbounded integer has no width, including before specialization.
     #[inline]
     pub const fn width(self) -> Option<IntegerWidth> {
         match self.kind {
-            IntegerKind::Fixed(width) => Some(width),
+            IntegerKind::Fixed(_, width) => Some(width),
             IntegerKind::Address(bits) => Some(IntegerWidth::Bits(bits)),
-            IntegerKind::Unbounded => None,
+            IntegerKind::Unbounded(_) => None,
         }
     }
 
@@ -548,9 +567,9 @@ impl IntegerType {
 
     #[inline]
     pub fn admits(self, value: IntegerValue) -> bool {
-        if self.kind == IntegerKind::Unbounded {
+        if self.is_unbounded() {
             return matches!(
-                (self.sign, value),
+                (self.sign(), value),
                 (IntegerSign::Signed, IntegerValue::Signed(_))
                     | (IntegerSign::Unsigned, IntegerValue::Unsigned(_))
             );
@@ -558,7 +577,7 @@ impl IntegerType {
         let Some(bits) = self.bits() else {
             return false;
         };
-        match (self.sign, value) {
+        match (self.sign(), value) {
             (IntegerSign::Signed, IntegerValue::Signed(value)) => {
                 bits >= 128 || {
                     let limit = 1_i128 << (bits - 1);
@@ -575,10 +594,10 @@ impl IntegerType {
     /// Returns true if `value` fits in this concrete or unbounded integer type.
     pub fn admits_big(self, value: &bignum::BigInt) -> bool {
         match self.kind {
-            IntegerKind::Unbounded => self.sign == IntegerSign::Signed || !value.is_negative(),
-            IntegerKind::Fixed(IntegerWidth::Parameter(_)) => false,
-            IntegerKind::Fixed(IntegerWidth::Bits(bits)) => {
-                FixedInteger::new(self.sign, u64::from(bits))
+            IntegerKind::Unbounded(sign) => sign == IntegerSign::Signed || !value.is_negative(),
+            IntegerKind::Fixed(_, IntegerWidth::Parameter(_)) => false,
+            IntegerKind::Fixed(sign, IntegerWidth::Bits(bits)) => {
+                FixedInteger::new(sign, u64::from(bits))
                     .is_some_and(|carrier| carrier.admits(value))
             }
             IntegerKind::Address(bits) => FixedInteger::new(IntegerSign::Unsigned, u64::from(bits))
@@ -656,7 +675,7 @@ impl IntegerType {
         if !self.admits(operand) {
             return None;
         }
-        match (self.sign, operand) {
+        match (self.sign(), operand) {
             (IntegerSign::Signed, IntegerValue::Signed(operand)) => {
                 Some(IntegerValue::Signed(!operand))
             }
@@ -692,7 +711,7 @@ impl IntegerType {
         signed: impl FnOnce(i128, i128) -> Option<IntegerValue>,
     ) -> Option<IntegerValue> {
         self.admits_both(left, right)?;
-        match (self.sign, left, right) {
+        match (self.sign(), left, right) {
             (
                 IntegerSign::Unsigned,
                 IntegerValue::Unsigned(left),
@@ -836,7 +855,7 @@ impl IntegerType {
         }
         let count = wrapping_shift_count(self.bits()?, count)?;
         let mask = self.bit_mask()?;
-        match (self.sign, value) {
+        match (self.sign(), value) {
             (IntegerSign::Unsigned, IntegerValue::Unsigned(value)) => {
                 Some(IntegerValue::Unsigned(value.wrapping_shl(count) & mask))
             }
@@ -857,7 +876,7 @@ impl IntegerType {
             return None;
         }
         let count = wrapping_shift_count(self.bits()?, count)?;
-        match (self.sign, value) {
+        match (self.sign(), value) {
             (IntegerSign::Unsigned, IntegerValue::Unsigned(value)) => {
                 Some(IntegerValue::Unsigned(value >> count))
             }
@@ -890,7 +909,7 @@ impl IntegerType {
             return None;
         }
         let count = self.exact_shift_count(count)?;
-        match (self.sign, value) {
+        match (self.sign(), value) {
             (IntegerSign::Unsigned, IntegerValue::Unsigned(value)) => {
                 Some(IntegerValue::Unsigned(value >> count))
             }
@@ -911,7 +930,7 @@ impl IntegerType {
             return None;
         }
         let count = self.exact_shift_count(count)?;
-        match (self.sign, value) {
+        match (self.sign(), value) {
             (IntegerSign::Unsigned, IntegerValue::Unsigned(value)) => {
                 let IntegerValue::Unsigned(maximum) = self.maximum_value()? else {
                     return None;
@@ -1123,7 +1142,7 @@ impl IntegerType {
         if !self.admits_big(left) || !self.admits_big(right) || right.is_zero() {
             return None;
         }
-        if self.sign == IntegerSign::Signed
+        if self.sign() == IntegerSign::Signed
             && i128::try_from(right).ok() == Some(-1)
             && left.is_negative()
             && self.minimum_big().as_ref() == Some(left)
@@ -1144,7 +1163,7 @@ impl IntegerType {
         if remainder.is_negative() {
             remainder = remainder.add(&modulus);
         }
-        if self.sign == IntegerSign::Signed {
+        if self.sign() == IntegerSign::Signed {
             let half = bignum::BigInt::from_u64(1).shl_bits(bits - 1);
             if remainder >= half {
                 remainder = remainder.sub(&modulus);
@@ -1212,7 +1231,7 @@ impl IntegerType {
         let (quotient, _) = left.div_rem(right)?;
         if self.admits_big(&quotient) {
             Some(quotient)
-        } else if self.sign == IntegerSign::Signed
+        } else if self.sign() == IntegerSign::Signed
             && i128::try_from(right).ok() == Some(-1)
             && left.is_negative()
         {
@@ -1231,7 +1250,7 @@ impl IntegerType {
         if !self.admits_big(left) || !self.admits_big(right) || right.is_zero() {
             return None;
         }
-        if self.sign == IntegerSign::Signed
+        if self.sign() == IntegerSign::Signed
             && i128::try_from(right).ok() == Some(-1)
             && left.is_negative()
             && self.minimum_big().as_ref() == Some(left)
@@ -1286,7 +1305,7 @@ impl IntegerType {
         let (quotient, _) = left.div_rem(right)?;
         if self.admits_big(&quotient) {
             Some(quotient)
-        } else if self.sign == IntegerSign::Signed
+        } else if self.sign() == IntegerSign::Signed
             && i128::try_from(right).ok() == Some(-1)
             && left.is_negative()
             && self.minimum_big().as_ref() == Some(left)
@@ -1345,7 +1364,7 @@ impl IntegerType {
         if !self.admits_big(operand) {
             return None;
         }
-        let result = match self.sign {
+        let result = match self.sign() {
             IntegerSign::Signed => operand.add(&bignum::BigInt::from_u64(1)).negate(),
             IntegerSign::Unsigned => self.maximum_big()?.sub(operand),
         };
@@ -1833,3 +1852,5 @@ pub(crate) fn bit_width_mask(bits: u16) -> Option<u128> {
 
 #[cfg(test)]
 mod exact_offsets_tests;
+#[cfg(test)]
+mod representation_tests;
