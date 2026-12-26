@@ -1,0 +1,48 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use solver/exact_home_solver.omg as solver;
+
+public machine problem_with_storage(
+    domains: u64,
+    views: u64,
+    interference: u64,
+    early: u64,
+    copies: u64
+) -> |solver|::SolverProblem
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    match |solver|::create_solver_problem(domains, views, interference, early, copies) {
+        |solver|::SolverProblemOutcome::Failed -> {
+            crash Trap;
+        },
+        |solver|::SolverProblemOutcome::Ready { storage } -> move storage
+    }
+}
+
+public machine put<T [copy]>(
+    buffer: @mutable |dyn|::DynamicBuffer<T>,
+    index: u64,
+    value: T
+)
+    crashes? Trap {
+    let rows: @mutable [T] = |dyn|::as_mut_slice::<T>(buffer);
+    match index < rows.length {
+        true -> {
+            rows[index] = value;
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine update_view(
+    problem: @mutable |solver|::SolverProblem,
+    index: u64,
+    read_mask: u64,
+    write_mask: u64,
+    saved_mask: u64
+)
+    crashes? Trap {
+    put::<|solver|::ViewSpec>(@mutable problem.views, index, |solver|::ViewSpec { read_mask: read_mask, write_mask: write_mask, saved_mask: saved_mask });
+}

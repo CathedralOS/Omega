@@ -7,9 +7,9 @@
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public const MAX_SOLVER_DOMAINS: u64 = 32u64;
-public const MAX_SOLVER_VIEWS: u64 = 64u64;
-public const MAX_SOLVER_EDGES: u64 = 128u64;
+// solver.rs bounds exponential search at 128 domains. Two words hold
+// each adjacency row for that search, independent of the view set.
+public const SEARCH_DOMAINS: u64 = 128u64;
 public const DEFAULT_MAX_TRIALS: u64 = 8192u64;
 
 public const SOLVER_STATUS_OPTIMAL: u8 = 0u8;
@@ -30,17 +30,169 @@ public data SolverEdge [copy] {
     right_domain: u64;
 }
 
-public data SolverProblem {
-    view_count: u64;
+public data SolverProblem [linear] {
     domain_count: u64;
     interference_len: u64;
     early_len: u64;
     copies_len: u64;
-    views: [ViewSpec; 64];
-    domain_masks: [u64; 32];
-    interference: [SolverEdge; 128];
-    early: [SolverEdge; 128];
-    copies: [SolverEdge; 128];
+    views: |dyn|::DynamicBuffer<ViewSpec>;
+    domain_masks: |dyn|::DynamicBuffer<u64>;
+    interference: |dyn|::DynamicBuffer<SolverEdge>;
+    early: |dyn|::DynamicBuffer<SolverEdge>;
+    copies: |dyn|::DynamicBuffer<SolverEdge>;
+}
+
+public data SolverProblemOutcome {
+    case Failed;
+    case Ready(storage: SolverProblem);
+}
+
+public machine release_solver_problem(
+    storage: SolverProblem
+)
+    reaches |vm|::OsPageMemory {
+    let SolverProblem { views, domain_masks, interference, early, copies, .. } = move storage;
+    |dyn|::release::<SolverEdge>(move copies);
+    |dyn|::release::<SolverEdge>(move early);
+    |dyn|::release::<SolverEdge>(move interference);
+    |dyn|::release::<u64>(move domain_masks);
+    |dyn|::release::<ViewSpec>(move views);
+}
+
+public machine create_solver_problem(
+    domain_count: u64,
+    view_count: u64,
+    interference_count: u64,
+    early_count: u64,
+    copy_count: u64
+) -> SolverProblemOutcome
+    reaches |vm|::OsPageMemory {
+    let stride: u64 = mask_words(view_count);
+    let word_count: u64 = domain_count *% stride;
+    transition domain_count <= SEARCH_DOMAINS && (domain_count == 0u64 || word_count / domain_count == stride) {
+        false -> SolverProblemOutcome::Failed,
+        true ->
+            match |dyn|::allocate_zeroed::<ViewSpec>(view_count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    SolverProblemOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as views } ->
+                    match |dyn|::allocate_zeroed::<u64>(word_count) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<ViewSpec>(move views);
+                            SolverProblemOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as domain_masks } ->
+                            match |dyn|::allocate_zeroed::<SolverEdge>(interference_count) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u64>(move domain_masks);
+                                    |dyn|::release::<ViewSpec>(move views);
+                                    SolverProblemOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as interference } ->
+                                    match |dyn|::allocate_zeroed::<SolverEdge>(early_count) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<SolverEdge>(move interference);
+                                            |dyn|::release::<u64>(move domain_masks);
+                                            |dyn|::release::<ViewSpec>(move views);
+                                            SolverProblemOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as early } ->
+                                            match |dyn|::allocate_zeroed::<SolverEdge>(copy_count) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<SolverEdge>(move early);
+                                                    |dyn|::release::<SolverEdge>(move interference);
+                                                    |dyn|::release::<u64>(move domain_masks);
+                                                    |dyn|::release::<ViewSpec>(move views);
+                                                    SolverProblemOutcome::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as copies } ->
+                                                    SolverProblemOutcome::Ready {
+                                                        storage: SolverProblem {
+                                                            domain_count: domain_count,
+                                                            interference_len: interference_count,
+                                                            early_len: early_count,
+                                                            copies_len: copy_count,
+                                                            views: move views,
+                                                            domain_masks: move domain_masks,
+                                                            interference: move interference,
+                                                            early: move early,
+                                                            copies: move copies
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// A domain occupies ceil(view_count / 64) consecutive words. Physical
+// register-unit masks inside a ViewSpec are independent of the view index.
+machine mask_words(
+    view_count: u64
+) -> u64 {
+    match view_count == 0u64 {
+        true -> 0u64,
+        false -> 1u64 +% ((view_count - 1u64) >> 6u64)
+    }
+}
+
+machine domain_word(
+    problem: @SolverProblem,
+    domain: u64,
+    word: u64
+) -> u64 {
+    let stride: u64 = mask_words(problem.views.length);
+    let position: u64 = (domain *% stride) +% word;
+    match domain < problem.domain_count && word < stride && position < problem.domain_masks.length {
+        true -> |dyn|::as_slice::<u64>(@problem.domain_masks)[position],
+        false -> 0u64
+    }
+}
+
+machine contains_view(
+    problem: @SolverProblem,
+    domain: u64,
+    view: u64
+) -> bool8 {
+    view < problem.views.length && (domain_word(problem, domain, view >> 6u64) & bit_u64(view & 63u64)) != 0u64
+}
+
+machine shared_views(
+    problem: @SolverProblem,
+    left: u64,
+    right: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    match remaining > 0u64 {
+        false -> false,
+        true -> {
+            let word: u64 = remaining - 1u64;
+            match (domain_word(problem, left, word) & domain_word(problem, right, word)) != 0u64 {
+                true -> true,
+                false -> shared_views(problem, left, right, word)
+            }
+        }
+    }
+}
+
+machine domain_size(
+    problem: @SolverProblem,
+    domain: u64,
+    remaining: u64,
+    count: u64
+) -> u64
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> count,
+        true -> {
+            let word: u64 = remaining - 1u64;
+            domain_size(problem, domain, word, count +% popcount_u64(domain_word(problem, domain, word)))
+        }
+    }
 }
 
 public data ScoreResult [copy] {
@@ -63,26 +215,68 @@ public data SolveResult [copy] {
     trials: u64;
 }
 
+public data DomainSet [copy] {
+    low: u64;
+    high: u64;
+}
+
 public data ExactSolverWorkspace {
     // MCS buffers
-    adj_masks: [u64; 32];
-    degrees: [u64; 32];
-    ranks: [u64; 32];
-    selected_neighbors: [u64; 32];
+    adj_masks: [DomainSet; SEARCH_DOMAINS];
+    degrees: [u64; SEARCH_DOMAINS];
+    ranks: [u64; SEARCH_DOMAINS];
+    selected_neighbors: [u64; SEARCH_DOMAINS];
     // Branch-and-bound ordering and constraints
-    order_domains: [u64; 32];
-    domain_rank: [u64; 32];
-    candidate_offsets: [u64; 33];
-    earlier_disjoint_mask: [u64; 32];
-    earlier_overwrites_mask: [u64; 32];
-    earlier_overwritten_by_mask: [u64; 32];
-    copy_offsets: [u64; 33];
-    // Iterative DFS stack state (depth 0..=32)
-    best_homes: [u64; 32];
-    assigned_homes: [u64; 32];
-    stack_next_cand: [u64; 33];
-    stack_saved_mask: [u64; 33];
-    stack_broken: [u64; 33];
+    order_domains: [u64; SEARCH_DOMAINS];
+    domain_rank: [u64; SEARCH_DOMAINS];
+    candidate_offsets: [u64; SEARCH_DOMAINS + 1u64];
+    earlier_disjoint_mask: [DomainSet; SEARCH_DOMAINS];
+    earlier_overwrites_mask: [DomainSet; SEARCH_DOMAINS];
+    earlier_overwritten_by_mask: [DomainSet; SEARCH_DOMAINS];
+    copy_offsets: [u64; SEARCH_DOMAINS + 1u64];
+    // Iterative DFS stack state (one sentinel after the last domain)
+    best_homes: [u64; SEARCH_DOMAINS];
+    assigned_homes: [u64; SEARCH_DOMAINS];
+    stack_next_cand: [u64; SEARCH_DOMAINS + 1u64];
+    stack_saved_mask: [u64; SEARCH_DOMAINS + 1u64];
+    stack_broken: [u64; SEARCH_DOMAINS + 1u64];
+}
+
+machine include_domain(
+    mask: DomainSet,
+    domain: u64
+) -> DomainSet {
+    let bit: u64 = bit_u64(domain & 63u64);
+    match domain < 64u64 {
+        true -> DomainSet { low: mask.low | bit, high: mask.high },
+        false -> DomainSet { low: mask.low, high: mask.high | bit }
+    }
+}
+
+machine has_domain(
+    mask: DomainSet,
+    domain: u64
+) -> bool8 {
+    let word: u64 = match domain < 64u64 {
+        true -> mask.low,
+        false -> mask.high
+    };
+    (word & bit_u64(domain & 63u64)) != 0u64
+}
+
+machine clear_domain_masks(
+    masks: @mutable [DomainSet],
+    index: u64
+)
+    requires index <= masks.length
+    terminates by masks.length - index {
+    transition index < masks.length {
+        false -> {},
+        true -> {
+            masks[index] = DomainSet { low: 0u64, high: 0u64 };
+            clear_domain_masks(masks, index + 1u64)
+        }
+    }
 }
 
 machine bit_u64(
@@ -133,29 +327,23 @@ machine cost_less_or_equal(
 
 machine validate_domain_views_loop(
     problem: @SolverProblem,
-    domain_mask: u64,
+    domain: u64,
     view_index: u64
 ) -> bool8
-    requires view_index <= MAX_SOLVER_VIEWS
-    terminates by MAX_SOLVER_VIEWS - view_index {
-    match view_index < MAX_SOLVER_VIEWS {
-        false -> true,
-        true ->
-            match (domain_mask & bit_u64(view_index)) == 0u64 {
-                true -> validate_domain_views_loop(problem, domain_mask, view_index + 1u64),
-                false ->
-                    match view_index >= problem.view_count {
-                        true -> false,
-                        false -> {
-                            let view: ViewSpec = problem.views[view_index];
-                            let view_ok: bool8 = view.read_mask != 0u64 && (view.saved_mask & view.write_mask) == view.saved_mask;
-                            match view_ok {
-                                false -> false,
-                                true -> validate_domain_views_loop(problem, domain_mask, view_index + 1u64)
-                            }
-                        }
-                    }
+    requires view_index <= problem.views.length
+    terminates by problem.views.length - view_index {
+    transition view_index < problem.views.length {
+        false -> {
+            let tail: u64 = problem.views.length & 63u64;
+            tail == 0u64 || (domain_word(problem, domain, problem.views.length >> 6u64) >> tail) == 0u64
+        },
+        true -> {
+            let view: ViewSpec = |dyn|::as_slice::<ViewSpec>(@problem.views)[view_index];
+            match contains_view(problem, domain, view_index) && (view.read_mask == 0u64 || (view.saved_mask & view.write_mask) != view.saved_mask) {
+                true -> false,
+                false -> validate_domain_views_loop(problem, domain, view_index + 1u64)
             }
+        }
     }
 }
 
@@ -163,12 +351,12 @@ machine validate_all_domains_loop(
     problem: @SolverProblem,
     domain_index: u64
 ) -> bool8
-    requires domain_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - domain_index {
-    match domain_index < problem.domain_count && domain_index < MAX_SOLVER_DOMAINS {
+    requires domain_index <= SEARCH_DOMAINS
+    terminates by SEARCH_DOMAINS - domain_index {
+    match domain_index < problem.domain_count && domain_index < SEARCH_DOMAINS {
         false -> true,
         true ->
-            match validate_domain_views_loop(problem, problem.domain_masks[domain_index], 0u64) {
+            match validate_domain_views_loop(problem, domain_index, 0u64) {
                 false -> false,
                 true -> validate_all_domains_loop(problem, domain_index + 1u64)
             }
@@ -199,14 +387,19 @@ machine validate_edges_loop(
 public machine problem_is_valid(
     problem: @SolverProblem
 ) -> bool8 {
-    let counts_ok: bool8 = problem.view_count <= MAX_SOLVER_VIEWS && problem.domain_count <= MAX_SOLVER_DOMAINS && problem.interference_len <= MAX_SOLVER_EDGES
-        && problem.early_len <= MAX_SOLVER_EDGES && problem.copies_len <= MAX_SOLVER_EDGES;
+    let stride: u64 = mask_words(problem.views.length);
+    let counts_ok: bool8 = problem.domain_count <= SEARCH_DOMAINS && (problem.domain_count == 0u64 || stride <= problem.domain_masks.length / problem.domain_count)
+        && problem.interference_len <= problem.interference.length && problem.early_len <= problem.early.length && problem.copies_len <= problem.copies.length;
     match counts_ok {
         false -> false,
         true ->
-            validate_all_domains_loop(problem, 0u64) && validate_edges_loop(@problem.interference[..], problem.interference_len, problem.domain_count, 0u64)
-                && validate_edges_loop(@problem.early[..], problem.early_len, problem.domain_count, 0u64) && validate_edges_loop(
-                @problem.copies[..],
+            validate_all_domains_loop(problem, 0u64) && validate_edges_loop(
+                |dyn|::as_slice::<SolverEdge>(@problem.interference),
+                problem.interference_len,
+                problem.domain_count,
+                0u64
+            ) && validate_edges_loop(|dyn|::as_slice::<SolverEdge>(@problem.early), problem.early_len, problem.domain_count, 0u64) && validate_edges_loop(
+                |dyn|::as_slice::<SolverEdge>(@problem.copies),
                 problem.copies_len,
                 problem.domain_count,
                 0u64
@@ -229,15 +422,15 @@ machine score_check_domains_loop(
             true
         },
         true ->
-            match domain_index >= MAX_SOLVER_DOMAINS {
+            match domain_index >= SEARCH_DOMAINS {
                 true -> false,
                 false -> {
                     let view_id: u64 = homes[domain_index];
-                    let in_domain: bool8 = view_id < problem.view_count && view_id < MAX_SOLVER_VIEWS && (problem.domain_masks[domain_index] & bit_u64(view_id)) != 0u64;
+                    let in_domain: bool8 = view_id < problem.views.length && contains_view(problem, domain_index, view_id);
                     match in_domain {
                         false -> false,
                         true -> {
-                            let next_saved: u64 = running_saved_mask | problem.views[view_id].saved_mask;
+                            let next_saved: u64 = running_saved_mask | |dyn|::as_slice::<ViewSpec>(@problem.views)[view_id].saved_mask;
                             score_check_domains_loop(problem, homes, domain_index + 1u64, next_saved, out_saved_mask)
                         }
                     }
@@ -251,21 +444,21 @@ machine score_check_interference_loop(
     homes: @[u64],
     edge_index: u64
 ) -> bool8
-    requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index {
-    match edge_index < problem.interference_len && edge_index < MAX_SOLVER_EDGES {
+    requires edge_index <= problem.interference.length
+    terminates by problem.interference.length - edge_index {
+    match edge_index < problem.interference_len && edge_index < problem.interference.length {
         false -> true,
         true -> {
-            let edge: SolverEdge = problem.interference[edge_index];
+            let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.interference)[edge_index];
             match edge.left_domain < homes.length && edge.right_domain < homes.length {
                 false -> false,
                 true -> {
                     let left_v: u64 = homes[edge.left_domain];
                     let right_v: u64 = homes[edge.right_domain];
-                    match left_v < MAX_SOLVER_VIEWS && right_v < MAX_SOLVER_VIEWS {
+                    match left_v < problem.views.length && right_v < problem.views.length {
                         false -> false,
                         true ->
-                            match views_interfere(problem.views[left_v], problem.views[right_v]) {
+                            match views_interfere(|dyn|::as_slice::<ViewSpec>(@problem.views)[left_v], |dyn|::as_slice::<ViewSpec>(@problem.views)[right_v]) {
                                 true -> false,
                                 false -> score_check_interference_loop(problem, homes, edge_index + 1u64)
                             }
@@ -281,21 +474,21 @@ machine score_check_early_loop(
     homes: @[u64],
     edge_index: u64
 ) -> bool8
-    requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index {
-    match edge_index < problem.early_len && edge_index < MAX_SOLVER_EDGES {
+    requires edge_index <= problem.early.length
+    terminates by problem.early.length - edge_index {
+    match edge_index < problem.early_len && edge_index < problem.early.length {
         false -> true,
         true -> {
-            let edge: SolverEdge = problem.early[edge_index];
+            let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.early)[edge_index];
             match edge.left_domain < homes.length && edge.right_domain < homes.length {
                 false -> false,
                 true -> {
                     let def_v: u64 = homes[edge.left_domain];
                     let use_v: u64 = homes[edge.right_domain];
-                    match def_v < MAX_SOLVER_VIEWS && use_v < MAX_SOLVER_VIEWS {
+                    match def_v < problem.views.length && use_v < problem.views.length {
                         false -> false,
                         true ->
-                            match early_overlaps(problem.views[def_v], problem.views[use_v]) {
+                            match early_overlaps(|dyn|::as_slice::<ViewSpec>(@problem.views)[def_v], |dyn|::as_slice::<ViewSpec>(@problem.views)[use_v]) {
                                 true -> false,
                                 false -> score_check_early_loop(problem, homes, edge_index + 1u64)
                             }
@@ -312,12 +505,12 @@ machine score_count_broken_copies_loop(
     edge_index: u64,
     broken_count: u64
 ) -> u64
-    requires edge_index <= MAX_SOLVER_EDGES && broken_count <= edge_index
-    terminates by MAX_SOLVER_EDGES - edge_index {
-    match edge_index < problem.copies_len && edge_index < MAX_SOLVER_EDGES {
+    requires edge_index <= problem.copies.length && broken_count <= edge_index
+    terminates by problem.copies.length - edge_index {
+    match edge_index < problem.copies_len && edge_index < problem.copies.length {
         false -> broken_count,
         true -> {
-            let edge: SolverEdge = problem.copies[edge_index];
+            let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.copies)[edge_index];
             let next_broken: u64 = match edge.left_domain < homes.length && edge.right_domain < homes.length {
                 false -> broken_count,
                 true ->
@@ -378,18 +571,18 @@ machine build_mcs_adj_loop(
     edge_index: u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
-    requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index {
-    match edge_index < problem.interference_len && edge_index < MAX_SOLVER_EDGES {
+    requires edge_index <= problem.interference.length
+    terminates by problem.interference.length - edge_index {
+    match edge_index < problem.interference_len && edge_index < problem.interference.length {
         false -> edge_index,
         true -> {
-            let edge: SolverEdge = problem.interference[edge_index];
+            let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.interference)[edge_index];
             let left: u64 = edge.left_domain;
             let right: u64 = edge.right_domain;
-            match left != right && left < problem.domain_count && right < problem.domain_count && left < MAX_SOLVER_DOMAINS && right < MAX_SOLVER_DOMAINS {
+            match left != right && left < problem.domain_count && right < problem.domain_count && left < SEARCH_DOMAINS && right < SEARCH_DOMAINS {
                 true -> {
-                    workspace.adj_masks[left] = workspace.adj_masks[left] | bit_u64(right);
-                    workspace.adj_masks[right] = workspace.adj_masks[right] | bit_u64(left);
+                    workspace.adj_masks[left] = include_domain(workspace.adj_masks[left], right);
+                    workspace.adj_masks[right] = include_domain(workspace.adj_masks[right], left);
                 },
                 false -> {}
             };
@@ -403,12 +596,12 @@ machine compute_mcs_degrees_loop(
     domain_index: u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
-    requires domain_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - domain_index {
-    match domain_index < domain_count && domain_index < MAX_SOLVER_DOMAINS {
+    requires domain_index <= SEARCH_DOMAINS
+    terminates by SEARCH_DOMAINS - domain_index {
+    match domain_index < domain_count && domain_index < SEARCH_DOMAINS {
         false -> domain_index,
         true -> {
-            workspace.degrees[domain_index] = popcount_u64(workspace.adj_masks[domain_index]);
+            workspace.degrees[domain_index] = popcount_u64(workspace.adj_masks[domain_index].low) +% popcount_u64(workspace.adj_masks[domain_index].high);
             compute_mcs_degrees_loop(domain_count, domain_index + 1u64, workspace)
         }
     }
@@ -422,9 +615,9 @@ machine pick_mcs_domain_loop(
     best_domain: u64,
     best_weight: u64
 ) -> u64
-    requires scan_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - scan_index {
-    match scan_index < domain_count && scan_index < MAX_SOLVER_DOMAINS {
+    requires scan_index <= SEARCH_DOMAINS
+    terminates by SEARCH_DOMAINS - scan_index {
+    match scan_index < domain_count && scan_index < SEARCH_DOMAINS {
         false -> best_domain,
         true ->
             match workspace.ranks[scan_index] != UNRANKED_DOMAIN {
@@ -443,24 +636,23 @@ machine pick_mcs_domain_loop(
 
 machine find_latest_ranked_neighbor_loop(
     domain_count: u64,
-    adj_mask: u64,
+    adj_mask: DomainSet,
     workspace: @ExactSolverWorkspace,
     scan_index: u64,
-    earlier_mask: @mutable u64,
+    earlier_mask: @mutable DomainSet,
     best_parent: u64,
     best_rank: u64
 ) -> u64
-    requires scan_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - scan_index {
-    match scan_index < domain_count && scan_index < MAX_SOLVER_DOMAINS {
+    requires scan_index <= SEARCH_DOMAINS
+    terminates by SEARCH_DOMAINS - scan_index {
+    match scan_index < domain_count && scan_index < SEARCH_DOMAINS {
         false -> best_parent,
         true -> {
-            let nbit: u64 = bit_u64(scan_index);
-            let is_earlier: bool8 = (adj_mask & nbit) != 0u64 && workspace.ranks[scan_index] != UNRANKED_DOMAIN;
+            let is_earlier: bool8 = has_domain(adj_mask, scan_index) && workspace.ranks[scan_index] != UNRANKED_DOMAIN;
             match is_earlier {
                 false -> find_latest_ranked_neighbor_loop(domain_count, adj_mask, workspace, scan_index + 1u64, earlier_mask, best_parent, best_rank),
                 true -> {
-                    $earlier_mask = $earlier_mask | nbit;
+                    $earlier_mask = include_domain($earlier_mask, scan_index);
                     let range_value: u64 = workspace.ranks[scan_index];
                     let beats: bool8 = best_parent == UNRANKED_DOMAIN || range_value > best_rank;
                     match beats {
@@ -475,20 +667,20 @@ machine find_latest_ranked_neighbor_loop(
 
 machine update_mcs_neighbors_loop(
     domain_count: u64,
-    adj_mask: u64,
+    adj_mask: DomainSet,
     scan_index: u64,
     frontier: @mutable u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
-    requires scan_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - scan_index {
-    match scan_index < domain_count && scan_index < MAX_SOLVER_DOMAINS {
+    requires scan_index <= SEARCH_DOMAINS
+    terminates by SEARCH_DOMAINS - scan_index {
+    match scan_index < domain_count && scan_index < SEARCH_DOMAINS {
         false -> scan_index,
         true -> {
-            match (adj_mask & bit_u64(scan_index)) != 0u64 {
+            match has_domain(adj_mask, scan_index) {
                 true -> {
                     let cur_sel: u64 = workspace.selected_neighbors[scan_index];
-                    let next_sel: u64 = match cur_sel < MAX_SOLVER_DOMAINS {
+                    let next_sel: u64 = match cur_sel < SEARCH_DOMAINS {
                         true -> cur_sel + 1u64,
                         false -> cur_sel
                     };
@@ -516,25 +708,25 @@ machine mcs_steps_loop(
     upper_width: @mutable u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
-    requires step_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - step_index {
-    match step_index < domain_count && step_index < MAX_SOLVER_DOMAINS {
+    requires step_index <= SEARCH_DOMAINS
+    terminates by SEARCH_DOMAINS - step_index {
+    match step_index < domain_count && step_index < SEARCH_DOMAINS {
         false -> step_index,
         true -> {
             let domain: u64 = pick_mcs_domain_loop(domain_count, workspace, 0u64, UNRANKED_DOMAIN, 0u64);
-            match domain < MAX_SOLVER_DOMAINS {
+            match domain < SEARCH_DOMAINS {
                 false -> step_index,
                 true -> {
                     let weight: u64 = workspace.selected_neighbors[domain];
-                    let adj: u64 = workspace.adj_masks[domain];
+                    let adj: DomainSet = workspace.adj_masks[domain];
                     match $chordal {
                         true -> {
-                            mutable earlier_mask: u64 = 0u64;
+                            mutable earlier_mask: DomainSet = DomainSet { low: 0u64, high: 0u64 };
                             let parent: u64 = find_latest_ranked_neighbor_loop(domain_count, adj, workspace, 0u64, @mutable earlier_mask, UNRANKED_DOMAIN, 0u64);
-                            match parent < MAX_SOLVER_DOMAINS {
+                            match parent < SEARCH_DOMAINS {
                                 true -> {
-                                    let parent_closed: u64 = workspace.adj_masks[parent] | bit_u64(parent);
-                                    $chordal = (parent_closed & earlier_mask) == earlier_mask;
+                                    let parent_closed: DomainSet = include_domain(workspace.adj_masks[parent], parent);
+                                    $chordal = (parent_closed.low & earlier_mask.low) == earlier_mask.low && (parent_closed.high & earlier_mask.high) == earlier_mask.high;
                                 },
                                 false -> {}
                             };
@@ -549,7 +741,7 @@ machine mcs_steps_loop(
                     };
                     workspace.ranks[domain] = step_index;
                     _ = update_mcs_neighbors_loop(domain_count, adj, 0u64, frontier, workspace);
-                    match weight < workspace.degrees[domain] && $frontier < MAX_SOLVER_DOMAINS {
+                    match weight < workspace.degrees[domain] && $frontier < SEARCH_DOMAINS {
                         true -> {
                             $frontier = $frontier + 1u64;
                         },
@@ -573,7 +765,7 @@ public machine mcs_treewidth_bounds(
     problem: @SolverProblem,
     workspace: @mutable ExactSolverWorkspace
 ) -> WidthResult {
-    _ = fill_u64_slice_loop(@mutable workspace.adj_masks[..], 0u64, 0u64);
+    clear_domain_masks(@mutable workspace.adj_masks[..], 0u64);
     _ = fill_u64_slice_loop(@mutable workspace.degrees[..], 0u64, 0u64);
     _ = fill_u64_slice_loop(@mutable workspace.ranks[..], UNRANKED_DOMAIN, 0u64);
     _ = fill_u64_slice_loop(@mutable workspace.selected_neighbors[..], 0u64, 0u64);
@@ -608,12 +800,12 @@ machine any_empty_domain_loop(
     problem: @SolverProblem,
     domain_index: u64
 ) -> bool8
-    requires domain_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - domain_index {
-    match domain_index < problem.domain_count && domain_index < MAX_SOLVER_DOMAINS {
+    requires domain_index <= SEARCH_DOMAINS
+    terminates by SEARCH_DOMAINS - domain_index {
+    match domain_index < problem.domain_count && domain_index < SEARCH_DOMAINS {
         false -> false,
         true ->
-            match problem.domain_masks[domain_index] == 0u64 {
+            match domain_size(problem, domain_index, mask_words(problem.views.length), 0u64) == 0u64 {
                 true -> true,
                 false -> any_empty_domain_loop(problem, domain_index + 1u64)
             }
@@ -624,12 +816,12 @@ machine any_self_interference_loop(
     problem: @SolverProblem,
     edge_index: u64
 ) -> bool8
-    requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index {
-    match edge_index < problem.interference_len && edge_index < MAX_SOLVER_EDGES {
+    requires edge_index <= problem.interference.length
+    terminates by problem.interference.length - edge_index {
+    match edge_index < problem.interference_len && edge_index < problem.interference.length {
         false -> false,
         true -> {
-            let edge: SolverEdge = problem.interference[edge_index];
+            let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.interference)[edge_index];
             match edge.left_domain == edge.right_domain {
                 true -> true,
                 false -> any_self_interference_loop(problem, edge_index + 1u64)
@@ -643,9 +835,9 @@ machine init_order_domains_loop(
     domain_index: u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
-    requires domain_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - domain_index {
-    match domain_index < domain_count && domain_index < MAX_SOLVER_DOMAINS {
+    requires domain_index <= SEARCH_DOMAINS
+    terminates by SEARCH_DOMAINS - domain_index {
+    match domain_index < domain_count && domain_index < SEARCH_DOMAINS {
         false -> domain_index,
         true -> {
             workspace.order_domains[domain_index] = domain_index;
@@ -659,12 +851,12 @@ machine order_domain_lt(
     a_dom: u64,
     b_dom: u64
 ) -> bool8 {
-    let a_size: u64 = match a_dom < MAX_SOLVER_DOMAINS {
-        true -> popcount_u64(problem.domain_masks[a_dom]),
+    let a_size: u64 = match a_dom < SEARCH_DOMAINS {
+        true -> domain_size(problem, a_dom, mask_words(problem.views.length), 0u64),
         false -> 0u64
     };
-    let b_size: u64 = match b_dom < MAX_SOLVER_DOMAINS {
-        true -> popcount_u64(problem.domain_masks[b_dom]),
+    let b_size: u64 = match b_dom < SEARCH_DOMAINS {
+        true -> domain_size(problem, b_dom, mask_words(problem.views.length), 0u64),
         false -> 0u64
     };
     a_size < b_size || (a_size == b_size && a_dom < b_dom)
@@ -676,7 +868,7 @@ machine order_domains_sorted(
     count: u64,
     index: u64
 ) -> bool8
-    requires count <= MAX_SOLVER_DOMAINS && index >= 1u64 && index <= count
+    requires count <= SEARCH_DOMAINS && index >= 1u64 && index <= count
     terminates by count - index {
     transition index < count {
         false -> true,
@@ -694,7 +886,7 @@ machine sift_down_order_domains(
     root_index: u64,
     workspace: @mutable ExactSolverWorkspace
 )
-    requires heap_count <= MAX_SOLVER_DOMAINS && root_index < heap_count
+    requires heap_count <= SEARCH_DOMAINS && root_index < heap_count
     terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -735,7 +927,7 @@ machine build_order_domains_heap(
     cursor: u64,
     workspace: @mutable ExactSolverWorkspace
 )
-    requires heap_count <= MAX_SOLVER_DOMAINS && cursor <= heap_count
+    requires heap_count <= SEARCH_DOMAINS && cursor <= heap_count
     terminates by cursor {
     transition cursor > 0u64 {
         true -> {
@@ -752,7 +944,7 @@ machine drain_order_domains_heap(
     remaining: u64,
     workspace: @mutable ExactSolverWorkspace
 )
-    requires remaining <= MAX_SOLVER_DOMAINS
+    requires remaining <= SEARCH_DOMAINS
     terminates by remaining {
     transition remaining > 1u64 {
         true -> {
@@ -772,9 +964,9 @@ machine sort_order_domains_loop(
     _pos_index: u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> u64 {
-    let count: u64 = match problem.domain_count <= MAX_SOLVER_DOMAINS {
+    let count: u64 = match problem.domain_count <= SEARCH_DOMAINS {
         true -> problem.domain_count,
-        false -> MAX_SOLVER_DOMAINS
+        false -> SEARCH_DOMAINS
     };
     match count > 1u64 && !order_domains_sorted(problem, workspace, count, 1u64) {
         true -> {
@@ -804,8 +996,8 @@ machine insert_candidate_view_loop(
         },
         false -> {
             let prev_view: u64 = candidate_views[cursor_index - 1u64];
-            let prev_saved_len: u64 = match prev_view < MAX_SOLVER_VIEWS {
-                true -> popcount_u64(problem.views[prev_view].saved_mask),
+            let prev_saved_len: u64 = match prev_view < problem.views.length {
+                true -> popcount_u64(|dyn|::as_slice::<ViewSpec>(@problem.views)[prev_view].saved_mask),
                 false -> 0u64
             };
             match prev_saved_len > insert_saved_len {
@@ -824,7 +1016,7 @@ machine insert_candidate_view_loop(
 
 machine collect_domain_candidates_loop(
     problem: @SolverProblem,
-    domain_mask: u64,
+    domain: u64,
     start_offset: u64,
     view_index: u64,
     write_cursor: @mutable u64,
@@ -833,14 +1025,14 @@ machine collect_domain_candidates_loop(
     workspace: @mutable ExactSolverWorkspace,
     candidate_views: @mutable [u64]
 ) -> u64
-    requires view_index <= MAX_SOLVER_VIEWS
-    terminates by MAX_SOLVER_VIEWS - view_index {
-    match view_index < problem.view_count && view_index < MAX_SOLVER_VIEWS {
+    requires view_index <= problem.views.length
+    terminates by problem.views.length - view_index {
+    match view_index < problem.views.length {
         false -> $write_cursor,
         true -> {
-            match (domain_mask & bit_u64(view_index)) != 0u64 {
+            match contains_view(problem, domain, view_index) {
                 true -> {
-                    let saved_m: u64 = problem.views[view_index].saved_mask;
+                    let saved_m: u64 = |dyn|::as_slice::<ViewSpec>(@problem.views)[view_index].saved_mask;
                     match !$has_first {
                         true -> {
                             $common_saved = saved_m;
@@ -861,17 +1053,7 @@ machine collect_domain_candidates_loop(
                 },
                 false -> {}
             };
-            collect_domain_candidates_loop(
-                problem,
-                domain_mask,
-                start_offset,
-                view_index + 1u64,
-                write_cursor,
-                common_saved,
-                has_first,
-                workspace,
-                candidate_views
-            )
+            collect_domain_candidates_loop(problem, domain, start_offset, view_index + 1u64, write_cursor, common_saved, has_first, workspace, candidate_views)
         }
     }
 }
@@ -884,9 +1066,9 @@ machine build_ranked_candidates_loop(
     workspace: @mutable ExactSolverWorkspace,
     candidate_views: @mutable [u64]
 ) -> u64
-    requires pos_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - pos_index {
-    match pos_index < problem.domain_count && pos_index < MAX_SOLVER_DOMAINS {
+    requires pos_index <= SEARCH_DOMAINS
+    terminates by SEARCH_DOMAINS - pos_index {
+    match pos_index < problem.domain_count && pos_index < SEARCH_DOMAINS {
         false -> {
             workspace.candidate_offsets[pos_index] = $write_cursor;
             $write_cursor
@@ -895,14 +1077,14 @@ machine build_ranked_candidates_loop(
             let dom: u64 = workspace.order_domains[pos_index];
             let start_off: u64 = $write_cursor;
             workspace.candidate_offsets[pos_index] = start_off;
-            match dom < MAX_SOLVER_DOMAINS {
+            match dom < SEARCH_DOMAINS {
                 true -> {
                     workspace.domain_rank[dom] = pos_index;
                     mutable common_saved: u64 = 0u64;
                     mutable has_first: bool8 = false;
                     _ = collect_domain_candidates_loop(
                         problem,
-                        problem.domain_masks[dom],
+                        dom,
                         start_off,
                         0u64,
                         write_cursor,
@@ -930,15 +1112,15 @@ machine split_interference_loop(
     edge_index: u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
-    requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index {
-    match edge_index < problem.interference_len && edge_index < MAX_SOLVER_EDGES {
+    requires edge_index <= problem.interference.length
+    terminates by problem.interference.length - edge_index {
+    match edge_index < problem.interference_len && edge_index < problem.interference.length {
         false -> edge_index,
         true -> {
-            let edge: SolverEdge = problem.interference[edge_index];
+            let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.interference)[edge_index];
             let left: u64 = edge.left_domain;
             let right: u64 = edge.right_domain;
-            match left < MAX_SOLVER_DOMAINS && right < MAX_SOLVER_DOMAINS {
+            match left < SEARCH_DOMAINS && right < SEARCH_DOMAINS {
                 true -> {
                     let left_first: bool8 = workspace.domain_rank[left] <= workspace.domain_rank[right];
                     let earlier: u64 = match left_first {
@@ -949,7 +1131,7 @@ machine split_interference_loop(
                         true -> right,
                         false -> left
                     };
-                    workspace.earlier_disjoint_mask[later] = workspace.earlier_disjoint_mask[later] | bit_u64(earlier);
+                    workspace.earlier_disjoint_mask[later] = include_domain(workspace.earlier_disjoint_mask[later], earlier);
                 },
                 false -> {}
             };
@@ -963,22 +1145,22 @@ machine split_early_loop(
     edge_index: u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
-    requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index {
-    match edge_index < problem.early_len && edge_index < MAX_SOLVER_EDGES {
+    requires edge_index <= problem.early.length
+    terminates by problem.early.length - edge_index {
+    match edge_index < problem.early_len && edge_index < problem.early.length {
         false -> edge_index,
         true -> {
-            let edge: SolverEdge = problem.early[edge_index];
+            let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.early)[edge_index];
             let def_dom: u64 = edge.left_domain;
             let use_dom: u64 = edge.right_domain;
-            match def_dom < MAX_SOLVER_DOMAINS && use_dom < MAX_SOLVER_DOMAINS {
+            match def_dom < SEARCH_DOMAINS && use_dom < SEARCH_DOMAINS {
                 true ->
                     match workspace.domain_rank[def_dom] >= workspace.domain_rank[use_dom] {
                         true -> {
-                            workspace.earlier_overwrites_mask[def_dom] = workspace.earlier_overwrites_mask[def_dom] | bit_u64(use_dom);
+                            workspace.earlier_overwrites_mask[def_dom] = include_domain(workspace.earlier_overwrites_mask[def_dom], use_dom);
                         },
                         false -> {
-                            workspace.earlier_overwritten_by_mask[use_dom] = workspace.earlier_overwritten_by_mask[use_dom] | bit_u64(def_dom);
+                            workspace.earlier_overwritten_by_mask[use_dom] = include_domain(workspace.earlier_overwritten_by_mask[use_dom], def_dom);
                         }
                     },
                 false -> {}
@@ -996,16 +1178,15 @@ machine collect_copies_for_later_loop(
     workspace: @mutable ExactSolverWorkspace,
     copy_peers: @mutable [u64]
 ) -> u64
-    requires edge_index <= MAX_SOLVER_EDGES
-    requires copy_peers.length == 128u64
-    terminates by MAX_SOLVER_EDGES - edge_index {
-    match edge_index < problem.copies_len && edge_index < MAX_SOLVER_EDGES {
+    requires edge_index <= problem.copies.length
+    terminates by problem.copies.length - edge_index {
+    match edge_index < problem.copies_len && edge_index < problem.copies.length {
         false -> $write_cursor,
         true -> {
-            let edge: SolverEdge = problem.copies[edge_index];
+            let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.copies)[edge_index];
             let left: u64 = edge.left_domain;
             let right: u64 = edge.right_domain;
-            match left < MAX_SOLVER_DOMAINS && right < MAX_SOLVER_DOMAINS {
+            match left < SEARCH_DOMAINS && right < SEARCH_DOMAINS {
                 true -> {
                     let left_first: bool8 = workspace.domain_rank[left] <= workspace.domain_rank[right];
                     let earlier: u64 = match left_first {
@@ -1016,14 +1197,14 @@ machine collect_copies_for_later_loop(
                         true -> right,
                         false -> left
                     };
-                    let shared_views: bool8 = match earlier < MAX_SOLVER_DOMAINS && later < MAX_SOLVER_DOMAINS {
-                        true -> (problem.domain_masks[earlier] & problem.domain_masks[later]) != 0u64,
+                    let shared_views: bool8 = match earlier < SEARCH_DOMAINS && later < SEARCH_DOMAINS {
+                        true -> shared_views(problem, earlier, later, mask_words(problem.views.length)),
                         false -> false
                     };
                     match later == target_later && earlier != later && shared_views {
                         true -> {
                             let current: u64 = $write_cursor;
-                            match current < MAX_SOLVER_EDGES {
+                            match current < copy_peers.length {
                                 true -> {
                                     copy_peers[current] = earlier;
                                     $write_cursor = current + 1u64;
@@ -1046,15 +1227,15 @@ machine count_unavoidable_copies_loop(
     edge_index: u64,
     unavoidable: u64
 ) -> u64
-    requires edge_index <= MAX_SOLVER_EDGES && unavoidable <= edge_index
-    terminates by MAX_SOLVER_EDGES - edge_index {
-    match edge_index < problem.copies_len && edge_index < MAX_SOLVER_EDGES {
+    requires edge_index <= problem.copies.length && unavoidable <= edge_index
+    terminates by problem.copies.length - edge_index {
+    match edge_index < problem.copies_len && edge_index < problem.copies.length {
         false -> unavoidable,
         true -> {
-            let edge: SolverEdge = problem.copies[edge_index];
-            let next_unavoidable: u64 = match edge.left_domain < MAX_SOLVER_DOMAINS && edge.right_domain < MAX_SOLVER_DOMAINS {
+            let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.copies)[edge_index];
+            let next_unavoidable: u64 = match edge.left_domain < SEARCH_DOMAINS && edge.right_domain < SEARCH_DOMAINS {
                 true ->
-                    match (problem.domain_masks[edge.left_domain] & problem.domain_masks[edge.right_domain]) == 0u64 {
+                    match !shared_views(problem, edge.left_domain, edge.right_domain, mask_words(problem.views.length)) {
                         true -> unavoidable + 1u64,
                         false -> unavoidable
                     },
@@ -1072,10 +1253,9 @@ machine build_copy_csr_loop(
     workspace: @mutable ExactSolverWorkspace,
     copy_peers: @mutable [u64]
 ) -> u64
-    requires domain_index <= MAX_SOLVER_DOMAINS
-    requires copy_peers.length == 128u64
-    terminates by MAX_SOLVER_DOMAINS - domain_index {
-    match domain_index < problem.domain_count && domain_index < MAX_SOLVER_DOMAINS {
+    requires domain_index <= SEARCH_DOMAINS
+    terminates by SEARCH_DOMAINS - domain_index {
+    match domain_index < problem.domain_count && domain_index < SEARCH_DOMAINS {
         false -> {
             workspace.copy_offsets[domain_index] = $write_cursor;
             $write_cursor
@@ -1092,20 +1272,19 @@ machine candidate_conflicts_with_earlier_loop(
     problem: @SolverProblem,
     workspace: @ExactSolverWorkspace,
     candidate_view: ViewSpec,
-    disjoint_mask: u64,
-    overwrites_mask: u64,
-    overwritten_by_mask: u64,
+    disjoint_mask: DomainSet,
+    overwrites_mask: DomainSet,
+    overwritten_by_mask: DomainSet,
     peer_index: u64
 ) -> bool8
-    requires peer_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - peer_index {
-    match peer_index < problem.domain_count && peer_index < MAX_SOLVER_DOMAINS {
+    requires peer_index <= SEARCH_DOMAINS
+    terminates by SEARCH_DOMAINS - peer_index {
+    match peer_index < problem.domain_count && peer_index < SEARCH_DOMAINS {
         false -> false,
         true -> {
-            let pbit: u64 = bit_u64(peer_index);
-            let check_disjoint: bool8 = (disjoint_mask & pbit) != 0u64;
-            let check_overwrites: bool8 = (overwrites_mask & pbit) != 0u64;
-            let check_overwritten_by: bool8 = (overwritten_by_mask & pbit) != 0u64;
+            let check_disjoint: bool8 = has_domain(disjoint_mask, peer_index);
+            let check_overwrites: bool8 = has_domain(overwrites_mask, peer_index);
+            let check_overwritten_by: bool8 = has_domain(overwritten_by_mask, peer_index);
             match !check_disjoint && !check_overwrites && !check_overwritten_by {
                 true ->
                     candidate_conflicts_with_earlier_loop(
@@ -1119,10 +1298,10 @@ machine candidate_conflicts_with_earlier_loop(
                     ),
                 false -> {
                     let peer_view_id: u64 = workspace.assigned_homes[peer_index];
-                    let conflict: bool8 = match peer_view_id < MAX_SOLVER_VIEWS {
+                    let conflict: bool8 = match peer_view_id < problem.views.length {
                         false -> true,
                         true -> {
-                            let peer_view: ViewSpec = problem.views[peer_view_id];
+                            let peer_view: ViewSpec = |dyn|::as_slice::<ViewSpec>(@problem.views)[peer_view_id];
                             (check_disjoint && views_interfere(candidate_view, peer_view)) || (check_overwrites && early_overlaps(candidate_view, peer_view))
                                 || (check_overwritten_by && early_overlaps(peer_view, candidate_view))
                         }
@@ -1154,14 +1333,13 @@ machine count_extra_broken_copies_loop(
     copy_end: u64,
     extra_broken: u64
 ) -> u64
-    requires copy_cursor <= copy_end && copy_end <= MAX_SOLVER_EDGES && extra_broken <= copy_cursor
-    requires copy_peers.length == 128u64
+    requires copy_cursor <= copy_end && copy_end <= copy_peers.length && extra_broken <= copy_cursor
     terminates by copy_end - copy_cursor {
     match copy_cursor < copy_end {
         false -> extra_broken,
         true -> {
             let peer_dom: u64 = copy_peers[copy_cursor];
-            let next_broken: u64 = match peer_dom < MAX_SOLVER_DOMAINS {
+            let next_broken: u64 = match peer_dom < SEARCH_DOMAINS {
                 true ->
                     match workspace.assigned_homes[peer_dom] != candidate_view_id {
                         true -> extra_broken + 1u64,
@@ -1189,8 +1367,7 @@ machine branch_and_bound_loop(
     candidate_views: @[u64],
     copy_peers: @[u64]
 ) -> u64
-    requires depth <= problem.domain_count && problem.domain_count <= MAX_SOLVER_DOMAINS
-    requires copy_peers.length == 128u64
+    requires depth <= problem.domain_count && problem.domain_count <= SEARCH_DOMAINS
     terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> {
@@ -1282,7 +1459,7 @@ machine branch_and_bound_loop(
                                             workspace.stack_next_cand[depth] = cand_idx + 1u64;
                                             let dom: u64 = workspace.order_domains[depth];
                                             let cand_view_id: u64 = candidate_views[cand_idx];
-                                            let valid_ids: bool8 = dom < MAX_SOLVER_DOMAINS && cand_view_id < MAX_SOLVER_VIEWS;
+                                            let valid_ids: bool8 = dom < SEARCH_DOMAINS && cand_view_id < problem.views.length;
                                             match !valid_ids {
                                                 true ->
                                                     branch_and_bound_loop(
@@ -1301,7 +1478,7 @@ machine branch_and_bound_loop(
                                                     ),
                                                 false -> {
                                                     workspace.assigned_homes[dom] = cand_view_id;
-                                                    let cand_view: ViewSpec = problem.views[cand_view_id];
+                                                    let cand_view: ViewSpec = |dyn|::as_slice::<ViewSpec>(@problem.views)[cand_view_id];
                                                     let conflict: bool8 = candidate_conflicts_with_earlier_loop(
                                                         problem,
                                                         workspace,
@@ -1330,7 +1507,7 @@ machine branch_and_bound_loop(
                                                         false -> {
                                                             let c_start: u64 = workspace.copy_offsets[dom];
                                                             let c_end: u64 = workspace.copy_offsets[dom + 1u64];
-                                                            let extra: u64 = match c_start <= c_end && c_end <= MAX_SOLVER_EDGES {
+                                                            let extra: u64 = match c_start <= c_end && c_end <= copy_peers.length {
                                                                 true ->
                                                                     count_extra_broken_copies_loop(workspace, copy_peers, cand_view_id, c_start, c_end, 0u64),
                                                                 false -> 0u64
@@ -1371,82 +1548,44 @@ machine branch_and_bound_loop(
     }
 }
 
-const CANDIDATE_VIEWS_SMALL: u64 = 64u64;
-const CANDIDATE_VIEWS_MEDIUM: u64 = 256u64;
-const CANDIDATE_VIEWS_LARGE: u64 = 2048u64;
-
-machine solve_exact_homes_small(
-    problem: @SolverProblem,
-    max_trials: u64,
-    workspace: @mutable ExactSolverWorkspace
-) -> SolveResult {
-    mutable cv_buf: [u64; CANDIDATE_VIEWS_SMALL];
-    mutable cp_buf: [u64; 128];
-    solve_exact_homes_with_bufs(problem, max_trials, workspace, @mutable cv_buf[..], @mutable cp_buf[..])
-}
-
-machine solve_exact_homes_medium(
-    problem: @SolverProblem,
-    max_trials: u64,
-    workspace: @mutable ExactSolverWorkspace
-) -> SolveResult {
-    mutable cv_buf: [u64; CANDIDATE_VIEWS_MEDIUM];
-    mutable cp_buf: [u64; 128];
-    solve_exact_homes_with_bufs(problem, max_trials, workspace, @mutable cv_buf[..], @mutable cp_buf[..])
-}
-
-machine solve_exact_homes_large(
-    problem: @SolverProblem,
-    max_trials: u64,
-    workspace: @mutable ExactSolverWorkspace
-) -> SolveResult
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(CANDIDATE_VIEWS_LARGE) {
-        |dyn|::CreateOutcome::Failed -> SolveResult {
-                status: SOLVER_STATUS_UNSUPPORTED,
-                has_optimum: false,
-                saved_count: 0u64,
-                ..
-            },
-        |dyn|::CreateOutcome::Ok { buffer as raw_cv } -> {
-            mutable cv_buf: |dyn|::DynamicBuffer<u64> = move raw_cv;
-            mutable cp_buf: [u64; 128];
-            let result: SolveResult = solve_exact_homes_with_bufs(
-                problem,
-                max_trials,
-                workspace,
-                |dyn|::as_mut_slice::<u64>(@mutable cv_buf),
-                @mutable cp_buf[..]
-            );
-            |dyn|::release::<u64>(move cv_buf);
-            result
-        }
-    }
-}
-
-// Mirrors solver.rs::solve.
+// The search budget bounds the DFS stack, independently of the number
+// of views per domain or the multiplicity of weighted copy edges.
 public machine solve_exact_homes(
     problem: @SolverProblem,
     max_trials: u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> SolveResult
     reaches |vm|::OsPageMemory {
-    match problem.domain_count > MAX_SOLVER_DOMAINS || problem.view_count > MAX_SOLVER_VIEWS || !problem_is_valid(problem) {
-        true -> SolveResult {
-                status: SOLVER_STATUS_UNSUPPORTED,
-                has_optimum: false,
-                saved_count: 0u64,
-                broken_copies: 0u64,
-                trials: 0u64
-            },
-        false -> {
-            let needed: u64 = problem.domain_count * problem.view_count;
-            transition {
-                needed <= CANDIDATE_VIEWS_SMALL -> solve_exact_homes_small(problem, max_trials, workspace),
-                needed <= CANDIDATE_VIEWS_MEDIUM -> solve_exact_homes_medium(problem, max_trials, workspace),
-                _ -> solve_exact_homes_large(problem, max_trials, workspace)
+    let unsupported: SolveResult = SolveResult { status: SOLVER_STATUS_UNSUPPORTED, has_optimum: false, .. };
+    let needed: u64 = problem.domain_count *% problem.views.length;
+    transition problem.domain_count <= SEARCH_DOMAINS && problem_is_valid(problem) && (problem.domain_count == 0u64 || needed / problem.domain_count == problem.views.length) {
+        false -> unsupported,
+        true ->
+            match |dyn|::allocate_zeroed::<u64>(needed) {
+                |dyn|::CreateOutcome::Failed -> unsupported,
+                |dyn|::CreateOutcome::Ok { buffer as raw_candidates } -> {
+                    mutable candidates: |dyn|::DynamicBuffer<u64> = move raw_candidates;
+                    match |dyn|::allocate_zeroed::<u64>(problem.copies_len) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move candidates);
+                            unsupported
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as raw_peers } -> {
+                            mutable peers: |dyn|::DynamicBuffer<u64> = move raw_peers;
+                            let result: SolveResult = solve_exact_homes_with_bufs(
+                                problem,
+                                max_trials,
+                                workspace,
+                                |dyn|::as_mut_slice::<u64>(@mutable candidates),
+                                |dyn|::as_mut_slice::<u64>(@mutable peers)
+                            );
+                            |dyn|::release::<u64>(move peers);
+                            |dyn|::release::<u64>(move candidates);
+                            result
+                        }
+                    }
+                }
             }
-        }
     }
 }
 
@@ -1457,102 +1596,91 @@ machine solve_exact_homes_with_bufs(
     candidate_views: @mutable [u64],
     copy_peers: @mutable [u64]
 ) -> SolveResult
-    requires copy_peers.length == 128u64 {
-    match problem.domain_count > MAX_SOLVER_DOMAINS || !problem_is_valid(problem) {
+    requires copy_peers.length == problem.copies_len && problem.domain_count <= SEARCH_DOMAINS {
+    match any_empty_domain_loop(problem, 0u64) || any_self_interference_loop(problem, 0u64) {
         true -> SolveResult {
-                status: SOLVER_STATUS_UNSUPPORTED,
+                status: SOLVER_STATUS_INFEASIBLE,
                 has_optimum: false,
                 saved_count: 0u64,
                 broken_copies: 0u64,
                 trials: 0u64
             },
-        false ->
-            match any_empty_domain_loop(problem, 0u64) || any_self_interference_loop(problem, 0u64) {
+        false -> {
+            clear_domain_masks(@mutable workspace.earlier_disjoint_mask[..], 0u64);
+            clear_domain_masks(@mutable workspace.earlier_overwrites_mask[..], 0u64);
+            clear_domain_masks(@mutable workspace.earlier_overwritten_by_mask[..], 0u64);
+            _ = fill_u64_slice_loop(@mutable workspace.assigned_homes[..], UNRANKED_DOMAIN, 0u64);
+            _ = init_order_domains_loop(problem.domain_count, 0u64, workspace);
+            _ = sort_order_domains_loop(problem, 0u64, workspace);
+            mutable cand_cursor: u64 = 0u64;
+            mutable forced_saved_mask: u64 = 0u64;
+            _ = build_ranked_candidates_loop(problem, 0u64, @mutable cand_cursor, @mutable forced_saved_mask, workspace, candidate_views);
+            _ = split_interference_loop(problem, 0u64, workspace);
+            _ = split_early_loop(problem, 0u64, workspace);
+            let unavoidable: u64 = count_unavoidable_copies_loop(problem, 0u64, 0u64);
+            mutable copy_cursor: u64 = 0u64;
+            _ = build_copy_csr_loop(problem, 0u64, @mutable copy_cursor, workspace, copy_peers);
+
+            workspace.stack_next_cand[0u64] = workspace.candidate_offsets[0u64];
+            workspace.stack_saved_mask[0u64] = forced_saved_mask;
+            workspace.stack_broken[0u64] = unavoidable;
+            mutable has_best: bool8 = false;
+            mutable best_saved: u64 = 0u64;
+            mutable best_broken: u64 = 0u64;
+            mutable trials: u64 = 0u64;
+            mutable budget_hit: bool8 = false;
+            let scaled_trials: u64 = match max_trials > 4611686018427387903u64 {
+                true -> 18446744073709551615u64,
+                false -> max_trials * 4u64
+            };
+            let step_budget: u64 = match scaled_trials > 18446744073709551359u64 {
+                true -> 18446744073709551615u64,
+                false -> scaled_trials + 256u64
+            };
+            _ = branch_and_bound_loop(
+                problem,
+                max_trials,
+                step_budget,
+                0u64,
+                @mutable has_best,
+                @mutable best_saved,
+                @mutable best_broken,
+                @mutable trials,
+                @mutable budget_hit,
+                workspace,
+                candidate_views,
+                copy_peers
+            );
+            match budget_hit {
                 true -> SolveResult {
-                        status: SOLVER_STATUS_INFEASIBLE,
+                        status: SOLVER_STATUS_BUDGET,
                         has_optimum: false,
                         saved_count: 0u64,
                         broken_copies: 0u64,
-                        trials: 0u64
+                        trials: trials
                     },
-                false -> {
-                    _ = fill_u64_slice_loop(@mutable workspace.earlier_disjoint_mask[..], 0u64, 0u64);
-                    _ = fill_u64_slice_loop(@mutable workspace.earlier_overwrites_mask[..], 0u64, 0u64);
-                    _ = fill_u64_slice_loop(@mutable workspace.earlier_overwritten_by_mask[..], 0u64, 0u64);
-                    _ = fill_u64_slice_loop(@mutable workspace.assigned_homes[..], UNRANKED_DOMAIN, 0u64);
-                    _ = init_order_domains_loop(problem.domain_count, 0u64, workspace);
-                    _ = sort_order_domains_loop(problem, 0u64, workspace);
-                    mutable cand_cursor: u64 = 0u64;
-                    mutable forced_saved_mask: u64 = 0u64;
-                    _ = build_ranked_candidates_loop(problem, 0u64, @mutable cand_cursor, @mutable forced_saved_mask, workspace, candidate_views);
-                    _ = split_interference_loop(problem, 0u64, workspace);
-                    _ = split_early_loop(problem, 0u64, workspace);
-                    let unavoidable: u64 = count_unavoidable_copies_loop(problem, 0u64, 0u64);
-                    mutable copy_cursor: u64 = 0u64;
-                    _ = build_copy_csr_loop(problem, 0u64, @mutable copy_cursor, workspace, copy_peers);
-
-                    workspace.stack_next_cand[0u64] = workspace.candidate_offsets[0u64];
-                    workspace.stack_saved_mask[0u64] = forced_saved_mask;
-                    workspace.stack_broken[0u64] = unavoidable;
-                    mutable has_best: bool8 = false;
-                    mutable best_saved: u64 = 0u64;
-                    mutable best_broken: u64 = 0u64;
-                    mutable trials: u64 = 0u64;
-                    mutable budget_hit: bool8 = false;
-                    let scaled_trials: u64 = match max_trials > 4611686018427387903u64 {
-                        true -> 18446744073709551615u64,
-                        false -> max_trials * 4u64
-                    };
-                    let step_budget: u64 = match scaled_trials > 18446744073709551359u64 {
-                        true -> 18446744073709551615u64,
-                        false -> scaled_trials + 256u64
-                    };
-                    _ = branch_and_bound_loop(
-                        problem,
-                        max_trials,
-                        step_budget,
-                        0u64,
-                        @mutable has_best,
-                        @mutable best_saved,
-                        @mutable best_broken,
-                        @mutable trials,
-                        @mutable budget_hit,
-                        workspace,
-                        candidate_views,
-                        copy_peers
-                    );
-                    match budget_hit {
-                        true -> SolveResult {
-                                status: SOLVER_STATUS_BUDGET,
+                false ->
+                    match has_best {
+                        true -> {
+                            workspace.assigned_homes = workspace.best_homes;
+                            SolveResult {
+                                status: SOLVER_STATUS_OPTIMAL,
+                                has_optimum: true,
+                                saved_count: best_saved,
+                                broken_copies: best_broken,
+                                trials: trials
+                            }
+                        },
+                        false -> SolveResult {
+                                status: SOLVER_STATUS_INFEASIBLE,
                                 has_optimum: false,
                                 saved_count: 0u64,
                                 broken_copies: 0u64,
                                 trials: trials
-                            },
-                        false ->
-                            match has_best {
-                                true -> {
-                                    workspace.assigned_homes = workspace.best_homes;
-                                    SolveResult {
-                                        status: SOLVER_STATUS_OPTIMAL,
-                                        has_optimum: true,
-                                        saved_count: best_saved,
-                                        broken_copies: best_broken,
-                                        trials: trials
-                                    }
-                                },
-                                false ->
-                                    SolveResult {
-                                        status: SOLVER_STATUS_INFEASIBLE,
-                                        has_optimum: false,
-                                        saved_count: 0u64,
-                                        broken_copies: 0u64,
-                                        trials: trials
-                                    }
                             }
                     }
-                }
             }
+        }
     }
 }
 
@@ -2613,7 +2741,7 @@ public machine saved_bound_bipartite_csr(
 
 // =========================================================================
 // Unbounded flat-u32 CSR Maximum Cardinality Search (MCS) chordality and
-// treewidth bounds (lifts MAX_SOLVER_DOMAINS=32, mirrors `solver.rs::width`).
+// treewidth bounds (lifts legacy 32-domain limit, mirrors `solver.rs::width`).
 // =========================================================================
 
 public const SOLVER_NONE_U32: u32 = 4294967295u32;

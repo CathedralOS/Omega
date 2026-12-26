@@ -17,8 +17,6 @@ public const MAX_U64: u64 = 18446744073709551615u64;
 
 public const MAX_LOW_63_MASK: u64 = 9223372036854775807u64;
 
-public const MAX_EMITTED_ITEMS: u64 = 1048576u64;
-
 public data LoweringDiagnostic [copy] {
     case Ok;
     case UnsupportedOperation;
@@ -856,7 +854,7 @@ machine emit_instruction(
         true -> {
             let current_count: u64 = state.instruction_count;
             let capacity: u64 = instructions.length;
-            match current_count < capacity && current_count < MAX_EMITTED_ITEMS {
+            match current_count < capacity {
                 true -> {
                     instructions[current_count] = instruction;
                     state.instruction_count = current_count + 1u64;
@@ -882,7 +880,7 @@ machine emit_memory_access(
         true -> {
             let current_count: u64 = state.memory_access_count;
             let capacity: u64 = memory_accesses.length;
-            match current_count < capacity && current_count < MAX_EMITTED_ITEMS {
+            match current_count < capacity {
                 true -> {
                     memory_accesses[current_count] = access;
                     state.memory_access_count = current_count + 1u64;
