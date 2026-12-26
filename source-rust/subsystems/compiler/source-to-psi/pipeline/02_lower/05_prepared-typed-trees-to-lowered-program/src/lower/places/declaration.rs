@@ -121,17 +121,21 @@ fn intrinsic_qualifications(
 
     enum Step {
         Visit(StructuralTypeId),
-        Finish(StructuralTypeId, Vec<StructuralTypeId>),
+        Finish(StructuralTypeId, usize, usize),
     }
     // DFS tricolor marks: 0 = unvisited, 1 = active on stack, 2 = finished.
     let mut visit_state = types.map(|_, _| 0u8);
     let mut has_qual = types.map(|_, _| false);
+    let mut pending = Vec::new();
+    let mut children_pool = Vec::new();
 
     for root in types.keys() {
         if visit_state.get(root) == Some(&2) {
             continue;
         }
-        let mut pending = vec![Step::Visit(root)];
+        pending.clear();
+        children_pool.clear();
+        pending.push(Step::Visit(root));
         while let Some(step) = pending.pop() {
             match step {
                 Step::Visit(type_id) => {
@@ -154,13 +158,13 @@ fn intrinsic_qualifications(
                         continue;
                     };
                     let mut direct_true = false;
-                    let mut children = Vec::new();
+                    let children_start = children_pool.len();
                     match declaration.shape {
                         StorageShape::Reference { referent, .. } => {
                             if is_qualified_primitive(referent) || types.get(referent).is_none() {
                                 direct_true = true;
                             } else {
-                                children.push(referent);
+                                children_pool.push(referent);
                             }
                         }
                         StorageShape::PrimitiveScalar { qualification, .. } => {
@@ -181,7 +185,7 @@ fn intrinsic_qualifications(
                             if !qualification.is_none() || types.get(element).is_none() {
                                 direct_true = true;
                             } else {
-                                children.push(element);
+                                children_pool.push(element);
                             }
                         }
                         _ => {}
@@ -206,7 +210,7 @@ fn intrinsic_qualifications(
                                             direct_true = true;
                                             break;
                                         }
-                                        children.push(inner);
+                                        children_pool.push(inner);
                                     }
                                 }
                             }
@@ -240,7 +244,7 @@ fn intrinsic_qualifications(
                                         direct_true = true;
                                         break;
                                     }
-                                    children.push(inner);
+                                    children_pool.push(inner);
                                 }
                             }
                             if direct_true {
@@ -248,25 +252,32 @@ fn intrinsic_qualifications(
                             }
                         }
                     }
+                    let children_len = children_pool.len() - children_start;
                     if direct_true {
+                        children_pool.truncate(children_start);
                         *has_qual.get_mut(type_id).expect("active declaration") = true;
                         *visit_state.get_mut(type_id).expect("active declaration") = 2;
-                    } else if children.is_empty() {
+                    } else if children_len == 0 {
                         *has_qual.get_mut(type_id).expect("active declaration") = false;
                         *visit_state.get_mut(type_id).expect("active declaration") = 2;
                     } else {
                         *visit_state.get_mut(type_id).expect("active declaration") = 1;
-                        pending.push(Step::Finish(type_id, children.clone()));
-                        pending.extend(children.into_iter().rev().map(Step::Visit));
+                        pending.push(Step::Finish(type_id, children_start, children_len));
+                        for &child in children_pool[children_start..children_start + children_len]
+                            .iter()
+                            .rev()
+                        {
+                            pending.push(Step::Visit(child));
+                        }
                     }
                 }
-                Step::Finish(type_id, children) => {
+                Step::Finish(type_id, start, len) => {
                     if visit_state.get(type_id) == Some(&2) {
                         continue;
                     }
-                    let any_child = children
-                        .into_iter()
-                        .any(|child| has_qual.get(child) != Some(&false));
+                    let any_child = children_pool[start..start + len]
+                        .iter()
+                        .any(|&child| has_qual.get(child) != Some(&false));
                     *has_qual.get_mut(type_id).expect("active declaration") = any_child;
                     *visit_state.get_mut(type_id).expect("active declaration") = 2;
                 }
@@ -392,13 +403,17 @@ pub(super) fn zero_eligibility(
     }
     enum Step {
         Visit(StructuralTypeId),
-        Finish(StructuralTypeId, Vec<StructuralTypeId>),
+        Finish(StructuralTypeId, usize, usize),
     }
     // DFS tricolor marks: 0 = unvisited, 1 = on current stack (cycle), 2 = finished.
     let mut state = types.map(|_, _| 0u8);
     let mut results = types.map(|_, _| None);
+    let mut pending = Vec::new();
+    let mut children_pool = Vec::new();
     for root in types.keys() {
-        let mut pending = vec![Step::Visit(root)];
+        pending.clear();
+        children_pool.clear();
+        pending.push(Step::Visit(root));
         while let Some(step) = pending.pop() {
             match step {
                 Step::Visit(id) => {
@@ -420,22 +435,27 @@ pub(super) fn zero_eligibility(
                         }
                         Ok(children) => {
                             *state.get_mut(id).unwrap() = 1;
-                            pending.push(Step::Finish(id, children.clone()));
+                            let start = children_pool.len();
+                            let len = children.len();
+                            children_pool.extend_from_slice(&children);
+                            pending.push(Step::Finish(id, start, len));
                             pending.extend(children.into_iter().rev().map(Step::Visit));
                         }
                     }
                 }
-                Step::Finish(id, children) => {
+                Step::Finish(id, start, len) => {
                     if state.get(id) == Some(&2) {
                         continue;
                     }
-                    let result = children.into_iter().try_for_each(|child| {
-                        results
-                            .get(child)
-                            .copied()
-                            .flatten()
-                            .unwrap_or(Err(Invalid("zero carrier has no declaration")))
-                    });
+                    let result = children_pool[start..start + len]
+                        .iter()
+                        .try_for_each(|&child| {
+                            results
+                                .get(child)
+                                .copied()
+                                .flatten()
+                                .unwrap_or(Err(Invalid("zero carrier has no declaration")))
+                        });
                     *results.get_mut(id).unwrap() = Some(result);
                     *state.get_mut(id).unwrap() = 2;
                 }

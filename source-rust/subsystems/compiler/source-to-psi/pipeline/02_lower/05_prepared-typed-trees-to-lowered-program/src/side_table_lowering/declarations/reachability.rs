@@ -286,16 +286,16 @@ pub(super) fn collect_reachable_machine_sources(
     // cleanup machines (`data T access DroppedBy<drop_t>`) so they are not
     // pruned as unreachable when lowering from an explicit entry specialization.
     if let (Some(snap), Some(appended)) = (prelude_snapshot, appended_sources_slice) {
-        for &candidate in &snap.prefix_public_operator_sources {
+        for &candidate in snap.prefix_public_operator_sources.iter() {
             enqueue(candidate, &mut reachable, &mut worklist);
         }
-        for &(sid, candidate) in &snap.prefix_private_operator_sources {
+        for &(sid, candidate) in snap.prefix_private_operator_sources.iter() {
             if seed_source_id.is_none_or(|seed| sid == seed) {
                 enqueue(candidate, &mut reachable, &mut worklist);
             }
         }
         let mut cleanup_symbols: FlatFnvMap<u32, ()> = FlatFnvMap::new();
-        for &sym in &snap.prefix_auto_cleanup_symbols {
+        for &sym in snap.prefix_auto_cleanup_symbols.iter() {
             cleanup_symbols.insert(sym, ());
             if let Some(candidate) = context.machine_source_for_symbol(sym)
                 && let Some(cand_decl) = context.machine_decl(candidate)
@@ -304,7 +304,7 @@ pub(super) fn collect_reachable_machine_sources(
                 enqueue(candidate, &mut reachable, &mut worklist);
             }
         }
-        for &extent_sym in &snap.prefix_array_extent_symbols {
+        for &extent_sym in snap.prefix_array_extent_symbols.iter() {
             cleanup_symbols.insert(extent_sym.raw(), ());
             if let Some(candidate) = context.machine_source_for_symbol(extent_sym.raw())
                 && let Some(cand_decl) = context.machine_decl(candidate)

@@ -1372,7 +1372,7 @@ impl<'a> SideTableContext<'a> {
         snapshot: &'a super::prelude_declarations::BuildPreludeDeclarations,
     ) -> Self {
         let mut local_aliases = Vec::with_capacity(snapshot.local_alias_items.len());
-        for &item_handle in &snapshot.local_alias_items {
+        for &item_handle in snapshot.local_alias_items.iter() {
             if let Item::TypeAlias(alias) = syntax.items.item(item_handle) {
                 let target = if alias.expansion.is_valid() {
                     alias.expansion
@@ -2048,6 +2048,7 @@ impl<'a> SideTableContext<'a> {
     pub(super) fn intern_state_snapshot(
         &self,
     ) -> super::prelude_declarations::SideTableInternSnapshot {
+        use std::sync::Arc;
         super::prelude_declarations::SideTableInternSnapshot {
             records: self.records.clone(),
             record_metadata: self.record_metadata.clone(),
@@ -2055,37 +2056,52 @@ impl<'a> SideTableContext<'a> {
             next_case_id: self.next_case_id,
             type_to_record: self.type_to_record.clone(),
             data_instances: self.data_instances.clone(),
-            scalar_element_records: self.scalar_element_records.clone(),
+            scalar_element_records: Arc::from(self.scalar_element_records.as_slice()),
             reference_records: self.reference_records.clone(),
             derived_records: self.derived_records.clone(),
-            tuple_records: self.tuple_records.clone(),
+            tuple_records: Arc::from(self.tuple_records.as_slice()),
             shared_byte_view_record: self.shared_byte_view_record,
             symbol_to_record: self.symbol_to_record.clone(),
-            scalar_applications: self.scalar_applications.clone(),
-            nominal: self.nominal.clone(),
+            scalar_applications: Arc::from(self.scalar_applications.as_slice()),
+            nominal: Arc::from(self.nominal.as_slice()),
             nominal_indices: self.nominal_indices.clone(),
-            data_type_requires_origins: self.data_type_requires_origins.clone(),
-            pending_cleanups: self.pending_cleanups.clone(),
-            issued_domains: self.issued_domains.clone(),
-            generic_access_domains: self.generic_access_domains.clone(),
-            trait_records: self.trait_records.clone(),
-            service_keys: self.service_keys.clone(),
-            service_aliases: self.service_aliases.clone(),
-            layout_observations: self.layout_observations.clone(),
-            qualified_record_bases: self.qualified_record_bases.clone(),
+            data_type_requires_origins: self
+                .data_type_requires_origins
+                .iter()
+                .map(|(id, origins)| (*id, Arc::from(origins.as_slice())))
+                .collect(),
+            pending_cleanups: Arc::from(self.pending_cleanups.as_slice()),
+            issued_domains: Arc::from(self.issued_domains.as_slice()),
+            generic_access_domains: self
+                .generic_access_domains
+                .iter()
+                .map(|(sym, args, name, names)| {
+                    (
+                        *sym,
+                        Arc::from(args.as_slice()),
+                        Arc::clone(name),
+                        Arc::from(names.as_slice()),
+                    )
+                })
+                .collect(),
+            trait_records: Arc::from(self.trait_records.as_slice()),
+            service_keys: Arc::from(self.service_keys.as_slice()),
+            service_aliases: Arc::from(self.service_aliases.as_slice()),
+            layout_observations: Arc::from(self.layout_observations.as_slice()),
+            qualified_record_bases: Arc::from(self.qualified_record_bases.as_slice()),
             boundaries: self.boundaries.clone(),
-            disambiguated_boundaries: self.disambiguated_boundaries.clone(),
-            build_requests: self.build_requests.clone(),
-            build_protocols: self.build_protocols.clone(),
-            description_boundaries: self.description_boundaries.clone(),
+            disambiguated_boundaries: Arc::from(self.disambiguated_boundaries.as_slice()),
+            build_requests: Arc::from(self.build_requests.as_slice()),
+            build_protocols: Arc::from(self.build_protocols.as_slice()),
+            description_boundaries: Arc::from(self.description_boundaries.as_slice()),
             boundary_requires_ranges: self.boundary_requires_ranges.clone(),
-            boundary_requires: self.boundary_requires.clone(),
-            boundary_display_names: self.boundary_display_names.clone(),
-            lowered_requirements: self.lowered_requirements.clone(),
-            selected_generic_members: self.selected_generic_members.clone(),
+            boundary_requires: Arc::from(self.boundary_requires.as_slice()),
+            boundary_display_names: Arc::from(self.boundary_display_names.as_slice()),
+            lowered_requirements: Arc::from(self.lowered_requirements.as_slice()),
+            selected_generic_members: Arc::from(self.selected_generic_members.as_slice()),
             symbol_to_boundary: self.symbol_to_boundary.clone(),
             application_to_boundary: self.application_to_boundary.clone(),
-            boundary_groups: self.boundary_groups.clone(),
+            boundary_groups: Arc::from(self.boundary_groups.as_slice()),
             boundary_group_by_id: self.boundary_group_by_id.clone(),
         }
     }
@@ -2094,56 +2110,86 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         snap: &super::prelude_declarations::SideTableInternSnapshot,
     ) {
+        fn restore_vec<T: Clone>(dst: &mut Vec<T>, src: &[T]) {
+            dst.clear();
+            dst.extend_from_slice(src);
+        }
+
         self.records.clone_from(&snap.records);
         self.record_metadata.clone_from(&snap.record_metadata);
         self.next_field_id = snap.next_field_id;
         self.next_case_id = snap.next_case_id;
         self.type_to_record.clone_from(&snap.type_to_record);
         self.data_instances.clone_from(&snap.data_instances);
-        self.scalar_element_records
-            .clone_from(&snap.scalar_element_records);
+        restore_vec(
+            &mut self.scalar_element_records,
+            &snap.scalar_element_records,
+        );
         self.reference_records.clone_from(&snap.reference_records);
         self.derived_records.clone_from(&snap.derived_records);
-        self.tuple_records.clone_from(&snap.tuple_records);
+        restore_vec(&mut self.tuple_records, &snap.tuple_records);
         self.shared_byte_view_record = snap.shared_byte_view_record;
         self.symbol_to_record.clone_from(&snap.symbol_to_record);
-        self.scalar_applications
-            .clone_from(&snap.scalar_applications);
-        self.nominal.clone_from(&snap.nominal);
+        restore_vec(&mut self.scalar_applications, &snap.scalar_applications);
+        restore_vec(&mut self.nominal, &snap.nominal);
         self.nominal_indices.clone_from(&snap.nominal_indices);
-        self.data_type_requires_origins
-            .clone_from(&snap.data_type_requires_origins);
-        self.pending_cleanups.clone_from(&snap.pending_cleanups);
-        self.issued_domains.clone_from(&snap.issued_domains);
+        self.data_type_requires_origins.clear();
+        self.data_type_requires_origins.extend(
+            snap.data_type_requires_origins
+                .iter()
+                .map(|(id, origins)| (*id, origins.to_vec())),
+        );
+        restore_vec(&mut self.pending_cleanups, &snap.pending_cleanups);
+        restore_vec(&mut self.issued_domains, &snap.issued_domains);
+        self.generic_access_domains.clear();
         self.generic_access_domains
-            .clone_from(&snap.generic_access_domains);
-        self.trait_records.clone_from(&snap.trait_records);
-        self.service_keys.clone_from(&snap.service_keys);
-        self.service_aliases.clone_from(&snap.service_aliases);
-        self.layout_observations
-            .clone_from(&snap.layout_observations);
-        self.qualified_record_bases
-            .clone_from(&snap.qualified_record_bases);
+            .extend(
+                snap.generic_access_domains
+                    .iter()
+                    .map(|(sym, args, name, names)| {
+                        (
+                            *sym,
+                            args.to_vec(),
+                            std::sync::Arc::clone(name),
+                            names.to_vec(),
+                        )
+                    }),
+            );
+        restore_vec(&mut self.trait_records, &snap.trait_records);
+        restore_vec(&mut self.service_keys, &snap.service_keys);
+        restore_vec(&mut self.service_aliases, &snap.service_aliases);
+        restore_vec(&mut self.layout_observations, &snap.layout_observations);
+        restore_vec(
+            &mut self.qualified_record_bases,
+            &snap.qualified_record_bases,
+        );
         self.boundaries.clone_from(&snap.boundaries);
-        self.disambiguated_boundaries
-            .clone_from(&snap.disambiguated_boundaries);
-        self.build_requests.clone_from(&snap.build_requests);
-        self.build_protocols.clone_from(&snap.build_protocols);
-        self.description_boundaries
-            .clone_from(&snap.description_boundaries);
+        restore_vec(
+            &mut self.disambiguated_boundaries,
+            &snap.disambiguated_boundaries,
+        );
+        restore_vec(&mut self.build_requests, &snap.build_requests);
+        restore_vec(&mut self.build_protocols, &snap.build_protocols);
+        restore_vec(
+            &mut self.description_boundaries,
+            &snap.description_boundaries,
+        );
         self.boundary_requires_ranges
             .clone_from(&snap.boundary_requires_ranges);
-        self.boundary_requires.clone_from(&snap.boundary_requires);
-        self.boundary_display_names
-            .clone_from(&snap.boundary_display_names);
-        self.lowered_requirements
-            .clone_from(&snap.lowered_requirements);
-        self.selected_generic_members
-            .clone_from(&snap.selected_generic_members);
+        restore_vec(&mut self.boundary_requires, &snap.boundary_requires);
+        restore_vec(
+            &mut self.boundary_display_names,
+            &snap.boundary_display_names,
+        );
+        restore_vec(&mut self.lowered_requirements, &snap.lowered_requirements);
+        restore_vec(
+            &mut self.selected_generic_members,
+            &snap.selected_generic_members,
+        );
         self.symbol_to_boundary.clone_from(&snap.symbol_to_boundary);
         self.application_to_boundary
             .clone_from(&snap.application_to_boundary);
-        self.boundary_groups.clone_from(&snap.boundary_groups);
+        restore_vec(&mut self.boundary_groups, &snap.boundary_groups);
         self.boundary_group_by_id
             .clone_from(&snap.boundary_group_by_id);
     }
@@ -2194,16 +2240,24 @@ impl<'a> SideTableContext<'a> {
                 .records
                 .iter()
                 .map(|(_, record)| record)
-                .zip(&pre.records)
+                .zip(pre.records.iter())
                 .all(|(current, previous)| current == previous)
-            && self.scalar_applications == pre.scalar_applications
-            && self.nominal == pre.nominal
-            && self.data_type_requires_origins == pre.data_type_requires_origins
-            && self.scalar_element_records == pre.scalar_element_records
-            && self.tuple_records == pre.tuple_records
+            && self.scalar_applications.as_slice() == &*pre.scalar_applications
+            && self.nominal.as_slice() == &*pre.nominal
+            && self.data_type_requires_origins.len() == pre.data_type_requires_origins.len()
+            && self
+                .data_type_requires_origins
+                .iter()
+                .zip(pre.data_type_requires_origins.iter())
+                .all(|((cur_id, cur_origins), (pre_id, pre_origins))| {
+                    cur_id == pre_id && cur_origins.as_slice() == &**pre_origins
+                })
+            && self.scalar_element_records.as_slice() == &*pre.scalar_element_records
+            && self.tuple_records.as_slice() == &*pre.tuple_records
     }
 
     pub(super) fn intern_pre_key(&self) -> super::prelude_declarations::InternPreKey {
+        use std::sync::Arc;
         super::prelude_declarations::InternPreKey {
             next_field_id: self.next_field_id,
             next_case_id: self.next_case_id,
@@ -2219,12 +2273,16 @@ impl<'a> SideTableContext<'a> {
                 .iter()
                 .map(|(_, boundary)| boundary.clone())
                 .collect(),
-            service_keys: self.service_keys.clone(),
-            scalar_applications: self.scalar_applications.clone(),
-            nominal: self.nominal.clone(),
-            data_type_requires_origins: self.data_type_requires_origins.clone(),
-            scalar_element_records: self.scalar_element_records.clone(),
-            tuple_records: self.tuple_records.clone(),
+            service_keys: Arc::from(self.service_keys.as_slice()),
+            scalar_applications: Arc::from(self.scalar_applications.as_slice()),
+            nominal: Arc::from(self.nominal.as_slice()),
+            data_type_requires_origins: self
+                .data_type_requires_origins
+                .iter()
+                .map(|(id, origins)| (*id, Arc::from(origins.as_slice())))
+                .collect(),
+            scalar_element_records: Arc::from(self.scalar_element_records.as_slice()),
+            tuple_records: Arc::from(self.tuple_records.as_slice()),
         }
     }
 
@@ -2240,7 +2298,7 @@ impl<'a> SideTableContext<'a> {
                 .records
                 .iter()
                 .map(|(_, record)| record)
-                .zip(&pre.records)
+                .zip(pre.records.iter())
                 .all(|(current, previous)| current == previous)
             && self.boundaries.rows.len() == pre.boundaries.len()
             && self
@@ -2248,14 +2306,21 @@ impl<'a> SideTableContext<'a> {
                 .rows
                 .iter()
                 .map(|(_, boundary)| boundary)
-                .zip(&pre.boundaries)
+                .zip(pre.boundaries.iter())
                 .all(|(current, previous)| current == previous)
-            && self.service_keys == pre.service_keys
-            && self.scalar_applications == pre.scalar_applications
-            && self.nominal == pre.nominal
-            && self.data_type_requires_origins == pre.data_type_requires_origins
-            && self.scalar_element_records == pre.scalar_element_records
-            && self.tuple_records == pre.tuple_records
+            && self.service_keys.as_slice() == &*pre.service_keys
+            && self.scalar_applications.as_slice() == &*pre.scalar_applications
+            && self.nominal.as_slice() == &*pre.nominal
+            && self.data_type_requires_origins.len() == pre.data_type_requires_origins.len()
+            && self
+                .data_type_requires_origins
+                .iter()
+                .zip(pre.data_type_requires_origins.iter())
+                .all(|((cur_id, cur_origins), (pre_id, pre_origins))| {
+                    cur_id == pre_id && cur_origins.as_slice() == &**pre_origins
+                })
+            && self.scalar_element_records.as_slice() == &*pre.scalar_element_records
+            && self.tuple_records.as_slice() == &*pre.tuple_records
     }
 
     pub(super) fn tail_binding_snapshot(
@@ -2271,13 +2336,14 @@ impl<'a> SideTableContext<'a> {
         symbol_to_machine_before: &FlatFnvMap<u32, MachineId>,
         conformance_sym_before: &FlatFnvMap<u32, MachineId>,
     ) -> super::prelude_declarations::TailBindingSnapshot {
-        let plans = self.machine_plans[plans_before..].to_vec();
-        let spec_key_of = |spec_id: SpecId| -> (u32, Vec<u32>) {
+        use std::sync::Arc;
+        let plans: Arc<[_]> = Arc::from(&self.machine_plans[plans_before..]);
+        let spec_key_of = |spec_id: SpecId| -> (u32, Arc<[u32]>) {
             let entry = self.prepared.specs[spec_id.zero_based_index()];
-            let args = self.prepared.specialization_type_args(spec_id).to_vec();
+            let args = Arc::from(self.prepared.specialization_type_args(spec_id));
             (entry.declaration_symbol_id, args)
         };
-        let plan_spec_keys: Vec<Option<(u32, Vec<u32>)>> = plans
+        let plan_spec_keys: Arc<[Option<(u32, Arc<[u32]>)>]> = plans
             .iter()
             .map(|plan| plan.spec_id.map(spec_key_of))
             .collect();
@@ -2320,18 +2386,18 @@ impl<'a> SideTableContext<'a> {
         super::prelude_declarations::TailBindingSnapshot {
             plans,
             plan_spec_keys,
-            all_spec_keys,
-            symbol_bindings: new_symbol_bindings,
-            conformance_bindings: new_conformance_bindings,
+            all_spec_keys: Arc::from(all_spec_keys),
+            symbol_bindings: Arc::from(new_symbol_bindings),
+            conformance_bindings: Arc::from(new_conformance_bindings),
             item_to_machine: self.item_to_machine.as_entries()[item_to_machine_before..]
                 .iter()
                 .map(|&(DeclarationItem(item), machine_id)| (item, machine_id))
                 .collect(),
-            operator_plans: self.operator_plans[operator_plans_before..].to_vec(),
-            trait_issuer_plans: self.trait_issuer_plans[trait_issuer_plans_before..].to_vec(),
-            exact_shifts: self.exact_shifts[exact_shifts_before..].to_vec(),
-            erased_private_machines: self.erased_private_machines[erased_before..].to_vec(),
-            contract_texts,
+            operator_plans: Arc::from(&self.operator_plans[operator_plans_before..]),
+            trait_issuer_plans: Arc::from(&self.trait_issuer_plans[trait_issuer_plans_before..]),
+            exact_shifts: Arc::from(&self.exact_shifts[exact_shifts_before..]),
+            erased_private_machines: Arc::from(&self.erased_private_machines[erased_before..]),
+            contract_texts: Arc::from(contract_texts),
         }
     }
 
@@ -2352,20 +2418,20 @@ impl<'a> SideTableContext<'a> {
         for &(live_spec, machine_id) in resolved_extra_specs {
             self.bind_spec_machine(live_spec, machine_id);
         }
-        for &(sym, machine_id) in &snap.symbol_bindings {
+        for &(sym, machine_id) in snap.symbol_bindings.iter() {
             self.bind_symbol_machine(sym, machine_id);
         }
-        for &(sym, machine_id) in &snap.conformance_bindings {
+        for &(sym, machine_id) in snap.conformance_bindings.iter() {
             self.bind_symbol_machine(sym, machine_id);
         }
-        for &(item, machine_id) in &snap.item_to_machine {
+        for &(item, machine_id) in snap.item_to_machine.iter() {
             self.bind_item_machine(item, machine_id);
         }
         self.operator_plans.extend_from_slice(&snap.operator_plans);
         self.trait_issuer_plans
             .extend_from_slice(&snap.trait_issuer_plans);
         self.exact_shifts.extend_from_slice(&snap.exact_shifts);
-        for &erased in &snap.erased_private_machines {
+        for &erased in snap.erased_private_machines.iter() {
             self.record_erased_private_machine(erased);
         }
         for group in snap.contract_texts.chunk_by(|a, b| a.0 == b.0) {
@@ -2402,13 +2468,13 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         snapshot: &super::prelude_declarations::BuildPreludeDeclarations,
     ) {
-        for &(symbol_id, handle) in &snapshot.domain_bindings {
+        for &(symbol_id, handle) in snapshot.domain_bindings.iter() {
             if let Item::Domain(domain_def) = self.syntax.items.item(handle) {
                 let name = domain_def.name.as_str(self.syntax);
                 self.bind_domain(symbol_id, name, handle);
             }
         }
-        for &(raw_type_id, signature) in &snapshot.callable_signature_bindings {
+        for &(raw_type_id, signature) in snapshot.callable_signature_bindings.iter() {
             if let Some(type_id) = typed_trees::side_table::TypeId::new(raw_type_id) {
                 self.bind_callable_signature(type_id, signature);
             }

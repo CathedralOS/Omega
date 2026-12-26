@@ -197,12 +197,7 @@ impl Contributed {
 // Store only occupied words above that range, even for sparse rosters.
 struct CaseProgress {
     closed: u64,
-    higher_words: Vec<CaseWord>,
-}
-
-struct CaseWord {
-    index: usize,
-    closed: u64,
+    higher_words: arena::FlatFnvMap<usize, u64>,
 }
 
 struct CaseFlag<'a> {
@@ -224,16 +219,13 @@ impl CaseProgress {
     const WIDTH: usize = u64::BITS as usize;
 
     fn new(cases: impl Iterator<Item = usize>) -> Self {
-        let mut higher_words: Vec<CaseWord> = Vec::new();
+        let mut higher_words = arena::FlatFnvMap::new();
         for case in cases {
             let index = case / Self::WIDTH;
-            // Consecutive alternatives commonly share a word.
-            if index != 0 && higher_words.last().is_none_or(|word| word.index != index) {
-                higher_words.push(CaseWord { index, closed: 0 });
+            if index != 0 {
+                higher_words.insert(index, 0);
             }
         }
-        higher_words.sort_unstable_by_key(|word| word.index);
-        higher_words.dedup_by_key(|word| word.index);
         Self {
             closed: 0,
             higher_words,
@@ -246,11 +238,9 @@ impl CaseProgress {
         let word = if case < Self::WIDTH {
             &mut self.closed
         } else {
-            let position = self
-                .higher_words
-                .binary_search_by_key(&(case / Self::WIDTH), |word| word.index)
-                .expect("an alternative names a case indexed for this dispatch");
-            &mut self.higher_words[position].closed
+            self.higher_words
+                .get_mut(case / Self::WIDTH)
+                .expect("an alternative names a case indexed for this dispatch")
         };
         CaseFlag {
             word,
@@ -350,11 +340,11 @@ impl<'b> Walk<'b> {
 
         // Components partition the machine table. Each cycle starts with
         // every member pending. Acyclic members need only a single visit.
-        let mut states: Box<[VisitState]> = Box::default();
+        let mut states = Vec::new();
         let mut refusal: Option<(MachineId, Refusal)> = None;
         for (members, cyclic) in components.callee_first() {
             if cyclic && states.is_empty() {
-                states = vec![VisitState::Pending; bodies.len()].into_boxed_slice();
+                states.resize(bodies.len(), VisitState::Pending);
             }
             let mut pending = members.len();
             while pending > 0 {
