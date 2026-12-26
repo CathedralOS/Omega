@@ -282,6 +282,50 @@ machine exec_scalar_array_loop(
     }
 }
 
+// Moving an owned projection takes the selected storage out of its
+// parent. Rebinding a path would alias a later refill of that slot.
+machine exec_move_struct_value(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    has_result: bool8,
+    result: u64,
+    ty: u64,
+    multiplicity: u8
+) -> |eng|::OpOutcome {
+    mutable source: |paths|::ArgumentSource;
+    mutable value: |st|::PlaceBinding = |st|::empty_place();
+    let status: u8 = |paths|::read_argument_into(
+        reader,
+        semantic,
+        stypes,
+        vm,
+        |paths|::ArgumentPolicy { required_access: |tags|::ACCESS_OWNED, .. },
+        @mutable source,
+        @mutable value
+    );
+    let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 86 });
+    transition {
+        status != |codec|::CODEC_OK || !has_result || result == 0 || |st|::frame_get_place(vm, result).found -> invalid,
+        multiplicity != |tags|::MULTIPLICITY_AFFINE && multiplicity != |tags|::MULTIPLICITY_LINEAR -> invalid,
+        value.kind == |st|::PLACE_HOME && value.type_id != ty -> invalid,
+        source.path_length == 0 ->
+            match |st|::frame_release_place(vm, source.place) && |st|::frame_set_place(vm, result, value) {
+                true -> |eng|::cont_op(),
+                false -> invalid
+            },
+        _ -> {
+            let owner: |st|::PlaceLookupResult = |st|::frame_get_place(vm, source.place);
+            transition {
+                !owner.found || owner.binding.kind != |st|::PLACE_HOME || value.kind != |st|::PLACE_HOME -> invalid,
+                owner.binding.root_id != value.root_id || value.path.len <= owner.binding.path.len -> invalid,
+                _ -> move_selected(vm, value.root_id, value.path, result, ty)
+            }
+        }
+    }
+}
+
 machine exec_move_struct_field(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -305,7 +349,7 @@ machine exec_move_struct_field(
         true -> |wire|::read_u64(reader, semantic),
         false -> |wire|::ReadU64Result { status: path_read.status, value: 0u64 }
     };
-    transition field_id.status == |codec|::CODEC_OK && src_lookup.found && has_pres {
+    transition field_id.status == |codec|::CODEC_OK && src_lookup.found && has_pres && (src_lookup.binding.access == |tags|::ACCESS_OWNED || src_lookup.binding.access == |tags|::ACCESS_MUTABLE_BORROW) {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 207u8 }),
         true -> {
             let prefix_path: |st|::PathKey = |st|::path_concat_loop(src_lookup.binding.path, path_read.path, 0u64);
@@ -313,39 +357,55 @@ machine exec_move_struct_field(
                 true -> prefix_path,
                 false -> |st|::path_append(prefix_path, |st|::SEG_KIND_FIELD, |st|::resolve_field_identity(vm, field_id.value))
             };
-            let byte_field: |st|::PlaceLookupResult = |st|::byte_field_get(vm, src_lookup.binding.root_id, source_path);
-            match byte_field.found {
+            move_selected(vm, src_lookup.binding.root_id, source_path, pres_id, pres_ty)
+        }
+    }
+}
+
+machine move_selected(
+    vm: @mutable |st|::InterpreterState,
+    root: u64,
+    path: |st|::PathKey,
+    result: u64,
+    ty: u64
+) -> |eng|::OpOutcome {
+    let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 208 });
+    transition {
+        root == 0 || !|st|::path_is_valid(@path) -> invalid,
+        _ -> {
+            let descriptor: |st|::PlaceLookupResult = |st|::byte_field_get(vm, root, path);
+            mutable moved: |st|::PlaceBinding = descriptor.binding;
+            match descriptor.found {
                 true -> {
-                    mutable moved_bytes: |st|::PlaceBinding = byte_field.binding;
-                    match moved_bytes.kind != |st|::PLACE_ELEM_VIEW {
-                        true -> { moved_bytes.type_id = pres_ty; },
+                    match moved.kind != |st|::PLACE_ELEM_VIEW {
+                        true -> {
+                            moved.type_id = ty;
+                        },
                         false -> {}
-                    };
-                    match |st|::frame_set_place(vm, pres_id, moved_bytes) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 208u8 })
                     }
                 },
                 false -> {
-                    let fresh_root: u64 = |st|::fresh_root_id(vm);
-                    let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
-                    let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                    let extent: u64 = |st|::lookup_array_extent(vm, ty);
+                    moved = |st|::PlaceBinding {
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
-                        root_id: fresh_root,
-                        type_id: pres_ty,
-                        offset: 0u64,
-                        len: ext,
-                        cap: ext,
-                        path: |st|::empty_path()
+                        root_id: |st|::fresh_root_id(vm),
+                        type_id: ty,
+                        len: extent,
+                        cap: extent,
+                        path: |st|::empty_path(),
+                        ..
                     };
-                    let copied: bool8 = |st|::copy_payload(vm, src_lookup.binding.root_id, source_path, fresh_root, |st|::empty_path());
-                    match copied && |st|::frame_set_place(vm, pres_id, binding) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 208u8 })
-                    }
                 }
+            };
+            // Copy the complete payload first, including nested case and
+            // descriptor rows. Only then vacate the selected subtree.
+            transition {
+                !descriptor.found && !|st|::copy_payload(vm, root, path, moved.root_id, moved.path) -> invalid,
+                !|st|::retire_payload(vm, |st|::Retirement::Subtree { root: root, prefix: path }, false, true) -> invalid,
+                !|st|::frame_set_place(vm, result, moved) -> invalid,
+                _ -> |eng|::cont_op()
             }
         }
     }

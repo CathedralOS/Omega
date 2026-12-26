@@ -6024,7 +6024,8 @@ machine product_assignment(
     bufs: @mutable EngineTestBufs,
     tag: u8,
     result: u8,
-    projected: bool8
+    projected: bool8,
+    selection: u8
 ) -> u64
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
@@ -6088,11 +6089,33 @@ machine product_assignment(
         }
     };
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 105, 4, 31);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 84);
+    let multiplicity: u8 = match selection == 84 {
+        true -> |tags|::MULTIPLICITY_UNRESTRICTED,
+        false -> |tags|::MULTIPLICITY_AFFINE
+    };
+    write_structural_result(@mutable writer, @mutable bufs.semantic[..], 105, 4, 31, multiplicity);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], selection);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
-    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: 9,.. });
+    match selection {
+        77 -> {
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+            _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 91);
+        },
+        _ -> {
+            match selection == 124 {
+                true -> {
+                    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_OWNED);
+                },
+                false -> {}
+            };
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+            _ = |places|::encode_path_segment(
+                @mutable writer,
+                @mutable bufs.semantic[..],
+                |places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: 9, .. }
+            );
+        }
+    };
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
     register_entry_machine(bufs, 0, blocks, writer.offset);
@@ -6214,7 +6237,7 @@ public machine test_structural_store_requires_a_unit_result_and_whole_value(
     )
         terminates?
         crashes? Trap {
-        let length: u64 = product_assignment(workspace, tag, result, projected);
+        let length: u64 = product_assignment(workspace, tag, result, projected, 84);
         require_ok(is_malformed(run_module_with_types(workspace, length, 0, 0, 3)));
         let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9);
         require_ok(|st|::case_get(@workspace.vm, 1, field).case_id == 5001);
@@ -6229,7 +6252,7 @@ public machine test_product_assignment_and_copy_preserve_the_name(
     satisfies EngineTests::dispatch
     terminates?
     crashes? Trap {
-    let length: u64 = product_assignment(bufs, 118, |tags|::CALL_RESULT_UNIT, false);
+    let length: u64 = product_assignment(bufs, 118, |tags|::CALL_RESULT_UNIT, false, 84);
     require_ok(is_complete_unit(run_module_with_types(bufs, length, 0, 0, 3)));
 
     let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9);
@@ -6246,6 +6269,28 @@ public machine test_product_assignment_and_copy_preserve_the_name(
     require_ok(|st|::case_get(@bufs.vm, 4, |st|::empty_path()).case_id == 5017);
     require_ok(copied.found && copied.binding.len == 4 && copied.binding.offset == original.binding.offset);
     require_ok(!|st|::byte_field_get(@bufs.vm, 4, name(|st|::empty_path(), 5001)).found);
+
+    // A copy leaves the first slot occupied. Both moves must vacate it.
+    require_ok(!|st|::store_payload(@mutable bufs.vm, 1, other, 1, field, false));
+    check_move(bufs, 124, field, other);
+    check_move(bufs, 77, field, other);
+
+    machine check_move(
+        workspace: @mutable EngineTestBufs,
+        selection: u8,
+        taken: |st|::PathKey,
+        sibling: |st|::PathKey
+    )
+        terminates?
+        crashes? Trap {
+        let size: u64 = product_assignment(workspace, 118, |tags|::CALL_RESULT_UNIT, false, selection);
+        require_ok(is_complete_unit(run_module_with_types(workspace, size, 0, 0, 3)));
+        require_ok(!|st|::case_get(@workspace.vm, 1, taken).found && !|st|::byte_field_get(@workspace.vm, 1, name(taken, 5017)).found);
+        require_ok(|st|::store_payload(@mutable workspace.vm, 1, sibling, 1, taken, false));
+        require_ok(|st|::case_get(@workspace.vm, 1, sibling).case_id == 5001 && |st|::case_get(@workspace.vm, 1, taken).case_id == 5001);
+        let moved: |st|::PlaceLookupResult = |st|::byte_field_get(@workspace.vm, 4, name(|st|::empty_path(), 5017));
+        require_ok(moved.found && moved.binding.len == 4 && |st|::case_get(@workspace.vm, 4, |st|::empty_path()).case_id == 5017);
+    }
 
     machine name(
         parent: |st|::PathKey,
