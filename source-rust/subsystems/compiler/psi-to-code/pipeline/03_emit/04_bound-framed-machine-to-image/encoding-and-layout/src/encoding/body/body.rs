@@ -202,7 +202,7 @@ fn encode_functions(
                     if operation.id != machine_instruction.instruction {
                         return Err(OptimizedSelectedFormEncodingError::InstructionRosterMismatch);
                     }
-                    let address = frame_address::resolve_and_validate_with_table(
+                    let address = frame_address::resolve_and_validate(
                         machine_function,
                         geometry,
                         &machine_instruction,
