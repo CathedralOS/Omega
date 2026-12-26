@@ -1,3 +1,4 @@
+use {pm_subject_encoding}/subject_encoding.omg as subject;
 use {package_manager_subject_text_framing}/source_closure_wire.omg as scw;
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
 use {pm_lockfile_compilation_text}/compilation_wire.omg as cw;
@@ -3058,7 +3059,7 @@ machine run_provider_projection_fixture(
     root_role: u64,
     include_root_product: bool8,
     duplicate_root_product: bool8,
-    binding_owner: [u8; 32],
+    foreign_owner: bool8,
     second_binding_role: u64,
     binding_count: u64
 ) -> |lf|::HostLockProviderProjectionResult
@@ -3069,8 +3070,9 @@ machine run_provider_projection_fixture(
     app_pkg_id[0u64] = 0x10u8;
     mutable dep_pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
     dep_pkg_id[0u64] = 0x20u8;
-    mutable src_subject: [u8; 32] = zero_value::<[u8; 32]>();
-    src_subject[0u64] = 0x30u8;
+    mutable workspace_id: [u8; 32] = zero_value::<[u8; 32]>();
+    workspace_id[0u64] = 0x30u8;
+    mutable src_subject: [u8; 32];
     mutable cmp_digest: [u8; 32] = zero_value::<[u8; 32]>();
     cmp_digest[0u64] = 0x40u8;
     mutable schema_id: [u8; 32] = zero_value::<[u8; 32]>();
@@ -3084,7 +3086,7 @@ machine run_provider_projection_fixture(
     let empty_span: |scw|::WireSpan = |scw|::empty_span();
     let app_lineage: |scw|::WireLineage = |scw|::WireLineage {
         kind: |scw|::LINEAGE_WORKSPACE,
-        digest: src_subject,
+        digest: workspace_id,
         field_a: empty_span,
         field_b: empty_span,
         field_c: empty_span,
@@ -3094,8 +3096,8 @@ machine run_provider_projection_fixture(
     let dep_lineage: |scw|::WireLineage = |scw|::WireLineage {
         kind: |scw|::LINEAGE_BUNDLED,
         digest: zero_digest,
-        field_a: dep_span,
-        field_b: empty_span,
+        field_a: empty_span,
+        field_b: dep_span,
         field_c: empty_span,
         has_port: false,
         port: 0u16
@@ -3118,6 +3120,11 @@ machine run_provider_projection_fixture(
             content: dep_pkg_id
         }
     };
+    require_true(|lf|::lockfile_derive_package_key_identity(src_text_pool, @app_src.key, @mutable app_pkg_id));
+    require_true(|lf|::lockfile_derive_package_key_identity(src_text_pool, @dep_src.key, @mutable dep_pkg_id));
+    mutable foreign_pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
+    foreign_pkg_id[0u64] = 0x99u8;
+    let binding_owner: [u8; 32] = match foreign_owner { true -> foreign_pkg_id, false -> dep_pkg_id };
     let dep_req: |scw|::WireDepRequest = |scw|::WireDepRequest {
         kind: |scw|::DEP_REQ_BUNDLED,
         field_a: dep_span,
@@ -3169,6 +3176,10 @@ machine run_provider_projection_fixture(
         service_count: 0u64,
         edge_count: 1u64
     };
+    let no_catalogs: [|scw|::WireCatalogDependency; 0] = [];
+    require_true(|subject|::fingerprint(
+        src_text_pool, @scw_hdr, @scw_pkgs[..], @scw_auth[..], @scw_svcs[..], @scw_edges[..], @no_catalogs[..], 4096u64, @mutable src_subject
+    ));
     mutable src_buf: [u8; 2048] = zero_value::<[u8; 2048]>();
     let src_enc: |scw|::SourceClosureEncodeResult = |lf|::lockfile_encode_source_closure_v8(
         @scw_hdr,
@@ -3397,7 +3408,7 @@ machine run_provider_projection_fixture(
         maximum_identity_bytes: 256u64,
         maximum_request_bytes: 256u64
     };
-    let digests: [[u8; 32]; 2] = [app_pkg_id, dep_pkg_id];
+    mutable digests: [[u8; 32]; 2];
     mutable comp_budget: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 16384u64, remaining_elements: 128u64 };
     mutable out_pkgs: [|scw|::WirePackageEntry; 4] = zero_value::<[|scw|::WirePackageEntry; 4]>();
     mutable out_auth: [|scw|::WireAuthoredUse; 4] = zero_value::<[|scw|::WireAuthoredUse; 4]>();
@@ -3418,8 +3429,7 @@ machine run_provider_projection_fixture(
         @rec_targets[0u64],
         @rec_occs[0u64..lock_rec.occurrence_count],
         scw_limits,
-        @src_subject,
-        @digests[..],
+        @mutable digests[..],
         16u64,
         4096u64,
         @mutable comp_budget,
@@ -3444,18 +3454,13 @@ machine run_provider_projection_fixture(
 public machine test_project_host_target_providers_and_refusals()
     satisfies LockfilePrimitivesTests::run
     crashes? Trap {
-    mutable dep_pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
-    dep_pkg_id[0u64] = 0x20u8;
-    mutable foreign_pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
-    foreign_pkg_id[0u64] = 0x99u8;
-
     // Positive: ROLE_APPLICATION root with root + dep Product occurrences, 1 skipped Build occurrence,
     // 1 root binding referencing dep owner, 1 decision.
     let ok_res: |lf|::HostLockProviderProjectionResult = run_provider_projection_fixture(
         |scw|::ROLE_APPLICATION,
         true,
         false,
-        dep_pkg_id,
+        false,
         |cw|::ROLE_TIME_HOST_SERVICE,
         1u64
     );
@@ -3469,7 +3474,7 @@ public machine test_project_host_target_providers_and_refusals()
         |scw|::ROLE_PACKAGE,
         true,
         false,
-        dep_pkg_id,
+        false,
         |cw|::ROLE_TIME_HOST_SERVICE,
         1u64
     );
@@ -3480,7 +3485,7 @@ public machine test_project_host_target_providers_and_refusals()
         |scw|::ROLE_APPLICATION,
         false,
         false,
-        dep_pkg_id,
+        false,
         |cw|::ROLE_TIME_HOST_SERVICE,
         1u64
     );
@@ -3491,7 +3496,7 @@ public machine test_project_host_target_providers_and_refusals()
         |scw|::ROLE_APPLICATION,
         true,
         true,
-        dep_pkg_id,
+        false,
         |cw|::ROLE_TIME_HOST_SERVICE,
         1u64
     );
@@ -3502,7 +3507,7 @@ public machine test_project_host_target_providers_and_refusals()
         |scw|::ROLE_APPLICATION,
         true,
         false,
-        foreign_pkg_id,
+        true,
         |cw|::ROLE_TIME_HOST_SERVICE,
         1u64
     );
@@ -3513,7 +3518,7 @@ public machine test_project_host_target_providers_and_refusals()
         |scw|::ROLE_APPLICATION,
         true,
         false,
-        dep_pkg_id,
+        false,
         |cw|::ROLE_CONSOLE_IO,
         2u64
     );
@@ -3725,16 +3730,18 @@ public machine test_derive_package_key_identity_matches_rust_vectors()
     require_true(!|lf|::lockfile_derive_package_key_identity(pool, @oob_name, @mutable bad_out));
 }
 
-machine run_derived_provider_fixture(
+machine run_provider_profile_fixture(
     use_derived_owner: bool8,
+    wrong_subject: bool8,
     execution: u64,
     dependency_execution: u64
 ) -> |lf|::HostLockProviderProjectionResult
     crashes? Trap {
     mutable compiler_id: [u8; 32] = zero_value::<[u8; 32]>();
     compiler_id[0u64] = 0x09u8;
-    mutable src_subject: [u8; 32] = zero_value::<[u8; 32]>();
-    src_subject[0u64] = 0x11u8;
+    mutable workspace_id: [u8; 32] = zero_value::<[u8; 32]>();
+    workspace_id[0u64] = 0x11u8;
+    mutable src_subject: [u8; 32];
     mutable cmp_digest: [u8; 32] = zero_value::<[u8; 32]>();
     cmp_digest[0u64] = 0x33u8;
     mutable schema_id: [u8; 32] = zero_value::<[u8; 32]>();
@@ -3751,7 +3758,7 @@ machine run_derived_provider_fixture(
     let empty_span: |scw|::WireSpan = |scw|::empty_span();
     let app_lineage: |scw|::WireLineage = |scw|::WireLineage {
         kind: |scw|::LINEAGE_WORKSPACE,
-        digest: src_subject,
+        digest: workspace_id,
         field_a: empty_span,
         field_b: empty_span,
         field_c: empty_span,
@@ -3834,6 +3841,14 @@ machine run_derived_provider_fixture(
         authored_count: 0u64,
         service_count: 0u64,
         edge_count: 0u64
+    };
+    let no_catalogs: [|scw|::WireCatalogDependency; 0] = [];
+    require_true(|subject|::fingerprint(
+        src_text_pool, @scw_hdr, @scw_pkgs[..], @scw_auth[..], @scw_svcs[..], @scw_edges[..], @no_catalogs[..], 4096u64, @mutable src_subject
+    ));
+    match wrong_subject {
+        true -> { src_subject[0u64] = src_subject[0u64] ^ 1u8; },
+        false -> {}
     };
     mutable src_buf: [u8; 3072] = zero_value::<[u8; 3072]>();
     let src_enc: |scw|::SourceClosureEncodeResult = |lf|::lockfile_encode_source_closure_v8(
@@ -4025,12 +4040,11 @@ machine run_derived_provider_fixture(
     mutable out_decs: [|dtc|::CanonicalDecisionRecord; 4] = zero_value::<[|dtc|::CanonicalDecisionRecord; 4]>();
     mutable product_present: [bool8; 4] = zero_value::<[bool8; 4]>();
 
-    let result: |lf|::HostLockProviderProjectionResult = |lf|::lockfile_project_host_target_providers_derived(
+    let result: |lf|::HostLockProviderProjectionResult = |lf|::lockfile_project_host_target_providers(
         @lock_buf[0u64..lock_enc.written],
         @rec_targets[0u64],
         @rec_occs[0u64..lock_rec.occurrence_count],
         scw_limits,
-        @src_subject,
         @mutable digests_scratch[..],
         16u64,
         4096u64,
@@ -4058,18 +4072,21 @@ machine run_derived_provider_fixture(
     result
 }
 
-public machine test_project_host_target_providers_derived_end_to_end()
+public machine test_project_host_target_providers_checks_source_and_execution()
     satisfies LockfilePrimitivesTests::run
     crashes? Trap {
-    let ok_res: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(true, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_LINUX_ARM64);
+    let ok_res: |lf|::HostLockProviderProjectionResult = run_provider_profile_fixture(true, false, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_LINUX_ARM64);
     require_true(ok_res.status == |lf|::HOST_LOCK_PROJ_OK);
     require_true(ok_res.product_occurrence_count == 2u64 && ok_res.root_binding_count == 1u64 && ok_res.decision_count == 1u64);
 
-    let mixed: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(true, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_NONE);
+    let unrelated: |lf|::HostLockProviderProjectionResult = run_provider_profile_fixture(true, true, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_LINUX_ARM64);
+    require_true(unrelated.status == |lf|::HOST_LOCK_PROJ_ERR_CHILD_DECISIONS);
+
+    let mixed: |lf|::HostLockProviderProjectionResult = run_provider_profile_fixture(true, false, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_NONE);
     require_true(mixed.status == |lf|::HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH);
-    let stale: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(true, |lfw|::TARGET_LINUX_X86_64, |lfw|::TARGET_LINUX_X86_64);
+    let stale: |lf|::HostLockProviderProjectionResult = run_provider_profile_fixture(true, false, |lfw|::TARGET_LINUX_X86_64, |lfw|::TARGET_LINUX_X86_64);
     require_true(stale.status == |lf|::HOST_LOCK_PROJ_ERR_CHILD_COMPILATION);
 
-    let foreign_res: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(false, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_LINUX_ARM64);
+    let foreign_res: |lf|::HostLockProviderProjectionResult = run_provider_profile_fixture(false, false, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_LINUX_ARM64);
     require_true(foreign_res.status == |lf|::HOST_LOCK_PROJ_ERR_FOREIGN_GRANT_PACKAGE);
 }

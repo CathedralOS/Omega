@@ -1,6 +1,8 @@
-use framing_and_source.omg as fs;
-use subject_selection_encoding.omg as sse;
-use subject_encoding.omg as ep;
+use {package_manager_subject_text_framing}/source_closure_wire.omg as wire;
+use {omega}/language/core/cryptography/blake3.omg;
+use framing_and_source.omg as f;
+use subject_selection_encoding.omg as selection;
+use subject_encoding.omg as subject;
 
 public trait SubjectEncodingTests {
     machine run()
@@ -11,698 +13,228 @@ machine assert_true(
     cond: bool8
 )
     crashes? Trap {
-    transition (cond) {
+    transition cond {
         true -> {},
-        false -> {
-            crash Trap;
+        false -> { crash Trap; }
+    }
+}
+
+machine same(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    index: u64
+) -> bool8
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    match index == 32u64 {
+        true -> true,
+        false -> match left[index] == right[index] {
+            true -> same(left, right, index + 1u64),
+            false -> false
         }
     }
+}
+
+machine span(
+    offset: u64
+) -> |wire|::WireSpan {
+    |wire|::WireSpan { offset: offset, length: 3u64 }
 }
 
 public machine test_bounded_encoder_framing_and_budget_limits()
     satisfies SubjectEncodingTests::run
     crashes? Trap {
-    mutable enc: |fs|::BoundedEncoder = |fs|::encoder_new(64u64, 128u64);
-    _ = |fs|::encoder_u16_le(@mutable enc, 0x1234u16);
-    _ = |fs|::encoder_u32_le(@mutable enc, 0x04030201u32);
-    assert_true(|fs|::encoder_check(@mutable enc) == |fs|::ENC_OK);
-    assert_true(enc.len == 6u64);
-    assert_true(enc.buf[0] == 0x34u8 && enc.buf[1] == 0x12u8);
-    assert_true(enc.buf[2] == 0x01u8 && enc.buf[3] == 0x02u8 && enc.buf[4] == 0x03u8 && enc.buf[5] == 0x04u8);
-
-    // Empty bytes_bounded writes only 4-byte zero length.
-    assert_true(|fs|::encoder_bytes_bounded(@mutable enc, 0u64, 65u8, 32u64) == |fs|::ENC_OK);
-    assert_true(enc.len == 10u64);
-    assert_true(enc.buf[6] == 0u8 && enc.buf[7] == 0u8 && enc.buf[8] == 0u8 && enc.buf[9] == 0u8);
-
-    // Exceeding per-field maximum_bytes rejected without failing encoder.
-    assert_true(|fs|::encoder_bytes_bounded(@mutable enc, 33u64, 65u8, 32u64) == |fs|::ENC_ERR_FIELD_LIMIT);
-    assert_true(|fs|::encoder_check(@mutable enc) == |fs|::ENC_OK);
-
-    // Exceeding tight budget sets sticky failed flag and surfaces ENC_ERR_RECORD_OR_BUDGET immediately.
-    mutable tight: |fs|::BoundedEncoder = |fs|::encoder_new(64u64, 4u64);
-    assert_true(|fs|::encoder_fixed_fill(@mutable tight, 5u64, 9u8) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-    assert_true(|fs|::encoder_check(@mutable tight) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-    assert_true(tight.len == 0u64);
-
-    // Prefix fits (4 bytes) but payload overflows encoder budget: must return ENC_ERR_RECORD_OR_BUDGET, not ENC_OK.
-    mutable tight_payload: |fs|::BoundedEncoder = |fs|::encoder_new(6u64, 6u64);
-    assert_true(|fs|::encoder_bytes_bounded(@mutable tight_payload, 4u64, 65u8, 32u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-    assert_true(|fs|::encoder_check(@mutable tight_payload) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-
-    // Non-payload tail writers (encode_optional_alias, encode_package_selection, encode_package_navigation, encode_resolution) also propagate overflow.
-    mutable full_enc: |fs|::BoundedEncoder = |fs|::encoder_new(0u64, 0u64);
-    assert_true(|sse|::encode_optional_alias(@mutable full_enc, false, 0u64, 0u8, 64u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-    assert_true(|sse|::encode_package_selection(@mutable full_enc, |sse|::EncPackageSelection { is_named: false, name_len: 0u64, name_fill: 0u8 }, 64u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-    assert_true(|sse|::encode_package_navigation(@mutable full_enc, |sse|::EncNavigation { is_member: false, path_len: 0u64, path_fill: 0u8 }, 64u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-    assert_true(|fs|::encode_resolution(
-        @mutable full_enc,
-        |fs|::EncResolution {
-            tag: |fs|::TAG_RES_BUNDLED,
-            git_hex_len: 0u64,
-            commit_fill: 0u8,
-            tree_fill: 0u8,
-            content: fill_digest(1u8)
-        }
-    ) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
+    mutable enc: |f|::Encoder = |f|::counting(7u64);
+    |f|::field(@mutable enc, "xyzapp", span(3u64));
+    assert_true(!enc.failed && enc.length == 7u64);
+    |f|::byte(@mutable enc, 1u8);
+    assert_true(enc.failed && enc.length == 7u64);
+    mutable overflow: |f|::Encoder = |f|::counting(32u64);
+    |f|::count(@mutable overflow, 4294967296u64);
+    |f|::byte(@mutable overflow, 0u8);
+    assert_true(overflow.failed && overflow.length == 0u64);
 }
 
-public machine test_source_lineage_key_and_resolution_wire_tags()
+public machine test_unbounded_reach_and_invalid_suffix()
     satisfies SubjectEncodingTests::run
     crashes? Trap {
-    mutable enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
-    let git_lin: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
-        tag: |fs|::TAG_LIN_GIT,
-        transport: |fs|::TAG_TRANSPORT_SSH_URL,
-        has_user: true,
-        has_port: true,
-        port: 2222u16,
-        utf8_valid: true,
-        digest: fill_digest(0u8),
-        seg0_len: 3u64,
-        seg0_fill: 117u8,
-        seg1_len: 4u64,
-        seg1_fill: 104u8,
-        seg2_len: 5u64,
-        seg2_fill: 114u8
-    };
-    let key: |fs|::EncPackageKey = |fs|::EncPackageKey { name_len: 4u64, name_fill: 112u8, lineage: git_lin };
-    let outcome: |fs|::EncResolution = |fs|::EncResolution {
-        tag: |fs|::TAG_RES_GIT,
-        git_hex_len: 40u64,
-        commit_fill: 97u8,
-        tree_fill: 98u8,
-        content: fill_digest(0xCCu8)
-    };
-    let source: |fs|::EncSourceIdentity = |fs|::EncSourceIdentity { key: key, resolution: outcome };
-
-    assert_true(|fs|::encode_source_identity(@mutable enc, source, 64u64) == |fs|::ENC_OK);
-    assert_true(|fs|::encoder_check(@mutable enc) == |fs|::ENC_OK);
-    // Single-pass validation: encode_package_key validated lineage ONCE, not twice!
-    assert_true(enc.lineage_validations == 1u64);
-    // Check name length (4) + 4 bytes + TAG_LIN_GIT (2) + TAG_TRANSPORT_SSH_URL (1) + has_user (1)
-    assert_true(enc.buf[0] == 4u8 && enc.buf[4] == 112u8);
-    assert_true(enc.buf[8] == |fs|::TAG_LIN_GIT && enc.buf[9] == |fs|::TAG_TRANSPORT_SSH_URL);
-    assert_true(enc.buf[10] == 1u8);
-
-    // Non-UTF8 external-local lineage rejected.
-    let bad_ext: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
-        tag: |fs|::TAG_LIN_EXTERNAL_LOCAL,
-        transport: 0u8,
-        has_user: false,
-        has_port: false,
-        port: 0u16,
-        utf8_valid: false,
-        digest: fill_digest(1u8),
-        seg0_len: 5u64,
-        seg0_fill: 47u8,
-        seg1_len: 0u64,
-        seg1_fill: 0u8,
-        seg2_len: 0u64,
-        seg2_fill: 0u8
-    };
-    assert_true(|fs|::encode_source_lineage(@mutable enc, bad_ext, 64u64) == |fs|::ENC_ERR_NON_UTF8);
-
-    // Unknown lineage tag, unknown Git transport, unknown resolution tag, and bad Git OID length fail closed.
-    let bad_lin_tag: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
-        tag: 6u8,
-        transport: 0u8,
-        has_user: false,
-        has_port: false,
-        port: 0u16,
-        utf8_valid: true,
-        digest: fill_digest(1u8),
-        seg0_len: 4u64,
-        seg0_fill: 97u8,
-        seg1_len: 0u64,
-        seg1_fill: 0u8,
-        seg2_len: 0u64,
-        seg2_fill: 0u8
-    };
-    assert_true(|fs|::encode_source_lineage(@mutable enc, bad_lin_tag, 64u64) == |fs|::ENC_ERR_INVALID_TAG);
-
-    let bad_transport: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
-        tag: |fs|::TAG_LIN_GIT,
-        transport: 3u8,
-        has_user: false,
-        has_port: false,
-        port: 0u16,
-        utf8_valid: true,
-        digest: fill_digest(0u8),
-        seg0_len: 0u64,
-        seg0_fill: 0u8,
-        seg1_len: 4u64,
-        seg1_fill: 104u8,
-        seg2_len: 5u64,
-        seg2_fill: 114u8
-    };
-    assert_true(|fs|::encode_source_lineage(@mutable enc, bad_transport, 64u64) == |fs|::ENC_ERR_INVALID_TAG);
-
-    let bad_res_tag: |fs|::EncResolution = |fs|::EncResolution {
-        tag: 4u8,
-        git_hex_len: 0u64,
-        commit_fill: 0u8,
-        tree_fill: 0u8,
-        content: fill_digest(0u8)
-    };
-    assert_true(|fs|::encode_resolution(@mutable enc, bad_res_tag) == |fs|::ENC_ERR_INVALID_TAG);
-
-    let bad_git_oid: |fs|::EncResolution = |fs|::EncResolution {
-        tag: |fs|::TAG_RES_GIT,
-        git_hex_len: 7u64,
-        commit_fill: 97u8,
-        tree_fill: 98u8,
-        content: fill_digest(0u8)
-    };
-    assert_true(|fs|::encode_resolution(@mutable enc, bad_git_oid) == |fs|::ENC_ERR_IDENTITY_BOUNDS);
+    // 64 framed names and 32 deferred markers exceed the old scratch buffer.
+    let services: [|wire|::WireSpan; 64] = zero_value::<[|wire|::WireSpan; 64]>();
+    mutable enc: |f|::Encoder = |f|::counting(420u64);
+    |selection|::reach(@mutable enc, "", @services[..], 0u64, 64u64, 32u64);
+    assert_true(!enc.failed && enc.length == 420u64);
+    |selection|::reach(@mutable enc, "", @services[..], 0u64, 0u64, 1u64);
+    assert_true(enc.failed);
 }
 
-public machine test_subject_selection_and_envelope_encoding()
+public machine test_git_lineage_transport_and_port()
     satisfies SubjectEncodingTests::run
     crashes? Trap {
-    mutable enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
-    let limits: |sse|::EncLimits = |sse|::EncLimits {
-        maximum_record_bytes: 256u64,
-        maximum_identity_bytes: 64u64,
-        maximum_request_bytes: 64u64
-    };
-    let bundled_lin: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
-        tag: |fs|::TAG_LIN_BUNDLED,
-        transport: 0u8,
-        has_user: false,
-        has_port: false,
-        port: 0u16,
-        utf8_valid: true,
-        digest: fill_digest(0x55u8),
-        seg0_len: 4u64,
-        seg0_fill: 100u8,
-        seg1_len: 0u64,
-        seg1_fill: 0u8,
-        seg2_len: 0u64,
-        seg2_fill: 0u8
-    };
-    let root: |sse|::EncRootSelection = |sse|::EncRootSelection {
-        request_tag: |sse|::TAG_ROOT_BUNDLED,
-        role_tag: 0u8,
-        primary_len: 4u64,
-        primary_fill: 99u8,
-        secondary_len: 0u64,
-        secondary_fill: 0u8,
-        digest: fill_digest(0u8),
-        ws_root_lineage: bundled_lin,
-        selection: |sse|::EncPackageSelection { is_named: false, name_len: 0u64, name_fill: 0u8 },
-        selected: |fs|::EncSourceIdentity {
-            key: |fs|::EncPackageKey { name_len: 4u64, name_fill: 99u8, lineage: bundled_lin },
-            resolution: |fs|::EncResolution {
-                tag: |fs|::TAG_RES_BUNDLED,
-                git_hex_len: 0u64,
-                commit_fill: 0u8,
-                tree_fill: 0u8,
-                content: fill_digest(0x77u8)
-            }
-        }
-    };
-
-    assert_true(|sse|::encode_subject_envelope(@mutable enc, 5u64, root, 1u64, 2u64, 0u64, limits) == |fs|::ENC_OK);
-    // Magic "OMEGA\0" + version 13u16 LE ([13, 0]) + target len 5u32 LE
-    assert_true(enc.buf[0] == 79u8 && enc.buf[4] == 65u8 && enc.buf[5] == 0u8);
-    assert_true(enc.buf[6] == 13u8 && enc.buf[7] == 0u8);
-    assert_true(enc.buf[8] == 5u8 && enc.buf[12] == 84u8);
-    assert_true(enc.lineage_validations == 1u64);
-
-    // Dependency request & reach encoding (empty fast-path vs 2 services).
-    mutable enc2: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
-    let dep_req: |sse|::EncDepRequest = |sse|::EncDepRequest {
-        tag: |sse|::TAG_DEP_PATH,
-        has_alias: true,
-        alias_len: 3u64,
-        alias_fill: 97u8,
-        primary_len: 6u64,
-        primary_fill: 46u8,
-        secondary_len: 0u64,
-        secondary_fill: 0u8,
-        selection: |sse|::EncPackageSelection { is_named: false, name_len: 0u64, name_fill: 0u8 }
-    };
-    assert_true(|sse|::encode_dependency_request(@mutable enc2, dep_req, limits) == |fs|::ENC_OK);
-    assert_true(enc2.buf[0] == |sse|::TAG_DEP_PATH && enc2.buf[1] == 1u8 && enc2.buf[2] == 3u8);
-
-    let svc_lens: [u64; 2] = [3u64, 5u64];
-    assert_true(enc2.len == 19u64);
-    assert_true(|sse|::encode_reach_slice(@mutable enc2, @svc_lens[0u64..0u64], 64u64) == |fs|::ENC_OK);
-    assert_true(enc2.len == 23u64);
-
-    assert_true(|sse|::encode_reach_slice(@mutable enc2, @svc_lens[..], 64u64) == |fs|::ENC_OK);
-    // 23 + 4 (count) + (4 + 3) + (4 + 5) = 43 bytes
-    assert_true(enc2.len == 43u64);
-
-    // Service length exceeding max_id fails closed without mutating encoder length.
-    let bad_svc: [u64; 1] = [65u64];
-    assert_true(|sse|::encode_reach_slice(@mutable enc2, @bad_svc[..], 64u64) == |fs|::ENC_ERR_FIELD_LIMIT);
-    assert_true(enc2.len == 43u64);
-
-    // Unknown dependency tag, root request tag, and role tag fail closed.
-    let bad_dep: |sse|::EncDepRequest = |sse|::EncDepRequest {
-        tag: 9u8,
-        has_alias: false,
-        alias_len: 0u64,
-        alias_fill: 0u8,
-        primary_len: 4u64,
-        primary_fill: 97u8,
-        secondary_len: 0u64,
-        secondary_fill: 0u8,
-        selection: |sse|::EncPackageSelection { is_named: false, name_len: 0u64, name_fill: 0u8 }
-    };
-    assert_true(|sse|::encode_dependency_request(@mutable enc2, bad_dep, limits) == |fs|::ENC_ERR_INVALID_TAG);
-    assert_true(enc2.len == 43u64);
-
-    let bad_root_tag: |sse|::EncRootSelection = |sse|::EncRootSelection {
-        request_tag: 9u8,
-        role_tag: 0u8,
-        primary_len: 4u64,
-        primary_fill: 99u8,
-        secondary_len: 0u64,
-        secondary_fill: 0u8,
-        digest: fill_digest(0u8),
-        ws_root_lineage: bundled_lin,
-        selection: root.selection,
-        selected: root.selected
-    };
-    assert_true(|sse|::encode_root_selection(@mutable enc2, bad_root_tag, limits) == |fs|::ENC_ERR_INVALID_TAG);
-
-    let bad_role_tag: |sse|::EncRootSelection = |sse|::EncRootSelection {
-        request_tag: |sse|::TAG_ROOT_BUNDLED,
-        role_tag: 4u8,
-        primary_len: 4u64,
-        primary_fill: 99u8,
-        secondary_len: 0u64,
-        secondary_fill: 0u8,
-        digest: fill_digest(0u8),
-        ws_root_lineage: bundled_lin,
-        selection: root.selection,
-        selected: root.selected
-    };
-    assert_true(|sse|::encode_root_selection(@mutable enc2, bad_role_tag, limits) == |fs|::ENC_ERR_INVALID_TAG);
-
-    // Zero-allocation counting encoder matches exact byte length and enforces record limits
-    // without reserving capacity or charging allocation budget.
-    mutable count_enc: |fs|::BoundedEncoder = |fs|::encoder_counting(256u64);
-    assert_true(|sse|::encode_subject_envelope(@mutable count_enc, 5u64, root, 1u64, 2u64, 0u64, limits) == |fs|::ENC_OK);
-    assert_true(count_enc.len == enc.len);
-    assert_true(count_enc.reserved == 0u64 && count_enc.budget_used == 0u64);
-
-    mutable tight_count: |fs|::BoundedEncoder = |fs|::encoder_counting(16u64);
-    assert_true(|sse|::encode_subject_envelope(@mutable tight_count, 5u64, root, 1u64, 2u64, 0u64, limits) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-    assert_true(tight_count.reserved == 0u64 && tight_count.budget_used == 0u64);
+    mutable row: |wire|::WireLineage = zero_value::<|wire|::WireLineage>();
+    row.kind = |wire|::LINEAGE_GIT_SSH;
+    row.field_a = span(0u64);
+    row.field_b = span(3u64);
+    row.field_c = span(6u64);
+    row.has_port = true;
+    row.port = 258u16;
+    mutable enc: |f|::Encoder = |f|::counting(27u64);
+    enc.hashing = true;
+    |f|::lineage(@mutable enc, "gitorgapp", @row);
+    assert_true(!enc.failed && enc.length == 27u64);
+    let actual: [u8; 32] = |blake3|::finalize(@enc.hasher);
+    mutable expected: |blake3|::Hasher = |blake3|::init();
+    |blake3|::update_slice(@mutable expected, "\x02\x01\x01\x03\0\0\0git\x03\0\0\0org\x01\x02\x01\x03\0\0\0app");
+    let digest: [u8; 32] = |blake3|::finalize(@expected);
+    assert_true(same(@actual, @digest, 0u64));
+    row.kind = |wire|::LINEAGE_GIT_SCP;
+    mutable invalid: |f|::Encoder = |f|::counting(256u64);
+    |f|::lineage(@mutable invalid, "gitorgapp", @row);
+    assert_true(invalid.failed);
 }
 
-public machine test_wired_subject_encoding_entrypoints()
+machine bundled_source(
+) -> |wire|::WireResolvedSource {
+    mutable src: |wire|::WireResolvedSource = zero_value::<|wire|::WireResolvedSource>();
+    src.key.name = span(0u64);
+    src.key.lineage.kind = |wire|::LINEAGE_BUNDLED;
+    src.key.lineage.field_b = span(0u64);
+    src.resolution.kind = |wire|::RES_BUNDLED;
+    src
+}
+
+machine bundled_header(
+) -> |wire|::WireSubjectHeader {
+    mutable header: |wire|::WireSubjectHeader = zero_value::<|wire|::WireSubjectHeader>();
+    header.target_id = |wire|::TARGET_LINUX_X86_64;
+    header.root.role = |wire|::ROLE_APPLICATION;
+    header.root.request_kind = |wire|::ROOT_REQ_BUNDLED;
+    header.root.field_a = span(0u64);
+    header.root.selected = bundled_source();
+    header.package_count = 1u64;
+    header
+}
+
+machine check_bundled(
+    header: @|wire|::WireSubjectHeader,
+    maximum: u64,
+    output: @mutable [u8; 32]
+) -> bool8 {
+    mutable packages: [|wire|::WirePackageEntry; 1] = zero_value::<[|wire|::WirePackageEntry; 1]>();
+    packages[0u64].source = bundled_source();
+    let authored: [|wire|::WireAuthoredUse; 0] = [];
+    let services: [|wire|::WireSpan; 0] = [];
+    let edges: [|wire|::WireEdgeEntry; 0] = [];
+    let catalogs: [|wire|::WireCatalogDependency; 0] = [];
+    |subject|::fingerprint("app", header, @packages[..], @authored[..], @services[..], @edges[..], @catalogs[..], maximum, output)
+}
+
+public machine test_known_bundled_subject_and_atomic_failure()
     satisfies SubjectEncodingTests::run
     crashes? Trap {
-    mutable enc: |fs|::BoundedEncoder = |ep|::subject_encoding_encoder_counting(64u64);
-    assert_true(|ep|::subject_encoding_encode_optional_alias(@mutable enc, true, 4u64, 97u8, 16u64) == |fs|::ENC_OK);
-    assert_true(enc.len > 0u64 && enc.reserved == 0u64);
-    mutable tiny: |fs|::BoundedEncoder = |ep|::subject_encoding_encoder_counting(2u64);
-    assert_true(|ep|::subject_encoding_encode_optional_alias(@mutable tiny, true, 4u64, 97u8, 16u64) != |fs|::ENC_OK);
-}
-
-machine fill_service_lens_loop(
-    lens: @mutable [u64],
-    index: u64
-)
-    requires index <= lens.length
-    terminates by lens.length - index {
-    transition (index >= lens.length) {
-        true -> {},
-        false -> {
-            lens[index] = 3u64;
-            fill_service_lens_loop(lens, index + 1u64)
-        }
-    }
-}
-
-public machine test_unbounded_slice_encode_reach_32()
-    satisfies SubjectEncodingTests::run
-    crashes? Trap {
-    // 32 services (> legacy 8-service cap): 4-byte count + 32 * (4-byte len + 3-byte name) = 228 bytes
-    mutable lens: [u64; 32];
-    fill_service_lens_loop(@mutable lens[..], 0u64);
-    mutable enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
-    assert_true(|sse|::encode_reach_slice(@mutable enc, @lens[..], 16u64) == |fs|::ENC_OK);
-    assert_true(enc.len == 228u64);
-    // First 4 bytes are little-endian service count 32u32
-    assert_true(enc.buf[0] == 32u8 && enc.buf[1] == 0u8 && enc.buf[2] == 0u8 && enc.buf[3] == 0u8);
-
-    // Empty slice short-circuits after 4-byte count
-    mutable empty_enc: |fs|::BoundedEncoder = |fs|::encoder_counting(64u64);
-    assert_true(|sse|::encode_reach_slice(@mutable empty_enc, @lens[0u64..0u64], 16u64) == |fs|::ENC_OK);
-    assert_true(empty_enc.len == 4u64);
-}
-
-machine fill_enc_buf_sentinel(
-    enc: @mutable |fs|::BoundedEncoder,
-    index: u64,
-    sentinel: u8
-)
-    requires index <= 256u64
-    terminates by 256u64 - index {
-    transition (index < 256u64) {
-        false -> {},
-        true -> {
-            enc.buf[index] = sentinel;
-            fill_enc_buf_sentinel(enc, index + 1u64, sentinel)
-        }
-    }
-}
-
-machine enc_buf_is_sentinel(
-    enc: @|fs|::BoundedEncoder,
-    index: u64,
-    sentinel: u8
-) -> bool8
-    requires index <= 256u64
-    terminates by 256u64 - index {
-    transition (index < 256u64) {
-        false -> true,
-        true ->
-            match enc.buf[index] == sentinel {
-                true -> enc_buf_is_sentinel(enc, index + 1u64, sentinel),
-                false -> false
-            }
-    }
-}
-
-machine fill_digest(
-    value: u8
-) -> [u8; 32] {
-    [
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value
-    ]
-}
-
-public machine test_subject_encoding_transactional_atomicity_and_scratch_latch()
-    satisfies SubjectEncodingTests::run
-    crashes? Trap {
-    // 1. encoder_u32_le and encoder_bytes_bounded leave buf/len/reserved/budget_used untouched on 1-byte-short overflow.
-    mutable u32_short: |fs|::BoundedEncoder = |fs|::encoder_new(3u64, 16u64);
-    fill_enc_buf_sentinel(@mutable u32_short, 0u64, 165u8);
-    assert_true(|fs|::encoder_u32_le(@mutable u32_short, 0x04030201u32) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-    assert_true(u32_short.failed && u32_short.len == 0u64 && u32_short.reserved == 0u64 && u32_short.budget_used == 0u64);
-    assert_true(enc_buf_is_sentinel(@u32_short, 0u64, 165u8));
-
-    mutable bb_short: |fs|::BoundedEncoder = |fs|::encoder_new(7u64, 16u64);
-    fill_enc_buf_sentinel(@mutable bb_short, 0u64, 165u8);
-    // 4-byte count + 4-byte payload = 8 bytes (1 byte short of 7)
-    assert_true(|fs|::encoder_bytes_bounded(@mutable bb_short, 4u64, 65u8, 32u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-    assert_true(bb_short.failed && bb_short.len == 0u64 && bb_short.reserved == 0u64 && bb_short.budget_used == 0u64);
-    assert_true(enc_buf_is_sentinel(@bb_short, 0u64, 165u8));
-
-    mutable bb_exact: |fs|::BoundedEncoder = |fs|::encoder_new(8u64, 8u64);
-    assert_true(|fs|::encoder_bytes_bounded(@mutable bb_exact, 4u64, 65u8, 32u64) == |fs|::ENC_OK);
-    assert_true(!bb_exact.failed && bb_exact.len == 8u64);
-
-    // 2. encoder_scratch latches enc.failed on budget exhaustion and refuses subsequent scratch calls.
-    mutable sc_enc: |fs|::BoundedEncoder = |fs|::encoder_new(64u64, 10u64);
-    assert_true(|fs|::encoder_scratch(@mutable sc_enc, 11u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-    assert_true(sc_enc.failed && sc_enc.budget_used == 0u64);
-    assert_true(|fs|::encoder_scratch(@mutable sc_enc, 1u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-    assert_true(sc_enc.budget_used == 0u64);
-
-    // 3. encode_source_identity rejects invalid resolution without writing package key (even on tiny buffer!).
-    let bundled_lin: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
-        tag: |fs|::TAG_LIN_BUNDLED,
-        transport: 0u8,
-        has_user: false,
-        has_port: false,
-        port: 0u16,
-        utf8_valid: true,
-        digest: fill_digest(0x55u8),
-        seg0_len: 4u64,
-        seg0_fill: 100u8,
-        seg1_len: 0u64,
-        seg1_fill: 0u8,
-        seg2_len: 0u64,
-        seg2_fill: 0u8
-    };
-    let bad_src: |fs|::EncSourceIdentity = |fs|::EncSourceIdentity {
-        key: |fs|::EncPackageKey { name_len: 4u64, name_fill: 99u8, lineage: bundled_lin },
-        resolution: |fs|::EncResolution {
-            tag: 9u8,
-            git_hex_len: 0u64,
-            commit_fill: 0u8,
-            tree_fill: 0u8,
-            content: fill_digest(0u8)
-        }
-    };
-    mutable id_enc: |fs|::BoundedEncoder = |fs|::encoder_new(4u64, 4u64);
-    fill_enc_buf_sentinel(@mutable id_enc, 0u64, 165u8);
-    assert_true(|fs|::encode_source_identity(@mutable id_enc, bad_src, 64u64) == |fs|::ENC_ERR_INVALID_TAG);
-    assert_true(!id_enc.failed && id_enc.len == 0u64 && id_enc.budget_used == 0u64 && id_enc.lineage_validations == 0u64);
-    assert_true(enc_buf_is_sentinel(@id_enc, 0u64, 165u8));
-
-    // 4. encode_reach_slice rejects oversized second service without writing 4-byte count or first service.
-    let bad_svcs: [u64; 2] = [3u64, 99u64];
-    mutable rch_enc: |fs|::BoundedEncoder = |fs|::encoder_new(64u64, 64u64);
-    fill_enc_buf_sentinel(@mutable rch_enc, 0u64, 165u8);
-    assert_true(|sse|::encode_reach_slice(@mutable rch_enc, @bad_svcs[..], 16u64) == |fs|::ENC_ERR_FIELD_LIMIT);
-    assert_true(!rch_enc.failed && rch_enc.len == 0u64 && rch_enc.reserved == 0u64 && rch_enc.budget_used == 0u64);
-    assert_true(enc_buf_is_sentinel(@rch_enc, 0u64, 165u8));
-
-    // 5. encode_subject_envelope: 1-byte-short atomic rollback vs exact-fit, plus oversized section count beats tight buffer.
-    let limits: |sse|::EncLimits = |sse|::EncLimits {
-        maximum_record_bytes: 256u64,
-        maximum_identity_bytes: 64u64,
-        maximum_request_bytes: 64u64
-    };
-    let good_root: |sse|::EncRootSelection = |sse|::EncRootSelection {
-        request_tag: |sse|::TAG_ROOT_BUNDLED,
-        role_tag: 0u8,
-        primary_len: 4u64,
-        primary_fill: 99u8,
-        secondary_len: 0u64,
-        secondary_fill: 0u8,
-        digest: fill_digest(0u8),
-        ws_root_lineage: bundled_lin,
-        selection: |sse|::EncPackageSelection { is_named: false, name_len: 0u64, name_fill: 0u8 },
-        selected: |fs|::EncSourceIdentity {
-            key: |fs|::EncPackageKey { name_len: 4u64, name_fill: 99u8, lineage: bundled_lin },
-            resolution: |fs|::EncResolution {
-                tag: |fs|::TAG_RES_BUNDLED,
-                git_hex_len: 0u64,
-                commit_fill: 0u8,
-                tree_fill: 0u8,
-                content: fill_digest(0x77u8)
-            }
-        }
-    };
-    mutable env_measure: |fs|::BoundedEncoder = |fs|::encoder_counting(256u64);
-    assert_true(|sse|::encode_subject_envelope(@mutable env_measure, 5u64, good_root, 1u64, 2u64, 0u64, limits) == |fs|::ENC_OK);
-    assert_true(env_measure.len > 1u64);
-
-    // Oversized pkg_count (> u32::MAX) fails closed with ENC_ERR_COUNT_RANGE without writing magic bytes even on tiny buffer.
-    mutable env_bad_cnt: |fs|::BoundedEncoder = |fs|::encoder_new(4u64, 4u64);
-    fill_enc_buf_sentinel(@mutable env_bad_cnt, 0u64, 165u8);
-    assert_true(|sse|::encode_subject_envelope(@mutable env_bad_cnt, 5u64, good_root, 4294967296u64, 0u64, 0u64, limits) == |fs|::ENC_ERR_COUNT_RANGE);
-    assert_true(!env_bad_cnt.failed && env_bad_cnt.len == 0u64 && env_bad_cnt.budget_used == 0u64);
-    assert_true(enc_buf_is_sentinel(@env_bad_cnt, 0u64, 165u8));
-
-    // 1-byte-short maximum rolls back atomically leaving sentinel intact and latching failed.
-    match env_measure.len > 1u64 {
-        true -> {
-            mutable env_short: |fs|::BoundedEncoder = |fs|::encoder_new(env_measure.len - 1u64, 512u64);
-            fill_enc_buf_sentinel(@mutable env_short, 0u64, 165u8);
-            assert_true(|sse|::encode_subject_envelope(@mutable env_short, 5u64, good_root, 1u64, 2u64, 0u64, limits) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-            assert_true(env_short.failed && env_short.len == 0u64 && env_short.reserved == 0u64 && env_short.budget_used == 0u64 && env_short.lineage_validations == 0u64);
-            assert_true(enc_buf_is_sentinel(@env_short, 0u64, 165u8));
-        },
-        false -> {
-            crash Trap;
-        }
-    };
-
-    // Exact-fit succeeds cleanly with lineage_validations == 1.
-    mutable env_exact: |fs|::BoundedEncoder = |fs|::encoder_new(env_measure.len, 512u64);
-    assert_true(|sse|::encode_subject_envelope(@mutable env_exact, 5u64, good_root, 1u64, 2u64, 0u64, limits) == |fs|::ENC_OK);
-    assert_true(!env_exact.failed && env_exact.len == env_measure.len && env_exact.lineage_validations == 1u64);
-}
-
-public machine test_counting_git_resolution_scp_port_and_identity_parity()
-    satisfies SubjectEncodingTests::run
-    crashes? Trap {
-    let git_lin: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
-        tag: |fs|::TAG_LIN_GIT,
-        transport: |fs|::TAG_TRANSPORT_HTTPS,
-        has_user: false,
-        has_port: false,
-        port: 0u16,
-        utf8_valid: true,
-        digest: fill_digest(0u8),
-        seg0_len: 0u64,
-        seg0_fill: 0u8,
-        seg1_len: 4u64,
-        seg1_fill: 104u8,
-        seg2_len: 5u64,
-        seg2_fill: 114u8
-    };
-    let git_res: |fs|::EncResolution = |fs|::EncResolution {
-        tag: |fs|::TAG_RES_GIT,
-        git_hex_len: 40u64,
-        commit_fill: 97u8,
-        tree_fill: 98u8,
-        content: fill_digest(0xCCu8)
-    };
-    let git_src: |fs|::EncSourceIdentity = |fs|::EncSourceIdentity {
-        key: |fs|::EncPackageKey { name_len: 4u64, name_fill: 112u8, lineage: git_lin },
-        resolution: git_res
-    };
-
-    // 1. Counting encoder measures Git source identities cleanly without failing on budget_max == 0.
-    mutable real_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
-    assert_true(|fs|::encode_source_identity(@mutable real_enc, git_src, 64u64) == |fs|::ENC_OK);
-    mutable count_enc: |fs|::BoundedEncoder = |fs|::encoder_counting(256u64);
-    assert_true(|fs|::encode_source_identity(@mutable count_enc, git_src, 64u64) == |fs|::ENC_OK);
-    assert_true(count_enc.len == real_enc.len && count_enc.reserved == 0u64 && count_enc.budget_used == 0u64);
-
-    match real_enc.len > 1u64 {
-        true -> {
-            mutable short_count: |fs|::BoundedEncoder = |fs|::encoder_counting(real_enc.len - 1u64);
-            assert_true(|fs|::encode_source_identity(@mutable short_count, git_src, 64u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
-            assert_true(short_count.failed && short_count.len == 0u64 && short_count.budget_used == 0u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
-
-    // 2. SCP-like Git transport rejects explicit port, while portless SCP-like succeeds.
-    let scp_with_port: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
-        tag: |fs|::TAG_LIN_GIT,
-        transport: |fs|::TAG_TRANSPORT_SCP_LIKE,
-        has_user: true,
-        has_port: true,
-        port: 22u16,
-        utf8_valid: true,
-        digest: fill_digest(0u8),
-        seg0_len: 3u64,
-        seg0_fill: 103u8,
-        seg1_len: 4u64,
-        seg1_fill: 104u8,
-        seg2_len: 5u64,
-        seg2_fill: 114u8
-    };
-    let scp_no_port: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
-        tag: |fs|::TAG_LIN_GIT,
-        transport: |fs|::TAG_TRANSPORT_SCP_LIKE,
-        has_user: true,
-        has_port: false,
-        port: 0u16,
-        utf8_valid: true,
-        digest: fill_digest(0u8),
-        seg0_len: 3u64,
-        seg0_fill: 103u8,
-        seg1_len: 4u64,
-        seg1_fill: 104u8,
-        seg2_len: 5u64,
-        seg2_fill: 114u8
-    };
-    mutable scp_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
-    assert_true(|fs|::encode_source_lineage(@mutable scp_enc, scp_with_port, 64u64) == |fs|::ENC_ERR_INVALID_TAG);
-    assert_true(!scp_enc.failed && scp_enc.len == 0u64);
-    assert_true(|fs|::encode_source_lineage(@mutable scp_enc, scp_no_port, 64u64) == |fs|::ENC_OK);
-    assert_true(scp_enc.len > 0u64);
-
-    // 3. Mismatched lineage and resolution tags fail closed without mutating encoder state.
-    let mismatch_git_bundled: |fs|::EncSourceIdentity = |fs|::EncSourceIdentity {
-        key: |fs|::EncPackageKey { name_len: 4u64, name_fill: 112u8, lineage: git_lin },
-        resolution: |fs|::EncResolution {
-            tag: |fs|::TAG_RES_BUNDLED,
-            git_hex_len: 0u64,
-            commit_fill: 0u8,
-            tree_fill: 0u8,
-            content: fill_digest(1u8)
-        }
-    };
-    mutable parity_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
-    fill_enc_buf_sentinel(@mutable parity_enc, 0u64, 165u8);
-    assert_true(|fs|::encode_source_identity(@mutable parity_enc, mismatch_git_bundled, 64u64) == |fs|::ENC_ERR_INVALID_TAG);
-    assert_true(!parity_enc.failed && parity_enc.len == 0u64 && parity_enc.budget_used == 0u64);
-    assert_true(enc_buf_is_sentinel(@parity_enc, 0u64, 165u8));
-
-    // 4. Non-Git resolution and lineage digests occupy a full 32 bytes (no 4-byte stub).
-    let bundled_res: |fs|::EncResolution = |fs|::EncResolution {
-        tag: |fs|::TAG_RES_BUNDLED,
-        git_hex_len: 0u64,
-        commit_fill: 0u8,
-        tree_fill: 0u8,
-        content: fill_digest(0xABu8)
-    };
-    mutable digest_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
-    assert_true(|fs|::encode_resolution(@mutable digest_enc, bundled_res) == |fs|::ENC_OK);
-    assert_true(digest_enc.len == 33u64 && digest_enc.buf[0] == |fs|::TAG_RES_BUNDLED && digest_enc.buf[1] == 0xABu8 && digest_enc.buf[32] == 0xABu8);
-
-    // 5. Non-uniform 32-byte digests preserve every byte verbatim for both lineage and resolution.
-    let non_uniform_digest: [u8; 32] = [
-        0x00u8, 0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8, 0x66u8, 0x77u8, 0x88u8, 0x99u8, 0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8, 0xEEu8, 0xFFu8, 0x10u8, 0x21u8, 0x32u8,
-        0x43u8, 0x54u8, 0x65u8, 0x76u8, 0x87u8, 0x98u8, 0xA9u8, 0xBAu8, 0xCBu8, 0xDCu8, 0xEDu8, 0xFEu8, 0x0Fu8
+    // Independent BLAKE3 of domain, u64 length and 261 version 13 bytes.
+    let expected: [u8; 32] = [
+        0x81u8, 0x9bu8, 0xe9u8, 0xaau8, 0x84u8, 0x71u8, 0xf5u8, 0x51u8,
+        0xf9u8, 0xf8u8, 0xfeu8, 0x30u8, 0xacu8, 0xd7u8, 0x20u8, 0xdfu8,
+        0xfcu8, 0xccu8, 0x50u8, 0x76u8, 0x1du8, 0xdeu8, 0x37u8, 0xb7u8,
+        0xf2u8, 0x1du8, 0x37u8, 0x86u8, 0xbau8, 0xedu8, 0x5bu8, 0xadu8
     ];
-    let exact_res: |fs|::EncResolution = |fs|::EncResolution {
-        tag: |fs|::TAG_RES_BUNDLED,
-        git_hex_len: 0u64,
-        commit_fill: 0u8,
-        tree_fill: 0u8,
-        content: non_uniform_digest
-    };
-    mutable exact_res_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
-    assert_true(|fs|::encode_resolution(@mutable exact_res_enc, exact_res) == |fs|::ENC_OK);
-    assert_true(exact_res_enc.len == 33u64 && exact_res_enc.buf[0] == |fs|::TAG_RES_BUNDLED);
-    assert_true(exact_res_enc.buf[1] == 0x00u8 && exact_res_enc.buf[16] == 0xFFu8 && exact_res_enc.buf[32] == 0x0Fu8);
+    mutable header: |wire|::WireSubjectHeader = bundled_header();
+    mutable output: [u8; 32];
+    assert_true(check_bundled(@header, 261u64, @mutable output));
+    assert_true(same(@expected, @output, 0u64));
+    assert_true(!check_bundled(@header, 260u64, @mutable output));
+    header.root.field_a = span(1u64);
+    assert_true(!check_bundled(@header, 261u64, @mutable output));
+    assert_true(same(@expected, @output, 0u64));
+}
 
-    let exact_lin: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
-        tag: |fs|::TAG_LIN_BUNDLED,
-        transport: 0u8,
-        has_user: false,
-        has_port: false,
-        port: 0u16,
-        utf8_valid: true,
-        digest: non_uniform_digest,
-        seg0_len: 4u64,
-        seg0_fill: 100u8,
-        seg1_len: 0u64,
-        seg1_fill: 0u8,
-        seg2_len: 0u64,
-        seg2_fill: 0u8
-    };
-    mutable exact_lin_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
-    assert_true(|fs|::encode_source_lineage(@mutable exact_lin_enc, exact_lin, 64u64) == |fs|::ENC_OK);
-    assert_true(exact_lin_enc.buf[0] == |fs|::TAG_LIN_BUNDLED && exact_lin_enc.buf[1] == 0x00u8 && exact_lin_enc.buf[16] == 0xFFu8 && exact_lin_enc.buf[32] == 0x0Fu8);
+public machine test_subject_table_bounds()
+    satisfies SubjectEncodingTests::run
+    crashes? Trap {
+    mutable header: |wire|::WireSubjectHeader = bundled_header();
+    mutable output: [u8; 32];
+    header.package_count = 2u64;
+    assert_true(!check_bundled(@header, 4096u64, @mutable output));
+    header.package_count = 1u64;
+    header.edge_count = 1u64;
+    assert_true(!check_bundled(@header, 4096u64, @mutable output));
+    header.edge_count = 0u64;
+    header.target_id = |wire|::TARGET_NONE;
+    assert_true(!check_bundled(@header, 4096u64, @mutable output));
+}
+
+machine check_catalog(
+    include_provider: bool8
+)
+    crashes? Trap {
+    mutable header: |wire|::WireSubjectHeader = bundled_header();
+    header.authored_count = 1u64;
+    header.service_count = 2u64;
+    header.edge_count = 1u64;
+    let source: |wire|::WireResolvedSource = bundled_source();
+    mutable packages: [|wire|::WirePackageEntry; 2] = zero_value::<[|wire|::WirePackageEntry; 2]>();
+    packages[0u64].source = source;
+    packages[0u64].product_count = 1u64;
+    packages[1u64].source = source;
+    mutable request: |wire|::WireDepRequest = zero_value::<|wire|::WireDepRequest>();
+    request.kind = |wire|::DEP_REQ_BUNDLED;
+    request.field_a = span(0u64);
+    request.has_alias = true;
+    request.alias = span(3u64);
+    let authored: [|wire|::WireAuthoredUse; 1] = [
+        |wire|::WireAuthoredUse { request: request, service_offset: 0u64, service_count: 2u64, deferred_service_count: 1u64 }
+    ];
+    let services: [|wire|::WireSpan; 2] = [span(6u64), span(6u64)];
+    let edges: [|wire|::WireEdgeEntry; 1] = [
+        |wire|::WireEdgeEntry { requester: source.key, purpose: |wire|::PURPOSE_PRODUCT, ordinal: 0u64, request: request, resolved_alias: span(3u64), selected: source }
+    ];
+    mutable catalogs: [|wire|::WireCatalogDependency; 1] = zero_value::<[|wire|::WireCatalogDependency; 1]>();
+    catalogs[0u64].observer_kind = |wire|::CATALOG_OBSERVER_MEMBER;
+    catalogs[0u64].observer_source = source;
+    catalogs[0u64].has_preparation = true;
+    catalogs[0u64].preparation_stage = 2u64;
+    catalogs[0u64].preparation_successor = span(3u64);
+    catalogs[0u64].ordinal = 5u64;
+    catalogs[0u64].purpose = |wire|::PURPOSE_BUILD;
+    catalogs[0u64].request = request;
+    catalogs[0u64].service_count = 2u64;
+    catalogs[0u64].deferred_service_count = 1u64;
+    catalogs[0u64].provider_header = bundled_header();
+    catalogs[0u64].provider_package_offset = 1u64;
+    catalogs[0u64].provider_edge_offset = 1u64;
+    // The provider is a length-prefixed 261 byte subject with zero catalog rows.
+    let without: [u8; 32] = [
+        0x84u8, 0xe2u8, 0x42u8, 0xddu8, 0xa4u8, 0xfcu8, 0xe3u8, 0x91u8,
+        0xf2u8, 0xf8u8, 0xf3u8, 0x6fu8, 0x03u8, 0x49u8, 0xd5u8, 0x19u8,
+        0x43u8, 0x3au8, 0x3fu8, 0xb1u8, 0xbfu8, 0x7bu8, 0xd5u8, 0x73u8,
+        0x99u8, 0x42u8, 0xacu8, 0xefu8, 0xfdu8, 0xbdu8, 0x5bu8, 0x44u8
+    ];
+    let with_provider: [u8; 32] = [
+        0x15u8, 0x01u8, 0xb8u8, 0xeau8, 0x4eu8, 0xdeu8, 0xf7u8, 0x24u8,
+        0x8fu8, 0x49u8, 0xf5u8, 0x55u8, 0x3au8, 0x65u8, 0x49u8, 0x84u8,
+        0x1bu8, 0xe7u8, 0x69u8, 0xd1u8, 0x8cu8, 0x6eu8, 0x73u8, 0x2fu8,
+        0xd9u8, 0x03u8, 0x25u8, 0x7du8, 0x98u8, 0x6bu8, 0xc0u8, 0x95u8
+    ];
+    let count: u64 = match include_provider { true -> 1u64, false -> 0u64 };
+    let limit: u64 = match include_provider { true -> 858u64, false -> 455u64 };
+    mutable actual: [u8; 32];
+    assert_true(|subject|::fingerprint(
+        "appdepLog", @header, @packages[..], @authored[..], @services[..], @edges[..], @catalogs[..count], limit, @mutable actual
+    ));
+    transition include_provider {
+        true -> assert_true(same(@with_provider, @actual, 0u64)),
+        false -> assert_true(same(@without, @actual, 0u64))
+    }
+}
+
+public machine test_deferred_path_distinct_from_admitted_service()
+    satisfies SubjectEncodingTests::run
+    crashes? Trap {
+    check_catalog(false);
+}
+
+public machine test_nested_provider_scope_and_preparation()
+    satisfies SubjectEncodingTests::run
+    crashes? Trap {
+    check_catalog(true);
 }
