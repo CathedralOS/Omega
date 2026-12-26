@@ -122,12 +122,12 @@ impl std::error::Error for DynamicElfImageEmissionError {}
 #[must_use = "dynamic ELF orchestration failure retains the exact failing owner"]
 pub enum DynamicElfOrchestrationError {
     HostedEntryPreparation(Diagnostic),
-    Elf(Box<ElfDynamicExecutableEmissionError>),
-    ProductionBridge(Box<DynamicElfImageEmissionError>),
+    Elf(std::sync::Arc<ElfDynamicExecutableEmissionError>),
+    ProductionBridge(DynamicElfImageEmissionError),
 }
 
 impl DynamicElfOrchestrationError {
-    pub const fn stage(&self) -> &'static str {
+    pub fn stage(&self) -> &'static str {
         match self {
             Self::HostedEntryPreparation(_) => "hosted-entry-preparation",
             Self::Elf(error) => error.stage(),
@@ -135,7 +135,7 @@ impl DynamicElfOrchestrationError {
         }
     }
 
-    pub const fn diagnostic(&self) -> &Diagnostic {
+    pub fn diagnostic(&self) -> &Diagnostic {
         match self {
             Self::HostedEntryPreparation(diagnostic) => diagnostic,
             Self::Elf(error) => error.diagnostic(),
@@ -162,9 +162,9 @@ pub(crate) fn emit_dynamic_elf_image(
     interpreter: NormalizedElfInterpreterPlan,
 ) -> Result<DynamicElfImageEmission, Box<DynamicElfOrchestrationError>> {
     super::require_ordinary_image_root(artifact).map_err(|diagnostic| {
-        Box::new(DynamicElfOrchestrationError::ProductionBridge(Box::new(
+        Box::new(DynamicElfOrchestrationError::ProductionBridge(
             DynamicElfImageEmissionError { diagnostic },
-        )))
+        ))
     })?;
     let prepared_entry =
         crate::entries::hosted_unit_entry::prepare(artifact).map_err(|diagnostic| {
@@ -179,12 +179,15 @@ pub(crate) fn emit_dynamic_elf_image(
             diagnostic,
         ))
     })?;
-    let admitted = emit_elf_dynamic_executable(image, interpreter)
-        .map_err(|error| Box::new(DynamicElfOrchestrationError::Elf(error)))?;
-    validate_target(artifact, admitted.image()).map_err(|diagnostic| {
-        Box::new(DynamicElfOrchestrationError::ProductionBridge(Box::new(
-            DynamicElfImageEmissionError { diagnostic },
+    let admitted = emit_elf_dynamic_executable(image, interpreter).map_err(|error| {
+        Box::new(DynamicElfOrchestrationError::Elf(std::sync::Arc::from(
+            error,
         )))
+    })?;
+    validate_target(artifact, admitted.image()).map_err(|diagnostic| {
+        Box::new(DynamicElfOrchestrationError::ProductionBridge(
+            DynamicElfImageEmissionError { diagnostic },
+        ))
     })?;
     Ok(DynamicElfImageEmission {
         admitted: admitted.into_emitted(),

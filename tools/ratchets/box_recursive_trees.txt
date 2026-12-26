@@ -18,15 +18,6 @@
 7 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
 2 source-rust/subsystems/compiler/foundation/worker-budget/worker_budget.rs
 1 source-rust/subsystems/compiler/psi-to-code/driver/inputs/published_application.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/src/fixed_activation/fixed_activation.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/output/retained.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/fixed_view_copy_recovery/fixed_view_copy/evidence/compute.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/derivation/derivation.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/layout/code_layout/code_layout.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/emit_executable_image.rs
-2 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/image/dynamic_elf.rs
-2 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/riscv64.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/runtime_image.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/src/current_ownership/storage_regions.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/verified-optimization-input/src/lib.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/src/layout/geometry.rs

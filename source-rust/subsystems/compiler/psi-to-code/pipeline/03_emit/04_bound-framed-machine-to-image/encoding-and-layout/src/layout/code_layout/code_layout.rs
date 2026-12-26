@@ -251,7 +251,7 @@ fn canonical_regions(
 #[derive(Default)]
 pub(crate) struct SeenMachineSet {
     inline_words: [u64; 4], // 256-bit inline bitset for `MachineId < 256` (zero heap allocation).
-    overflow_slots: Option<Box<[u64]>>, // Power-of-two linear-probing table for IDs >= 256; `0` is empty (`MachineId` is non-zero).
+    overflow_slots: Option<std::sync::Arc<[u64]>>, // Power-of-two linear-probing table for IDs >= 256; `0` is empty (`MachineId` is non-zero).
     overflow_count: usize, // Occupied overflow slots; grows at 75% load factor (`(count + 1) * 4 >= cap * 3`).
 }
 
@@ -283,6 +283,7 @@ impl SeenMachineSet {
         let slots = self
             .overflow_slots
             .as_mut()
+            .and_then(std::sync::Arc::get_mut)
             .expect("overflow machine table initialized");
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_machine_raw(machine_raw) as usize) & slot_mask;
@@ -301,7 +302,7 @@ impl SeenMachineSet {
     }
 
     fn grow_overflow(&mut self, next_capacity: usize) {
-        let mut next_slots = vec![0u64; next_capacity].into_boxed_slice();
+        let mut next_slots = vec![0u64; next_capacity];
         let slot_mask = next_capacity - 1;
         if let Some(previous_slots) = self.overflow_slots.take() {
             for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
@@ -312,7 +313,7 @@ impl SeenMachineSet {
                 next_slots[slot_position] = existing;
             }
         }
-        self.overflow_slots = Some(next_slots);
+        self.overflow_slots = Some(std::sync::Arc::from(next_slots));
     }
 }
 

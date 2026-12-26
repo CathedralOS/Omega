@@ -22,8 +22,8 @@ impl std::fmt::Display for Riscv64ExecutableIdentity {
 pub struct Riscv64Executable {
     psi: Arc<CanonicalTerminalArtifact>,
     providers: NativeImageProviders, // Must match `TargetProfile::LinuxRiscv64` and `psi.view().identity()`.
-    output: Box<image::ExecutableImageOutput>,
-    publication: Option<Box<SemanticEmissionFacts>>,
+    output: Arc<image::ExecutableImageOutput>,
+    publication: Option<Arc<SemanticEmissionFacts>>,
     identity: Riscv64ExecutableIdentity, // Domain-separated BLAKE3 over `psi` manifest identity, entry ID, provider closure, and ELF bytes.
 }
 
@@ -43,7 +43,7 @@ impl FinishedNativeImage {
         text: Vec<u8>,
         providers: NativeImageProviders,
         runtime: Option<TerminalRuntimeProvisions>,
-        publication: Option<Box<SemanticEmissionFacts>>,
+        publication: Option<Arc<SemanticEmissionFacts>>,
     ) -> Result<Self, Vec<Diagnostic>> {
         if providers.profile != target::TargetProfile::LinuxRiscv64
             || providers.psi != psi.view().identity()
@@ -68,7 +68,7 @@ impl FinishedNativeImage {
         let executable = Riscv64Executable {
             psi,
             providers,
-            output: Box::new(output),
+            output: Arc::new(output),
             publication,
             identity,
         };
