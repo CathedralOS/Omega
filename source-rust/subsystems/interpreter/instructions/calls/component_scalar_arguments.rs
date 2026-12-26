@@ -52,7 +52,7 @@ fn hash_canonical_segments(segments: &[CanonicalStructuralPathSegment]) -> u64 {
 #[derive(Default)]
 pub(crate) struct LentScalarViewTable {
     entries: Vec<(u64, ScalarStorageAddressKey, ScalarLoanAccess, ScalarCell)>, // Cached hash + key + prior loan access + lent cell.
-    slots: Option<Box<[u32]>>, // Allocated once `entries.len() > INLINE_LOOKUP_LIMIT`.
+    slots: Option<std::sync::Arc<[u32]>>, // Allocated once `entries.len() > INLINE_LOOKUP_LIMIT`.
 }
 
 impl LentScalarViewTable {
@@ -103,7 +103,7 @@ impl LentScalarViewTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, (entry_hash, _, _, _)) in self.entries.iter().enumerate() {
             let slot_value =
@@ -114,13 +114,13 @@ impl LentScalarViewTable {
             }
             slots[slot_position] = slot_value;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn place_slot(&mut self, entry_index: usize) {
         let key_hash = self.entries[entry_index].0;
         let slot_value = u32::try_from(entry_index).expect("lent scalar view table exceeds u32");
-        let Some(slots) = self.slots.as_deref_mut() else {
+        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
             return;
         };
         let slot_mask = slots.len() - 1;
@@ -139,7 +139,7 @@ struct DestinationLeafTable {
         Vec<CanonicalStructuralPathSegment>,
         Option<StorageLeafKind>, // Taken as each prepared cell matches; `None` catches duplicate claims.
     )>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
     remaining: usize, // Must reach zero after matching every prepared cell so no guest leaf is left unbound.
 }
 
@@ -226,7 +226,7 @@ impl DestinationLeafTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let slot_value =
@@ -237,13 +237,13 @@ impl DestinationLeafTable {
             }
             slots[slot_position] = slot_value;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn place_slot(&mut self, entry_index: usize) {
         let key_hash = self.entries[entry_index].0;
         let slot_value = u32::try_from(entry_index).expect("destination leaf table exceeds u32");
-        let Some(slots) = self.slots.as_deref_mut() else {
+        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
             return;
         };
         let slot_mask = slots.len() - 1;
@@ -258,7 +258,7 @@ impl DestinationLeafTable {
 // :SmallOpenTable
 struct ScalarAddressTable {
     entries: Vec<(u64, ScalarStorageAddressKey, ScalarStorageAddress)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl ScalarAddressTable {
@@ -320,7 +320,7 @@ impl ScalarAddressTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let slot_value = u32::try_from(entry_index).expect("scalar address table exceeds u32");
@@ -330,13 +330,13 @@ impl ScalarAddressTable {
             }
             slots[slot_position] = slot_value;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn place_slot(&mut self, entry_index: usize) {
         let key_hash = self.entries[entry_index].0;
         let slot_value = u32::try_from(entry_index).expect("scalar address table exceeds u32");
-        let Some(slots) = self.slots.as_deref_mut() else {
+        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
             return;
         };
         let slot_mask = slots.len() - 1;

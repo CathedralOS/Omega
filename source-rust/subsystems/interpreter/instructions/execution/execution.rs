@@ -184,7 +184,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     operation_tag: operation.map(|operation| {
                         terminal_semantics::OperationSemanticTag::for_operation(&operation.kind)
                     }),
-                    cause: Box::new(error),
+                    cause: std::sync::Arc::new(error),
                 }
             });
         if let Err(error) = &outcome {

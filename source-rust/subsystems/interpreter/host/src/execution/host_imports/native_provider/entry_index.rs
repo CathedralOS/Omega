@@ -14,7 +14,7 @@ pub(super) fn mix_u64(mut value: u64) -> u64 {
 
 #[derive(Default)]
 pub(super) struct EntryIndex {
-    slots: Box<[Option<NonZeroU32>]>,
+    slots: std::sync::Arc<[Option<NonZeroU32>]>,
 }
 
 impl EntryIndex {
@@ -44,7 +44,7 @@ impl EntryIndex {
             return;
         }
         if u32::try_from(count).is_err() {
-            self.slots = Box::default();
+            self.slots = std::sync::Arc::default();
             return;
         }
         if count <= self.slots.len() / 2 {
@@ -58,22 +58,30 @@ impl EntryIndex {
             .checked_mul(2)
             .and_then(usize::checked_next_power_of_two)
         else {
-            self.slots = Box::default();
+            self.slots = std::sync::Arc::default();
             return;
         };
-        self.slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![None; capacity];
+        let mask = capacity - 1;
         for (row, entry) in entries.iter().enumerate() {
-            self.place(hash(entry), row);
+            let mut position = hash(entry) as usize & mask;
+            while slots[position].is_some() {
+                position = (position + 1) & mask;
+            }
+            slots[position] = NonZeroU32::new((row + 1) as u32);
         }
+        self.slots = std::sync::Arc::from(slots);
     }
 
     fn place(&mut self, hash: u64, row: usize) {
-        let mask = self.slots.len() - 1;
+        let slots =
+            std::sync::Arc::get_mut(&mut self.slots).expect("entry index is uniquely owned");
+        let mask = slots.len() - 1;
         let mut position = hash as usize & mask;
-        while self.slots[position].is_some() {
+        while slots[position].is_some() {
             position = (position + 1) & mask;
         }
-        self.slots[position] = NonZeroU32::new((row + 1) as u32);
+        slots[position] = NonZeroU32::new((row + 1) as u32);
     }
 
     #[cfg(test)]

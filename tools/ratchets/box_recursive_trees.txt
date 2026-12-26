@@ -47,17 +47,11 @@
 2 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/text/identifiers.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/mod.rs
 3 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/preparation.rs
-2 source-rust/subsystems/interpreter/embedding/boundary_values/errors.rs
-1 source-rust/subsystems/interpreter/embedding/boundary_values/values/aggregates.rs
 1 source-rust/subsystems/interpreter/embedding/instance/component_binding.rs
 1 source-rust/subsystems/interpreter/embedding/instance/discard.rs
 1 source-rust/subsystems/interpreter/embedding/instance/instance.rs
 3 source-rust/subsystems/interpreter/host/native-worker/src/runtime/native_provider_runtime/native_provider_runtime.rs
-1 source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/entry_index.rs
-2 source-rust/subsystems/interpreter/host/src/linux_arguments.rs
 3 source-rust/subsystems/interpreter/instructions/activation/activation.rs
-3 source-rust/subsystems/interpreter/instructions/calls/component_scalar_arguments.rs
 1 source-rust/subsystems/interpreter/instructions/execution/capabilities/capabilities.rs
 5 source-rust/subsystems/interpreter/instructions/execution/runtime/state.rs
 1 source-rust/subsystems/interpreter/memory/mem_arena.rs
-1 source-rust/subsystems/interpreter/memory/storage_access/storage_access.rs

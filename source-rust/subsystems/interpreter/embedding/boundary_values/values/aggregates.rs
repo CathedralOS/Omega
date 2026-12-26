@@ -21,7 +21,7 @@ fn structural_type_id_hash(type_id: StructuralTypeId) -> u64 {
 #[derive(Default)]
 struct IdentityNodeTable {
     entries: Vec<(StructuralTypeId, usize)>,
-    slots: Option<Box<[u32]>>, // `EMPTY_SLOT` marks vacant buckets; length is always a power of two.
+    slots: Option<std::sync::Arc<[u32]>>, // `EMPTY_SLOT` marks vacant buckets; length is always a power of two.
 }
 
 impl IdentityNodeTable {
@@ -49,7 +49,7 @@ impl IdentityNodeTable {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, (type_id, _)) in self.entries.iter().copied().enumerate() {
             let slot_value = u32::try_from(entry_index).expect("identity node table exceeds u32");
@@ -59,13 +59,13 @@ impl IdentityNodeTable {
             }
             slots[slot_position] = slot_value;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn insert(&mut self, type_id: StructuralTypeId, node_index: usize) {
         let entry_index = self.entries.len();
         self.entries.push((type_id, node_index));
-        if let Some(slots) = self.slots.as_deref_mut() {
+        if let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) {
             if self.entries.len() * 2 >= slots.len() {
                 let next_slot_count = (slots.len() * 2).max(32);
                 self.rebuild_slots(next_slot_count);

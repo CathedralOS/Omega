@@ -366,7 +366,7 @@ mod tests {
             block: semantic_vocabulary::BlockId::new(1).unwrap(),
             operation: Some(OperationId::new(1).unwrap()),
             operation_tag: None,
-            cause: Box::new(
+            cause: std::sync::Arc::new(
                 terminal_interpreter::TerminalInterpretError::EffectRejected {
                     operation: OperationId::new(1).unwrap(),
                     rejection: error,

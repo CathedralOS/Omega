@@ -161,7 +161,7 @@ impl ResourceProfileGrant {
             Ok(validated) => validated,
             Err(diagnostic) => {
                 return Err(ResourceProfileAdmissionError {
-                    grant: Box::new(self),
+                    grant: std::sync::Arc::new(self),
                     profile,
                     diagnostic,
                 });
@@ -173,7 +173,7 @@ impl ResourceProfileGrant {
             .find(|region| !self.0.permitted_reach.contains_all(&region.reach))
         {
             return Err(ResourceProfileAdmissionError {
-                grant: Box::new(self),
+                grant: std::sync::Arc::new(self),
                 profile,
                 diagnostic: AccessPlanDiagnostic(
                     format!(
@@ -194,7 +194,7 @@ impl ResourceProfileGrant {
 
 #[derive(Debug)]
 pub struct ResourceProfileAdmissionError {
-    grant: Box<ResourceProfileGrant>, // Boxed to keep the error variant small while returning the unused grant.
+    grant: std::sync::Arc<ResourceProfileGrant>, // Indirected to keep the error variant small while returning the unused grant.
     profile: ResourceProfile,
     diagnostic: AccessPlanDiagnostic,
 }
@@ -205,7 +205,10 @@ impl ResourceProfileAdmissionError {
     }
 
     pub fn into_parts(self) -> (ResourceProfileGrant, ResourceProfile, AccessPlanDiagnostic) {
-        (*self.grant, self.profile, self.diagnostic)
+        let grant = std::sync::Arc::try_unwrap(self.grant).unwrap_or_else(|_| {
+            unreachable!("resource profile admission error grant is uniquely owned")
+        });
+        (grant, self.profile, self.diagnostic)
     }
 }
 
