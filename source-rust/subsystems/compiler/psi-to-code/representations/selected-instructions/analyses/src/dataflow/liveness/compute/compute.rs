@@ -170,16 +170,8 @@ pub(crate) fn compute_function_flow_compact(
     function: &SelectedFunction,
 ) -> Result<flow::FunctionFlow, LivenessError> {
     let mut scratch = FlowScratch::default();
-    compute_function_flow_compact_with_scratch(function_index, function, &mut scratch)
-}
-
-pub(crate) fn compute_function_flow_compact_with_scratch(
-    function_index: usize,
-    function: &SelectedFunction,
-    scratch: &mut FlowScratch,
-) -> Result<flow::FunctionFlow, LivenessError> {
     let mut flow = scratch.take_flow();
-    compute_function_flow_compact_into(&mut flow, function_index, function, scratch)?;
+    compute_function_flow_compact_into(&mut flow, function_index, function, &mut scratch)?;
     Ok(flow)
 }
 

@@ -41,9 +41,9 @@ use fragments::{
     after_point, before_point, block_domain, connector, operand_point, register_fragments,
 };
 pub use from_flow::FromFlowScratch;
-pub(crate) use from_flow::{compute_function_from_flow, compute_function_from_flow_with_scratch};
+pub(crate) use from_flow::compute_function_from_flow;
 pub(crate) use function::compute_function;
-use interference::{filter_copy_equivalent_interference, interference_with_domains};
+use interference::{CopyEquivalenceInputs, InterferenceScratch};
 
 pub(crate) fn compute_terminal_live_ranges(
     selected: &impl crate::SelectedProgramView,

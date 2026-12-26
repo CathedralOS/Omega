@@ -287,15 +287,20 @@ pub(crate) fn compute_function(
     let (architectural_units, arch_actions, arch_fragments, arch_edge_connectors) =
         architectural_units(function_index, selected, liveness)?;
 
-    let interference = super::filter_copy_equivalent_interference(
-        super::interference_with_domains(&virtual_rows, &virtual_fragments, &block_domains),
-        selected,
-        &virtual_rows,
-        &virtual_occurrences,
-        &virtual_fixed_constraints,
-        &virtual_fragments,
-        &block_domains,
-        &edge_transfers,
+    let mut interference_scratch = super::InterferenceScratch::default();
+    let raw_interference =
+        interference_scratch.compute(&virtual_rows, &virtual_fragments, &block_domains);
+    let interference = interference_scratch.filter_copy_equivalent(
+        raw_interference,
+        super::CopyEquivalenceInputs {
+            selected,
+            virtual_rows: &virtual_rows,
+            virtual_occurrences: &virtual_occurrences,
+            virtual_fixed_constraints: &virtual_fixed_constraints,
+            virtual_fragments: &virtual_fragments,
+            block_domains: &block_domains,
+            edge_transfers: &edge_transfers,
+        },
     );
     Ok(FunctionLiveRanges {
         machine: selected.machine,

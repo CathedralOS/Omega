@@ -142,14 +142,14 @@ fn reanalyze_unsealed_with_scratch(
     selected: &impl ValidatedSelectedAnalysis,
     scratch: &mut selected_instruction_analyses::ReanalysisScratch,
 ) -> Result<UnsealedRecoveryFacts, RuntimeSpillAllocationError> {
-    current_facts
-        .reanalyze_changed_functions_with_scratch(
+    scratch
+        .reanalyze_changed_functions(
+            current_facts,
             previous,
             selected,
             availability,
             environment.physical(),
             environment.reservations(),
-            scratch,
         )
         .map_err(map_reanalysis_error)
 }

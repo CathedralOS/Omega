@@ -173,130 +173,123 @@ impl LegalityScratch {
     }
 }
 
-pub(crate) fn compute_reusing(
-    function_index: usize,
-    function: &FunctionLiveRanges,
-    blocks: &selected_instructions::SelectedBlocks,
-    evex_eligible: &[bool],
-    availability: &ValidatedAllocatorAvailability,
-    physical: &ValidatedPhysicalRegisterModel,
-    reservations: &ValidatedRegisterReservationProfile,
-    previous: Option<(&FunctionLiveRanges, &FunctionAllocationLegality)>,
-) -> Result<FunctionAllocationLegality, AllocationLegalityError> {
-    let mut scratch = LegalityScratch::default();
-    compute_reusing_with_scratch(
-        function_index,
-        function,
-        blocks,
-        evex_eligible,
-        availability,
-        physical,
-        reservations,
-        previous,
-        &mut scratch,
-    )
+pub(crate) struct FunctionLegalityInputs<'a> {
+    pub(crate) function_index: usize,
+    pub(crate) function: &'a FunctionLiveRanges,
+    pub(crate) blocks: &'a selected_instructions::SelectedBlocks,
+    pub(crate) evex_eligible: &'a [bool],
+    pub(crate) availability: &'a ValidatedAllocatorAvailability,
+    pub(crate) physical: &'a ValidatedPhysicalRegisterModel,
+    pub(crate) reservations: &'a ValidatedRegisterReservationProfile,
+    pub(crate) previous: Option<(&'a FunctionLiveRanges, &'a FunctionAllocationLegality)>,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn compute_reusing_with_scratch(
-    function_index: usize,
-    function: &FunctionLiveRanges,
-    blocks: &selected_instructions::SelectedBlocks,
-    evex_eligible: &[bool],
-    availability: &ValidatedAllocatorAvailability,
-    physical: &ValidatedPhysicalRegisterModel,
-    reservations: &ValidatedRegisterReservationProfile,
-    previous: Option<(&FunctionLiveRanges, &FunctionAllocationLegality)>,
-    scratch: &mut LegalityScratch,
-) -> Result<FunctionAllocationLegality, AllocationLegalityError> {
-    // Reuse is only sound when the machine/register-count shape matches;
-    // registers carrying early-clobber constraints on either side fall back
-    // to full recomputation individually below.
-    let reuse_state = previous.and_then(|(prev_ranges, prev_legality)| {
-        if prev_ranges.machine != function.machine
-            || prev_legality.machine != function.machine
-            || prev_ranges.virtual_registers.len() != prev_legality.virtual_registers.len()
-        {
-            return None;
-        }
-        let limit = unchanged_point_limit(prev_ranges, function);
-        (limit > LiveRangePoint(0)).then_some((prev_ranges, prev_legality, limit))
-    });
-    // Allocate boundary cells only on the first unreused register of a class.
-    let mut banks: Vec<[Option<Box<CandidateViews>>; 2]> = Vec::new();
-    let max_early_reg = function
-        .early_clobbers
-        .iter()
-        .map(|early| early.def_virtual_register.0 as usize)
-        .max()
-        .unwrap_or(0);
-    // Group early-clobber constraints by `def_virtual_register` into a flat CSR
-    // table (`early_offsets` / `early_items`) so each virtual register can slice
-    // its early clobbers in O(1) without a hash map.
-    let (early_offsets, early_items): (
-        Vec<usize>,
-        Vec<&selected_instructions::EarlyClobberConstraint>,
-    ) = if function.early_clobbers.is_empty() {
-        (Vec::new(), Vec::new())
-    } else {
-        let reg_slots = max_early_reg + 1;
-        let mut early_counts = vec![0usize; reg_slots];
-        for early in &function.early_clobbers {
-            early_counts[early.def_virtual_register.0 as usize] += 1;
-        }
-        let mut offsets = Vec::with_capacity(reg_slots + 1);
-        let mut total = 0usize;
-        offsets.push(0);
-        for &count in &early_counts {
-            total += count;
-            offsets.push(total);
-        }
-        let mut items = vec![&function.early_clobbers[0]; total];
-        early_counts.copy_from_slice(&offsets[..reg_slots]);
-        for early in &function.early_clobbers {
-            let reg_slot = early.def_virtual_register.0 as usize;
-            let cursor = early_counts[reg_slot];
-            items[cursor] = early;
-            early_counts[reg_slot] = cursor + 1;
-        }
-        (offsets, items)
-    };
-    // The after-point of a direct call can lose every view to ABI clobbers.
-    // Retain that exact point for bottom-up IPRA. No view is admitted here.
-    let after_direct_call = |block: selected_instructions::SelectedBlockId,
-                             point: LiveRangePoint| {
-        let index = block.0 as usize;
-        let Some(selected) = blocks.get(index).filter(|row| row.id == block) else {
-            return false;
+impl LegalityScratch {
+    pub(crate) fn compute_function(
+        &mut self,
+        inputs: FunctionLegalityInputs<'_>,
+    ) -> Result<FunctionAllocationLegality, AllocationLegalityError> {
+        let scratch = self;
+        let FunctionLegalityInputs {
+            function_index,
+            function,
+            blocks,
+            evex_eligible,
+            availability,
+            physical,
+            reservations,
+            previous,
+        } = inputs;
+        // Reuse is only sound when the machine/register-count shape matches;
+        // registers carrying early-clobber constraints on either side fall back
+        // to full recomputation individually below.
+        let reuse_state = previous.and_then(|(prev_ranges, prev_legality)| {
+            if prev_ranges.machine != function.machine
+                || prev_legality.machine != function.machine
+                || prev_ranges.virtual_registers.len() != prev_legality.virtual_registers.len()
+            {
+                return None;
+            }
+            let limit = unchanged_point_limit(prev_ranges, function);
+            (limit > LiveRangePoint(0)).then_some((prev_ranges, prev_legality, limit))
+        });
+        // Allocate boundary cells only on the first unreused register of a class.
+        let mut banks: Vec<[Option<Box<CandidateViews>>; 2]> = Vec::new();
+        let max_early_reg = function
+            .early_clobbers
+            .iter()
+            .map(|early| early.def_virtual_register.0 as usize)
+            .max()
+            .unwrap_or(0);
+        // Group early-clobber constraints by `def_virtual_register` into a flat CSR
+        // table (`early_offsets` / `early_items`) so each virtual register can slice
+        // its early clobbers in O(1) without a hash map.
+        let (early_offsets, early_items): (
+            Vec<usize>,
+            Vec<&selected_instructions::EarlyClobberConstraint>,
+        ) = if function.early_clobbers.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            let reg_slots = max_early_reg + 1;
+            let mut early_counts = vec![0usize; reg_slots];
+            for early in &function.early_clobbers {
+                early_counts[early.def_virtual_register.0 as usize] += 1;
+            }
+            let mut offsets = Vec::with_capacity(reg_slots + 1);
+            let mut total = 0usize;
+            offsets.push(0);
+            for &count in &early_counts {
+                total += count;
+                offsets.push(total);
+            }
+            let mut items = vec![&function.early_clobbers[0]; total];
+            early_counts.copy_from_slice(&offsets[..reg_slots]);
+            for early in &function.early_clobbers {
+                let reg_slot = early.def_virtual_register.0 as usize;
+                let cursor = early_counts[reg_slot];
+                items[cursor] = early;
+                early_counts[reg_slot] = cursor + 1;
+            }
+            (offsets, items)
         };
-        let Some(domain) = function
-            .block_domains
-            .get(index)
-            .filter(|domain| domain.block == block)
-        else {
-            return false;
+        // The after-point of a direct call can lose every view to ABI clobbers.
+        // Retain that exact point for bottom-up IPRA. No view is admitted here.
+        let after_direct_call = |block: selected_instructions::SelectedBlockId,
+                                 point: LiveRangePoint| {
+            let index = block.0 as usize;
+            let Some(selected) = blocks.get(index).filter(|row| row.id == block) else {
+                return false;
+            };
+            let Some(domain) = function
+                .block_domains
+                .get(index)
+                .filter(|domain| domain.block == block)
+            else {
+                return false;
+            };
+            let Some(offset) = point.0.checked_sub(domain.start.0) else {
+                return false;
+            };
+            offset % 2 == 1
+                && selected
+                    .instructions
+                    .get((offset / 2) as usize)
+                    .is_some_and(|instruction| instruction.kind.machine_callee().is_some())
         };
-        let Some(offset) = point.0.checked_sub(domain.start.0) else {
-            return false;
-        };
-        offset % 2 == 1
-            && selected
-                .instructions
-                .get((offset / 2) as usize)
-                .is_some_and(|instruction| instruction.kind.machine_callee().is_some())
-    };
-    let mut write_points_buf: Vec<LiveRangePoint> = Vec::new();
-    let mut boundaries_buf: Vec<LiveRangePoint> = Vec::new();
-    let mut spans_local: Vec<VirtualLegalitySpan> = Vec::new();
-    let write_points = &mut write_points_buf;
-    let boundaries = &mut boundaries_buf;
-    let spans_buf = &mut spans_local;
-    let mut candidate_sets: Vec<std::sync::Arc<[register_model::RegisterViewId]>> = Vec::new();
-    let result = (|| -> Result<FunctionAllocationLegality, AllocationLegalityError> {
-        let mut register_legality =
-            |reg_index: usize,
-             register: &selected_instructions::VirtualLiveRange|
-             -> Result<VirtualRegisterAllocationLegality, AllocationLegalityError> {
+        let mut write_points_buf: Vec<LiveRangePoint> = Vec::new();
+        let mut boundaries_buf: Vec<LiveRangePoint> = Vec::new();
+        let mut spans_local: Vec<VirtualLegalitySpan> = Vec::new();
+        let write_points = &mut write_points_buf;
+        let boundaries = &mut boundaries_buf;
+        let spans_buf = &mut spans_local;
+        let mut candidate_sets: Vec<std::sync::Arc<[register_model::RegisterViewId]>> = Vec::new();
+        let result = (|| -> Result<FunctionAllocationLegality, AllocationLegalityError> {
+            let mut register_legality = |reg_index: usize,
+                                         register: &selected_instructions::VirtualLiveRange|
+             -> Result<
+                VirtualRegisterAllocationLegality,
+                AllocationLegalityError,
+            > {
                 let class_index = usize::from(register.class.0);
                 let prepared = availability.classes.get(class_index).ok_or(
                     AllocationLegalityError::UnknownClass {
@@ -384,14 +377,16 @@ pub(crate) fn compute_reusing_with_scratch(
                             recycled,
                         ))
                     });
-                let spans = live_points::compute_with_scratch(
-                    function_index,
-                    register,
-                    occurrences,
-                    fixed_constraints,
-                    fragments,
-                    available,
-                    entry_point,
+                let spans = live_points::compute(
+                    live_points::LivePointInputs {
+                        function_index,
+                        register,
+                        occurrences,
+                        fixed_constraints,
+                        fragments,
+                        available,
+                        entry_point,
+                    },
                     candidates,
                     &after_direct_call,
                     write_points,
@@ -415,29 +410,30 @@ pub(crate) fn compute_reusing_with_scratch(
                     entry_transitions,
                 })
             };
-        // A fallible `collect` cannot presize its rows; the register count is known.
-        let mut virtual_registers = Vec::with_capacity(function.virtual_registers.len());
-        for (reg_index, register) in function.virtual_registers.iter().enumerate() {
-            virtual_registers.push(register_legality(reg_index, register)?);
+            // A fallible `collect` cannot presize its rows; the register count is known.
+            let mut virtual_registers = Vec::with_capacity(function.virtual_registers.len());
+            for (reg_index, register) in function.virtual_registers.iter().enumerate() {
+                virtual_registers.push(register_legality(reg_index, register)?);
+            }
+            Ok(FunctionAllocationLegality {
+                machine: function.machine,
+                virtual_registers,
+                spans: spans_buf.as_slice().into(),
+                candidate_sets,
+            })
+        })();
+        for pair in banks {
+            for slot in pair.into_iter().flatten() {
+                scratch.push_views(slot.into_scratch());
+            }
         }
-        Ok(FunctionAllocationLegality {
-            machine: function.machine,
-            virtual_registers,
-            spans: spans_buf.as_slice().into(),
-            candidate_sets,
-        })
-    })();
-    for pair in banks {
-        for slot in pair.into_iter().flatten() {
-            scratch.push_views(slot.into_scratch());
-        }
+        result
     }
-    result
 }
 
 #[cfg(test)]
 mod tests {
-    use super::compute_reusing;
+    use super::{FunctionLegalityInputs, LegalityScratch};
     use crate::materialize_allocator_availability;
     use register_environment::baseline_target_register_environment;
     use register_homes::AllocatorAvailabilityPolicy;
@@ -549,18 +545,21 @@ mod tests {
             interference: Default::default(),
         };
 
+        let empty_blocks = selected_instructions::SelectedBlocks::default();
+        let mut scratch = LegalityScratch::default();
         let prev_ranges = make_ranges(RegisterOperandAccess::Use);
-        let prev_legality = compute_reusing(
-            0,
-            &prev_ranges,
-            &selected_instructions::SelectedBlocks::default(),
-            &[],
-            &availability,
-            env.physical(),
-            env.reservations(),
-            None,
-        )
-        .unwrap();
+        let prev_legality = scratch
+            .compute_function(FunctionLegalityInputs {
+                function_index: 0,
+                function: &prev_ranges,
+                blocks: &empty_blocks,
+                evex_eligible: &[],
+                availability: &availability,
+                physical: env.physical(),
+                reservations: env.reservations(),
+                previous: None,
+            })
+            .unwrap();
         let prev_row = &prev_legality.virtual_registers[0];
         let prev_span = prev_legality
             .spans(prev_row)
@@ -575,28 +574,30 @@ mod tests {
         );
 
         let next_ranges = make_ranges(RegisterOperandAccess::UseDef);
-        let fresh = compute_reusing(
-            0,
-            &next_ranges,
-            &selected_instructions::SelectedBlocks::default(),
-            &[],
-            &availability,
-            env.physical(),
-            env.reservations(),
-            None,
-        )
-        .unwrap();
-        let reused = compute_reusing(
-            0,
-            &next_ranges,
-            &selected_instructions::SelectedBlocks::default(),
-            &[],
-            &availability,
-            env.physical(),
-            env.reservations(),
-            Some((&prev_ranges, &prev_legality)),
-        )
-        .unwrap();
+        let fresh = scratch
+            .compute_function(FunctionLegalityInputs {
+                function_index: 0,
+                function: &next_ranges,
+                blocks: &empty_blocks,
+                evex_eligible: &[],
+                availability: &availability,
+                physical: env.physical(),
+                reservations: env.reservations(),
+                previous: None,
+            })
+            .unwrap();
+        let reused = scratch
+            .compute_function(FunctionLegalityInputs {
+                function_index: 0,
+                function: &next_ranges,
+                blocks: &empty_blocks,
+                evex_eligible: &[],
+                availability: &availability,
+                physical: env.physical(),
+                reservations: env.reservations(),
+                previous: Some((&prev_ranges, &prev_legality)),
+            })
+            .unwrap();
 
         assert_eq!(reused, fresh);
         let reused_row = &reused.virtual_registers[0];

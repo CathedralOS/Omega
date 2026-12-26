@@ -158,14 +158,16 @@ fn bitset_domains_match_every_row_pair() {
             .collect::<Vec<_>>();
         let (rows, slab) = pack(items);
         assert_eq!(
-            interference_with_domains(&rows, &slab, &domains)
+            InterferenceScratch::default()
+                .compute(&rows, &slab, &domains)
                 .iter()
                 .collect::<Vec<_>>(),
             expected(&rows, &slab)
         );
         let reversed = rows.into_iter().rev().collect::<Vec<_>>();
         assert_eq!(
-            interference_with_domains(&reversed, &slab, &domains)
+            InterferenceScratch::default()
+                .compute(&reversed, &slab, &domains)
                 .iter()
                 .collect::<Vec<_>>(),
             expected(&reversed, &slab)

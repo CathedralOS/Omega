@@ -151,16 +151,13 @@ pub fn stage_optimized_live_ranges_compact(
         .map_err(|error| {
             CompactLiveRangeStageError::Liveness(OptimizedLivenessCustodyError::Analysis(error))
         })?;
-        let ranges = crate::live_ranges::compute::compute_function_from_flow_with_scratch(
-            function_index,
-            function,
-            &flow,
-            abi,
-            from_flow_scratch,
-        )
-        .map_err(|error| {
-            CompactLiveRangeStageError::LiveRanges(OptimizedLiveRangeCustodyError::Analysis(error))
-        })?;
+        let ranges = from_flow_scratch
+            .compute_function(function_index, function, &flow, abi)
+            .map_err(|error| {
+                CompactLiveRangeStageError::LiveRanges(OptimizedLiveRangeCustodyError::Analysis(
+                    error,
+                ))
+            })?;
         let placeholder = selected_instructions::FunctionLiveness {
             machine: function.machine,
             entry_definitions: Vec::new(),
