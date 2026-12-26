@@ -168,7 +168,7 @@ public data ActivationBuffersOutcome {
 public machine allocate_activation_buffers(
 ) -> ActivationBuffersOutcome
     reaches |vm|::OsPageMemory {
-    transition |dynamic_buffer|::allocate::<Pair>(64u64) {
+    transition |dynamic_buffer|::allocate::<Pair>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> ActivationBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as pairs } -> allocate_pending(pairs)
     }
@@ -177,7 +177,7 @@ public machine allocate_activation_buffers(
         pairs: |dynamic_buffer|::DynamicBuffer<Pair>
     ) -> ActivationBuffersOutcome
         reaches |vm|::OsPageMemory {
-        transition |dynamic_buffer|::allocate::<u64>(64u64) {
+        transition |dynamic_buffer|::allocate::<u64>(0u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<Pair>(move pairs);
                 ActivationBuffersOutcome::Failed
@@ -191,7 +191,7 @@ public machine allocate_activation_buffers(
         pending: |dynamic_buffer|::DynamicBuffer<u64>
     ) -> ActivationBuffersOutcome
         reaches |vm|::OsPageMemory {
-        transition |dynamic_buffer|::allocate::<Native>(64u64) {
+        transition |dynamic_buffer|::allocate::<Native>(0u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<u64>(move pending);
                 |dynamic_buffer|::release::<Pair>(move pairs);
@@ -443,9 +443,10 @@ public data Pair [copy] {
     selection: Selection;
 }
 
-// One Build shares the ticket space across native, provider and other
-// selections. Each pair contributes two distinct machine operations.
-public const MAX_BINDING_PAIRS: u64 = 2048;
+// The site index encodes a one-based pair number in the upper 31 bits
+// of a u32. The low bit selects prepare or commit. Application admission
+// checks the same encoding bound before passing sites to register.
+public const MAX_BINDING_PAIRS: u64 = 2147483647u64;
 
 public data Activation {
     owner: Owner;
@@ -830,7 +831,7 @@ machine rehash_existing_pairs(
     pair_index: u64,
     pair_count: u64
 ) -> bool8
-    requires pair_index <= pair_count && pair_count <= pairs.length && pair_count <= 2147483646u64
+    requires pair_index <= pair_count && pair_count <= pairs.length && pair_count < MAX_BINDING_PAIRS
     terminates by pair_count - pair_index {
     transition pair_index < pair_count {
         false -> true,
@@ -850,7 +851,7 @@ machine ensure_site_capacity(
     buffers: @mutable ActivationBuffers,
     pair_count: u64
 ) -> bool8
-    requires pair_count <= 2147483646u64
+    requires pair_count < MAX_BINDING_PAIRS
     reaches |vm|::OsPageMemory {
     let old_len: u64 = |dynamic_buffer|::len::<u32>(@buffers.sites);
     let min_needed: u64 = (pair_count + 1u64) * 4u64;
@@ -894,7 +895,7 @@ machine ensure_site_capacity(
         terminates by steps {
         transition {
             capacity > min_needed -> capacity,
-            steps == 0u64 || capacity > 1073741824u64 -> 0u64,
+            steps == 0u64 || capacity > 9223372036854775807u64 -> 0u64,
             _ -> grow_step(capacity * 2u64, min_needed, steps - 1u64)
         }
     }
@@ -910,7 +911,7 @@ machine register(
     let first: Site = pair.prepare;
     let last: Site = pair.commit;
     transition {
-        !host.active || host.issued != 0 || index >= 2147483646u64 -> false,
+        !host.active || host.issued != 0 || index >= MAX_BINDING_PAIRS || index > buffers.pairs.length -> false,
         first.machine_id == 0 || first.machine_id != last.machine_id || first.operation_id == 0 || last.operation_id == 0 || first.operation_id == last.operation_id ->
             false,
         first.boundary_id == 0 || last.boundary_id == 0 || first.boundary_id == last.boundary_id -> false,

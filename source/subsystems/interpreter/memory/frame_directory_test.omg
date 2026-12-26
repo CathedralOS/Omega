@@ -1,0 +1,57 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use memory/storage.omg;
+use instructions/values.omg as vals;
+
+public trait FrameDirectoryTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool8
+)
+    crashes? Trap
+    ensures ok {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_frame_directory_grows_for_large_scalar_and_place_ids()
+    satisfies FrameDirectoryTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |storage|::create_interpreter_state() {
+        |storage|::CreateStateOutcome::Failed -> {
+            crash Trap;
+        },
+        |storage|::CreateStateOutcome::Ok { vm as allocated } -> {
+            mutable state: |storage|::InterpreterState = move allocated;
+            let epoch: u32 = |storage|::alloc_frame_dir_epoch(@mutable state);
+            check(|dyn|::ensure_len_zeroed_in_place::<|storage|::CallFrame>(@mutable state.frames, 129u64));
+            let frames: @mutable [|storage|::CallFrame] = |dyn|::as_mut_slice::<|storage|::CallFrame>(@mutable state.frames);
+            check(frames.length >= 129u64);
+            frames[128] = |storage|::CallFrame { dir_epoch: epoch, .. };
+            state.frame_depth = 129u64;
+            check(|storage|::frame_set_scalar(@mutable state, 1u64, |vals|::u64_val(13u64)));
+            check(|storage|::frame_set_scalar(@mutable state, 4097u64, |vals|::u64_val(23u64)));
+            let home: |storage|::PlaceBinding = |storage|::PlaceBinding { kind: |storage|::PLACE_HOME, root_id: 7u64, type_id: 8u64, .. };
+            check(|storage|::frame_set_place(@mutable state, 4097u64, home));
+            check(|storage|::frame_copy_place_slot_fast(@mutable state, 0u64, 8193u64, 9u64, home.access));
+            let directory: @[|storage|::FrameDirPair] = |storage|::opt_as_slice::<|storage|::FrameDirPair>(@state.top_frame_dir);
+            check(directory.length > 8193u64 && directory[4097].scalar.epoch == epoch && directory[4097].place.epoch == epoch && directory[8193].place.epoch == epoch);
+            check(|storage|::frame_get_scalar(@state, 1u64).val.lo == 13u64 && |storage|::frame_get_scalar(@state, 4097u64).val.lo == 23u64);
+            check(|storage|::frame_get_place(@state, 8193u64).binding.type_id == 9u64);
+            check(!|storage|::frame_set_scalar(@mutable state, |storage|::MAX_U64, |vals|::u64_val(0u64)));
+            check(!|storage|::frame_set_place(@mutable state, |storage|::MAX_U64, home));
+            check(!|storage|::frame_copy_place_slot_fast(@mutable state, 2u64, 8194u64, 9u64, home.access));
+            check(state.scalar_top == 2 && state.place_top == 2 && !|storage|::frame_get_place(@state, 8194u64).found);
+            |storage|::release_interpreter_state(move state);
+        }
+    }
+}

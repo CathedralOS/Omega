@@ -7,6 +7,7 @@ use callable_dispatch_test.omg as computed;
 use record_requests_test.omg as request_tests;
 use private_fs_engine_test.omg as pfs_tests;
 use owned_provider_engine_test.omg as owned_provider_tests;
+use memory/frame_directory_test.omg as directory;
 use memory/initial_contents_test.omg as contents;
 use memory/initial_scalar_fields_test.omg as initial;
 use memory/opaque_identity_test.omg as opaque;
@@ -25,7 +26,12 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/build/model" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi-to-code/targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi-to-code/targets/runtime-abi" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/native_bindings" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/native_bindings"
+        })
+    );
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/foundation" }));
     // Register the Psi packages used by execution directly. The aggregate package also schedules unrelated analyses.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/semantics/work" }));
@@ -54,6 +60,8 @@ machine build(
     TestGroup::tag(opaque_tests, "storage");
     _ = builder.tests.group::<|aggregates|::AggregateResultTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|resident|::ResidentResultTests::run, |etest|::with_engine_bufs>();
+    let directory_tests: TestGroup = builder.tests.group::<|directory|::FrameDirectoryTests::run>();
+    TestGroup::tag(directory_tests, "storage");
     let initial_tests: TestGroup = builder.tests.group::<|initial|::InitialScalarFieldTests::run, |etest|::with_engine_bufs>();
     TestGroup::tag(initial_tests, "storage");
     let contents_tests: TestGroup = builder.tests.group::<|contents|::InitialContentsTests::run, |etest|::with_engine_bufs>();
