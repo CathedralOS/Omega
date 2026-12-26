@@ -1232,6 +1232,7 @@ machine decode_fast_op(
                     |st|::FastOp {
                         kind: |st|::FAST_OP_REBIND_SIMPLE,
                         op_tag: tag,
+                        aux_b: site.multiplicity,
                         aux_a: arg.access,
                         site_id: site.identity,
                         a: site.place,

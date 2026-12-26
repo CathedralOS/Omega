@@ -681,6 +681,7 @@ machine run_release_108_case(
             expect_true(p1.found);
             let fpath: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7u64);
             let view_binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                descriptor_multiplicity: 0,
                 access: |tags|::ACCESS_SHARED_BORROW,
                 kind: |st|::PLACE_BYTES_ARENA,
                 layout: |st|::plain_layout(),
@@ -804,6 +805,7 @@ machine run_upgrade_146_case(
         true -> {
             expect_true(|eng|::init(@bufs.semantic[0u64..len], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let seed: |st|::PlaceBinding = |st|::PlaceBinding {
+                descriptor_multiplicity: 0,
                 access: |tags|::ACCESS_SHARED_BORROW,
                 kind: source_kind,
                 layout: |st|::plain_layout(),
@@ -1246,6 +1248,7 @@ public machine test_aud3_02_exact_boundary_slots_stdin_and_crash_routes(
         true -> {
             expect_true(|eng|::init(@bufs.semantic[0u64..len_stdin], @s_stdin, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let buf_place: |st|::PlaceBinding = |st|::PlaceBinding {
+                descriptor_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_BYTES_ARENA,
                 layout: |st|::plain_layout(),
@@ -1435,6 +1438,7 @@ machine run_struct_qual_case(
         true -> {
             expect_true(|eng|::init(@bufs.semantic[0u64..m2_end_off], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let p1: |st|::PlaceBinding = |st|::PlaceBinding {
+                descriptor_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),

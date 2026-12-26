@@ -890,6 +890,7 @@ machine exec_fast_jump(
                                         true -> places_now[st_slot.index].binding,
                                         false -> |st|::empty_place()
                                     };
+                                    st_binding.descriptor_multiplicity = 0;
                                     st_binding.access = st_arg_acc;
                                     st_binding.layout.writable = st_binding.layout.writable && st_arg_acc != |tags|::ACCESS_SHARED_BORROW;
                                     $out_next_slot = target_slot;
@@ -1101,10 +1102,11 @@ machine exec_fast_rebind_simple(
                 false -> 2u8,
                 true -> {
                     mutable b: |st|::PlaceBinding = places[slot.index].binding;
+                    b.descriptor_multiplicity = 0;
                     b.access = fast.aux_a;
                     b.layout.writable = b.layout.writable && fast.aux_a != |tags|::ACCESS_SHARED_BORROW;
                     commit_unit_charge(vm);
-                    match |paths|::bind_reference_type(stypes, @mutable b, fast.c) && |st|::frame_set_place_ref(vm, fast.a, @b) {
+                    match |paths|::bind_reference_type(stypes, @mutable b, fast.c, fast.aux_b) && |st|::frame_set_place_ref(vm, fast.a, @b) {
                         true -> 0u8,
                         false -> 2u8
                     }
@@ -1962,6 +1964,7 @@ machine hot_bind_callee_place(
             places[end].id = dst_place_id;
             match {
                 skind == |st|::PLACE_BYTES_SEMANTIC -> {
+                    places[end].binding.descriptor_multiplicity = 0;
                     places[end].binding.access = req_acc;
                     places[end].binding.kind = |st|::PLACE_BYTES_SEMANTIC;
                     places[end].binding.layout = |st|::ScalarViewLayout { cells_per_element: 1u64, .. };
@@ -1974,6 +1977,7 @@ machine hot_bind_callee_place(
                     places[end].binding.path.tags = 0u64;
                 },
                 skind == |st|::PLACE_HOME && places[src_slot].binding.path.len == 0u8 -> {
+                    places[end].binding.descriptor_multiplicity = 0;
                     places[end].binding.access = req_acc;
                     places[end].binding.kind = |st|::PLACE_HOME;
                     places[end].binding.layout = places[src_slot].binding.layout;
@@ -1989,6 +1993,7 @@ machine hot_bind_callee_place(
                 _ -> {
                     places[end].binding = places[src_slot].binding;
                     places[end].binding.type_id = eff_type;
+                    places[end].binding.descriptor_multiplicity = 0;
                     places[end].binding.access = req_acc;
                     places[end].binding.layout.writable = places[end].binding.layout.writable && req_acc != |tags|::ACCESS_SHARED_BORROW;
                 }
@@ -2315,6 +2320,7 @@ machine hot_write_literal_place(
     let was_plain: bool8 = (dst.binding.kind == |st|::PLACE_BYTES_SEMANTIC || (dst.binding.kind == |st|::PLACE_HOME && !dst.binding.layout.writable))
         && dst.binding.layout.cells_per_element == 1u64;
     dst.id = id;
+    dst.binding.descriptor_multiplicity = 0;
     dst.binding.access = |tags|::ACCESS_OWNED;
     dst.binding.kind = |st|::PLACE_BYTES_SEMANTIC;
     match was_plain {
@@ -2392,6 +2398,7 @@ machine hot_bind_fast_place_copy(
                     let same_layout: bool8 = src_c1 && (dst.binding.kind == |st|::PLACE_BYTES_SEMANTIC || dst.binding.kind == |st|::PLACE_HOME)
                         && dst.binding.layout.cells_per_element == 1u64 && dst.binding.layout.writable == src_w;
                     dst.id = dst_place_id;
+                    dst.binding.descriptor_multiplicity = 0;
                     dst.binding.access = req_acc;
                     dst.binding.kind = sk;
                     match same_layout {
@@ -2530,6 +2537,7 @@ machine hot_write_literal_place_acc(
     let was_plain: bool8 = (dst.binding.kind == |st|::PLACE_BYTES_SEMANTIC || (dst.binding.kind == |st|::PLACE_HOME && !dst.binding.layout.writable))
         && dst.binding.layout.cells_per_element == 1u64;
     dst.id = id;
+    dst.binding.descriptor_multiplicity = 0;
     dst.binding.access = acc;
     dst.binding.kind = |st|::PLACE_BYTES_SEMANTIC;
     match was_plain {
@@ -3189,9 +3197,10 @@ machine hot_exec_field_and_place_op(
                             let end: u64 = cur.p_base + cur.p_count;
                             places_mut[end].id = fast.a;
                             places_mut[end].binding = places_mut[slot.index].binding;
+                            places_mut[end].binding.descriptor_multiplicity = 0;
                             places_mut[end].binding.access = fast.aux_a;
                             places_mut[end].binding.layout.writable = places_mut[end].binding.layout.writable && fast.aux_a != |tags|::ACCESS_SHARED_BORROW;
-                            match |paths|::bind_reference_type(stypes, @mutable places_mut[end].binding, fast.c) {
+                            match |paths|::bind_reference_type(stypes, @mutable places_mut[end].binding, fast.c, fast.aux_b) {
                                 false -> false,
                                 true -> {
                                     cur.work_left = cur.work_left -| 1u64;
@@ -3349,6 +3358,7 @@ machine hot_exec_jump_with_args(
                         true -> places_mut[st_lu.index].binding,
                         false -> |st|::empty_place()
                     };
+                    st_b.descriptor_multiplicity = 0;
                     st_b.access = meta.term_st_arg_acc;
                     st_b.layout.writable = st_b.layout.writable && meta.term_st_arg_acc != |tags|::ACCESS_SHARED_BORROW;
                     cur.work_left = cur.work_left -| 1u64;
@@ -4300,6 +4310,7 @@ machine hot_store_byte_view_binding(
     match src_b.kind == |st|::PLACE_BYTES_SEMANTIC {
         true -> {
             let was_plain: bool8 = (dst_b.kind == |st|::PLACE_BYTES_SEMANTIC || (dst_b.kind == |st|::PLACE_HOME && !dst_b.layout.writable)) && dst_b.layout.cells_per_element == 1u64;
+            dst_b.descriptor_multiplicity = src_b.descriptor_multiplicity;
             dst_b.access = src_b.access;
             dst_b.kind = |st|::PLACE_BYTES_SEMANTIC;
             match was_plain {
@@ -4317,6 +4328,7 @@ machine hot_store_byte_view_binding(
             dst_b.path.tags = 0u64;
         },
         false -> {
+            dst_b.descriptor_multiplicity = src_b.descriptor_multiplicity;
             dst_b.access = src_b.access;
             dst_b.kind = src_b.kind;
             dst_b.layout = src_b.layout;

@@ -4396,7 +4396,11 @@ machine check_view_call(
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 560, 1, scalar, 10, 0);
     let project: bool8 = segment.tag != 0;
     write_pair_and_view(@mutable writer, @mutable bufs.semantic[..], loan == |tags|::ACCESS_MUTABLE_BORROW);
-    write_record_call(@mutable writer, @mutable bufs.semantic[..], 564, 2, 2, loan, segment);
+    let requested: u8 = match mode == |tags|::ACCESS_OWNED {
+        true -> mode,
+        false -> loan
+    };
+    write_record_call(@mutable writer, @mutable bufs.semantic[..], 564, 2, 2, requested, segment);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
     register_entry_machine(bufs, 0, blocks, writer.offset);
 
@@ -4440,7 +4444,9 @@ machine check_view_call(
                 true -> {
                     require_ok(call.kind == 1 && bufs.vm.frame_depth == 2);
                     let arg: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
-                    require_ok(arg.found && arg.binding.type_id == 34 && arg.binding.access == mode && arg.binding.root_id == vm_place(@bufs.vm, 0).root_id);
+                    require_ok(arg.found && arg.binding.type_id == 34 && arg.binding.access == loan && arg.binding.root_id == vm_place(@bufs.vm, 0).root_id);
+                    require_ok((arg.binding.descriptor_multiplicity != 0) == (mode == |tags|::ACCESS_OWNED));
+                    require_ok(loan != |tags|::ACCESS_SHARED_BORROW || !arg.binding.layout.writable);
                     match project {
                         true -> {
                             require_ok(arg.binding.kind == |st|::PLACE_HOME && arg.binding.path.len == 1);
@@ -4463,6 +4469,9 @@ public machine test_slice_parameter_checks_the_captured_element_and_access(
     let shared: u8 = |tags|::ACCESS_SHARED_BORROW;
     check_view_parameter(bufs, 32, 34, 0, shared, true);
     check_view_parameter(bufs, 32, 34, shared, shared, true);
+    check_view_parameter(bufs, 32, 34, shared, |tags|::ACCESS_OWNED, true);
+    check_view_parameter(bufs, 32, 34, |tags|::ACCESS_MUTABLE_BORROW, |tags|::ACCESS_OWNED, false);
+    check_view_parameter(bufs, 32, 35, shared, |tags|::ACCESS_OWNED, false);
     check_view_parameter(bufs, 32, 35, 0, shared, false);
     check_view_parameter(bufs, 34, 34, 0, shared, false);
     check_view_parameter(bufs, 32, 34, |tags|::ACCESS_MUTABLE_BORROW, shared, false);
@@ -4498,6 +4507,7 @@ public machine test_indexed_argument_lends_only_the_selected_cell(
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     write_scalar_pair(bufs, @mutable writer, scalar_u64_type(), scalar_u32_type());
     check_view_call(bufs, writer.offset, 2, scalar_u64_type(), 34, loan, loan, second, true);
+    check_view_call(bufs, writer.offset, 2, scalar_u64_type(), 34, |tags|::ACCESS_OWNED, loan, second, false);
     check_view_call(bufs, writer.offset, 2, scalar_u64_type(), 35, loan, loan, second, false);
     check_view_call(bufs, writer.offset, 2, scalar_u64_type(), 34, loan, loan, outside, false);
 }
@@ -7638,6 +7648,7 @@ public machine test_atomic_access_direct_restricted_and_u128(
         @mutable bufs.vm,
         1u64,
         |st|::PlaceBinding {
+            descriptor_multiplicity: 0,
             access: |tags|::ACCESS_WRITE_ONLY_BORROW,
             kind: |st|::PLACE_HOME,
             layout: |st|::plain_layout(),

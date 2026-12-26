@@ -314,6 +314,7 @@ machine make_semantic_bytes_place(
     length: u64
 ) -> |st|::PlaceBinding {
     |st|::PlaceBinding {
+        descriptor_multiplicity: 0,
         access: |tags|::ACCESS_SHARED_BORROW,
         kind: |st|::PLACE_BYTES_SEMANTIC,
         layout: |st|::plain_layout(),
@@ -331,6 +332,7 @@ machine make_writable_bytes_place(
     capacity: u64
 ) -> |st|::PlaceBinding {
     |st|::PlaceBinding {
+        descriptor_multiplicity: 0,
         access: |tags|::ACCESS_OWNED,
         kind: |st|::PLACE_BYTES_ARENA,
         layout: |st|::plain_layout(),
