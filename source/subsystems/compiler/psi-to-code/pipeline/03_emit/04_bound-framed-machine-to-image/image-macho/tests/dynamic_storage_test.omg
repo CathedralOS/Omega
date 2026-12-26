@@ -1,0 +1,45 @@
+use isa.omg;
+use plan.omg;
+use code_signature.omg as signature;
+
+public trait MachOStorageTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data StorageTest = machine() crashes? Trap;
+
+public machine run_storage_test<const Test: StorageTest>()
+    crashes? Trap {
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_large_text_and_signature_geometry()
+    satisfies MachOStorageTests::run
+    crashes? Trap {
+    mutable input: |plan|::MachOPlanInputs = |plan|::MachOPlanInputs {
+        text_len: 268435457u64,
+        isa: |isa|::MACHO_ISA_X86_64,
+        bss_alignment: 1u64,
+        code_signature_identifier_len: 8u64,
+        ..
+    };
+    let layout: |plan|::MachOImagePlan = |plan|::plan_macho_container(input);
+    check(layout.ok && layout.code_signature_offset > 268435456u64);
+    let directory: |signature|::CodeSignatureLayout = |signature|::code_signature_layout(268435457u64, 8u64, |isa|::MACHO_ISA_X86_64);
+    check(directory.page_count == 65537u64 && directory.code_directory_length == directory.hash_offset +% 2097184u64);
+    input.text_len = 4294967295u64;
+    check(!|plan|::plan_macho_container(input).ok);
+}

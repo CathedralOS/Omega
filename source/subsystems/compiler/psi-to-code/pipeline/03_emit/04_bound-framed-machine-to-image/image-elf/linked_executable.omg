@@ -18,8 +18,12 @@ public data Call [copy] {
     request: u64;
 }
 
-// Match the typed hash workspace. Larger inputs are refused before writing
-// the image, never truncated to a smaller list of imported functions.
+// The hash chain uses u32 symbol indices and includes the null symbol.
+const ELF_IMPORT_COUNT_LIMIT: u64 = 4294967294u64;
+const PLT_OFFSET_LIMIT: u64 = 32u64 + ELF_IMPORT_COUNT_LIMIT * 16u64;
+const PLT_BASE_LIMIT: u64 = 18446744073709551615u64 - PLT_OFFSET_LIMIT - 12u64;
+const GOT_BASE_LIMIT: u64 = 18446744073709551615u64 - 24u64 - ELF_IMPORT_COUNT_LIMIT * 8u64;
+
 public data Workspace {
     plan: |layout|::DynamicLayoutPlan;
 }
@@ -88,7 +92,7 @@ machine alloc_buffers(
     import_count: u64
 ) -> LinkedElfBuffersOutcome
     reaches |vm|::OsPageMemory {
-    transition import_count == 0u64 || import_count > 1048576u64 {
+    transition import_count == 0u64 || import_count > ELF_IMPORT_COUNT_LIMIT {
         true -> LinkedElfBuffersOutcome::Failed,
         false -> {
             let plus1: u64 = import_count + 1u64;
@@ -133,7 +137,7 @@ machine alloc_buffers_b(
     needs: |dyn|::DynamicBuffer<|dt|::ElfVersionNeed>,
     aux: |dyn|::DynamicBuffer<|dt|::ElfVersionNeedAuxiliary>
 ) -> LinkedElfBuffersOutcome
-    requires import_count > 0u64 && import_count <= 1048576u64 && plus1 == import_count + 1u64
+    requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT && plus1 == import_count + 1u64
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u32>(import_count) {
         |dyn|::CreateOutcome::Failed -> {
@@ -207,7 +211,7 @@ machine alloc_buffers_c(
     symbols: |dyn|::DynamicBuffer<|dt|::ElfDynamicSymbol>,
     sysv_buckets: |dyn|::DynamicBuffer<u32>
 ) -> LinkedElfBuffersOutcome
-    requires import_count > 0u64 && import_count <= 1048576u64 && plus1 == import_count + 1u64
+    requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT && plus1 == import_count + 1u64
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u32>(plus1) {
         |dyn|::CreateOutcome::Failed -> {
@@ -305,7 +309,7 @@ machine alloc_buffers_d(
     gnu_chains: |dyn|::DynamicBuffer<u32>,
     relocs: |dyn|::DynamicBuffer<|rel|::ElfRelaEntry>
 ) -> LinkedElfBuffersOutcome
-    requires import_count > 0u64 && import_count <= 1048576u64 && plus1 == import_count + 1u64
+    requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT && plus1 == import_count + 1u64
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u64>(import_count) {
         |dyn|::CreateOutcome::Failed -> {
@@ -427,7 +431,7 @@ machine alloc_buffers_e(
     symbol_bytes: |dyn|::DynamicBuffer<u8>,
     sysv_bytes: |dyn|::DynamicBuffer<u8>
 ) -> LinkedElfBuffersOutcome
-    requires import_count > 0u64 && import_count <= 1048576u64 && plus1 == import_count + 1u64
+    requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT && plus1 == import_count + 1u64
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u8>(28u64 + import_count * 4u64) {
         |dyn|::CreateOutcome::Failed -> {
@@ -544,7 +548,7 @@ machine alloc_buffers_f(
     version_bytes: |dyn|::DynamicBuffer<u8>,
     need_bytes: |dyn|::DynamicBuffer<u8>
 ) -> LinkedElfBuffersOutcome
-    requires import_count > 0u64 && import_count <= 1048576u64
+    requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u8>((import_count + 18u64) * 16u64) {
         |dyn|::CreateOutcome::Failed -> {
@@ -792,7 +796,7 @@ machine x64_entry(
     slot: u64,
     ordinal: u32
 ) -> bool8
-    requires start <= 16777248u64 && plt_address <= 0xfffffffffe000000u64 {
+    requires start <= PLT_OFFSET_LIMIT && plt_address <= PLT_BASE_LIMIT {
     let entry: [u8; 16] = [255, 37, 0, 0, 0, 0, 104, 0, 0, 0, 0, 233, 0, 0, 0, 0];
     |cb|::write_bytes(plt, start, @entry[..]).ok && |cb|::write_u32(plt, start + 7, ordinal).ok && |rel|::apply_elf_fixup(
         plt,
@@ -809,7 +813,7 @@ machine arm_entry(
     plt_address: u64,
     slot: u64
 ) -> bool8
-    requires start <= 16777248u64 && plt_address <= 0xfffffffffe000000u64 {
+    requires start <= PLT_OFFSET_LIMIT && plt_address <= PLT_BASE_LIMIT {
     // ADRP x16, page / LDR x17, [x16, lo12] / ADD x16, x16, lo12 / BR x17.
     |cb|::write_u32(plt, start, 0x90000010u32).ok && |cb|::write_u32(plt, start + 4, 0xf9400211u32).ok && |cb|::write_u32(plt, start + 8, 0x91000210u32).ok
         && |cb|::write_u32(plt, start + 12, 0xd61f0220u32).ok && |rel|::apply_elf_fixup(plt, start, |rel|::FIXUP_AARCH64_PAGE21, plt_address + start, slot) == |rel|::RELOC_OK
@@ -833,13 +837,17 @@ machine linkage(
     start: u64,
     row_index: u64
 ) -> bool8
-    requires import_count <= 1048576u64 && import_count <= offsets.length && import_count <= relocs.length && row_index <= import_count && start <= 32
+    requires import_count <= ELF_IMPORT_COUNT_LIMIT
+        && import_count <= offsets.length
+        && import_count <= relocs.length
+        && row_index <= import_count
+        && start <= 32
     terminates by import_count - row_index {
     let plt_address: u64 = plan.sections[8].virtual_address;
     let got_slots: u64 = plan.sections[9].virtual_address;
     let x64: bool8 = plan.arch == |tp|::ARCH_X86_64;
     transition {
-        plt_address > 0xfffffffffe000000u64 || got_slots > 0xfffffffffe000000u64 -> false,
+        plt_address > PLT_BASE_LIMIT || got_slots > GOT_BASE_LIMIT -> false,
         row_index == import_count -> {
             let addresses: |rel|::DynamicTargetAddresses = |rel|::DynamicTargetAddresses {
                 plt_address: plt_address,
@@ -1032,7 +1040,7 @@ machine emit_versioned_calls_with_bufs(
     let import_count: u64 = requests.length;
     workspace.plan.ok = false;
     transition {
-        import_count == 0 || import_count > 1048576u64 || import_count > names.length || import_count >= symbols.length || import_count >= versions.length || import_count > references.length || import_count > offsets.length || import_count > relocs.length || import_count > providers.length || import_count > needs.length || import_count > aux.length || strings.length == 0 || strings[0] != 0 || interpreter.length < 2 || interpreter[0] != 47 || interpreter[interpreter.length - 1] != 0 || !|bytes|::no_nul(@interpreter[..interpreter.length - 1]) ->
+        import_count == 0 || import_count > ELF_IMPORT_COUNT_LIMIT || import_count > names.length || import_count >= symbols.length || import_count >= versions.length || import_count > references.length || import_count > offsets.length || import_count > relocs.length || import_count > providers.length || import_count > needs.length || import_count > aux.length || strings.length == 0 || strings[0] != 0 || interpreter.length < 2 || interpreter[0] != 47 || interpreter[interpreter.length - 1] != 0 || !|bytes|::no_nul(@interpreter[..interpreter.length - 1]) ->
             bad,
         !prepare_symbols(arch, strings, requests, names, symbols, references, 0) -> bad,
         _ -> {
@@ -1076,7 +1084,7 @@ machine emit_versioned_calls_with_bufs(
                         !|layout|::plan_dynamic_layout(inputs, @mutable workspace.plan) -> bad,
                         text.length > text_scratch.length || workspace.plan.total_file_size > output.length ->
                             |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_BUFFER_TOO_SMALL, .. },
-                        !dynamic(@workspace.plan, dynamic_bytes, @providers[..], provider_count, strings.length, inputs.rela_plt_len, dynamic_size.value) || import_count > 1048576u64 || !linkage(@workspace.plan, offsets, relocs, plt, got_slots, rela_bytes, import_count, header, 0) || !|cb|::write_bytes(text_scratch, 0, text).ok || !patch_calls(@mutable text_scratch[..text.length], calls, @workspace.plan, @offsets[..], references, import_count, 0, 0) ->
+                        !dynamic(@workspace.plan, dynamic_bytes, @providers[..], provider_count, strings.length, inputs.rela_plt_len, dynamic_size.value) || import_count > ELF_IMPORT_COUNT_LIMIT || !linkage(@workspace.plan, offsets, relocs, plt, got_slots, rela_bytes, import_count, header, 0) || !|cb|::write_bytes(text_scratch, 0, text).ok || !patch_calls(@mutable text_scratch[..text.length], calls, @workspace.plan, @offsets[..], references, import_count, 0, 0) ->
                             bad,
                         _ ->
                             |exe|::emit_dynamic_elf_executable(
@@ -1364,7 +1372,7 @@ public machine emit_versioned_image(
     );
     let total_count: u64 = admitted.request_count;
     transition {
-        admitted.status != |imp|::ELF_IMPORT_OK || total_count == 0 || total_count > 1048576u64 -> bad,
+        admitted.status != |imp|::ELF_IMPORT_OK || total_count == 0 || total_count > ELF_IMPORT_COUNT_LIMIT -> bad,
         !index_requests(@requests[..total_count], slots, 0) -> bad,
         _ -> {
             let sites: Placement = place_calls(arch, symbols, relocations, slots, @requests[..total_count], calls, 0, 0, true);

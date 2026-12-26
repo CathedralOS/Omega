@@ -1,0 +1,39 @@
+use origins_interrupts_and_borrows.omg as origins;
+
+public machine tail_declaration(
+) -> bool8
+    reaches none {
+    mutable operations: [|origins|::FloatOpRow; 33];
+    mutable declarations: [|origins|::BoundaryDeclRow; 33];
+    fill(@mutable operations[..], @mutable declarations[..], 0u64);
+    |origins|::validate_qualified_numeric_ops_presorted(@operations[..], @declarations[..]) == |origins|::ERR_OK && |origins|::validate_qualified_numeric_ops_presorted(
+        @operations[..],
+        @declarations[0u64..32u64]
+    ) == |origins|::ERR_CUSTODY
+
+    machine fill(
+        operations: @mutable [|origins|::FloatOpRow],
+        declarations: @mutable [|origins|::BoundaryDeclRow],
+        index: u64
+    )
+        requires index <= operations.length && operations.length == declarations.length
+        reaches none
+        terminates by operations.length - index {
+        match index < operations.length {
+            false -> {},
+            true -> {
+                operations[index] = |origins|::FloatOpRow {
+                    boundary_id: index,
+                    realization_op: index,
+                    execution_op: index
+                };
+                declarations[index] = |origins|::BoundaryDeclRow {
+                    boundary_id: index,
+                    is_qualified_scalar: true,
+                    expected_exec_op: index
+                };
+                fill(operations, declarations, index + 1u64)
+            }
+        }
+    }
+}

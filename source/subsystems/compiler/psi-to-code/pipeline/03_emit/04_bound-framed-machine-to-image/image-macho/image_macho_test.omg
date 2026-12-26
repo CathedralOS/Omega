@@ -229,7 +229,7 @@ public machine test_macho_isa_and_container_plan(
     assert_true(p2.linkedit_offset == page * 2u64);
     assert_true(p2.code_signature_offset == page * 2u64 + 16u64);
 
-    // Positive twin: a text section above 64 MiB (100 MiB) plans cleanly within the 256 MiB code-signature limit.
+    // Positive twin: a 100 MiB text section plans cleanly.
     let inp_100m: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
         text_len: 104857600u64,
         data_len: 0u64,
@@ -251,7 +251,7 @@ public machine test_macho_isa_and_container_plan(
     let p_100m: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp_100m);
     assert_true(p_100m.ok && p_100m.code_signature_offset <= 268435456u64);
 
-    // Negative twin: code_signature_offset exceeding 256 MiB fails closed with ok == false instead of clamping.
+    // Negative twin: an orphan bind stream is invalid at any size.
     let inp_over: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
         text_len: 67108864u64,
         data_len: 67108864u64,
@@ -273,6 +273,8 @@ public machine test_macho_isa_and_container_plan(
     assert_true(!|mplan|::plan_macho_container(inp_over).ok);
     mutable oversized: |mplan|::MachOPlanInputs = inp_over;
     oversized.import_count = 1u64;
+    assert_true(|mplan|::plan_macho_container(oversized).ok);
+    oversized.text_len = 4294967295u64;
     assert_true(!|mplan|::plan_macho_container(oversized).ok);
 
     // The loader cannot discover orphan bind bytes or resolve imports without a stream.

@@ -1,3 +1,4 @@
+use tests/scale.omg;
 use float_constant_hoist.omg as fch;
 
 public trait FloatConstantHoistTests {
@@ -616,7 +617,7 @@ public machine test_multi_word_bitset_liveness_and_block_params()
     mutable small_live_out: [u64; 4];
     mutable small_live_words: [u64; 2];
 
-    let unmasked_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_multi_word(
+    let unmasked_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_with_scratch(
         @small_loop_blocks[..],
         @small_blocks[..],
         @small_succ_pool[..],
@@ -645,7 +646,7 @@ public machine test_multi_word_bitset_liveness_and_block_params()
     require_true(verify_slots_all_reset(@small_slots[..], 0u64));
 
     // When reg 1 is a block parameter of B2, it does NOT propagate back across the call in B1.
-    let masked_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_multi_word(
+    let masked_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_with_scratch(
         @small_loop_blocks[..],
         @small_blocks[..],
         @small_succ_pool[..],
@@ -732,7 +733,7 @@ public machine test_multi_word_bitset_liveness_and_block_params()
     mutable wide_live_words: [u64; 4];
     let wide_empty_offsets: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let wide_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_multi_word(
+    let wide_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_with_scratch(
         @wide_loop_blocks[..],
         @wide_blocks[..],
         @wide_succ_pool[..],
@@ -1014,6 +1015,7 @@ machine init_seq_u32_loop(
 public machine test_lifted_block_loop_register_and_word_caps()
     satisfies FloatConstantHoistTests::run
     crashes? Trap {
+    require_true(|scale|::wide_rows());
     // 1. collect_natural_loops and build_block_parameter_csr above 1,024 blocks & 4,096 registers.
     mutable cfg_blocks: [|fch|::CfgBlockSpan; 1100];
     mutable doms: [|fch|::DominatorInterval; 1100];
@@ -1130,7 +1132,7 @@ public machine test_lifted_block_loop_register_and_word_caps()
     mutable bits_out_300: [u64; 300];
     mutable live_words_65: [u64; 65];
 
-    let chain_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_multi_word(
+    let chain_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_with_scratch(
         @loop_blocks_300[..],
         @cfg_blocks[..],
         @succ_pool_300[..],
@@ -1204,7 +1206,7 @@ public machine test_lifted_block_loop_register_and_word_caps()
     init_seq_u32_loop(@mutable term_uses_4160[..], 0u64);
     let empty_offsets: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let wide_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_multi_word(
+    let wide_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_with_scratch(
         @wide_loop_blocks[..],
         @wide_cfg_blocks[..],
         @wide_succ_pool[..],
@@ -1234,7 +1236,7 @@ public machine test_lifted_block_loop_register_and_word_caps()
 
     // Negative twin: undersized live_words_scratch (64 < 65) fails closed and still resets all touched slots.
     mutable live_words_64: [u64; 64];
-    let short_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_multi_word(
+    let short_peaks: |fch|::MultiWordLivenessPeaks = |fch|::compute_loop_fp_liveness_with_scratch(
         @wide_loop_blocks[..],
         @wide_cfg_blocks[..],
         @wide_succ_pool[..],
@@ -1259,6 +1261,6 @@ public machine test_lifted_block_loop_register_and_word_caps()
         @mutable bits_out_300[..],
         @mutable live_words_64[..]
     );
-    require_true(short_peaks.word_count == 65u64 && short_peaks.peak_live_fp == 0u64 && short_peaks.peak_live_across_call == 0u64);
+    require_true(!short_peaks.supported && short_peaks.word_count == 65u64 && short_peaks.peak_live_fp == 0u64 && short_peaks.peak_live_across_call == 0u64);
     require_true(verify_slots_all_reset(@slots_4200[..], 0u64));
 }

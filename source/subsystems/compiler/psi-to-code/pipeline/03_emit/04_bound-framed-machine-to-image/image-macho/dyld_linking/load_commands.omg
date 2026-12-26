@@ -318,8 +318,8 @@ public machine write_macho_executable_text_segment(
 ) -> u64
     requires out.length >= 152u64
         && position <= out.length - 152u64
-        && text_offset <= 2147483648u64
-        && text_file_size <= 2147483648u64
+        && text_offset <= 4294967295u64
+        && text_file_size <= 4294967295u64
         && page_size >= 1u64
         && page_size <= 65536u64
     ensures result == position + 152u64
@@ -354,7 +354,7 @@ machine write_data_section(
     data_offset: u64,
     data_size: u64
 ) -> u64
-    requires out.length >= 80u64 && position <= out.length - 80u64 && data_offset <= 2147483648u64
+    requires out.length >= 80u64 && position <= out.length - 80u64 && data_offset <= 4294967295u64
     ensures result == position + 80u64
     reaches none {
     let s0: u64 = write_fixed_string_16_at(out, position, "__data");
@@ -397,7 +397,7 @@ public machine write_macho_executable_data_segment(
     data_vm_size: u64,
     bss_alignment: u64
 ) -> u64
-    requires out.length >= 232u64 && position <= out.length - 232u64 && data_offset <= 2147483648u64
+    requires out.length >= 232u64 && position <= out.length - 232u64 && data_offset <= 4294967295u64
     ensures result <= position + 232u64 && result <= out.length
     reaches none {
     let has_data: u32 = match data_size > 0u64 {

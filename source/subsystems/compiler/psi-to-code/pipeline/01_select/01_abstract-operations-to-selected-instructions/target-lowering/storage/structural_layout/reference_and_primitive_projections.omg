@@ -3156,7 +3156,7 @@ machine collect_leaf_paths_dfs_loop(
     step_budget: u64
 ) -> LeafPathsCsrResult
     requires type_count <= type_rows.length && type_count <= type_contains_reference.length
-    requires maximum_leaves <= 1048576u64 && leaf_count <= maximum_leaves
+    requires maximum_leaves <= 4294967295u64 && leaf_count <= maximum_leaves
     requires pending_len <= pending_stack.length
     requires segment_count <= out_segments.length
     terminates by step_budget {
@@ -3446,7 +3446,7 @@ public machine collect_reference_leaf_paths_csr(
     out_offsets: @mutable [u32],
     out_segments: @mutable [|layout_base|::PathSegment]
 ) -> LeafPathsCsrResult {
-    transition type_count <= type_rows.length && type_count <= type_contains_reference.length && maximum_leaves <= 1048576u64 && out_offsets.length > 0u64 {
+    transition type_count <= type_rows.length && type_count <= type_contains_reference.length && maximum_leaves <= 4294967295u64 && out_offsets.length > 0u64 {
         false -> LeafPathsCsrResult { ok: false, leaf_count: 0u64, segment_count: 0u64 },
         true -> {
             out_offsets[0u64] = 0u32;
