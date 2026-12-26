@@ -5,6 +5,7 @@ use engine.omg as eng;
 use engine/indexing.omg as idx;
 use engine/packed_simd_ops.omg as simd_ops;
 use engine/paths_and_views.omg as paths;
+use engine/processor_state_ops.omg as proc_ops;
 use engine/scalar_and_atomic_ops.omg as scalar_ops;
 use engine/structural_ops.omg as struct_ops;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
@@ -847,6 +848,15 @@ machine exec_op_payload(
         132u8 -> |scalar_ops|::exec_read_scalar_application(reader, semantic, vm, has_sres, sres_id, sres_ty, has_pres),
         // 159: CpuSupports
         159u8 -> |scalar_ops|::exec_cpu_supports(reader, semantic, vm, has_sres && sres_ty.tag == |places|::SCALAR_BOOLEAN, sres_id),
+        // 36, 121, 126, 133-137: Modeled processor-state, descriptor-table, and port operations
+        36u8 -> |proc_ops|::exec_port_write(reader, semantic, site),
+        121u8 -> |proc_ops|::exec_register_access(reader, semantic, summary, catalog_bufs, vm, site, true),
+        126u8 -> |proc_ops|::exec_register_access(reader, semantic, summary, catalog_bufs, vm, site, false),
+        133u8 -> |proc_ops|::exec_global_descriptor_table(reader, semantic, stypes, vm, site),
+        134u8 -> |proc_ops|::exec_activate_task_register(reader, semantic, stypes, vm, site),
+        135u8 -> |proc_ops|::exec_read_task_register(reader, semantic, site),
+        136u8 -> |proc_ops|::exec_reload_segment_descriptors(reader, semantic, stypes, vm, site),
+        137u8 -> |proc_ops|::exec_read_segment_selector(reader, semantic, site),
         // Binary scalar ops (3..8, 10..18, 22..32)
         _ ->
             match (tag >= 3u8 && tag <= 8u8) || (tag >= 10u8 && tag <= 18u8) || (tag >= 22u8 && tag <= 32u8) {

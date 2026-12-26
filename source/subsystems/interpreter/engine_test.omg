@@ -28,6 +28,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use engine/processor_state_ops.omg as call_ops;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -10601,5 +10602,423 @@ public machine test_packed_simd_validation_refusals(
         require_ok(end_off <= 4096u64);
         register_entry_machine(case_bufs, empty_off, blocks_off, end_off);
         run_module_with_types(case_bufs, end_off, 0u64, 0u64, 4u64)
+    }
+}
+
+public machine test_linear_sum_inactive_payload_moves(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    // Positive: whole linear move (124) of an empty-payload case, re-move, and case check (66).
+    require_ok(is_complete_unit(run_linear_move_case(bufs, 0u8)));
+    // Positive: store linear empty-payload case into record field (78) and move field back out (77).
+    require_ok(is_complete_unit(run_linear_move_case(bufs, 1u8)));
+    // Negative: moving again from the released source place fails closed.
+    require_ok(is_malformed(run_linear_move_case(bufs, 2u8)));
+    // Negative: moving a LINEAR binding with AFFINE multiplicity fails closed.
+    require_ok(is_malformed(run_linear_move_case(bufs, 3u8)));
+
+    machine run_linear_move_case(
+        case_bufs: @mutable EngineTestBufs,
+        mode: u8
+    ) -> |eng|::RunEvent
+        terminates?
+        crashes? Trap {
+        reset_entry_literal_places(case_bufs);
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_off: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+        let blocks_off: u64 = writer.offset;
+        let op_count: u32 = match mode {
+            1u8 -> 5u32,
+            2u8 -> 3u32,
+            3u8 -> 3u32,
+            _ -> 4u32
+        };
+        write_block_prefix(@mutable writer, @mutable case_bufs.semantic[..], 10u64, op_count);
+        // Op 100: EstablishScalarCase (tag 42), empty payload case 1, LINEAR result place 1.
+        write_structural_result(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 20u64, |tags|::MULTIPLICITY_LINEAR);
+        _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 42u8);
+        _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+        write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+        match mode {
+            1u8 -> {
+                // Op 101: EstablishStructuralLocal (103) record place 2.
+                write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, 30u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                // Op 102: StoreStructuralField (78) place 1 -> place 2 field 10.
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 102u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 78u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 2u64);
+                _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+                _ = |wire|::write_u64(@mutable writer, @mutable case_bufs.semantic[..], 10u64);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_OWNED);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                // Op 103: MoveStructuralField (77) place 2 field 10 -> place 3 LINEAR.
+                write_structural_result(@mutable writer, @mutable case_bufs.semantic[..], 103u64, 3u64, 20u64, |tags|::MULTIPLICITY_LINEAR);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 77u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 2u64);
+                _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+                _ = |wire|::write_u64(@mutable writer, @mutable case_bufs.semantic[..], 10u64);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                // Op 104: StructuralCaseMembership (66) checks place 3 is case 1.
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 104u64, 1u64, scalar_bool_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 66u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 3u64);
+                _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            _ -> {
+                // Op 101: MoveStructuralValue (124) place 1 -> place 2 LINEAR.
+                write_structural_result(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, 20u64, |tags|::MULTIPLICITY_LINEAR);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 124u8);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_OWNED);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                match mode {
+                    2u8 -> {
+                        // Negative: re-move released place 1.
+                        write_structural_result(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 3u64, 20u64, |tags|::MULTIPLICITY_LINEAR);
+                        _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 124u8);
+                        write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_OWNED);
+                        write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                    },
+                    3u8 -> {
+                        // Negative: move LINEAR place 2 with AFFINE multiplicity.
+                        write_structural_result(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 3u64, 20u64, |tags|::MULTIPLICITY_AFFINE);
+                        _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 124u8);
+                        write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 2u64, |tags|::ACCESS_OWNED);
+                        write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                    },
+                    _ -> {
+                        // Positive: re-move LINEAR place 2 -> place 3, then check case 1.
+                        write_structural_result(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 3u64, 20u64, |tags|::MULTIPLICITY_LINEAR);
+                        _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 124u8);
+                        write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 2u64, |tags|::ACCESS_OWNED);
+                        write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                        write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 103u64, 1u64, scalar_bool_type());
+                        _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 66u8);
+                        _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 3u64);
+                        _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+                        _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                        write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                    }
+                };
+            }
+        };
+        write_return_unit_terminator(@mutable writer, @mutable case_bufs.semantic[..], 900u64);
+        let end_off: u64 = writer.offset;
+        require_ok(end_off <= 4096u64);
+        register_entry_machine(case_bufs, empty_off, blocks_off, end_off);
+        run_module_with_types(case_bufs, end_off, 0u64, 0u64, 0u64)
+    }
+}
+
+public machine test_processor_state_and_register_ops(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    // Tag 126: CpuPause advances; bad result fails at runtime, trailing byte fails at init.
+    require_ok(is_complete_unit(run_proc_case(bufs, 0u8, false)));
+    require_ok(is_malformed(run_proc_case(bufs, 1u8, false)));
+    require_ok(is_malformed(run_proc_case(bufs, 2u8, true)));
+    // Tag 126: PrefetchRead advances with live place; missing place refused at runtime.
+    require_ok(is_complete_unit(run_proc_case(bufs, 3u8, false)));
+    require_ok(is_malformed(run_proc_case(bufs, 4u8, false)));
+    // Tag 126: MemoryFence and Rflags read report Unavailable; Rflags wrong width refused.
+    require_ok(is_unavailable(run_proc_case(bufs, 5u8, false)));
+    require_ok(is_unavailable(run_proc_case(bufs, 6u8, false)));
+    require_ok(is_malformed(run_proc_case(bufs, 7u8, false)));
+    // Tag 121 / 126: service authority mismatch, descriptor-table tag, unknown tag refused at init.
+    require_ok(is_malformed(run_proc_case(bufs, 8u8, true)));
+    require_ok(is_malformed(run_proc_case(bufs, 9u8, true)));
+    require_ok(is_malformed(run_proc_case(bufs, 10u8, true)));
+    // Tag 121: PortWrite (valid -> Unavailable, missing operand -> Malformed) and MSR read (valid -> Unavailable).
+    require_ok(is_unavailable(run_proc_case(bufs, 11u8, false)));
+    require_ok(is_malformed(run_proc_case(bufs, 12u8, false)));
+    require_ok(is_unavailable(run_proc_case(bufs, 13u8, false)));
+    // Tag 36: PortWrite (valid -> Unavailable, trailing byte -> refused at init).
+    require_ok(is_unavailable(run_proc_case(bufs, 14u8, false)));
+    require_ok(is_malformed(run_proc_case(bufs, 15u8, true)));
+    // Tags 133-137: valid -> Unavailable; invalid access/width -> runtime Malformed; invalid enum -> init Malformed.
+    require_ok(is_unavailable(run_proc_case(bufs, 16u8, false)));
+    require_ok(is_malformed(run_proc_case(bufs, 17u8, false)));
+    require_ok(is_unavailable(run_proc_case(bufs, 18u8, false)));
+    require_ok(is_malformed(run_proc_case(bufs, 19u8, false)));
+    require_ok(is_unavailable(run_proc_case(bufs, 20u8, false)));
+    require_ok(is_malformed(run_proc_case(bufs, 21u8, false)));
+    require_ok(is_unavailable(run_proc_case(bufs, 22u8, false)));
+    require_ok(is_malformed(run_proc_case(bufs, 23u8, true)));
+    require_ok(is_unavailable(run_proc_case(bufs, 24u8, false)));
+    require_ok(is_malformed(run_proc_case(bufs, 25u8, true)));
+
+    machine run_proc_case(
+        case_bufs: @mutable EngineTestBufs,
+        case_id: u8,
+        expect_init_malformed: bool8
+    ) -> |eng|::RunEvent
+        terminates?
+        crashes? Trap {
+        reset_entry_literal_places(case_bufs);
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_off: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+        let blocks_off: u64 = writer.offset;
+        let op_count: u32 = match case_id {
+            3u8 -> 2u32,
+            11u8 -> 3u32,
+            12u8 -> 2u32,
+            13u8 -> 2u32,
+            16u8 -> 2u32,
+            17u8 -> 2u32,
+            18u8 -> 3u32,
+            19u8 -> 3u32,
+            22u8 -> 3u32,
+            23u8 -> 3u32,
+            _ -> 1u32
+        };
+        write_block_prefix(@mutable writer, @mutable case_bufs.semantic[..], 10u64, op_count);
+        match case_id {
+            0u8 -> {
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 100u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 126u8);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::TAG_CPU_PAUSE);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            1u8 -> {
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u64_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 126u8);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::TAG_CPU_PAUSE);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            2u8 -> {
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 100u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 126u8);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::TAG_CPU_PAUSE);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 0u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            3u8 -> {
+                write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 20u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 101u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 126u8);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::TAG_PREFETCH_READ);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            4u8 -> {
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 100u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 126u8);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::TAG_PREFETCH_READ);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 9u64);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            5u8 -> {
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 100u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 126u8);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::TAG_FENCE_FULL);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            6u8 -> {
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u64_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 126u8);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::system_read_tag(|call_ops|::SYSREG_RFLAGS));
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            7u8 -> {
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u32_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 126u8);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::system_read_tag(|call_ops|::SYSREG_RFLAGS));
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            8u8 -> {
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 100u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 121u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::TAG_CPU_PAUSE);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            9u8 -> {
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 100u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 121u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::TAG_GDT_STORE);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            10u8 -> {
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 100u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 126u8);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], 0x0999u16);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            11u8 -> {
+                write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u16_type(), 0x3f8u64, 0u64);
+                write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, scalar_u8_type(), 65u64, 0u64);
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 102u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 121u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::TAG_PORT_WRITE);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 2u64);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            12u8 -> {
+                write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u16_type(), 0x3f8u64, 0u64);
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 101u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 121u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::TAG_PORT_WRITE);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 9u64);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            13u8 -> {
+                write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u32_type(), 0x10u64, 0u64);
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, scalar_u64_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 121u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], |call_ops|::TAG_MSR_READ);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            14u8 -> {
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 100u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 36u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], 0x3f8u16);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 65u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            15u8 -> {
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 100u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 36u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], 0x3f8u16);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 65u8);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 0u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            16u8 -> {
+                write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 20u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 101u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 133u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 0u8);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            17u8 -> {
+                write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 20u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 101u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 133u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 0u8);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            18u8 -> {
+                write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 20u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 1u64, scalar_u16_type(), 0x28u64, 0u64);
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 2u64, scalar_u8_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 134u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], 8u16);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            19u8 -> {
+                write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 20u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 1u64, scalar_u16_type(), 0x28u64, 0u64);
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 2u64, scalar_u8_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 134u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], 8u16);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            20u8 -> {
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u16_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 135u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            21u8 -> {
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u64_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 135u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            22u8 -> {
+                write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 20u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 1u64, scalar_u16_type(), 0x10u64, 0u64);
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 2u64, scalar_u8_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 136u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], 4u16);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 0u8);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            23u8 -> {
+                write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 20u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+                write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 1u64, scalar_u16_type(), 0x10u64, 0u64);
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 2u64, scalar_u8_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 136u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u16(@mutable writer, @mutable case_bufs.semantic[..], 4u16);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 2u8);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            24u8 -> {
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u16_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 137u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 5u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            },
+            _ -> {
+                write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u16_type());
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 137u8);
+                _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+                _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 6u8);
+                write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+            }
+        };
+        write_return_unit_terminator(@mutable writer, @mutable case_bufs.semantic[..], 900u64);
+        let end_off: u64 = writer.offset;
+        require_ok(end_off <= 4096u64);
+        register_entry_machine(case_bufs, empty_off, blocks_off, end_off);
+        run_simd_module(case_bufs, end_off, 0u64, expect_init_malformed)
     }
 }
