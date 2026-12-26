@@ -27,9 +27,10 @@ public machine formation_validate_projection_header(
 }
 
 public machine formation_check_expression_depth(
-    depth: u64
+    depth: u64,
+    node_count: u64
 ) -> u64 {
-    |proj|::check_expression_depth(depth)
+    |proj|::check_expression_depth(depth, node_count)
 }
 
 public machine formation_is_valid_embedded_scalar(

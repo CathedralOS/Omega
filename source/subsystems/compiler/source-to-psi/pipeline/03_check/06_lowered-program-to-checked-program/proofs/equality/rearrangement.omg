@@ -7,8 +7,6 @@
 
 use abstraction.omg as abs;
 
-public const MAX_SUMMANDS: u64 = 64u64;
-
 public const EXPAND_RIGHT: u8 = 0u8;
 public const EXPAND_LEFT: u8 = 1u8;
 public const EXPAND_BOTH: u8 = 2u8;

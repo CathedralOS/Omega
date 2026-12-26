@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Carry preservation, selection, witness validation, relation lifting, and matching.
 
 use model.omg;
@@ -14,13 +15,14 @@ machine rigid_binding_matches_scalar_step(
     target_scalar: |model|::ScalarTypeDesc,
     binding_index: u64
 ) -> bool8
-    requires binding_count <= |model|::MAX_RIGID_TYPE_BINDINGS
+    requires binding_count <= state.type_bindings.length
     requires binding_index <= binding_count
     terminates by binding_count - binding_index {
+    let bindings: @[|model|::RigidTypeBinding] = |dyn|::as_slice::<|model|::RigidTypeBinding>(@state.type_bindings);
     match binding_index < binding_count {
         false -> false,
         true -> {
-            let entry: |model|::RigidTypeBinding = state.type_bindings[binding_index];
+            let entry: |model|::RigidTypeBinding = bindings[binding_index];
             match entry.rigid_ordinal == rigid_ordinal && entry.argument.kind == |model|::TYPE_ARG_SCALAR && |terms_and_equality|::scalar_types_equal(
                     entry.argument.scalar_type,
                     target_scalar
@@ -47,11 +49,7 @@ public machine carry_same_value_row(
                     let resolved: |model|::ScalarTypeLookup = |term_transport|::instantiation_resolve_scalar_type(state, theirs.scalar_type);
                     resolved.present && |terms_and_equality|::scalar_types_equal(resolved.scalar_type, mine.scalar_type)
                 },
-                true ->
-                    match state.type_binding_count <= |model|::MAX_RIGID_TYPE_BINDINGS {
-                        false -> false,
-                        true -> rigid_binding_matches_scalar_step(state, state.type_binding_count, theirs.rigid_type_ordinal, mine.scalar_type, 0u64)
-                    }
+                true -> rigid_binding_matches_scalar_step(state, state.type_bindings.length, theirs.rigid_type_ordinal, mine.scalar_type, 0u64)
             }
     }
 }
@@ -1352,27 +1350,92 @@ machine local_carry_same_relation(
     left_prop: u64,
     right_prop: u64
 ) -> bool8 {
-    mutable scratch_maths: [|model|::IntegerMathTermNode; 32];
-    mutable scratch_props: [|model|::PropositionNode; 4];
-    mutable work_stack: [|model|::WorkFrame; 32];
-    mutable local_map: [|model|::ExplicitValueMapping; 32];
-    mutable cmp_left_stack: [u64; 32];
-    mutable cmp_right_stack: [u64; 32];
-    carry_same_relation_slice(
-        terms,
-        maths,
-        props,
-        prop_children,
-        left_prop,
-        right_prop,
-        @mutable scratch_maths[..],
-        @mutable scratch_props[..],
-        @mutable work_stack[..],
-        @mutable local_map[..],
-        @mutable cmp_left_stack[..],
-        @mutable cmp_right_stack[..],
-        |model|::MAX_TRANSPORT_WORK_STEPS
-    )
+    let slots: u64 = (terms.length +| maths.length +| props.length +| prop_children.length +| 1u64) *| 3u64;
+    transition |dyn|::allocate_zeroed::<|model|::IntegerMathTermNode>(slots) {
+        |dyn|::CreateOutcome::Failed -> {
+            false
+        },
+        |dyn|::CreateOutcome::Ok { buffer as created_scratch_maths } -> {
+            mutable scratch_maths: |dyn|::DynamicBuffer<|model|::IntegerMathTermNode> = move created_scratch_maths;
+            transition |dyn|::allocate_zeroed::<|model|::PropositionNode>(slots) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                    false
+                },
+                |dyn|::CreateOutcome::Ok { buffer as created_scratch_props } -> {
+                    mutable scratch_props: |dyn|::DynamicBuffer<|model|::PropositionNode> = move created_scratch_props;
+                    transition |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|model|::PropositionNode>(move scratch_props);
+                            |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                            false
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
+                            mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
+                            transition |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                                    |dyn|::release::<|model|::PropositionNode>(move scratch_props);
+                                    |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                    false
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as created_local_map } -> {
+                                    mutable local_map: |dyn|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
+                                    transition |dyn|::allocate_zeroed::<u64>(slots) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
+                                            |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                                            |dyn|::release::<|model|::PropositionNode>(move scratch_props);
+                                            |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                            false
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as created_cmp_left_stack } -> {
+                                            mutable cmp_left_stack: |dyn|::DynamicBuffer<u64> = move created_cmp_left_stack;
+                                            transition |dyn|::allocate_zeroed::<u64>(slots) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<u64>(move cmp_left_stack);
+                                                    |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
+                                                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                                                    |dyn|::release::<|model|::PropositionNode>(move scratch_props);
+                                                    |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                                    false
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as created_cmp_right_stack } -> {
+                                                    mutable cmp_right_stack: |dyn|::DynamicBuffer<u64> = move created_cmp_right_stack;
+                                                    let outcome: bool8 = carry_same_relation_slice(
+                                                        terms,
+                                                        maths,
+                                                        props,
+                                                        prop_children,
+                                                        left_prop,
+                                                        right_prop,
+                                                        |dyn|::as_mut_slice::<|model|::IntegerMathTermNode>(@mutable scratch_maths),
+                                                        |dyn|::as_mut_slice::<|model|::PropositionNode>(@mutable scratch_props),
+                                                        |dyn|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
+                                                        |dyn|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
+                                                        |dyn|::as_mut_slice::<u64>(@mutable cmp_left_stack),
+                                                        |dyn|::as_mut_slice::<u64>(@mutable cmp_right_stack),
+                                                        |model|::transport_steps(slots)
+                                                    );
+                                                    |dyn|::release::<u64>(move cmp_right_stack);
+                                                    |dyn|::release::<u64>(move cmp_left_stack);
+                                                    |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
+                                                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                                                    |dyn|::release::<|model|::PropositionNode>(move scratch_props);
+                                                    |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                                    outcome
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Mirrors `proof_admission::restate_integer_relation` (`bounded.rs:127-160`).

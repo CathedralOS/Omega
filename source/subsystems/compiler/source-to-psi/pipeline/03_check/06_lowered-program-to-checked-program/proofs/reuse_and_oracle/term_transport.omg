@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Instantiation core and scalar/math/proposition transport engine.
 
 use model.omg;
@@ -37,14 +38,15 @@ machine find_rigid_type_binding_step(
     rigid_ordinal: u64,
     binding_index: u64
 ) -> u64
-    requires binding_count <= |model|::MAX_RIGID_TYPE_BINDINGS
+    requires binding_count <= state.type_bindings.length
     requires binding_index <= binding_count
     ensures result < binding_count || result == |model|::INVALID_INDEX
     terminates by binding_count - binding_index {
+    let bindings: @[|model|::RigidTypeBinding] = |dyn|::as_slice::<|model|::RigidTypeBinding>(@state.type_bindings);
     match binding_index < binding_count {
         false -> |model|::INVALID_INDEX,
         true ->
-            match state.type_bindings[binding_index].rigid_ordinal == rigid_ordinal {
+            match bindings[binding_index].rigid_ordinal == rigid_ordinal {
                 true -> binding_index,
                 false -> find_rigid_type_binding_step(state, binding_count, rigid_ordinal, binding_index + 1u64)
             }
@@ -57,50 +59,43 @@ public machine instantiation_bind_type(
     rigid_ordinal: u64,
     argument: |model|::TypeArgument
 ) -> bool8 {
-    let binding_count: u64 = state.type_binding_count;
-    match binding_count <= |model|::MAX_RIGID_TYPE_BINDINGS {
-        false -> false,
+    let binding_count: u64 = state.type_bindings.length;
+
+    let existing_slot: u64 = find_rigid_type_binding_step(state, binding_count, rigid_ordinal, 0u64);
+    match existing_slot < binding_count {
+        false ->
+            |dyn|::push_in_place::<|model|::RigidTypeBinding>(
+                @mutable state.type_bindings,
+                |model|::RigidTypeBinding { rigid_ordinal: rigid_ordinal, argument: argument }
+            ),
         true -> {
-            let existing_slot: u64 = find_rigid_type_binding_step(state, binding_count, rigid_ordinal, 0u64);
-            match existing_slot < binding_count {
-                false ->
-                    match binding_count < |model|::MAX_RIGID_TYPE_BINDINGS {
+            let bindings: @mutable [|model|::RigidTypeBinding] = |dyn|::as_mut_slice::<|model|::RigidTypeBinding>(@mutable state.type_bindings);
+            let known: |model|::TypeArgument = bindings[existing_slot].argument;
+            match known.kind == |model|::TYPE_ARG_SCALAR && argument.kind == |model|::TYPE_ARG_SCALAR {
+                true -> {
+                    let types_match: bool8 = |terms_and_equality|::scalar_types_equal(known.scalar_type, argument.scalar_type);
+                    let storage_compatible: bool8 = !(known.has_storage && argument.has_storage) || known.storage_type_id == argument.storage_type_id;
+                    match types_match && storage_compatible {
                         false -> false,
                         true -> {
-                            state.type_bindings[binding_count] = |model|::RigidTypeBinding { rigid_ordinal: rigid_ordinal, argument: argument };
-                            state.type_binding_count = binding_count + 1u64;
+                            let merged_has_storage: bool8 = known.has_storage || argument.has_storage;
+                            let merged_storage_id: u64 = match known.has_storage {
+                                true -> known.storage_type_id,
+                                false -> argument.storage_type_id
+                            };
+                            bindings[existing_slot].argument = |model|::TypeArgument {
+                                kind: |model|::TYPE_ARG_SCALAR,
+                                scalar_type: known.scalar_type,
+                                has_storage: merged_has_storage,
+                                storage_type_id: merged_storage_id
+                            };
                             true
                         }
-                    },
-                true -> {
-                    let known: |model|::TypeArgument = state.type_bindings[existing_slot].argument;
-                    match known.kind == |model|::TYPE_ARG_SCALAR && argument.kind == |model|::TYPE_ARG_SCALAR {
-                        true -> {
-                            let types_match: bool8 = |terms_and_equality|::scalar_types_equal(known.scalar_type, argument.scalar_type);
-                            let storage_compatible: bool8 = !(known.has_storage && argument.has_storage) || known.storage_type_id == argument.storage_type_id;
-                            match types_match && storage_compatible {
-                                false -> false,
-                                true -> {
-                                    let merged_has_storage: bool8 = known.has_storage || argument.has_storage;
-                                    let merged_storage_id: u64 = match known.has_storage {
-                                        true -> known.storage_type_id,
-                                        false -> argument.storage_type_id
-                                    };
-                                    state.type_bindings[existing_slot].argument = |model|::TypeArgument {
-                                        kind: |model|::TYPE_ARG_SCALAR,
-                                        scalar_type: known.scalar_type,
-                                        has_storage: merged_has_storage,
-                                        storage_type_id: merged_storage_id
-                                    };
-                                    true
-                                }
-                            }
-                        },
-                        false ->
-                            known.kind == argument.kind && known.has_storage == argument.has_storage && known.storage_type_id == argument.storage_type_id
-                                && |terms_and_equality|::scalar_types_equal(known.scalar_type, argument.scalar_type)
                     }
-                }
+                },
+                false ->
+                    known.kind == argument.kind && known.has_storage == argument.has_storage && known.storage_type_id == argument.storage_type_id
+                        && |terms_and_equality|::scalar_types_equal(known.scalar_type, argument.scalar_type)
             }
         }
     }
@@ -121,10 +116,11 @@ public machine instantiation_bind_value_parameter(
                 false -> false,
                 true -> {
                     let parameter_position: u64 = zero_based - state.authored_formal_count;
-                    match parameter_position < state.rigid_value_parameter_count && parameter_position < |model|::MAX_VALUE_PARAMETERS {
+                    match parameter_position < state.rigid_value_parameter_count && parameter_position < state.bound_parameters.length {
                         false -> false,
                         true -> {
-                            let current: |model|::BoundValueParameter = state.bound_parameters[parameter_position];
+                            let parameters: @mutable [|model|::BoundValueParameter] = |dyn|::as_mut_slice::<|model|::BoundValueParameter>(@mutable state.bound_parameters);
+                            let current: |model|::BoundValueParameter = parameters[parameter_position];
                             match current.is_bound {
                                 true ->
                                     |terms_and_equality|::scalar_types_equal(current.scalar_type, scalar_type) && |terms_and_equality|::integer_literals_equal(
@@ -132,7 +128,7 @@ public machine instantiation_bind_value_parameter(
                                         literal_value
                                     ),
                                 false -> {
-                                    state.bound_parameters[parameter_position] = |model|::BoundValueParameter {
+                                    parameters[parameter_position] = |model|::BoundValueParameter {
                                         is_bound: true,
                                         scalar_type: scalar_type,
                                         literal_value: literal_value
@@ -173,10 +169,11 @@ public machine instantiation_moved_value(
                     let parameter_offset: u64 = zero_based - state.authored_formal_count;
                     match parameter_offset < state.rigid_value_parameter_count {
                         true ->
-                            match parameter_offset < |model|::MAX_VALUE_PARAMETERS {
+                            match parameter_offset < state.bound_parameters.length {
                                 false -> none_result,
                                 true -> {
-                                    let bound_slot: |model|::BoundValueParameter = state.bound_parameters[parameter_offset];
+                                    let parameters: @[|model|::BoundValueParameter] = |dyn|::as_slice::<|model|::BoundValueParameter>(@state.bound_parameters);
+                                    let bound_slot: |model|::BoundValueParameter = parameters[parameter_offset];
                                     match bound_slot.is_bound && bound_slot.scalar_type.kind == |model|::SCALAR_KIND_INTEGER {
                                         true ->
                                             |model|::MovedValueResult {
@@ -257,10 +254,11 @@ public machine instantiation_moved_value_as(
                 moved.kind == |model|::MOVED_VALUE -> moved_value_if_typed(specialization_values, moved.value_id, resolved_type.scalar_type),
                 moved.kind == |model|::MOVED_LITERAL && value_id >= 1u64 && value_id - 1u64 >= state.authored_formal_count -> {
                     let parameter_offset: u64 = value_id - 1u64 - state.authored_formal_count;
-                    match parameter_offset < state.rigid_value_parameter_count && parameter_offset < |model|::MAX_VALUE_PARAMETERS {
+                    match parameter_offset < state.rigid_value_parameter_count && parameter_offset < state.bound_parameters.length {
                         false -> none_result,
                         true -> {
-                            let bound_slot: |model|::BoundValueParameter = state.bound_parameters[parameter_offset];
+                            let parameters: @[|model|::BoundValueParameter] = |dyn|::as_slice::<|model|::BoundValueParameter>(@state.bound_parameters);
+                            let bound_slot: |model|::BoundValueParameter = parameters[parameter_offset];
                             match bound_slot.is_bound && bound_slot.scalar_type.kind == |model|::SCALAR_KIND_INTEGER && |terms_and_equality|::scalar_types_equal(
                                     bound_slot.scalar_type,
                                     resolved_type.scalar_type
@@ -908,22 +906,49 @@ public machine local_transport_scalar_term(
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
     ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    mutable work_stack: [|model|::WorkFrame; 32];
-    mutable local_map: [|model|::ExplicitValueMapping; 32];
-    transport_scalar_term_slice(
-        policy,
-        instantiation,
-        specialization_values,
-        call_actuals,
-        explicit_values,
-        source_terms,
-        root_term_index,
-        dest_terms,
-        counts,
-        @mutable work_stack[..],
-        @mutable local_map[..],
-        |model|::MAX_TRANSPORT_WORK_STEPS
-    )
+    let slots: u64 = (source_terms.length +| 1u64) *| 3u64;
+    transition |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+        |dyn|::CreateOutcome::Failed -> {
+            |model|::NodeTransportResult {
+                status: |model|::STATUS_CAPACITY_EXCEEDED,
+                result_node_index: |model|::INVALID_INDEX,
+                counts: counts
+            }
+        },
+        |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
+            mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
+            transition |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                    |model|::NodeTransportResult {
+                        status: |model|::STATUS_CAPACITY_EXCEEDED,
+                        result_node_index: |model|::INVALID_INDEX,
+                        counts: counts
+                    }
+                },
+                |dyn|::CreateOutcome::Ok { buffer as created_local_map } -> {
+                    mutable local_map: |dyn|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
+                    let outcome: |model|::NodeTransportResult = transport_scalar_term_slice(
+                        policy,
+                        instantiation,
+                        specialization_values,
+                        call_actuals,
+                        explicit_values,
+                        source_terms,
+                        root_term_index,
+                        dest_terms,
+                        counts,
+                        |dyn|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
+                        |dyn|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
+                        |model|::transport_steps(slots)
+                    );
+                    |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
+                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                    outcome
+                }
+            }
+        }
+    }
 }
 
 data BuiltMathTerm [copy] {
@@ -1310,22 +1335,49 @@ public machine local_transport_integer_math_term(
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
     ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    mutable work_stack: [|model|::WorkFrame; 32];
-    mutable local_map: [|model|::ExplicitValueMapping; 32];
-    transport_integer_math_term_slice(
-        policy,
-        instantiation,
-        specialization_values,
-        call_actuals,
-        explicit_values,
-        source_maths,
-        root_math_index,
-        dest_maths,
-        counts,
-        @mutable work_stack[..],
-        @mutable local_map[..],
-        |model|::MAX_TRANSPORT_WORK_STEPS
-    )
+    let slots: u64 = (source_maths.length +| 1u64) *| 3u64;
+    transition |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+        |dyn|::CreateOutcome::Failed -> {
+            |model|::NodeTransportResult {
+                status: |model|::STATUS_CAPACITY_EXCEEDED,
+                result_node_index: |model|::INVALID_INDEX,
+                counts: counts
+            }
+        },
+        |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
+            mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
+            transition |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                    |model|::NodeTransportResult {
+                        status: |model|::STATUS_CAPACITY_EXCEEDED,
+                        result_node_index: |model|::INVALID_INDEX,
+                        counts: counts
+                    }
+                },
+                |dyn|::CreateOutcome::Ok { buffer as created_local_map } -> {
+                    mutable local_map: |dyn|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
+                    let outcome: |model|::NodeTransportResult = transport_integer_math_term_slice(
+                        policy,
+                        instantiation,
+                        specialization_values,
+                        call_actuals,
+                        explicit_values,
+                        source_maths,
+                        root_math_index,
+                        dest_maths,
+                        counts,
+                        |dyn|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
+                        |dyn|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
+                        |model|::transport_steps(slots)
+                    );
+                    |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
+                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                    outcome
+                }
+            }
+        }
+    }
 }
 
 machine transport_float_source_list_step(
@@ -2683,26 +2735,53 @@ public machine local_transport_proposition(
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
     ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    mutable work_stack: [|model|::WorkFrame; 32];
-    mutable local_map: [|model|::ExplicitValueMapping; 32];
-    transport_proposition_slice(
-        policy,
-        instantiation,
-        specialization_values,
-        call_actuals,
-        explicit_values,
-        source_terms,
-        source_maths,
-        source_props,
-        source_prop_children,
-        root_prop_index,
-        dest_terms,
-        dest_maths,
-        dest_props,
-        dest_prop_children,
-        counts,
-        @mutable work_stack[..],
-        @mutable local_map[..],
-        |model|::MAX_TRANSPORT_WORK_STEPS
-    )
+    let slots: u64 = (source_terms.length +| source_maths.length +| source_props.length +| source_prop_children.length +| 1u64) *| 3u64;
+    transition |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+        |dyn|::CreateOutcome::Failed -> {
+            |model|::NodeTransportResult {
+                status: |model|::STATUS_CAPACITY_EXCEEDED,
+                result_node_index: |model|::INVALID_INDEX,
+                counts: counts
+            }
+        },
+        |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
+            mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
+            transition |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                    |model|::NodeTransportResult {
+                        status: |model|::STATUS_CAPACITY_EXCEEDED,
+                        result_node_index: |model|::INVALID_INDEX,
+                        counts: counts
+                    }
+                },
+                |dyn|::CreateOutcome::Ok { buffer as created_local_map } -> {
+                    mutable local_map: |dyn|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
+                    let outcome: |model|::NodeTransportResult = transport_proposition_slice(
+                        policy,
+                        instantiation,
+                        specialization_values,
+                        call_actuals,
+                        explicit_values,
+                        source_terms,
+                        source_maths,
+                        source_props,
+                        source_prop_children,
+                        root_prop_index,
+                        dest_terms,
+                        dest_maths,
+                        dest_props,
+                        dest_prop_children,
+                        counts,
+                        |dyn|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
+                        |dyn|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
+                        |model|::transport_steps(slots)
+                    );
+                    |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
+                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
+                    outcome
+                }
+            }
+        }
+    }
 }

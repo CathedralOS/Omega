@@ -211,8 +211,8 @@ public machine test_content_projection_embeddings_depth_and_intervals()
     expect_true(|proj|::validate_embedded_scalar(false, false, 64u64) == |proj|::PROJ_BAD_EMBEDDING);
     expect_true(|proj|::validate_embedded_scalar(false, true, 128u64) == |proj|::PROJ_BAD_EMBEDDING);
 
-    expect_true(|proj|::check_expression_depth(256u64) == |proj|::PROJ_OK);
-    expect_true(|proj|::check_expression_depth(257u64) == |proj|::PROJ_DEPTH_EXCEEDED);
+    expect_true(|proj|::check_expression_depth(512u64, 513u64) == |proj|::PROJ_OK);
+    expect_true(|proj|::check_expression_depth(512u64, 512u64) == |proj|::PROJ_DEPTH_EXCEEDED);
 
     let good_intervals: [|proj|::IntervalPair; 3] = [
         |proj|::IntervalPair { start: 0u64, end: 4u64 },
@@ -241,8 +241,8 @@ public machine test_wired_formation_entrypoints()
     expect_true(|ep|::formation_is_valid_embedded_scalar(true, false, 64u64));
     expect_true(!|ep|::formation_is_valid_embedded_scalar(false, false, 0u64));
     expect_true(|ep|::formation_validate_embedded_scalar(false, true, 32u64) == |proj|::PROJ_OK);
-    expect_true(|ep|::formation_check_expression_depth(256u64) == |proj|::PROJ_OK);
-    expect_true(|ep|::formation_check_expression_depth(257u64) == |proj|::PROJ_DEPTH_EXCEEDED);
+    expect_true(|ep|::formation_check_expression_depth(512u64, 513u64) == |proj|::PROJ_OK);
+    expect_true(|ep|::formation_check_expression_depth(512u64, 512u64) == |proj|::PROJ_DEPTH_EXCEEDED);
     let good_hdr: |proj|::ProjectionHeaderRow = |proj|::ProjectionHeaderRow {
         decl_domain_id: 3u64,
         proj_domain_id: 3u64,

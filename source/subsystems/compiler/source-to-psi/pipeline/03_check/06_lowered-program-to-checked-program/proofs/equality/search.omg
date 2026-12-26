@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Stage 06 (`06_lowered-program-to-checked-program`) mathematical equality term ordering,
 // bounded congruence/transitivity search, ground completion, and licensed equality proofs,
 // mirroring Rust `src/proofs/equality/search.rs`.
@@ -826,8 +827,7 @@ machine instantiate_second_argument_step(
     subterm_count: u64,
     subterm_index: u64,
     instances_out: @mutable [u64],
-    instance_count: u64,
-    applied_count: u64
+    instance_count: u64
 ) -> |ds|::InstantiationResult
     requires node_count <= nodes.length
     requires subterm_count <= subterms.length
@@ -836,7 +836,7 @@ machine instantiate_second_argument_step(
     ensures result.next_node_count <= nodes.length
     ensures result.count <= instances_out.length
     terminates by subterm_count - subterm_index {
-    match subterm_index < subterm_count && applied_count < |ds|::MAX_QUANTIFIED_INSTANCES && instance_count < instances_out.length {
+    match subterm_index < subterm_count && instance_count < instances_out.length {
         false -> |ds|::InstantiationResult { count: instance_count, next_node_count: node_count },
         true -> {
             let candidate: |ds|::TypedSubterm = subterms[subterm_index];
@@ -851,8 +851,7 @@ machine instantiate_second_argument_step(
                         subterm_count,
                         subterm_index + 1u64,
                         instances_out,
-                        instance_count,
-                        applied_count
+                        instance_count
                     ),
                 true -> {
                     let applied: |abstraction|::ArenaWriteResult = |ds|::insert_apply_node(nodes, node_count, partial_proof, candidate.term);
@@ -869,8 +868,7 @@ machine instantiate_second_argument_step(
                                 subterm_count,
                                 subterm_index + 1u64,
                                 instances_out,
-                                instance_count + 1u64,
-                                applied_count + 1u64
+                                instance_count + 1u64
                             )
                         }
                     }
@@ -897,7 +895,7 @@ machine instantiate_single_citation_step(
     ensures result.next_node_count <= nodes.length
     ensures result.count <= instances_out.length
     terminates by subterm_count - subterm_index {
-    match subterm_index < subterm_count && instance_count < |ds|::MAX_QUANTIFIED_INSTANCES && instance_count < instances_out.length {
+    match subterm_index < subterm_count && instance_count < instances_out.length {
         false -> |ds|::InstantiationResult { count: instance_count, next_node_count: node_count },
         true -> {
             let candidate: |ds|::TypedSubterm = subterms[subterm_index];
@@ -920,7 +918,6 @@ machine instantiate_single_citation_step(
                                         subterm_count,
                                         0u64,
                                         instances_out,
-                                        instance_count,
                                         instance_count
                                     );
                                     instantiate_single_citation_step(
@@ -974,7 +971,7 @@ machine instantiate_quantified_citations_step(
     ensures result.next_node_count <= nodes.length
     ensures result.count <= instances_out.length
     terminates by quantified_count - quantified_index {
-    match quantified_index < quantified_count && instance_count < |ds|::MAX_QUANTIFIED_INSTANCES && instance_count < instances_out.length {
+    match quantified_index < quantified_count && instance_count < instances_out.length {
         false -> |ds|::InstantiationResult { count: instance_count, next_node_count: node_count },
         true -> {
             let after_one: |ds|::InstantiationResult = instantiate_single_citation_step(
@@ -1010,14 +1007,29 @@ public machine instantiate_quantified_citations(
     subterm_count: u64,
     quantified: @[|ds|::QuantifiedCitation],
     quantified_count: u64,
-    instances_out: @mutable [u64]
+    instances_out: @mutable |dyn|::DynamicBuffer<u64>
 ) -> |ds|::InstantiationResult
     requires node_count <= nodes.length
     requires subterm_count <= subterms.length
     requires quantified_count <= quantified.length
     ensures result.next_node_count <= nodes.length
     ensures result.count <= instances_out.length {
-    instantiate_quantified_citations_step(nodes, node_count, subterms, subterm_count, quantified, quantified_count, 0u64, instances_out, 0u64)
+    // Each result consumes at least one newly appended application node.
+    match |dyn|::ensure_len_zeroed_in_place::<u64>(instances_out, nodes.length - node_count) {
+        false -> |ds|::InstantiationResult { count: 0u64, next_node_count: node_count },
+        true ->
+            instantiate_quantified_citations_step(
+                nodes,
+                node_count,
+                subterms,
+                subterm_count,
+                quantified,
+                quantified_count,
+                0u64,
+                |dyn|::as_mut_slice::<u64>(instances_out),
+                0u64
+            )
+    }
 }
 
 // ---------------------------------------------------------------------------
