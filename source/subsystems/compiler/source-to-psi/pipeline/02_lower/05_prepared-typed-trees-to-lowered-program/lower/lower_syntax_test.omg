@@ -178,17 +178,6 @@ machine test_set_machine(
     }
 }
 
-machine resolve_builtin_carrier(
-    pool: @mutable |tside|::TypePool,
-    builtin_type: u32
-) -> u32
-    reaches |vm|::OsPageMemory {
-    transition builtin_type == |tside|::TYPE_NONE {
-        true -> |tside|::intern_boolean(pool, 8),
-        false -> builtin_type
-    }
-}
-
 machine test_make_substitution(
 ) -> |instance_types|::Substitution
     reaches |vm|::OsPageMemory
@@ -235,18 +224,6 @@ machine make_span(
 ) -> |rel|::PageHandleSpan
     requires slot < |exprs|::EXPRESSION_CAPACITY && count <= 4294967295u64 {
     |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
-}
-
-machine test_type_u16(
-    value: u32
-) -> u16
-    crashes? Trap {
-    match value <= 65535u32 {
-        true -> value as u16,
-        false -> {
-            crash Trap;
-        }
-    }
 }
 
 public machine test_machine_supply_precedes_instance_emission()
@@ -1254,17 +1231,10 @@ machine set_sym_type(
 )
     crashes? Trap {
     require_ok(sym_id > 0u32);
-    match sym_id > 0u32 {
+    let slot: u64 = (sym_id - 1u32) as u64;
+    match slot < |tside|::MAX_TYPED_SYMBOLS {
         true -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < |tside|::MAX_TYPED_SYMBOLS {
-                true -> {
-                    |tside|::sym_types_set(typed, slot, type_id);
-                },
-                false -> {
-                    crash Trap;
-                }
-            };
+            |tside|::sym_types_set(typed, slot, type_id);
         },
         false -> {
             crash Trap;

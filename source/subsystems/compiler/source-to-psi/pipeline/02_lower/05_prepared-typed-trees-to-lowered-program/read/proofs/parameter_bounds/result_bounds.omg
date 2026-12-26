@@ -1581,16 +1581,8 @@ public machine constrain(
                         |dyn|::CreateOutcome::Ok { buffer } -> {
                             mutable pending_buf: |dyn|::DynamicBuffer<bool8> = move buffer;
                             let slice: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable pending_buf);
-                            let ok: bool8 = match id <= slice.length {
-                                false -> {
-                                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
-                                    false
-                                },
-                                true -> {
-                                    slice[id - 1] = true;
-                                    walk(source, tables, resolved, typed, prepared, target, generation, id, slice, true, program)
-                                }
-                            };
+                            slice[id - 1] = true;
+                            let ok: bool8 = walk(source, tables, resolved, typed, prepared, target, generation, id, slice, true, program);
                             |dyn|::release::<bool8>(move pending_buf);
                             ok
                         }

@@ -1168,12 +1168,7 @@ machine retain_disjunction(
     transition complete && start < end_count && start < program.field_bounds.length {
         true -> {
             let mut_slice_1: @mutable [|ir|::FieldBound] = |ir|::field_bounds_mut_slice(program);
-            match start < mut_slice_1.length {
-                true -> {
-                    mut_slice_1[start].case_group_count = end_count - start;
-                },
-                false -> {}
-            };
+            mut_slice_1[start].case_group_count = end_count - start;
             true
         },
         false -> {
