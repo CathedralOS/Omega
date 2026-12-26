@@ -15,6 +15,24 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[derive(Clone, Copy)]
+struct FileFactKey<'a> {
+    origin: SourceOrigin,
+    resolution_stratum: SourceResolutionStratum,
+    package_identity: Option<PackageKeyIdentity>,
+    path: &'a std::path::Path,
+    package_root: &'a std::path::Path,
+    source: &'a Arc<str>,
+}
+
+#[derive(Clone, Copy)]
+struct SourceInstanceMetadata {
+    package_identity: Option<PackageKeyIdentity>,
+    origin: SourceOrigin,
+    resolution_stratum: SourceResolutionStratum,
+    dependency_scope: DependencyScope,
+}
+
 pub(super) fn hash_file_facts(
     origin: SourceOrigin,
     resolution_stratum: SourceResolutionStratum,
@@ -118,12 +136,7 @@ impl CheckedInstanceIndex {
         files: &[Arc<AdmittedSource>],
         hash: u64,
         dependency_scope: DependencyScope,
-        origin: SourceOrigin,
-        resolution_stratum: SourceResolutionStratum,
-        package_identity: Option<PackageKeyIdentity>,
-        path: &std::path::Path,
-        package_root: &std::path::Path,
-        source: &Arc<str>,
+        key: FileFactKey<'_>,
     ) -> usize {
         let mask = self.buckets.len() - 1;
         let mut bucket = (hash as usize) & mask;
@@ -132,13 +145,13 @@ impl CheckedInstanceIndex {
             if self.hashes[slot] == hash {
                 let file = &files[slot].file;
                 if file.dependency_scope == dependency_scope
-                    && file.origin == origin
-                    && file.resolution_stratum == resolution_stratum
-                    && file.package_identity == package_identity
-                    && file.source.len() == source.len()
-                    && paths_equal(&file.path, path)
-                    && paths_equal(&file.package_root, package_root)
-                    && same_source(&file.source, source)
+                    && file.origin == key.origin
+                    && file.resolution_stratum == key.resolution_stratum
+                    && file.package_identity == key.package_identity
+                    && file.source.len() == key.source.len()
+                    && paths_equal(&file.path, key.path)
+                    && paths_equal(&file.package_root, key.package_root)
+                    && same_source(&file.source, key.source)
                 {
                     break;
                 }
@@ -148,33 +161,17 @@ impl CheckedInstanceIndex {
         bucket
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn find_latest_hashed(
         &self,
         files: &[Arc<AdmittedSource>],
         hash: u64,
         dependency_scope: DependencyScope,
-        origin: SourceOrigin,
-        resolution_stratum: SourceResolutionStratum,
-        package_identity: Option<PackageKeyIdentity>,
-        path: &std::path::Path,
-        package_root: &std::path::Path,
-        source: &Arc<str>,
+        key: FileFactKey<'_>,
     ) -> Option<SourceId> {
         if self.buckets.is_empty() {
             return None;
         }
-        let bucket = self.find_slot(
-            files,
-            hash,
-            dependency_scope,
-            origin,
-            resolution_stratum,
-            package_identity,
-            path,
-            package_root,
-            source,
-        );
+        let bucket = self.find_slot(files, hash, dependency_scope, key);
         self.buckets[bucket].map(|handle| SourceId(self.base_offset + (handle.get() as usize - 1)))
     }
 
@@ -193,12 +190,14 @@ impl CheckedInstanceIndex {
             files,
             hash,
             file.dependency_scope,
-            file.origin,
-            file.resolution_stratum,
-            file.package_identity,
-            &file.path,
-            &file.package_root,
-            &file.source,
+            FileFactKey {
+                origin: file.origin,
+                resolution_stratum: file.resolution_stratum,
+                package_identity: file.package_identity,
+                path: &file.path,
+                package_root: &file.package_root,
+                source: &file.source,
+            },
         );
         self.buckets[bucket] = NonZeroU32::new(
             u32::try_from(local_slot + 1).expect("source catalogue fits in u32 handles"),
@@ -254,17 +253,7 @@ impl FileFactShard {
         self.buckets = buckets;
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn find(
-        &self,
-        hash: u64,
-        origin: SourceOrigin,
-        resolution_stratum: SourceResolutionStratum,
-        package_identity: Option<PackageKeyIdentity>,
-        path: &std::path::Path,
-        package_root: &std::path::Path,
-        source: &Arc<str>,
-    ) -> Option<Arc<SharedFileFacts>> {
+    fn find(&self, hash: u64, key: FileFactKey<'_>) -> Option<Arc<SharedFileFacts>> {
         if self.buckets.is_empty() {
             return None;
         }
@@ -274,13 +263,13 @@ impl FileFactShard {
             let slot = handle.get() as usize - 1;
             if self.hashes[slot] == hash {
                 let candidate = &self.entries[slot];
-                if candidate.origin == origin
-                    && candidate.resolution_stratum == resolution_stratum
-                    && candidate.package_identity == package_identity
-                    && candidate.source.len() == source.len()
-                    && paths_equal(&candidate.path, path)
-                    && paths_equal(&candidate.package_root, package_root)
-                    && same_source(&candidate.source, source)
+                if candidate.origin == key.origin
+                    && candidate.resolution_stratum == key.resolution_stratum
+                    && candidate.package_identity == key.package_identity
+                    && candidate.source.len() == key.source.len()
+                    && paths_equal(&candidate.path, key.path)
+                    && paths_equal(&candidate.package_root, key.package_root)
+                    && same_source(&candidate.source, key.source)
                 {
                     return Some(Arc::clone(candidate));
                 }
@@ -293,12 +282,14 @@ impl FileFactShard {
     fn insert_or_get(&mut self, hash: u64, facts: Arc<SharedFileFacts>) -> Arc<SharedFileFacts> {
         if let Some(existing) = self.find(
             hash,
-            facts.origin,
-            facts.resolution_stratum,
-            facts.package_identity,
-            &facts.path,
-            &facts.package_root,
-            &facts.source,
+            FileFactKey {
+                origin: facts.origin,
+                resolution_stratum: facts.resolution_stratum,
+                package_identity: facts.package_identity,
+                path: &facts.path,
+                package_root: &facts.package_root,
+                source: &facts.source,
+            },
         ) {
             return existing;
         }
@@ -319,7 +310,6 @@ impl FileFactShard {
 }
 
 impl SharedFileFactLedger {
-    #[allow(clippy::too_many_arguments)]
     fn resolve_or_admit_hashed(
         &self,
         hash: u64,
@@ -327,21 +317,26 @@ impl SharedFileFactLedger {
         path: PathBuf,
         source: Arc<str>,
         package_root: PathBuf,
-        package_identity: Option<PackageKeyIdentity>,
-        origin: SourceOrigin,
-        resolution_stratum: SourceResolutionStratum,
-        dependency_scope: DependencyScope,
+        metadata: SourceInstanceMetadata,
     ) -> AdmittedSource {
+        let SourceInstanceMetadata {
+            package_identity,
+            origin,
+            resolution_stratum,
+            dependency_scope,
+        } = metadata;
         let shard_index = (hash as usize) & (FILE_FACT_SHARD_COUNT - 1);
         if let Ok(guard) = self.shards[shard_index].read()
             && let Some(facts) = guard.find(
                 hash,
-                origin,
-                resolution_stratum,
-                package_identity,
-                &path,
-                &package_root,
-                &source,
+                FileFactKey {
+                    origin,
+                    resolution_stratum,
+                    package_identity,
+                    path: &path,
+                    package_root: &package_root,
+                    source: &source,
+                },
             )
         {
             return AdmittedSource {
@@ -392,42 +387,22 @@ impl SharedFileFactLedger {
         admitted
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn prepare_hashed(
-        &self,
-        hash: u64,
-        path: &std::path::Path,
-        source: &Arc<str>,
-        package_root: &std::path::Path,
-        package_identity: Option<PackageKeyIdentity>,
-        origin: SourceOrigin,
-        resolution_stratum: SourceResolutionStratum,
-    ) {
+    fn prepare_hashed(&self, hash: u64, key: FileFactKey<'_>) {
         let shard_index = (hash as usize) & (FILE_FACT_SHARD_COUNT - 1);
         if let Ok(guard) = self.shards[shard_index].read()
-            && guard
-                .find(
-                    hash,
-                    origin,
-                    resolution_stratum,
-                    package_identity,
-                    path,
-                    package_root,
-                    source,
-                )
-                .is_some()
+            && guard.find(hash, key).is_some()
         {
             return;
         }
         let file = SourceFile {
             source_id: SourceId(0),
-            path: Box::from(path),
-            package_root: Box::from(package_root),
-            package_identity,
+            path: Box::from(key.path),
+            package_root: Box::from(key.package_root),
+            package_identity: key.package_identity,
             dependency_scope: DependencyScope::Product,
-            origin,
-            resolution_stratum,
-            source: Arc::clone(source),
+            origin: key.origin,
+            resolution_stratum: key.resolution_stratum,
+            source: Arc::clone(key.source),
         };
         let admitted = AdmittedSource::new(file);
         let facts = Arc::new(SharedFileFacts {
@@ -565,28 +540,17 @@ impl SourceCatalogue {
         true
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn find_checked_instance_hashed(
         &self,
         instance_hash: u64,
         dependency_scope: DependencyScope,
-        origin: SourceOrigin,
-        resolution_stratum: SourceResolutionStratum,
-        package_identity: Option<PackageKeyIdentity>,
-        path: &std::path::Path,
-        package_root: &std::path::Path,
-        source: &Arc<str>,
+        key: FileFactKey<'_>,
     ) -> Option<SourceId> {
         if let Some(existing) = self.local_index.find_latest_hashed(
             &self.local_files,
             instance_hash,
             dependency_scope,
-            origin,
-            resolution_stratum,
-            package_identity,
-            path,
-            package_root,
-            source,
+            key,
         ) {
             return Some(existing);
         }
@@ -595,29 +559,20 @@ impl SourceCatalogue {
                 &prefix.files,
                 instance_hash,
                 dependency_scope,
-                origin,
-                resolution_stratum,
-                package_identity,
-                path,
-                package_root,
-                source,
+                key,
             )
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn append_checked_instance_hashed(
         &mut self,
-        base_hash: u64,
-        instance_hash: u64,
+        hashes: (u64, u64),
         path: PathBuf,
         source: Arc<str>,
         package_root: PathBuf,
-        package_identity: Option<PackageKeyIdentity>,
-        origin: SourceOrigin,
-        resolution_stratum: SourceResolutionStratum,
-        dependency_scope: DependencyScope,
+        metadata: SourceInstanceMetadata,
     ) -> SourceId {
+        let (base_hash, instance_hash) = hashes;
         let source_id = SourceId(self.len());
         let admitted = self.file_facts.resolve_or_admit_hashed(
             base_hash,
@@ -625,10 +580,7 @@ impl SourceCatalogue {
             path,
             source,
             package_root,
-            package_identity,
-            origin,
-            resolution_stratum,
-            dependency_scope,
+            metadata,
         );
         self.local_files.push(Arc::new(admitted));
         self.local_index
@@ -639,7 +591,6 @@ impl SourceCatalogue {
     /// Pre-compute pure file facts (BLAKE3 digest, bundled classification, and
     /// logical filename) into the sharded fact ledger so parallel callers can
     /// hash large source frontiers concurrently before sequential admission.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_file_fact(
         &self,
         path: &std::path::Path,
@@ -659,12 +610,14 @@ impl SourceCatalogue {
         );
         self.file_facts.prepare_hashed(
             base_hash,
-            path,
-            source,
-            package_root,
-            package_identity,
-            origin,
-            resolution_stratum,
+            FileFactKey {
+                origin,
+                resolution_stratum,
+                package_identity,
+                path,
+                package_root,
+                source,
+            },
         );
     }
 
@@ -686,6 +639,12 @@ impl SourceCatalogue {
         }
         resolution_stratum.directory_namespace(&path, &package_root)?;
         let source = source.into();
+        let metadata = SourceInstanceMetadata {
+            package_identity,
+            origin,
+            resolution_stratum,
+            dependency_scope,
+        };
         let deduplicatable = resolution_stratum
             != SourceResolutionStratum::CurrentActivationExtension
             && !(origin == SourceOrigin::User && package_identity.is_none());
@@ -706,12 +665,14 @@ impl SourceCatalogue {
             if let Some(existing) = self.find_checked_instance_hashed(
                 instance_hash,
                 dependency_scope,
-                origin,
-                resolution_stratum,
-                package_identity,
-                &path,
-                &package_root,
-                &source,
+                FileFactKey {
+                    origin,
+                    resolution_stratum,
+                    package_identity,
+                    path: &path,
+                    package_root: &package_root,
+                    source: &source,
+                },
             ) {
                 if selection.source_is_selected(existing) {
                     return Ok(&selection
@@ -723,15 +684,11 @@ impl SourceCatalogue {
                 existing
             } else {
                 self.append_checked_instance_hashed(
-                    base_hash,
-                    instance_hash,
+                    (base_hash, instance_hash),
                     path,
                     source,
                     package_root,
-                    package_identity,
-                    origin,
-                    resolution_stratum,
-                    dependency_scope,
+                    metadata,
                 )
             }
         } else {
@@ -765,38 +722,32 @@ impl SourceCatalogue {
             }
             if !deduplicatable {
                 self.append_checked_instance_hashed(
-                    base_hash,
-                    instance_hash,
+                    (base_hash, instance_hash),
                     path,
                     source,
                     package_root,
-                    package_identity,
-                    origin,
-                    resolution_stratum,
-                    dependency_scope,
+                    metadata,
                 )
             } else if let Some(existing) = self.find_checked_instance_hashed(
                 instance_hash,
                 dependency_scope,
-                origin,
-                resolution_stratum,
-                package_identity,
-                &path,
-                &package_root,
-                &source,
+                FileFactKey {
+                    origin,
+                    resolution_stratum,
+                    package_identity,
+                    path: &path,
+                    package_root: &package_root,
+                    source: &source,
+                },
             ) {
                 existing
             } else {
                 self.append_checked_instance_hashed(
-                    base_hash,
-                    instance_hash,
+                    (base_hash, instance_hash),
                     path,
                     source,
                     package_root,
-                    package_identity,
-                    origin,
-                    resolution_stratum,
-                    dependency_scope,
+                    metadata,
                 )
             }
         };
@@ -825,15 +776,16 @@ impl SourceCatalogue {
         );
         let instance_hash = hash_checked_instance_from_base(base_hash, occurrence.dependency_scope);
         let admitted = self.append_checked_instance_hashed(
-            base_hash,
-            instance_hash,
+            (base_hash, instance_hash),
             occurrence.path.to_path_buf(),
             Arc::clone(&occurrence.source),
             occurrence.package_root.to_path_buf(),
-            occurrence.package_identity,
-            occurrence.origin,
-            occurrence.resolution_stratum,
-            occurrence.dependency_scope,
+            SourceInstanceMetadata {
+                package_identity: occurrence.package_identity,
+                origin: occurrence.origin,
+                resolution_stratum: occurrence.resolution_stratum,
+                dependency_scope: occurrence.dependency_scope,
+            },
         );
         Ok(self.activate_instance(selection, admitted))
     }

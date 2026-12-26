@@ -654,32 +654,13 @@ impl SourceMap {
         package_identity: Option<PackageKeyIdentity>,
         origin: SourceOrigin,
     ) -> &SourceFile {
-        self.add_with_metadata_and_resolution_stratum(
-            path,
-            source,
-            package_root,
-            package_identity,
-            origin,
-            SourceResolutionStratum::Base,
-        )
-    }
-
-    pub fn add_with_metadata_and_resolution_stratum(
-        &mut self,
-        path: PathBuf,
-        source: String,
-        package_root: PathBuf,
-        package_identity: Option<PackageKeyIdentity>,
-        origin: SourceOrigin,
-        resolution_stratum: SourceResolutionStratum,
-    ) -> &SourceFile {
         self.add_checked_instance(
             path,
             source,
             package_root,
             package_identity,
             origin,
-            resolution_stratum,
+            SourceResolutionStratum::Base,
             DependencyScope::Product,
         )
     }
