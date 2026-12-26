@@ -508,7 +508,11 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
         }
         if removed_count > 0 {
             self.len -= removed_count;
-            self.chunks.retain(|chunk| !chunk.is_empty());
+            // Only touched chunks can have become empty. A single field
+            // replacement must not scan the entire resident table.
+            self.chunks
+                .extract_if(start.0..=last_chunk, |chunk| chunk.is_empty())
+                .for_each(drop);
             true
         } else {
             false
@@ -681,6 +685,21 @@ pub(crate) fn cmp_scalar_runtime_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn range_pruning_drops_only_empty_chunks_between_partial_endpoints() {
+        let mut map = FlatOrderedMap::new();
+        for key in 0..512 {
+            map.insert(key, key);
+        }
+        assert!(map.remove_matching_in_range(73..409, |key, _| *key != 260));
+        assert_eq!(map.len(), 177);
+        assert!(map.chunks.iter().all(|chunk| !chunk.is_empty()));
+        assert!(map.keys().copied().eq((0..73).chain([260]).chain(409..512)));
+        assert!(map.remove_matching_in_range(.., |_, _| true));
+        assert!(map.chunks.is_empty());
+        assert!(map.is_empty());
+    }
 
     #[test]
     fn ordered_chunk_split_range_and_removal_match_sorted_semantics() {
