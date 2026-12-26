@@ -5,10 +5,10 @@ use {omega}/language/core/authority/filesystem_authority.omg as auth;
 public boundary trait DirectoryHost {
     machine anchor(path: @[u8]) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation;
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery;
     machine open(root: i32, relative: @[u8], flags: u32, mode: u32) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation;
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery;
     machine read(fd: i32, bytes: @mutable [u8]) -> i64
         blocks?
         reaches |auth|::FilesystemContentRead;
@@ -23,12 +23,12 @@ public boundary trait DirectoryHost {
 public Unavailable satisfies DirectoryHost {
     machine anchor(path: @[u8]) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
         (-95)
     }
     machine open(root: i32, relative: @[u8], flags: u32, mode: u32) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
         (-95)
     }
     machine read(fd: i32, bytes: @mutable [u8]) -> i64

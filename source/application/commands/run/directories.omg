@@ -15,24 +15,23 @@ public data Roots {
 }
 
 public data Installation {
-    case Inactive;
-    case Refused;
+    case Absent;
     case Ready(roots: Roots);
 }
 
 public machine install(scope: @mutable |inputs|::Scope) -> Installation
-    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |vm|::OsPageMemory
     blocks?
     terminates? {
     transition {
-        scope.header.count == 0 && !|inputs|::retain(scope, ".::/", true) -> Installation::Refused,
+        scope.header.count == 0 && !|inputs|::retain(scope, ".::/", true) -> Installation::Absent,
         _ -> {
             let windows: bool8 = scope.windows;
             let saved: |inputs|::Scope = move $scope;
             $scope = |inputs|::empty(windows);
             let { windows as _, header, storage } = move saved;
             transition move storage {
-                |inputs|::Storage::Empty -> Installation::Refused,
+                |inputs|::Storage::Empty -> Installation::Absent,
                 |inputs|::Storage::Mapped { entries as buffered, names as paths } -> {
                     mutable entries: |db|::DynamicBuffer<|mounts|::MountEntry> = move buffered;
                     let opened: u64 = blocks? pin(
@@ -44,7 +43,7 @@ public machine install(scope: @mutable |inputs|::Scope) -> Installation
                         true -> Installation::Ready { roots: move roots },
                         false -> {
                             release_prefix(move roots, opened);
-                            Installation::Refused
+                            Installation::Absent
                         }
                     }
                 }
@@ -55,7 +54,7 @@ public machine install(scope: @mutable |inputs|::Scope) -> Installation
 
 machine pin(entries: @mutable [|mounts|::MountEntry], pool: @[u8], count: u64, index: u64) -> u64
     requires index <= count
-    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
     blocks?
     terminates by count - index {
     transition {
@@ -104,7 +103,7 @@ machine close_prefix(entries: @[|mounts|::MountEntry], count: u64)
 }
 
 public machine open(roots: @Roots, guest: @[u8], flags: u32, mode: u32) -> i32
-    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
     blocks? {
     let path: |mounts|::ResolveResult = |mounts|::mappings_resolve_entry_slice(
         @roots.header, |db|::as_slice::<|mounts|::MountEntry>(@roots.entries), |db|::as_slice::<u8>(@roots.paths), guest, false
@@ -124,8 +123,7 @@ public machine open(roots: @Roots, guest: @[u8], flags: u32, mode: u32) -> i32
 public machine finish(active: Installation)
     reaches |vm|::OsPageMemory {
     transition move active {
-        Installation::Inactive -> {},
-        Installation::Refused -> {},
+        Installation::Absent -> {},
         Installation::Ready { roots } -> release(move roots)
     }
 }

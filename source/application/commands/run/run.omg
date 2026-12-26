@@ -1052,7 +1052,7 @@ machine execute_guest(
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     guest: @mutable GuestArgumentsBuffers
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
     blocks?
     terminates? {
     let first: u64 = product_run.options.guest_first;
@@ -1073,9 +1073,9 @@ machine execute_guest(
                         || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64;
                     let active: |mounts|::Installation = match enabled {
                         true -> blocks? |mounts|::install(@mutable product_run.directories),
-                        false -> |mounts|::Installation::Inactive
+                        false -> |mounts|::Installation::Absent
                     };
-                    transition active in |mounts|::Installation::Refused {
+                    transition enabled && active in |mounts|::Installation::Absent {
                         true -> {
                             |mounts|::finish(move active);
                             |storage|::release_interpreter_state(move vm);
@@ -1123,7 +1123,7 @@ machine run_guest(
     manifest: @[u8],
     catalog_bufs: @mutable |storage|::CatalogBuffers
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
     blocks?
     terminates? {
     transition allocate_guest_arguments() {
@@ -1194,7 +1194,7 @@ machine execute_source(
     dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
     blocks?
     terminates? {
     let bindings: @[|native|::Published] = |frontend|::published_bindings(workspace);
