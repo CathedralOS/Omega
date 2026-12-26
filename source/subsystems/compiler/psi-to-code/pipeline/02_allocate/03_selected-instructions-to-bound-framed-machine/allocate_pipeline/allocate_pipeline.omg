@@ -9262,8 +9262,8 @@ machine allocate_with_scratch_full(
                                         let invalid_pair: bool8 = (inst.high_result_vreg as u64) != 0 && (inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT
                                             || (inst.destination_vreg as u64) == 0 || (inst.high_result_vreg as u64) == (inst.destination_vreg as u64));
                                         let invalid_storage: bool8 = inst.result_storage_bytes != 0 && (inst.result_storage_bytes > state.result_storage_bytes
-                                            || hidden == |bound_ir|::PHYS_REG_NONE
-                                            || inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || (inst.high_result_vreg as u64) != 0 || (inst.destination_vreg as u64) == 0);
+                                            || hidden == |bound_ir|::PHYS_REG_NONE || inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || (inst.high_result_vreg as u64) != 0
+                                            || (inst.destination_vreg as u64) == 0);
                                         mutable displacement: u32 = inst.memory_offset;
                                         transition !has_home(
                                                 state,
@@ -9925,9 +9925,9 @@ machine allocate_with_scratch_full(
                 let func_entry_block_id: u64 = func.entry_block_id;
                 let func_parameter_count: u64 = func.parameter_count;
                 let func_indirect_result: bool8 = func.indirect_result;
-                transition func.parameter_start > carriers.length || func.parameter_count > carriers.length - func.parameter_start
-                        || func_blocks_len == 0u64 || func_blocks_start > source.block_count || func_blocks_len > source.block_count - func_blocks_start
-                        || func_blocks_start > |selected_ir|::MAX_SELECTED_BLOCKS || func_blocks_len > |selected_ir|::MAX_SELECTED_BLOCKS - func_blocks_start {
+                transition func.parameter_start > carriers.length || func.parameter_count > carriers.length - func.parameter_start || func_blocks_len == 0u64
+                        || func_blocks_start > source.block_count || func_blocks_len > source.block_count - func_blocks_start || func_blocks_start > |selected_ir|::MAX_SELECTED_BLOCKS
+                        || func_blocks_len > |selected_ir|::MAX_SELECTED_BLOCKS - func_blocks_start {
                     true -> AllocStepResult {
                             status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN,
                             site: func_index

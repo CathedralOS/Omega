@@ -160,7 +160,8 @@ public machine pack_word(
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     transition {
-        plan.count > rows.length || plan.bytes > 16 || values.length != plan.count || plan.low_count == 0 || plan.low_count > plan.count -> |selected|::MAX_SELECTED_VREGS,
+        plan.count > rows.length || plan.bytes > 16 || values.length != plan.count || plan.low_count == 0 || plan.low_count > plan.count ->
+            |selected|::MAX_SELECTED_VREGS,
         !upper ->
             combine(
                 rows,
@@ -228,8 +229,7 @@ public machine pack_word(
         transition {
             remaining == 0 -> previous,
             index >= values.length -> |selected|::MAX_SELECTED_VREGS,
-            index >= rows.length || (values[index] as u64) >= |selected|::MAX_SELECTED_VREGS ->
-                |selected|::MAX_SELECTED_VREGS,
+            index >= rows.length || (values[index] as u64) >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
             _ -> {
                 mutable next: u64 = start;
                 let unsigned: u8 = |ir|::integer_type(|ir|::integer_bits(rows[index].scalar_type), false);
@@ -357,8 +357,8 @@ public machine unpack(
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
-    plan.count <= rows.length && plan.bytes <= 16 && raw < |selected|::MAX_SELECTED_VREGS && (plan.low_count == plan.count || raw + 1 < |selected|::MAX_SELECTED_VREGS) && destination <= raw
-        && plan.count > 0 && plan.count <= raw - destination && project(
+    plan.count <= rows.length && plan.bytes <= 16 && raw < |selected|::MAX_SELECTED_VREGS && (plan.low_count == plan.count || raw + 1 < |selected|::MAX_SELECTED_VREGS)
+        && destination <= raw && plan.count > 0 && plan.count <= raw - destination && project(
         rows,
         plan,
         out,
@@ -401,8 +401,7 @@ public machine unpack(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            index >= rows.length || destination >= |selected|::MAX_SELECTED_VREGS || raw >= |selected|::MAX_SELECTED_VREGS ->
-                false,
+            index >= rows.length || destination >= |selected|::MAX_SELECTED_VREGS || raw >= |selected|::MAX_SELECTED_VREGS -> false,
             _ -> {
                 mutable next: u64 = match plan.low_count < plan.count {
                     true -> raw + 2,

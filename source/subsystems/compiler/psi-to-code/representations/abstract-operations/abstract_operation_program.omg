@@ -379,8 +379,7 @@ public machine scalar_type_span_valid(
     ensures !result || ((span.start as u64) <= types.length && (span.count as u64) <= types.length - (span.start as u64)) {
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
-    start <= types.length && count <= types.length - start && pool.count <= types.length && start <= pool.count
-        && count <= pool.count - start
+    start <= types.length && count <= types.length - start && pool.count <= types.length && start <= pool.count && count <= pool.count - start
 }
 
 public machine append_scalar_types(

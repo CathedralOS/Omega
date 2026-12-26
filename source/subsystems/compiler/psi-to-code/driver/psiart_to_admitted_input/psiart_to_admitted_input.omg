@@ -1984,7 +1984,7 @@ machine append_result_types(
     let invalid: |abstract_ir|::ScalarTypeSpanResult = |abstract_ir|::ScalarTypeSpanResult { .. };
     transition {
         start > storage.length || count > storage.length - start || start > 4294967295u64 || count > 4294967295u64 -> invalid,
-        record.reference && count != 1 -> invalid,
+        record.reference && (count != 1 || start >= storage.length) -> invalid,
         !record.reference && count > 0 && (record.first > fields.length || count > fields.length - record.first) -> invalid,
         _ -> {
             match count > 0 {
@@ -3790,7 +3790,8 @@ public machine inspect_saved_program(
     let ext_count: u64 = external_imports.count;
     mutable ext_ids: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
     transition {
-        ext_count > external_imports.entries.length || ext_count > ext_ids.length || external_imports.has_process_exit -> BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
+        ext_count > external_imports.entries.length || ext_count > ext_ids.length || external_imports.has_process_exit ->
+            BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
         arch_for_profile(selected_profile) == 255 ->
             BlockTranslationStatus {
                 error_code: BRIDGE_ERR_UNSUPPORTED_PROFILE,

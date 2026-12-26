@@ -2128,7 +2128,14 @@ machine run_canonical_batches_with_arena(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(bt_types.length) {
-        |dyn|::CreateOutcome::Failed -> CanonicalNativeResult { admitted: false, failed_stage: STAGE_SELECT, status_code: |selected_ir|::SELECT_REFUSAL_CAPACITY, target_profile: selected_profile, .. },
+        |dyn|::CreateOutcome::Failed ->
+            CanonicalNativeResult {
+                admitted: false,
+                failed_stage: STAGE_SELECT,
+                status_code: |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                target_profile: selected_profile,
+                ..
+            },
         |dyn|::CreateOutcome::Ok { buffer } -> {
             mutable storage: |dyn|::DynamicBuffer<|selected_ir|::ParameterCarrier> = move buffer;
             let result: CanonicalNativeResult = run_canonical_batches_with_carriers(

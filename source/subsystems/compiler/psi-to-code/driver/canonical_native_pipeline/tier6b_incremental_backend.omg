@@ -4073,7 +4073,19 @@ public machine tier6b_run_incremental(
             && bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         reaches |vm|::OsPageMemory {
         match |dyn|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(bt_types.length) {
-            |dyn|::CreateOutcome::Failed -> tier6b_step_fail(failed_tier6b(summary, profile, src_input.entry_machine_id, total_fns, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, fn_idx), move buffers),
+            |dyn|::CreateOutcome::Failed ->
+                tier6b_step_fail(
+                    failed_tier6b(
+                        summary,
+                        profile,
+                        src_input.entry_machine_id,
+                        total_fns,
+                        |driver|::STAGE_SELECT,
+                        |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                        fn_idx
+                    ),
+                    move buffers
+                ),
             |dyn|::CreateOutcome::Ok { buffer } -> {
                 mutable storage: |dyn|::DynamicBuffer<|selected_ir|::ParameterCarrier> = move buffer;
                 let result: Tier6bStepOutcome = step_recompile_machine_with_carriers(

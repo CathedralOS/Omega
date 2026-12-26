@@ -1534,9 +1534,22 @@ machine call_result(
         count <= 1 -> note_vreg_defined(state, base, b_use_owner, b_defined, b_count_block, b_use_counts),
         raw >= MAX_TRACKED_VREGS || plan.count != count -> false,
         plan.indirect ->
-            |indirect|::project(record_rows, plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, raw, base)
-                && define_fields(state, base, count, b_use_owner, b_defined, b_count_block, b_use_counts),
-        !|record|::unpack(record_rows, plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, raw, base) -> false,
+            |indirect|::project(
+                record_rows,
+                plan,
+                out,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                raw,
+                base
+            ) && define_fields(state, base, count, b_use_owner, b_defined, b_count_block, b_use_counts),
+        !|record|::unpack(record_rows, plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, raw, base) ->
+            false,
         _ -> {
             match plan.low_count < count && out.vreg_count <= raw + 1 {
                 true -> {
@@ -9596,8 +9609,7 @@ machine select_functions_loop(
                         |selected_ir|::SELECT_REFUSAL_CAPACITY,
                         function_cursor
                     ),
-                !|abstract_ir|::scalar_type_span_valid(scalar_types, scalar_type_bytes, fn_entry.signature.scalar_params) || param_start > scalar_type_bytes.length || count > scalar_type_bytes.length - param_start
-                        || param_start > carriers.length || count > carriers.length - param_start || count >= MAX_TRACKED_VREGS ->
+                !|abstract_ir|::scalar_type_span_valid(scalar_types, scalar_type_bytes, fn_entry.signature.scalar_params) || param_start > scalar_type_bytes.length || count > scalar_type_bytes.length - param_start || param_start > carriers.length || count > carriers.length - param_start || count >= MAX_TRACKED_VREGS ->
                     record_select_refusal(
                         out_selected,
                         si_functions,
@@ -9761,7 +9773,11 @@ machine select_functions_loop(
                                         storage_id: fn_header.next_storage_id,
                                         ..
                                     };
-                                    transition select_parameter_carriers(@scalar_type_bytes[param_start..param_start + count], @mutable carriers[param_start..param_start + count], 0) {
+                                    transition select_parameter_carriers(
+                                            @scalar_type_bytes[param_start..param_start + count],
+                                            @mutable carriers[param_start..param_start + count],
+                                            0
+                                        ) {
                                         false ->
                                             record_select_refusal(
                                                 out_selected,
@@ -10895,7 +10911,20 @@ public machine project_indirect_result(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    |indirect|::project(record_rows, plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, pointer, destination)
+    |indirect|::project(
+        record_rows,
+        plan,
+        out,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        pointer,
+        destination
+    )
 }
 
 public machine clamp_saturating_word(
