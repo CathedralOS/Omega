@@ -2,6 +2,8 @@ use commands/run/directories.omg as roots;
 use commands/run/files.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/time/time_host.omg;
+use {system}/time/time.omg;
+use {omega_interpreter}/engine/clock.omg as host_clock;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -45,6 +47,15 @@ machine drive(
     transition event {
         |engine|::RunEvent::Filesystem -> {
             transition blocks? |files|::answer(active, table, artifact, vm) {
+                false -> |engine|::RunEvent::SynchronizationRefused,
+                true -> {
+                    let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm);
+                    blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
+                }
+            }
+        },
+        |engine|::RunEvent::ReadClock -> {
+            transition answer_clock(vm) {
                 false -> |engine|::RunEvent::SynchronizationRefused,
                 true -> {
                     let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm);
@@ -109,6 +120,26 @@ machine drain(
                 false -> |err|::ErrorConsole::write(output)
             };
             |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm)
+        }
+    }
+}
+
+machine answer_clock(
+    vm: @mutable |storage|::InterpreterState
+) -> bool8
+    reaches |time_host|::TimeHost + |vmem|::OsPageMemory {
+    transition {
+        !vm.pending_clock.active -> false,
+        vm.pending_clock.wall -> {
+            let now: |time|::SystemTime = |time|::system_time_now();
+            match now.seconds_since_unix_epoch >= 0 {
+                true -> |host_clock|::supply(vm, now.seconds_since_unix_epoch as u64, now.subsecond_nanoseconds),
+                false -> false
+            }
+        },
+        _ -> {
+            let now: |time|::Instant = |time|::instant_now();
+            |host_clock|::supply(vm, now.seconds, now.subsecond_nanoseconds)
         }
     }
 }

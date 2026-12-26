@@ -1,0 +1,237 @@
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+// Only explicit subtree requests enumerate directories. The import walk
+// still opens regular files on demand and never follows a link as a parent.
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {source_acquisition_selection}/selection.omg;
+use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as policy;
+use {cli_options}/subcommands.omg as tokens;
+use {omega_source}/source_encoding.omg as src;
+use project_build/planning/staged_entry.omg as staged;
+
+machine depth(path: @[u8], offset: u64, count: u64) -> u64
+    requires offset <= path.length
+    terminates by path.length - offset {
+    transition {
+        offset == path.length -> count,
+        path[offset] == 47 || path[offset] == 92 -> depth(path, offset + 1, count +| 1),
+        _ -> depth(path, offset + 1, count)
+    }
+}
+
+machine length(path: @[u8], offset: u64) -> u64
+    requires offset <= path.length
+    terminates by path.length - offset {
+    transition {
+        offset == path.length || path[offset] == 0 -> offset,
+        _ -> length(path, offset + 1)
+    }
+}
+
+// The staged root is canonical, while selected names use slash separators
+// on all hosts. Windows can report those separators as backslashes.
+machine same_path(left: @[u8], right: @[u8], index: u64, windows: bool8) -> bool8
+    requires index <= left.length
+    terminates by left.length - index {
+    transition {
+        left.length != right.length -> false,
+        index == left.length -> true,
+        left[index] != right[index] && !(windows && left[index] == 47 && right[index] == 92) -> false,
+        _ -> same_path(left, right, index + 1, windows)
+    }
+}
+
+// Check both the authored target and the final canonical path. An in-root
+// spelling alone says nothing about the targets of intervening links.
+public machine valid_link(path: @[u8], start: u64) -> bool8
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates? {
+    transition start > 0 && start < path.length && |bytes|::no_nul(path) {
+        false -> false,
+        true -> blocks? check_target(path, start)
+    }
+}
+
+machine check_target(path: @[u8], start: u64) -> bool8
+    requires start > 0 && start < path.length && |bytes|::no_nul(path)
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates? {
+    mutable buffer: [u8; 4096];
+    let windows: bool8 = path[0] != 47;
+    transition blocks? |fs|::Filesystem::read_link(path as + |paths|::Path, @mutable buffer[..], 4096) {
+        |fs|::IoResult::Error { .. } -> false,
+        |fs|::IoResult::Ok { count } -> {
+            transition {
+                count >= buffer.length -> false,
+                |policy|::validate_in_root_symlink_from_dir_slice(depth(path, start, 0), @buffer[..count], windows) != |policy|::SYMLINK_OK -> false,
+                _ -> {
+                    match blocks? |fs|::Filesystem::canonicalize(path as + |paths|::Path, @mutable buffer[..]) {
+                        |fs|::UnitResult::Error { .. } -> false,
+                        |fs|::UnitResult::Ok -> {
+                            let end: u64 = length(@buffer[..], 0);
+                            transition {
+                                end == 0 || end >= buffer.length -> false,
+                                end <= start && (end == start - 1 || end == start) -> same_path(@path[..end], @buffer[..end], 0, windows),
+                                end < start -> false,
+                                _ -> same_path(@path[..start], @buffer[..start], 0, windows)
+                                    && |policy|::validate_in_root_symlink_from_dir_slice(0, @buffer[start..end], windows) == |policy|::SYMLINK_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_directory(path: @mutable [u8], start: u64, end: u64) -> bool8
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    transition |db|::allocate::<u8>(1) {
+        |db|::CreateOutcome::Failed -> false,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable pending: |db|::DynamicBuffer<u8> = move buffer;
+            let valid: bool8 = blocks? visit(path, start, end, @mutable pending);
+            |db|::release::<u8>(move pending);
+            valid
+        }
+    }
+}
+
+// Keep only pending directory names. Each cursor is closed before opening
+// the next one, including on rejection. NUL separates the checked names.
+machine visit(path: @mutable [u8], start: u64, end: u64, pending: @mutable |db|::DynamicBuffer<u8>) -> bool8
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    transition {
+        start == 0 || start >= end || end > path.length -> false,
+        _ -> {
+            transition blocks? open(@path[..end]) {
+                |fs|::OpenDirResult::Error { .. } -> false,
+                |fs|::OpenDirResult::Ok { directory } -> {
+                    mutable cursor: |fs|::ReadDir = move directory;
+                    let valid: bool8 = blocks? scan(@mutable cursor, path, start, end, pending);
+                    let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close_dir(move cursor);
+                    transition {
+                        !valid || !(closed in |fs|::UnitResult::Ok) -> false,
+                        |db|::len::<u8>(pending) == 0 -> true,
+                        _ -> {
+                            let next: u64 = pop(pending, path, start);
+                            blocks? visit(path, start, next, pending)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pop(pending: @mutable |db|::DynamicBuffer<u8>, path: @mutable [u8], start: u64) -> u64 {
+    let size: u64 = |db|::len::<u8>(pending);
+    let first: u64 = last_name(|db|::as_slice::<u8>(pending), size);
+    transition {
+        first == 0 || first >= size || start >= path.length || size - first > path.length - start -> 0,
+        !|db|::copy_bytes_range(|db|::as_slice::<u8>(pending), path, first, start, size - first) -> 0,
+        _ -> {
+            |db|::truncate::<u8>(pending, first - 1);
+            start + (size - first)
+        }
+    }
+}
+
+machine last_name(names: @[u8], end: u64) -> u64
+    terminates by end {
+    transition {
+        end == 0 || end > names.length -> 0,
+        names[end - 1] == 0 -> end,
+        _ -> last_name(names, end - 1)
+    }
+}
+
+machine open(path: @[u8]) -> |fs|::OpenDirResult
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks? {
+    transition |bytes|::no_nul(path) {
+        false -> |fs|::OpenDirResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+        true -> blocks? checked_open(path)
+    }
+}
+
+machine checked_open(path: @[u8]) -> |fs|::OpenDirResult
+    requires |bytes|::no_nul(path)
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks? {
+    // A queued directory may have been replaced since its parent was read.
+    mutable actual: [u8; 4096];
+    transition blocks? |fs|::Filesystem::canonicalize(path as + |paths|::Path, @mutable actual[..]) {
+        |fs|::UnitResult::Error { kind } -> |fs|::OpenDirResult::Error { kind: kind },
+        |fs|::UnitResult::Ok -> {
+            transition path.length > 0 && path.length < actual.length && actual[path.length] == 0
+                    && same_path(path, @actual[..path.length], 0, path[0] != 47) {
+                false -> |fs|::OpenDirResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+                true -> blocks? |fs|::Filesystem::open_dir(path as + |paths|::Path)
+            }
+        }
+    }
+}
+
+machine scan(cursor: @mutable |fs|::ReadDir, path: @mutable [u8], start: u64, end: u64, pending: @mutable |db|::DynamicBuffer<u8>) -> bool8
+    requires start > 0 && start < end && end <= path.length
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    transition blocks? |fs|::Filesystem::read_dir_next(cursor) {
+        |fs|::DirEntryResult::End -> true,
+        |fs|::DirEntryResult::Error { .. } -> false,
+        |fs|::DirEntryResult::Ok { entry } -> {
+            transition entry.name_len <= entry.name.length {
+                false -> false,
+                true -> {
+                    let name: @[u8] = @entry.name[..entry.name_len];
+                    let omit: bool8 = |tokens|::bytes_equal(name, ".") || |tokens|::bytes_equal(name, "..")
+                        || |policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, end - start, name);
+                    transition {
+                        !omit && !blocks? child(path, start, end, name, pending) -> false,
+                        _ -> blocks? scan(cursor, path, start, end, pending)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine child(path: @mutable [u8], start: u64, end: u64, name: @[u8], pending: @mutable |db|::DynamicBuffer<u8>) -> bool8
+    requires start > 0 && start < end && end <= path.length
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    transition {
+        !|selection|::snapshot_entry_name_is_canonical(name) || end == path.length -> false,
+        _ -> {
+            path[end] = path[start - 1];
+            let limit: u64 = |src|::append_bytes(path, end + 1, name);
+            transition limit > end && limit <= path.length && limit - end - 1 == name.length {
+                false -> false,
+                true -> {
+                    transition blocks? |staged|::metadata(@path[..limit]) {
+                        |fs|::MetadataResult::Error { .. } -> false,
+                        |fs|::MetadataResult::Ok { meta } -> {
+                            transition {
+                                |fs|::metadata_is_dir(@meta) -> |db|::push_in_place::<u8>(pending, 0) && |db|::extend_bytes_in_place(pending, @path[start..limit]),
+                                |fs|::metadata_is_symlink(@meta) -> blocks? valid_link(@path[..limit], start),
+                                _ -> |fs|::metadata_is_file(@meta)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

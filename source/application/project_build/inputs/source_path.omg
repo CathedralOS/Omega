@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Source inspection and rewriting share Build admission. The caller owns
 // the selected path bytes and decides how to read and check that source.
 use arguments/build_inputs.omg as capture;
@@ -21,7 +22,7 @@ public machine resolve(
     verbose: bool8,
     storage: @mutable [u8]
 ) -> Result
-    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory + |process|::StandardError
     blocks?
     terminates? {
     let host: u8 = |hosted|::HostTarget::profile();
