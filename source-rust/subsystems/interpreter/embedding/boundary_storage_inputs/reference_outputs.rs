@@ -319,7 +319,7 @@ pub(crate) fn stage(
                 .filter_map(|row| {
                     row.path.strip_prefix(output.path.as_slice()).map(|path| {
                         StructuralPathQualification {
-                            path: path.to_vec(),
+                            path: path.into(),
                             domain: row.domain,
                         }
                     })

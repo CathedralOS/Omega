@@ -1067,7 +1067,7 @@
 1 source-rust/subsystems/compiler/psi/types/descriptor_locations.rs
 6 source-rust/subsystems/compiler/psi/types/mod.rs
 1 source-rust/subsystems/compiler/psi/types/opaque_storage.rs
-4 source-rust/subsystems/compiler/psi/types/qualifications/mod.rs
+3 source-rust/subsystems/compiler/psi/types/qualifications/mod.rs
 1 source-rust/subsystems/compiler/psi/types/qualifications/requirements.rs
 12 source-rust/subsystems/compiler/psi/types/qualifications/scalar.rs
 4 source-rust/subsystems/compiler/psi/types/quotients.rs

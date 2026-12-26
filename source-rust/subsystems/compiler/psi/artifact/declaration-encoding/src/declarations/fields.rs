@@ -499,17 +499,17 @@ impl Field<Vec<terminal_psi::StructuralPathSegment>> for Path<DECLARED_LIFETIME_
     }
 }
 
-impl Field<Vec<terminal_psi::StructuralPathSegment>> for Path<QUALIFICATION_PATH> {
+impl Field<std::sync::Arc<[terminal_psi::StructuralPathSegment]>> for Path<QUALIFICATION_PATH> {
     fn write(
         writer: &mut Writer,
-        value: &Vec<terminal_psi::StructuralPathSegment>,
+        value: &std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
     ) -> Result<(), CodecError> {
         crate::places::encode_qualification_path(writer, value)
     }
     fn read(
         reader: &mut Reader<'_>,
-    ) -> Result<Vec<terminal_psi::StructuralPathSegment>, CodecError> {
-        crate::places::decode_qualification_path(reader)
+    ) -> Result<std::sync::Arc<[terminal_psi::StructuralPathSegment]>, CodecError> {
+        crate::places::decode_qualification_path(reader).map(Into::into)
     }
 }
 

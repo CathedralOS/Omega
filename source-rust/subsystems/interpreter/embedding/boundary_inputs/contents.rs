@@ -1462,9 +1462,10 @@ mod tests {
             let mut root = crate::TerminalStructuralValue::minted(44, record, Vec::new());
             root.projected_qualifications
                 .push(StructuralPathQualification {
-                    path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(
+                    path: [StructuralPathSegment::Field(TerminalIdentityIndex(
                         if control == 1 { 200 } else { 100 },
-                    ))],
+                    ))]
+                    .into(),
                     domain,
                 });
             if control == 2 {

@@ -117,7 +117,7 @@ fn forwarded_qualifications(
 ) -> bool {
     use terminal_psi::StructuralPathSegment::{Case, Field};
     output.iter().all(|proof| {
-        let [Case(case), Field(field), tail @ ..] = proof.path.as_slice() else {
+        let [Case(case), Field(field), tail @ ..] = proof.path.as_ref() else {
             return false;
         };
         *case == selected
@@ -126,7 +126,8 @@ fn forwarded_qualifications(
                     && source.is_some_and(|source| {
                         (tail.is_empty() && source.qualifications.contains(&proof.domain))
                             || source.projected_qualifications.iter().any(|qualification| {
-                                qualification.path == tail && qualification.domain == proof.domain
+                                qualification.path.as_ref() == tail
+                                    && qualification.domain == proof.domain
                             })
                     })
             })

@@ -1901,7 +1901,7 @@ mod tests {
 
     fn projection(index: u64) -> StructuralPathQualification {
         StructuralPathQualification {
-            path: vec![StructuralPathSegment::FixedIndex(index)],
+            path: [StructuralPathSegment::FixedIndex(index)].into(),
             domain: StructuralDomainId::new(1).unwrap(),
         }
     }

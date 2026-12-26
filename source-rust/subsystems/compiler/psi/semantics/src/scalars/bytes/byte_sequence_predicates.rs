@@ -589,7 +589,7 @@ pub fn byte_transfer_qualifications_hold(
         result
             .projected_qualifications
             .iter()
-            .map(|row| (row.path.as_slice(), &row.domain)),
+            .map(|row| (row.path.as_ref(), &row.domain)),
     ) {
         let mut matching = module
             .types

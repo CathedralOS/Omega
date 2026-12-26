@@ -140,7 +140,7 @@ impl Memberships {
             projected: rows[exact..]
                 .iter()
                 .map(|row| StructuralPathQualification {
-                    path: row.path[path.len()..].to_vec(),
+                    path: (&row.path[path.len()..]).into(),
                     domain: row.domain,
                 })
                 .collect(),
@@ -195,7 +195,7 @@ impl Memberships {
         // Lexicographic order keeps every extension of `path` right after it.
         let start = self
             .projected
-            .partition_point(|row| row.path.as_slice() < path);
+            .partition_point(|row| row.path.as_ref() < path);
         let rows = &self.projected[start..];
         Some(&rows[..rows.partition_point(|row| row.path.starts_with(path))])
     }
@@ -289,7 +289,7 @@ fn contains_projected_membership(
     let cmp = |membership: &StructuralPathQualification| {
         membership
             .path
-            .as_slice()
+            .as_ref()
             .cmp(path)
             .then_with(|| membership.domain.cmp(&domain))
     };

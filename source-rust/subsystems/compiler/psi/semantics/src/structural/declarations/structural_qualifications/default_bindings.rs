@@ -515,7 +515,7 @@ pub(super) fn validate_declared(
             memberships
                 .projected
                 .iter()
-                .map(|row| (row.path.as_slice(), row.domain)),
+                .map(|row| (row.path.as_ref(), row.domain)),
         );
         for (path, id) in rows {
             let Some(declared) = domain(module, id) else {
@@ -578,9 +578,9 @@ pub(super) fn displayed(
         .collect();
     let mut beneath = Vec::new();
     for row in &memberships.projected {
-        if row.path == [StructuralPathSegment::Referent] {
+        if row.path.as_ref() == [StructuralPathSegment::Referent] {
             shown.push((row.domain, DisplayedSubject::Referent));
-        } else if row.path == [StructuralPathSegment::AllElements] {
+        } else if row.path.as_ref() == [StructuralPathSegment::AllElements] {
             shown.push((row.domain, DisplayedSubject::AllElements));
         } else {
             beneath.push(row);

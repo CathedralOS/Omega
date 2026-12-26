@@ -813,10 +813,11 @@ mod tests {
         let source = module(1, 1, false, true);
         let target = module(7, 9, true, true);
         let projection = |module: &TerminalModule| StructuralPathQualification {
-            path: vec![
+            path: [
                 StructuralPathSegment::Field(module.types.structural_types[0].identity),
                 StructuralPathSegment::Referent,
-            ],
+            ]
+            .into(),
             domain: module.types.structural_domains[0].id,
         };
         let supplied = [projection(&source)];
@@ -936,9 +937,10 @@ mod tests {
             };
         let projection = |m: &TerminalModule| {
             vec![StructuralPathQualification {
-                path: vec![StructuralPathSegment::Field(
+                path: [StructuralPathSegment::Field(
                     m.types.structural_types[0].identity,
-                )],
+                )]
+                .into(),
                 domain: m.types.structural_domains[0].id,
             }]
         };
@@ -1075,11 +1077,11 @@ mod tests {
             .structural_domains
             .push(dup_domain);
         let projection = vec![terminal_psi::StructuralPathQualification {
-            path: vec![terminal_psi::StructuralPathSegment::Referent],
+            path: [terminal_psi::StructuralPathSegment::Referent].into(),
             domain: r_domain,
         }];
         let target_projection = vec![terminal_psi::StructuralPathQualification {
-            path: vec![terminal_psi::StructuralPathSegment::Referent],
+            path: [terminal_psi::StructuralPathSegment::Referent].into(),
             domain: p_domain,
         }];
         assert!(

@@ -25,10 +25,12 @@ pub use scalar::{
 
 use crate::StructuralPathSegment;
 use crate::TerminalIdentityIndex;
+use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use semantic_vocabulary::{
     ContentAlgebra, ContentProjectionExpression, ContentProjectionIdentity, DomainSemanticId,
     StructuralDomainId, StructuralTypeId,
 };
+use std::sync::Arc;
 
 /// Keep the same plan while linking its descriptions to this module's
 /// checked fields and functions. Erased fields keep their description
@@ -222,10 +224,43 @@ pub struct StructuralContentProjection {
     pub expression: ContentProjectionExpression,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StructuralPathQualification {
-    pub path: Vec<StructuralPathSegment>,
+    /// A projection is immutable once the declaration is formed. A target
+    /// placement and its semantic parameter can then share the same path.
+    pub path: Arc<[StructuralPathSegment]>,
     pub domain: StructuralDomainId,
+}
+
+// Write the path by value. Whether equal paths share an allocation must not
+// affect the recorded declaration or require a shared-identity lookup.
+impl Record for StructuralPathQualification {
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        output.record(|output| {
+            output.record(|output| {
+                output.sequence(self.path.len())?;
+                StructuralPathSegment::write_slice(&self.path, output)
+            })?;
+            self.domain.write(output)
+        })
+    }
+
+    fn read<C>(input: &mut RecordReader<'_, C>) -> Result<Self, RecordError> {
+        input.record(|input| {
+            Ok(Self {
+                path: input.record(|input| {
+                    let len = input.sequence::<StructuralPathSegment>()?;
+                    let allocation = std::alloc::Layout::array::<StructuralPathSegment>(len)
+                        .ok()
+                        .and_then(record_storage::shared_allocation_bytes)
+                        .ok_or_else(|| input.error("qualification path allocation overflow"))?;
+                    input.allocate(allocation)?;
+                    StructuralPathSegment::read_arc_slice(len, input)
+                })?,
+                domain: StructuralDomainId::read(input)?,
+            })
+        })
+    }
 }
 
 impl StructuralPathQualification {
@@ -288,18 +323,23 @@ impl StructuralPathQualification {
         destination: &mut Vec<Self>,
     ) {
         destination.reserve(whole.len() + projected.len());
-        for domain in whole {
-            destination.push(Self {
-                path: prefix.to_vec(),
-                domain: *domain,
-            });
+        if !whole.is_empty() {
+            let path = Arc::<[StructuralPathSegment]>::from(prefix);
+            destination.extend(whole.iter().map(|&domain| Self {
+                path: Arc::clone(&path),
+                domain,
+            }));
+        }
+        if prefix.is_empty() {
+            destination.extend_from_slice(projected);
+            return;
         }
         for row in projected {
             let mut path = Vec::with_capacity(prefix.len() + row.path.len());
             path.extend_from_slice(prefix);
             path.extend_from_slice(&row.path);
             destination.push(Self {
-                path,
+                path: path.into(),
                 domain: row.domain,
             });
         }
@@ -320,9 +360,11 @@ impl StructuralPathQualification {
             if let Some(suffix) = Self::selected_suffix(&row.path, path) {
                 if suffix.is_empty() {
                     qualifications.push(row.domain);
+                } else if path.is_empty() {
+                    descendants.push(row.clone());
                 } else {
                     descendants.push(Self {
-                        path: suffix.to_vec(),
+                        path: suffix.into(),
                         domain: row.domain,
                     });
                 }
@@ -341,5 +383,38 @@ impl StructuralPathQualification {
             descendants.dedup();
         }
         (qualifications, descendants)
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+    use record_storage::{RecordLimits, decode, encode};
+
+    #[test]
+    fn projections_share_paths_and_record_them_by_value() {
+        let domains = [1, 2].map(|id| StructuralDomainId::new(id).unwrap());
+        let path = [
+            StructuralPathSegment::FixedIndex(7),
+            StructuralPathSegment::Referent,
+        ];
+        let mut rows = Vec::new();
+        StructuralPathQualification::append_under(&domains, &[], &path, &mut rows);
+        assert!(Arc::ptr_eq(&rows[0].path, &rows[1].path));
+
+        let (_, copied) = StructuralPathQualification::select(&[], &rows, &[]);
+        assert!(Arc::ptr_eq(&rows[0].path, &copied[0].path));
+        let (_, nested) = StructuralPathQualification::select(&[], &rows, &path[..1]);
+        assert_eq!(nested[0].path.as_ref(), &path[1..]);
+        assert_eq!(rows[0].path.as_ref(), &path);
+
+        let limits = RecordLimits::default();
+        let by_value: Vec<_> = domains.map(|id| (path.to_vec(), id)).into();
+        let bytes = encode(&by_value, limits).unwrap();
+        assert_eq!(encode(&rows, limits).unwrap(), bytes);
+        assert_eq!(
+            decode::<Vec<StructuralPathQualification>>(&bytes, limits).unwrap(),
+            rows
+        );
     }
 }

@@ -1803,9 +1803,10 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         .unwrap();
     granted_decl.carrier = region_type_id;
     let region_projection = terminal_psi::StructuralPathQualification {
-        path: vec![terminal_psi::StructuralPathSegment::Field(
+        path: [terminal_psi::StructuralPathSegment::Field(
             region_field_name,
-        )],
+        )]
+        .into(),
         domain: granted_domain_id,
     };
     backed_module.machines[1].contract.structural_parameters[0].qualifications =

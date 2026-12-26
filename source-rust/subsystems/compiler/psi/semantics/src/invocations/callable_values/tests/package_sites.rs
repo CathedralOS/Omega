@@ -802,7 +802,7 @@ fn only_a_move_can_use_the_checked_owner_substitution() {
     public
         .projected
         .push(terminal_psi::StructuralPathQualification {
-            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
+            path: [StructuralPathSegment::Field(TerminalIdentityIndex(1))].into(),
             domain,
         });
     assert!(!carries(operation, ty(6), &public));
@@ -1755,7 +1755,7 @@ fn a_consuming_descriptor_replays_its_nominal_owner_and_custody() {
         owned.multiplicity = StructuralMultiplicity::Linear;
         owned.projected_qualifications = domains
             .map(|id| terminal_psi::StructuralPathQualification {
-                path: vec![StructuralPathSegment::Field(storage)],
+                path: [StructuralPathSegment::Field(storage)].into(),
                 domain: domain(id),
             })
             .to_vec();

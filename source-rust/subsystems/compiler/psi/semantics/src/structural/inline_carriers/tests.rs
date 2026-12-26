@@ -179,7 +179,7 @@ fn byte_literals_and_defaults_do_not_establish_extra_theory_or_access_rules() {
                 std::iter::once(&domain),
                 types[0].id,
                 &[StructuralPathQualification {
-                    path: path.clone(),
+                    path: path.as_slice().into(),
                     domain: id
                 }]
             ),

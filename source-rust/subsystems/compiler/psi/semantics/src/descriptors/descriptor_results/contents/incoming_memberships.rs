@@ -244,29 +244,31 @@ mod tests {
             qualifications: Vec::new(),
             projected_qualifications: vec![
                 StructuralPathQualification {
-                    path: vec![StructuralPathSegment::AllElements],
+                    path: [StructuralPathSegment::AllElements].into(),
                     domain: all_domain,
                 },
                 StructuralPathQualification {
-                    path: vec![StructuralPathSegment::FixedIndex(7)],
+                    path: [StructuralPathSegment::FixedIndex(7)].into(),
                     domain: only_seven,
                 },
                 StructuralPathQualification {
-                    path: vec![StructuralPathSegment::FixedIndex(4095)],
+                    path: [StructuralPathSegment::FixedIndex(4095)].into(),
                     domain: only_tail,
                 },
                 StructuralPathQualification {
-                    path: vec![
+                    path: [
                         StructuralPathSegment::AllElements,
                         StructuralPathSegment::Field(TerminalIdentityIndex(1)),
-                    ],
+                    ]
+                    .into(),
                     domain: field_all,
                 },
                 StructuralPathQualification {
-                    path: vec![
+                    path: [
                         StructuralPathSegment::FixedIndex(7),
                         StructuralPathSegment::Field(TerminalIdentityIndex(1)),
-                    ],
+                    ]
+                    .into(),
                     domain: field_sparse,
                 },
             ],
@@ -285,7 +287,7 @@ mod tests {
         assert_eq!(
             selected.projected_qualifications,
             vec![StructuralPathQualification {
-                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
+                path: [StructuralPathSegment::Field(TerminalIdentityIndex(1))].into(),
                 domain: field_all,
             }]
         );
@@ -305,7 +307,7 @@ mod tests {
                     carrier: type_id(3),
                     qualifications: Vec::new(),
                     projected_qualifications: vec![StructuralPathQualification {
-                        path: vec![StructuralPathSegment::AllElements],
+                        path: [StructuralPathSegment::AllElements].into(),
                         domain: domain_id(1),
                     }],
                 },
@@ -328,23 +330,23 @@ mod tests {
                 qualifications: Vec::new(),
                 projected_qualifications: vec![
                     StructuralPathQualification {
-                        path: vec![StructuralPathSegment::FixedIndex(0)],
+                        path: [StructuralPathSegment::FixedIndex(0)].into(),
                         domain: shared,
                     },
                     StructuralPathQualification {
-                        path: vec![StructuralPathSegment::FixedIndex(1)],
+                        path: [StructuralPathSegment::FixedIndex(1)].into(),
                         domain: shared,
                     },
                     StructuralPathQualification {
-                        path: vec![StructuralPathSegment::FixedIndex(2)],
+                        path: [StructuralPathSegment::FixedIndex(2)].into(),
                         domain: shared,
                     },
                     StructuralPathQualification {
-                        path: vec![StructuralPathSegment::FixedIndex(0)],
+                        path: [StructuralPathSegment::FixedIndex(0)].into(),
                         domain: partial,
                     },
                     StructuralPathQualification {
-                        path: vec![StructuralPathSegment::FixedIndex(2)],
+                        path: [StructuralPathSegment::FixedIndex(2)].into(),
                         domain: partial,
                     },
                 ],

@@ -243,11 +243,10 @@ fn enclosing_byte_predicates<'types, 'domain>(
         return Some(ByteSequencePredicateSet::EMPTY);
     }
     let mut predicates = ByteSequencePredicateSet::EMPTY;
-    let memberships = whole.iter().map(|domain| (&[][..], *domain)).chain(
-        projected
-            .iter()
-            .map(|row| (row.path.as_slice(), row.domain)),
-    );
+    let memberships = whole
+        .iter()
+        .map(|domain| (&[][..], *domain))
+        .chain(projected.iter().map(|row| (row.path.as_ref(), row.domain)));
     for (path, domain) in memberships {
         if !crate::structural_paths_may_overlap(path, written) {
             continue;
@@ -358,11 +357,11 @@ fn whole_scalar_domains<'types, 'domain>(
         return Some(Vec::new());
     }
     let mut result = Vec::new();
-    for (path, identity) in whole.iter().map(|identity| (&[][..], *identity)).chain(
-        projected
-            .iter()
-            .map(|row| (row.path.as_slice(), row.domain)),
-    ) {
+    for (path, identity) in whole
+        .iter()
+        .map(|identity| (&[][..], *identity))
+        .chain(projected.iter().map(|row| (row.path.as_ref(), row.domain)))
+    {
         if path.len() != written.len() || !crate::structural_paths_may_overlap(path, written) {
             continue;
         }
@@ -529,7 +528,7 @@ fn resolve_expiring_input_predicate<'types, 'domain>(
     if additional.is_empty()
         || !additional
             .iter()
-            .any(|row| row.domain == membership && row.path == path)
+            .any(|row| row.domain == membership && row.path.as_ref() == path)
     {
         return InputPredicateStatus::Active(None);
     }

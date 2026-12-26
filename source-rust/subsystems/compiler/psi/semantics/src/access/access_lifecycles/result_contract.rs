@@ -115,7 +115,7 @@ pub(crate) fn access_result_contract_with<'module>(
                     plan.target.is_some()
                         && *referent == plan.schema
                         && *access == terminal_psi::StructuralAccess::SharedBorrow
-                        && qualification.path
+                        && qualification.path.as_ref()
                             == [
                                 StructuralPathSegment::Case(ready.id),
                                 StructuralPathSegment::Field(view.identity),

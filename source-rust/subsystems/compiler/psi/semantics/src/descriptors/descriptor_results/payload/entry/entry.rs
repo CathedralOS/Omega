@@ -114,7 +114,7 @@ pub(crate) fn close(
                 contract
                     .projected_qualifications
                     .push(terminal_psi::StructuralPathQualification {
-                        path: storage.clone(),
+                        path: storage.as_slice().into(),
                         domain: domain.id,
                     });
             }

@@ -758,7 +758,7 @@ fn reference_qualifications_keep_active_paths_in_order_and_reject_missing_cases(
         },
     )]);
     let row = |selected, domain| StructuralPathQualification {
-        path: vec![StructuralPathSegment::Case(case(selected))],
+        path: [StructuralPathSegment::Case(case(selected))].into(),
         domain: StructuralDomainId::new(domain).unwrap(),
     };
     let filter = |rows| active_projected_qualifications(&types, &root, &cases, rows).unwrap();

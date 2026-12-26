@@ -3251,7 +3251,10 @@ fn array_borrow_checks_each_declared_element_on_its_original_storage() {
     };
     let (execution, mut parameter, domain) =
         qualification_borrow_fixture(vec![array(2, 1, 2), array(3, 2, 2)]);
-    let qualification = |path| StructuralPathQualification { path, domain };
+    let qualification = |path| StructuralPathQualification {
+        path: path.into(),
+        domain,
+    };
     let all = qualification(vec![AllElements, AllElements]);
     parameter.projected_qualifications.push(all.clone());
     let mut owner = TerminalStructuralValue::minted(1, parameter.structural_type, vec![]);

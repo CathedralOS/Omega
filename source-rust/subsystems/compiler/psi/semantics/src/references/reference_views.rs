@@ -653,7 +653,7 @@ pub fn reference_byte_field_compatible<'types, 'domains>(
         })
         || memberships
             .iter()
-            .any(|row| row.path != [terminal_psi::StructuralPathSegment::Referent])
+            .any(|row| row.path.as_ref() != [terminal_psi::StructuralPathSegment::Referent])
     {
         return false;
     }

@@ -749,10 +749,11 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
     selected
         .projected_qualifications
         .push(terminal_psi::StructuralPathQualification {
-            path: vec![
+            path: [
                 terminal_psi::StructuralPathSegment::Case(case),
                 terminal_psi::StructuralPathSegment::Field(TerminalIdentityIndex(3)),
-            ],
+            ]
+            .into(),
             domain,
         });
     assert_eq!(
