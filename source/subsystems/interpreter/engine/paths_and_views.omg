@@ -89,9 +89,11 @@ machine eval_path_segments_loop(
     vm: @|st|::InterpreterState,
     accumulator: |st|::PathKey,
     cur_type: u64,
+    origin: @mutable |st|::PlaceBinding,
     remaining: u64
 ) -> PathRead
     terminates by remaining {
+    let element_view: bool8 = origin.kind == |st|::PLACE_ELEM_VIEW && accumulator.len == 0;
     transition {
         !|st|::path_is_valid(@accumulator) -> PathRead {
                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -109,24 +111,47 @@ machine eval_path_segments_loop(
                 true -> PathRead { status: seg_tag.status, path: accumulator, type_id: cur_type },
                 false -> {
                     let dec: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, semantic, seg_tag.value);
-                    match dec.status != |codec|::CODEC_OK {
-                        true -> PathRead { status: dec.status, path: accumulator, type_id: cur_type },
-                        false ->
+                    transition {
+                        dec.status != |codec|::CODEC_OK -> PathRead { status: dec.status, path: accumulator, type_id: cur_type },
+                        // A view already names its element. Only the leading
+                        // index consumes the window. Nested indices use the
+                        // declaration of the selected element as usual.
+                        seg_tag.value == |places|::SEG_FIXED_INDEX || seg_tag.value == |places|::SEG_RUNTIME_INDEX -> {
+                            let index: |st|::ScalarLookupResult = match seg_tag.value == |places|::SEG_FIXED_INDEX {
+                                true -> |st|::ScalarLookupResult { found: true, val: |vals|::u64_val(dec.value.u64_a) },
+                                false -> |st|::frame_get_scalar(vm, dec.value.u64_a)
+                            };
+                            transition {
+                                !index.found || index.val.tag != |vals|::VAL_INT || index.val.hi != 0 -> PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                                _ -> {
+                                    let next_ty: u64 = match element_view {
+                                        true -> cur_type,
+                                        false -> |idx|::lookup_elem_target_type(stypes, cur_type)
+                                    };
+                                    let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_INDEX, index.val.lo);
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, origin, remaining - 1u64)
+                                }
+                            }
+                        },
+                        element_view -> PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                        _ ->
                             match seg_tag.value {
                                 1u8 -> {
                                     let base_ty: u64 = |idx|::unwrap_ref_type_loop(stypes, cur_type, 8u64);
                                     let next_ty: u64 = |st|::lookup_field_target_type(vm, base_ty, accumulator, dec.value.field_index);
                                     let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_FIELD, dec.value.field_index as u64);
-                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, origin, remaining - 1u64)
                                 },
-                                2u8 -> {
-                                    let next_ty: u64 = |idx|::lookup_elem_target_type(stypes, cur_type);
-                                    let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_INDEX, dec.value.u64_a);
-                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
-                                },
-                                3u8 -> {
+                                |places|::SEG_REFERENT -> {
                                     let next_ty: u64 = |idx|::unwrap_ref_type_loop(stypes, cur_type, 1u64);
-                                    eval_path_segments_loop(reader, semantic, stypes, vm, accumulator, next_ty, remaining - 1u64)
+                                    // A top-level reference already names its home. A
+                                    // stored reference redirects the rest of the path
+                                    // to the loan captured by the constructor.
+                                    transition {
+                                        accumulator.len == 0 -> eval_path_segments_loop(reader, semantic, stypes, vm, accumulator, next_ty, origin, remaining - 1u64),
+                                        !follow_shared_loan(vm, stypes, origin, accumulator, cur_type) -> PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                                        _ -> eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), next_ty, origin, remaining - 1u64)
+                                    }
                                 },
                                 // Concrete storage path evaluation cannot ignore FixedByteRange (4),
                                 // RepresentationView (8), or AllElements (10) without aliasing an ancestor.
@@ -135,24 +160,9 @@ machine eval_path_segments_loop(
                                         path: |st|::invalid_path(),
                                         type_id: cur_type
                                     },
-                                6u8 -> {
-                                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, dec.value.u64_a);
-                                    match got.found {
-                                        false -> PathRead {
-                                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                                path: accumulator,
-                                                type_id: cur_type
-                                            },
-                                        true -> {
-                                            let next_ty: u64 = |idx|::lookup_elem_target_type(stypes, cur_type);
-                                            let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_INDEX, got.val.lo);
-                                            eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
-                                        }
-                                    }
-                                },
                                 7u8 -> {
                                     let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_CASE, dec.value.u64_a);
-                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, cur_type, remaining - 1u64)
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, cur_type, origin, remaining - 1u64)
                                 },
                                 8u8 -> PathRead {
                                         status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -184,6 +194,44 @@ machine eval_structural_path(
     vm: @|st|::InterpreterState,
     start_type: u64
 ) -> PathRead {
+    mutable origin: |st|::PlaceBinding = |st|::empty_place();
+    origin.type_id = start_type;
+    eval_place_path(reader, semantic, stypes, vm, @mutable origin)
+}
+
+machine follow_shared_loan(
+    vm: @|st|::InterpreterState,
+    stypes: @[|structural|::StructuralRow],
+    origin: @mutable |st|::PlaceBinding,
+    relative: |st|::PathKey,
+    reference: u64
+) -> bool8 {
+    let target: u64 = shared_referent(stypes, reference);
+    let path: |st|::PathKey = |st|::path_concat_loop(origin.path, relative, 0);
+    transition {
+        origin.kind != |st|::PLACE_HOME || target == 0 || !|st|::path_is_valid(@path) -> false,
+        _ -> {
+            let loan: |st|::PlaceLookupResult = |st|::byte_field_get(vm, origin.root_id, path);
+            transition {
+                !loan.found || loan.binding.kind != |st|::PLACE_HOME || loan.binding.type_id != target -> false,
+                loan.binding.access != |tags|::ACCESS_SHARED_BORROW || loan.binding.layout.writable || loan.binding.root_id == 0 -> false,
+                _ -> {
+                    $origin = loan.binding;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine eval_place_path(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    origin: @mutable |st|::PlaceBinding
+) -> PathRead {
+    let start_type: u64 = origin.type_id;
     let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
     transition {
         count.status != |codec|::CODEC_OK || count.value as u64 > |st|::MAX_PATH_DEPTH ->
@@ -200,7 +248,7 @@ machine eval_structural_path(
                 path: |st|::empty_path(),
                 type_id: start_type
             },
-        _ -> eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), start_type, count.value as u64)
+        _ -> eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), start_type, origin, count.value as u64)
     }
 }
 
@@ -355,10 +403,7 @@ machine eval_canonical_path_general(
                         transition field < vm.field_map_count && field < meta_ro.length {
                             false -> invalid,
                             true -> {
-                                let child: u64 = match meta_ro[field].target_type != 0 {
-                                    true -> meta_ro[field].target_type,
-                                    false -> meta_ro[field].shared_byte_type
-                                };
+                                let child: u64 = |st|::field_place_type(@meta_ro[field]);
                                 let next: |st|::PathKey = |st|::path_append(path, |st|::SEG_KIND_FIELD, meta_ro[field].identity as u64);
                                 match child != 0 {
                                     true -> project(stypes, vm, meta_ro, place, segments, index + 1, next, child, 0, saw_case, leaf, expected),
@@ -397,6 +442,39 @@ machine eval_canonical_path_general(
                     },
                     _ -> invalid
                 }
+            }
+        }
+    }
+}
+
+// A captured element view carries the element type for indexing and
+// representation changes. Match it against the formal slice without
+// replacing that evidence or confusing a single element with a slice.
+machine binding_matches_type(
+    semantic: @[u8],
+    vm: @|st|::InterpreterState,
+    stypes: @[|structural|::StructuralRow],
+    binding: @|st|::PlaceBinding,
+    formal: u64
+) -> bool8 {
+    transition {
+        binding.type_id == 0 || formal == 0 -> false,
+        binding.kind != |st|::PLACE_ELEM_VIEW -> binding.type_id == formal,
+        _ -> {
+            let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, formal, 0);
+            transition {
+                !row.found || row.index >= stypes.length -> false,
+                // Fixed byte arrays retain their scalar cells. The byte
+                // descriptor has an implicit u8 element and shared access.
+                stypes[row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE -> {
+                    let element: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, vm, binding.type_id);
+                    let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+                    row.index < shapes_ro.length && shapes_ro[row.index].shared_bytes && binding.access == |tags|::ACCESS_SHARED_BORROW && element.tag == |places|::SCALAR_INTEGER
+                        && element.sub_tag == |places|::INT_WIRE_UNSIGNED && element.element_bytes == 1u8
+                },
+                _ ->
+                    stypes[row.index].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && stypes[row.index].target_type == binding.type_id
+                        && (stypes[row.index].target_access == 0 || stypes[row.index].target_access == binding.access)
             }
         }
     }
@@ -546,39 +624,79 @@ machine read_argument_into(
                 source.path_length > |st|::MAX_PATH_DEPTH || (policy.whole && count.value != 0) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 direct && count.value == 0 && (result.kind != |st|::PLACE_HOME || result.path.len == 0) -> bind_argument(result, request.value),
                 _ -> {
-                    let pr: PathRead = eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), result.type_id, source.path_length);
-                    transition pr.status == |codec|::CODEC_OK {
-                        false -> pr.status,
-                        true ->
-                            match |eng|::project_view(vm, stypes, $result, pr.path) {
-                                |eng|::ViewProjection::Invalid -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                |eng|::ViewProjection::Inline { path } ->
-                                    match {
-                                        direct -> {
-                                            let status: u8 = bind_argument(result, request.value);
-                                            result.path = path;
-                                            result.type_id = pr.type_id;
-                                            status
-                                        },
-                                        count.value == 0 && result.kind == |st|::PLACE_HOME && shared_referent(stypes, result.type_id) != 0 ->
-                                            bind_argument(result, |tags|::ACCESS_SHARED_BORROW),
-                                        _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-                                    },
-                                |eng|::ViewProjection::Descriptor { binding } ->
-                                    match {
-                                        direct && permits_argument(binding.access, request.value) -> {
-                                            $result = binding;
-                                            bind_argument(result, request.value)
-                                        },
-                                        copy_descriptor && (binding.kind == |st|::PLACE_BYTES_SEMANTIC || binding.kind == |st|::PLACE_BYTES_ARENA) && is_shared_byte_view_type(stypes, vm, binding.type_id) -> {
-                                            $result = binding;
-                                            bind_argument(result, |tags|::ACCESS_SHARED_BORROW)
-                                        },
-                                        _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-                                    }
-                            }
+                    let start_type: u64 = result.type_id;
+                    let pr: PathRead = eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), start_type, result, source.path_length);
+                    let permitted: bool8 = direct && permits_argument(result.access, request.value);
+                    transition {
+                        pr.status != |codec|::CODEC_OK -> pr.status,
+                        !permitted && !copy_descriptor -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        _ -> project_argument(stypes, vm, result, pr, source.path_length, request.value, permitted, copy_descriptor)
                     }
                 }
+            }
+        }
+    }
+}
+
+// Paths name storage. A whole descriptor instead carries a loan, including
+// its own permissions, and a constructor may only copy a shared descriptor.
+machine project_argument(
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    result: @mutable |st|::PlaceBinding,
+    selected: PathRead,
+    segments: u64,
+    access: u8,
+    direct: bool8,
+    copy_descriptor: bool8
+) -> u8 {
+    let invalid: u8 = |codec|::CODEC_ERR_MALFORMED_STRUCTURAL;
+    match |eng|::project_view(vm, stypes, $result, selected.path) {
+        |eng|::ViewProjection::Invalid -> invalid,
+        |eng|::ViewProjection::Inline { path } ->
+            match {
+                !direct && segments == 0 && result.kind == |st|::PLACE_HOME && shared_referent(stypes, result.type_id) != 0 ->
+                    bind_argument(result, |tags|::ACCESS_SHARED_BORROW),
+                !direct -> invalid,
+                result.kind == |st|::PLACE_ELEM_VIEW -> {
+                    // Lend the selected native cell, never an entire slice or
+                    // the underlying bytes of a representation conversion.
+                    transition {
+                        result.layout.backing_bytes != 0 || result.layout.projected_size != 0 || selected.type_id == 0 -> invalid,
+                        _ -> {
+                            let root: u64 = result.root_id;
+                            $result = |st|::PlaceBinding {
+                                kind: |st|::PLACE_HOME, root_id: root, path: path,
+                                type_id: selected.type_id, layout: |st|::plain_layout(), ..
+                            };
+                            bind_argument(result, access)
+                        }
+                    }
+                },
+                _ -> {
+                    result.path = path;
+                    result.type_id = selected.type_id;
+                    bind_argument(result, access)
+                }
+            },
+        |eng|::ViewProjection::Descriptor { binding } -> {
+            $result = binding;
+            transition {
+                binding.kind == |st|::PLACE_SCALAR_REFERENCE && segments != 0 ->
+                    match direct && access == |tags|::ACCESS_SHARED_BORROW && binding.access == access && segments == 1
+                            && selected.path.len == 0 && selected.type_id != 0 && shared_referent(stypes, binding.type_id) == selected.type_id {
+                        true -> {
+                            result.type_id = selected.type_id;
+                            bind_argument(result, access)
+                        },
+                        false -> invalid
+                    },
+                direct && permits_argument(binding.access, access) -> bind_argument(result, access),
+                !copy_descriptor || binding.access != |tags|::ACCESS_SHARED_BORROW || binding.layout.writable -> invalid,
+                binding.kind == |st|::PLACE_ELEM_VIEW -> bind_argument(result, |tags|::ACCESS_SHARED_BORROW),
+                (binding.kind == |st|::PLACE_BYTES_SEMANTIC || binding.kind == |st|::PLACE_BYTES_ARENA) && is_shared_byte_view_type(stypes, vm, binding.type_id) ->
+                    bind_argument(result, |tags|::ACCESS_SHARED_BORROW),
+                _ -> invalid
             }
         }
     }

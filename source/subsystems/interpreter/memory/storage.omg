@@ -517,6 +517,9 @@ public data FieldMeta [copy] {
     case_id: u64;
     identity: u32;
     zero: |vals|::ScalarVal;
+    // A scalar may have a declared carrier when projected as a place.
+    // Keep it distinct from nested storage for layout and initialization.
+    scalar_carrier: u64;
     shared_byte_type: u64;
     target_type: u64;
     width: u64;
@@ -6313,6 +6316,7 @@ public machine append_field_map_bulk(
     target_type: u64,
     layout: ScalarViewLayout,
     zero: |vals|::ScalarVal,
+    scalar_carrier: u64,
     shared_byte_type: u64
 ) -> bool8
     reaches none {
@@ -6326,6 +6330,7 @@ public machine append_field_map_bulk(
                 case_id: case_id,
                 identity: identity,
                 zero: zero,
+                scalar_carrier: scalar_carrier,
                 shared_byte_type: shared_byte_type,
                 target_type: target_type,
                 width: layout.element_bytes as u64,
@@ -6382,6 +6387,7 @@ public machine register_field_map(
                                 case_id: 0u64,
                                 identity: identity,
                                 zero: |vals|::zero_val(),
+                                scalar_carrier: 0,
                                 shared_byte_type: 0u64,
                                 target_type: target_type,
                                 width: layout.element_bytes as u64,
@@ -6508,7 +6514,7 @@ machine field_target_probe_loop(
                 true -> {
                     let candidate: u64 = encoded - 1u64;
                     match candidate < count && meta[candidate].owner_type == owner_type_id && meta[candidate].case_id == case_id && meta[candidate].identity == identity {
-                        true -> meta[candidate].target_type,
+                        true -> field_place_type(@meta[candidate]),
                         false -> {
                             let next_pos: u64 = (slot_pos + 1u64) & (slots.length - 1u64);
                             transition next_pos < slots.length {
@@ -6537,7 +6543,7 @@ machine lookup_field_target_loop(
         true -> 0u64,
         false ->
             match meta[index].owner_type == owner_type_id && meta[index].case_id == case_id && meta[index].identity == identity {
-                true -> meta[index].target_type,
+                true -> field_place_type(@meta[index]),
                 false -> lookup_field_target_loop(meta, owner_type_id, case_id, identity, index + 1u64, count)
             }
     }
@@ -6561,6 +6567,16 @@ machine parent_case_id(
     parent: PathKey
 ) -> u64 {
     parent_case_id_ref(@parent)
+}
+
+public machine field_place_type(
+    field: @FieldMeta
+) -> u64 {
+    match {
+        field.target_type != 0 -> field.target_type,
+        field.scalar_carrier != 0 -> field.scalar_carrier,
+        _ -> field.shared_byte_type
+    }
 }
 
 public machine lookup_field_target_type(
@@ -7949,7 +7965,9 @@ public machine subslice_byte_place_checked(
                     let is_mutable: bool8 = requested_access == |tags|::ACCESS_MUTABLE_BORROW;
                     mutable updated: PlaceBinding = binding;
                     updated.access = requested_access;
-                    updated.type_id = match result_type_id != 0u64 {
+                    // A byte window over a fixed array still addresses
+                    // element cells. Only a byte descriptor names the carrier.
+                    updated.type_id = match result_type_id != 0u64 && binding.kind != PLACE_ELEM_VIEW {
                         true -> result_type_id,
                         false -> binding.type_id
                     };

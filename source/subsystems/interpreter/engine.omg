@@ -245,39 +245,6 @@ machine bind_value_decl_params_loop(
     }
 }
 
-// A captured element view carries the element type for indexing and
-// representation changes. Match it against the formal slice without
-// replacing that evidence or confusing a single element with a slice.
-machine parameter_type_matches(
-    semantic: @[u8],
-    vm: @|st|::InterpreterState,
-    stypes: @[|structural|::StructuralRow],
-    binding: @|st|::PlaceBinding,
-    formal: u64
-) -> bool8 {
-    transition {
-        binding.type_id == 0 || formal == 0 -> false,
-        binding.kind != |st|::PLACE_ELEM_VIEW -> binding.type_id == formal,
-        _ -> {
-            let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, formal, 0);
-            transition {
-                !row.found || row.index >= stypes.length -> false,
-                // Fixed byte arrays retain their scalar cells. The byte
-                // descriptor has an implicit u8 element and shared access.
-                stypes[row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE -> {
-                    let element: |st|::ScalarViewLayout = |paths|::scalar_view_layout(semantic, stypes, vm, binding.type_id);
-                    let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
-                    row.index < shapes_ro.length && shapes_ro[row.index].shared_bytes && binding.access == |tags|::ACCESS_SHARED_BORROW && element.tag == |places|::SCALAR_INTEGER
-                        && element.sub_tag == |places|::INT_WIRE_UNSIGNED && element.element_bytes == 1u8
-                },
-                _ ->
-                    stypes[row.index].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && stypes[row.index].target_type == binding.type_id
-                        && (stypes[row.index].target_access == 0 || stypes[row.index].target_access == binding.access)
-            }
-        }
-    }
-}
-
 machine bind_struct_param_rows_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -360,7 +327,7 @@ machine bind_struct_param_rows_loop(
                     let add_ok: bool8 = carried_qual_span_covers(semantic, add_start, add_end, carried.proj_qual_start, carried.proj_qual_end);
                     let fresh_param_id: bool8 = !call || !|st|::frame_get_place_slot(vm, place_id.value).found;
                     let arg_binding: |st|::PlaceBinding = tmp_pl[index];
-                    let matches: bool8 = (position.value as u64) == index && arg_binding.access == accumulator.value && parameter_type_matches(
+                    let matches: bool8 = (position.value as u64) == index && arg_binding.access == accumulator.value && |paths|::binding_matches_type(
                         semantic,
                         vm,
                         stypes,
@@ -1336,7 +1303,13 @@ public machine project_view(
                     let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(types, source.type_id, 0);
                     match row.found && row.index < types.length && types[row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE {
                         true -> select_element(vm, source, relative),
-                        false -> ViewProjection::Inline { path: path }
+                        false -> {
+                            let selected: |paths|::PathRead = |paths|::indexed_path(source, relative);
+                            match selected.status == |codec|::CODEC_OK {
+                                true -> ViewProjection::Inline { path: selected.path },
+                                false -> ViewProjection::Invalid
+                            }
+                        }
                     }
                 },
                 source.kind != |st|::PLACE_HOME || path.len == 0 || vm.byte_field_count == 0u64 -> ViewProjection::Inline { path: path },
@@ -1680,18 +1653,13 @@ machine exec_call_op(
                 false -> yield_op(RunEvent::Malformed { code: 91u8 }),
                 true -> {
                     let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-                    transition fidx < frames_mut.length {
-                        false -> yield_op(RunEvent::Malformed { code: 92u8 }),
-                        true -> {
-                            frames_mut[fidx].has_scalar_result = has_sres;
-                            frames_mut[fidx].result_value_id = sres_id;
-                            frames_mut[fidx].has_struct_result = has_pres;
-                            frames_mut[fidx].result_place_id = pres_id;
-                            match push_call_frame(semantic, |st|::catalog_machines_prefix(catalog_bufs, mcount), stypes, vm, machine_id, in_sc, in_st, false) {
-                                true -> pushed_op(),
-                                false -> yield_op(RunEvent::Malformed { code: 92u8 })
-                            }
-                        }
+                    frames_mut[fidx].has_scalar_result = has_sres;
+                    frames_mut[fidx].result_value_id = sres_id;
+                    frames_mut[fidx].has_struct_result = has_pres;
+                    frames_mut[fidx].result_place_id = pres_id;
+                    match push_call_frame(semantic, |st|::catalog_machines_prefix(catalog_bufs, mcount), stypes, vm, machine_id, in_sc, in_st, false) {
+                        true -> pushed_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 92u8 })
                     }
                 }
             }

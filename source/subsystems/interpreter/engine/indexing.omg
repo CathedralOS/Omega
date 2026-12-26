@@ -2965,6 +2965,15 @@ machine index_field_list_loop(
                         |sfield|::FieldType::Structural { type_id } -> type_id,
                         _ -> 0u64
                     };
+                    let scalar: u64 = match field.header.relevance == |sfield|::TAG_RELEVANCE_RELEVANT && field.header.has_inline_carrier {
+                        false -> 0,
+                        true ->
+                            match field.field_type {
+                                |sfield|::FieldType::Scalar { .. } -> field.header.inline_carrier,
+                                |sfield|::FieldType::IeeeFloat { .. } -> field.header.inline_carrier,
+                                _ -> 0
+                            }
+                    };
                     reader.offset = field.end;
                     match |st|::append_field_map_bulk(
                             vm,
@@ -2975,6 +2984,7 @@ machine index_field_list_loop(
                             target_ty,
                             field_representation_layout(@field),
                             zero_field_scalar(@field),
+                            scalar,
                             shared_byte_type(@field)
                         ) {
                         false -> |eng|::INIT_ERR_CAPACITY,
