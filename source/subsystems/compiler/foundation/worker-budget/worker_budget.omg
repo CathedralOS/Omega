@@ -79,25 +79,15 @@ public machine deque_state_pop_back(
             transition offset < remaining {
                 true -> {
                     let last: u64 = capacity - (remaining - offset);
-                    transition last < tasks.length {
-                        false -> PopTaskResult { found: false, task_id: 0u64 },
-                        true -> {
-                            let id: u64 = tasks[last];
-                            state.len = offset;
-                            PopTaskResult { found: true, task_id: id }
-                        }
-                    }
+                    let id: u64 = tasks[last];
+                    state.len = offset;
+                    PopTaskResult { found: true, task_id: id }
                 },
                 false -> {
                     let last: u64 = offset - remaining;
-                    transition last < tasks.length {
-                        false -> PopTaskResult { found: false, task_id: 0u64 },
-                        true -> {
-                            let id: u64 = tasks[last];
-                            state.len = offset;
-                            PopTaskResult { found: true, task_id: id }
-                        }
-                    }
+                    let id: u64 = tasks[last];
+                    state.len = offset;
+                    PopTaskResult { found: true, task_id: id }
                 }
             }
         }
