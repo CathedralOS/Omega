@@ -39,8 +39,8 @@ impl CoreDirectImport {
 
 pub(crate) struct RetainedBuildPrelude {
     source_ptr: usize,
-    pub(crate) units: Box<[Arc<source_compiler::RetainedSourceParse>]>,
-    pub(crate) imports: Box<[(usize, Box<[CoreDirectImport]>)]>,
+    pub(crate) units: Arc<[Arc<source_compiler::RetainedSourceParse>]>,
+    pub(crate) imports: Arc<[(usize, Arc<[CoreDirectImport]>)]>,
 }
 
 pub(crate) struct CoreFiles {
@@ -60,7 +60,7 @@ struct CoreFile {
         source_admission::SourceOrigin,
         Arc<source_compiler::RetainedSourceParse>,
     )>,
-    verified_imports: OnceLock<Option<Box<[CoreDirectImport]>>>,
+    verified_imports: OnceLock<Option<Arc<[CoreDirectImport]>>>,
 }
 
 impl CoreFiles {
@@ -217,7 +217,7 @@ impl CoreFiles {
     fn resolve_direct_imports(
         &self,
         imports: &[source_compiler::SourceImport],
-    ) -> Option<Box<[CoreDirectImport]>> {
+    ) -> Option<Arc<[CoreDirectImport]>> {
         let mut resolved = Vec::with_capacity(imports.len());
         for import in imports {
             let used_in_build = import.used_in(source_provenance::DependencyScope::Build);
@@ -252,13 +252,13 @@ impl CoreFiles {
                     .used_in_declaration_query(source_provenance::DependencyScope::Product),
             });
         }
-        Some(resolved.into_boxed_slice())
+        Some(Arc::from(resolved))
     }
 
     fn resolve_build_prelude_imports(
         &self,
         imports: &[source_compiler::SourceImport],
-    ) -> Option<Box<[CoreDirectImport]>> {
+    ) -> Option<Arc<[CoreDirectImport]>> {
         let mut resolved = Vec::with_capacity(imports.len());
         for import in imports {
             if !import.used_in(source_provenance::DependencyScope::Build) {
@@ -282,7 +282,7 @@ impl CoreFiles {
                 used_in_product_query: false,
             });
         }
-        Some(resolved.into_boxed_slice())
+        Some(Arc::from(resolved))
     }
 
     pub(crate) fn retain_verified_imports(&self, source: &source_compiler::ParsedSourceSummary) {
@@ -355,8 +355,8 @@ impl CoreFiles {
         }
         let _ = self.build_prelude.set(Some(RetainedBuildPrelude {
             source_ptr: std::ptr::from_ref(prelude) as usize,
-            units: retained_units.into_boxed_slice(),
-            imports: retained_imports.into_boxed_slice(),
+            units: Arc::from(retained_units),
+            imports: Arc::from(retained_imports),
         }));
     }
 

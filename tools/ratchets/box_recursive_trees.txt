@@ -2,14 +2,8 @@
 # source-rust/subsystems/compiler and source-rust/subsystems/interpreter.
 # Counts may only fall: use dense arena handles into a flat Arena<T>.
 # Written by `./target/release/xtask check-rules --update-box-recursive-trees`.
-1 source-rust/subsystems/compiler/build/build-time/invocations.rs
-1 source-rust/subsystems/compiler/build/build-time/scalars/demand.rs
-1 source-rust/subsystems/compiler/build/evaluation/authority/consent/requests.rs
 1 source-rust/subsystems/compiler/build/evaluation/evaluation.rs
 1 source-rust/subsystems/compiler/build/inputs/build_execution/execution_inputs.rs
-4 source-rust/subsystems/compiler/build/inputs/source/source_imports/files/core_files.rs
-1 source-rust/subsystems/compiler/build/planning/package_review/authority_review/native_execution.rs
-1 source-rust/subsystems/compiler/build/providers/plans/evaluated_bindings.rs
 1 source-rust/subsystems/compiler/foundation/semantic-records/src/boundary/foreign_locator.rs
 2 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/float_integer_conversions/float_integer_conversions.rs
 13 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/integer_types/integer_types.rs

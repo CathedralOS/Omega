@@ -41,13 +41,13 @@ impl<A> DiscoveredJobs<'_, A> {
 // We store 1-based job indices in `by_application` so 0 doubles as the unseen
 // sentinel without a separate bitmap.
 struct JobHandles {
-    by_application: Box<[u32]>, // Indexed by `application.get() - 1`; 0 means not yet queued.
+    by_application: std::sync::Arc<[u32]>, // Indexed by `application.get() - 1`; 0 means not yet queued.
 }
 
 impl JobHandles {
     fn new(declaration_count: usize) -> Self {
         Self {
-            by_application: vec![0; declaration_count].into_boxed_slice(),
+            by_application: std::sync::Arc::from(vec![0; declaration_count]),
         }
     }
 
@@ -64,10 +64,12 @@ impl JobHandles {
         demanded: &mut Vec<ScalarApplicationId>,
         additions: impl IntoIterator<Item = ScalarApplicationId>,
     ) -> Result<(), String> {
+        let by_application = std::sync::Arc::get_mut(&mut self.by_application)
+            .expect("job handles table is uniquely owned");
         for application in additions {
             let Some(handle) = usize::try_from(application.get() - 1)
                 .ok()
-                .and_then(|slot| self.by_application.get_mut(slot))
+                .and_then(|slot| by_application.get_mut(slot))
             else {
                 // Queue malformed requests in order for the declaration diagnostic.
                 push_unique(demanded, application);

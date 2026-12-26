@@ -160,9 +160,9 @@ pub(super) fn append_build_prelude(
             .append_reusing_arcs(&mut storage.syntax_trees, timings, retained_arcs)?;
         storage.attach_parsed(parsed);
         let mut discovered = Vec::new();
-        for (unit_position, direct_imports) in &retained.imports {
+        for (unit_position, direct_imports) in retained.imports.iter() {
             let importer_source_id = unit_source_ids[*unit_position];
-            for direct in direct_imports {
+            for direct in direct_imports.iter() {
                 let target_path = core.file_path(direct.target);
                 storage
                     .resolved_imports

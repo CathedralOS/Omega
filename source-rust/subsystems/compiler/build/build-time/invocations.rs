@@ -126,7 +126,7 @@ impl InvocationOutcome {
 enum LayoutArguments {
     None,
     One(usize),
-    Multiple(Box<[usize]>),
+    Multiple(Arc<[usize]>),
 }
 
 impl LayoutArguments {
@@ -167,7 +167,7 @@ fn bind_layout_arguments(
             positions.extend(inputs.iter().enumerate().filter_map(|(index, input)| {
                 matches!(input, BuildTimeValue::LayoutTarget(_)).then_some(index)
             }));
-            LayoutArguments::Multiple(positions.into_boxed_slice())
+            LayoutArguments::Multiple(Arc::from(positions))
         }
     })
 }

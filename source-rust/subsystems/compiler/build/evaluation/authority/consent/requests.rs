@@ -43,7 +43,7 @@ pub struct RestrictedBuildSite {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum RestrictedBuildOperation {
-    ProgramLaunch(Box<RestrictedProgramLaunch>),
+    ProgramLaunch(Arc<RestrictedProgramLaunch>),
     SendDatagram,
     ReceiveDatagram,
     ScopedFilesystemExecution, // Execute against scoped real filesystem read/write roots.
@@ -193,7 +193,7 @@ impl RestrictedBuildRequest {
     ) -> Self {
         Self {
             call_path: None,
-            operation: RestrictedBuildOperation::ProgramLaunch(Box::new(program)),
+            operation: RestrictedBuildOperation::ProgramLaunch(Arc::new(program)),
             read_grants: Vec::new(),
             write_grants: Vec::new(),
             bounds,
