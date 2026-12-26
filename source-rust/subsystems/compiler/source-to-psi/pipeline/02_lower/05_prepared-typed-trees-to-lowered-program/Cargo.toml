@@ -11,6 +11,7 @@ autobenches = false
 test-support = []
 
 [dependencies]
+worker-budget = { path = "../../../../foundation/worker-budget" }
 proof-admission = { path = "../../../../psi/semantics/proofs/bounded" }
 prepared-source = { path = "../../../representations/prepared-source" }
 lowered-source-publication = { path = "../../../representations/lowered-source-publication" }

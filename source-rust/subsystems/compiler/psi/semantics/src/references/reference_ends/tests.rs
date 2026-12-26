@@ -610,6 +610,41 @@ fn cyclic_descriptor_ancestry_reports_real_edge_and_operation_coordinates() {
 }
 
 #[test]
+fn reference_end_workers_preserve_candidates_and_first_cyclic_ancestry() {
+    let mut module = cyclic_ancestry_module(false, false);
+    for identity in 2..=32 {
+        let mut machine = module.machines[0].clone();
+        machine.id = MachineId::new(identity).unwrap();
+        module.machines.push(machine);
+    }
+    let serial = worker_budget::ExecutionBudget::with_workers(1).unwrap();
+    let parallel = worker_budget::ExecutionBudget::with_workers(3).unwrap();
+    let expected = serial.run(|| candidates(&module)).ok().unwrap();
+    let actual = parallel.run(|| candidates(&module)).ok().unwrap();
+    for machine in &module.machines {
+        assert_eq!(expected.get(machine.id), actual.get(machine.id));
+    }
+
+    // Either cyclic body can complete first. Report the earlier machine
+    // even if the other worker reaches its invalid operation sooner.
+    for (slot, with_exit_operation) in [(3, false), (21, true)] {
+        let mut cyclic = cyclic_ancestry_module(true, with_exit_operation);
+        let mut machine = cyclic.machines.pop().unwrap();
+        machine.id = module.machines[slot].id;
+        module.machines[slot] = machine;
+    }
+    let first = serial.run(|| candidates(&module)).expect_err("cycle");
+    assert_eq!(first.machine, module.machines[3].id);
+    assert_eq!(first.kind, ErrorKind::CyclicAncestry);
+    let error = parallel.run(|| candidates(&module)).expect_err("cycle");
+    assert_eq!(error.machine, first.machine);
+    assert_eq!(error.kind, first.kind);
+    assert_eq!(error.edge, first.edge);
+    assert_eq!(error.operation, first.operation);
+    assert_eq!(error.block, first.block);
+}
+
+#[test]
 fn candidates_for_machines_in_scopes_work_and_falls_back_when_cold() {
     let mut two_machine = cyclic_ancestry_module(false, false);
     let m1 = MachineId::new(1).unwrap();

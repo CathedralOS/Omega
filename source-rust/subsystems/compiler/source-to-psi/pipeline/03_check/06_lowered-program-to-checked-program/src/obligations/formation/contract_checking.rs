@@ -288,9 +288,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                 )));
             }
         };
-        // Run the independent read-only write-frame check alongside generic
-        // shape validation and module contract formation. Exact refusal
-        // precedence is preserved below.
+        // Both checks read the same module and nominal calls.
         let shared_analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
             .ok()
             .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls));
@@ -362,8 +360,12 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                 terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module)
             }
         };
-        let (formation_res, write_frames_res) = (run_shape_and_formation(), run_write_frames());
-        match formation_res {
+        // Write frames request all published bodies together. Let that
+        // check populate shared descriptor rows in parallel before shape
+        // validation follows individual roots through the same call graph.
+        // Formation and clause errors still precede write-frame refusals.
+        let write_frames_res = run_write_frames();
+        match run_shape_and_formation() {
             Ok(formed) => Ok((formed, write_frames_res)),
             Err(error) => Err(error),
         }
