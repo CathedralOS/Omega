@@ -92,6 +92,20 @@ impl<'a> Prover<'a> {
                 {
                     return Some(flipped);
                 }
+                // Distinct SSA values can name the same literal (for example,
+                // the starts of two adjacent ranges). Try the checked definitions
+                // before searching other arms by integer antisymmetry.
+                if let (ScalarTerm::Value { id: first, .. }, ScalarTerm::Value { id: second, .. }) =
+                    (left, right)
+                    && let Some(literal @ (ScalarTerm::Integer { .. } | ScalarTerm::Boolean(_))) =
+                        self.definition_rhs(*first)
+                    && self.definition_rhs(*second) == Some(literal)
+                {
+                    self.select_denotation_inputs(part, false);
+                    let target = self.selected_denotation_only(part, false)?;
+                    let premise = self.direct_leaf_proof(&target)?;
+                    return Some(self.transport_selected(part.clone(), Arc::new(premise), false));
+                }
                 None
             }
             Proposition::Conjunction(conjuncts) => {
