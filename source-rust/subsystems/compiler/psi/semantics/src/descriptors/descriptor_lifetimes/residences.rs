@@ -82,13 +82,13 @@ const EMPTY_SLOT: u32 = u32::MAX;
 #[derive(Default)]
 struct OccurrenceInterner {
     entries: Vec<(u64, ResidenceOccurrence)>, // Append-only `(hash, occurrence)` table indexed by occurrence ID.
-    slots: Option<Box<[u32]>>, // None while entries.len() <= 16 (linear scan); power-of-two table using EMPTY_SLOT once promoted.
+    slots: Option<std::sync::Arc<[u32]>>, // None while entries.len() <= 16 (linear scan); power-of-two table using EMPTY_SLOT once promoted.
 }
 
 impl OccurrenceInterner {
     #[cold]
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let mask = slot_count - 1;
         for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
             let entry_slot =
@@ -103,7 +103,7 @@ impl OccurrenceInterner {
             }
             slots[slot_index] = entry_slot;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn intern(
@@ -133,7 +133,8 @@ impl OccurrenceInterner {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("occurrence interner slots are uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_index = (hash as usize) & mask;
         loop {
@@ -165,7 +166,7 @@ impl OccurrenceInterner {
 #[derive(Default)]
 struct SeenEscapePositions {
     inline: Vec<DescriptorPosition>, // Linear buffer used until INLINE_LIMIT is exceeded.
-    slots: Option<Box<[Option<DescriptorPosition>]>>, // Power-of-two open-addressed set once promoted.
+    slots: Option<std::sync::Arc<[Option<DescriptorPosition>]>>, // Power-of-two open-addressed set once promoted.
     occupied: usize, // Count of live entries across whichever storage is active.
 }
 
@@ -183,7 +184,7 @@ impl SeenEscapePositions {
 
     #[cold]
     fn promote_or_grow(&mut self, next_slot_count: usize) {
-        let mut next_slots = vec![None; next_slot_count].into_boxed_slice();
+        let mut next_slots = vec![None; next_slot_count];
         let mask = next_slot_count - 1;
         if let Some(previous) = self.slots.take() {
             for entry in previous.iter().flatten().copied() {
@@ -202,7 +203,7 @@ impl SeenEscapePositions {
                 next_slots[slot_index] = Some(entry);
             }
         }
-        self.slots = Some(next_slots);
+        self.slots = Some(std::sync::Arc::from(next_slots));
     }
 
     fn insert(&mut self, position: DescriptorPosition) -> bool {
@@ -222,7 +223,8 @@ impl SeenEscapePositions {
         {
             self.promote_or_grow(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("escape position slots are uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_index = Self::mix_position(position) & mask;
         loop {

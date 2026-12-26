@@ -88,13 +88,6 @@
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/states.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/substitution.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/summaries.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/arrivals.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/descriptor_lifetimes.rs
-7 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/lifetimes.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/loan_choices.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/residences.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/invocation/private_parameters.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/terminal_flow/terminal_flow.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/reachable.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/callable_refinement.rs

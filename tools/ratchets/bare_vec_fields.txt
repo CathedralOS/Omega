@@ -941,7 +941,7 @@
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/summary_interface.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/arrivals.rs
 14 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/descriptor_lifetimes.rs
-9 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/lifetimes.rs
+1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/lifetimes.rs
 13 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/live_positions.rs
 6 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/loan_choices.rs
 9 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/locations.rs

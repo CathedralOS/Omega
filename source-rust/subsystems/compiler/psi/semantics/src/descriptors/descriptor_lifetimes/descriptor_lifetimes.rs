@@ -81,7 +81,7 @@ pub struct DescriptorFlowStep {
     pub activation_access: Option<(semantic_vocabulary::OperationId, ActivationAccess)>,
     /// Raw borrow formation consumes addresses already evaluated at earlier cuts.
     pub native_borrow: Option<
-        Box<(
+        std::sync::Arc<(
             DescriptorLocation,
             Vec<super::descriptor_results::NativeAddressObservation>,
         )>,
@@ -180,7 +180,7 @@ impl DescriptorFlowStep {
 pub struct DescriptorFlowEdge {
     /// A fully restored block borrow can stop naming its captured address on
     /// this edge. Loans stored in its fields keep their own coordinates.
-    pub borrowed_header_ends: Box<[semantic_vocabulary::PlaceId]>,
+    pub borrowed_header_ends: std::sync::Arc<[semantic_vocabulary::PlaceId]>,
     /// Sources consumed on this selected edge. Destination parameters
     /// remain a separate roster, so swaps capture every old value before
     /// any source or destination is retired.

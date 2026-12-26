@@ -435,13 +435,13 @@ const EMPTY_SLOT: u32 = u32::MAX;
 struct LoanChoiceNodeTable {
     nodes: Vec<(LoanChoiceLocation, LoanChoice)>, // Append-only during the walk; sorted once in into_sorted_nodes().
     hashes: Vec<u64>, // Parallel to nodes so probing skips key equality on hash mismatch.
-    slots: Option<Box<[u32]>>, // None while nodes.len() <= 16 (linear scan); power-of-two index table using EMPTY_SLOT once promoted.
+    slots: Option<std::sync::Arc<[u32]>>, // None while nodes.len() <= 16 (linear scan); power-of-two index table using EMPTY_SLOT once promoted.
 }
 
 impl LoanChoiceNodeTable {
     #[cold]
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let mask = slot_count - 1;
         for (node_index, &node_hash) in self.hashes.iter().enumerate() {
             let node_slot =
@@ -456,7 +456,7 @@ impl LoanChoiceNodeTable {
             }
             slots[slot_index] = node_slot;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn index_of(&self, location: &LoanChoiceLocation) -> Option<usize> {
@@ -510,7 +510,8 @@ impl LoanChoiceNodeTable {
             node_slot != EMPTY_SLOT,
             "loan choice node table exceeded u32 limit"
         );
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("loan choice slots are uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_index = (hash as usize) & mask;
         while slots[slot_index] != EMPTY_SLOT {

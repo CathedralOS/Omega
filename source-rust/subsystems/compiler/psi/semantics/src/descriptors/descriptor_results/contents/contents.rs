@@ -283,7 +283,7 @@ fn unknown_payload_transfers_require_the_same_exact_carrier() {
         [
             DescriptorContentsStep::Element {
                 element: first,
-                selector: Some(Box::new(term.clone()))
+                selector: Some(std::sync::Arc::new(term.clone()))
             },
             packet,
         ]
@@ -355,7 +355,7 @@ fn inline_slots_require_a_matching_path_with_only_known_selectors() {
     let element = StructuralTypeId::new(1).unwrap();
     let selector = DescriptorContentsStep::Element {
         element,
-        selector: Some(Box::new(semantic_vocabulary::ScalarTerm::value(
+        selector: Some(std::sync::Arc::new(semantic_vocabulary::ScalarTerm::value(
             ValueId::new(1).unwrap(),
             ScalarType::Integer(
                 semantic_vocabulary::IntegerType::new(
@@ -1464,7 +1464,7 @@ pub fn descriptor_contents_query_with(
                     }
                     None => DescriptorContentsStep::Element {
                         element,
-                        selector: selector.map(Box::new),
+                        selector: selector.map(std::sync::Arc::new),
                     },
                 });
                 tip = element;
@@ -1638,7 +1638,7 @@ pub fn descriptor_contents_query_with_indexed(
                     }
                     None => DescriptorContentsStep::Element {
                         element,
-                        selector: selector.map(Box::new),
+                        selector: selector.map(std::sync::Arc::new),
                     },
                 });
                 tip = element;

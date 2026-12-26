@@ -35,7 +35,7 @@ fn machine(id: u64, root: u64, successors: &[Vec<u32>]) -> DescriptorMachine {
                         successors: targets
                             .iter()
                             .map(|target| DescriptorFlowEdge {
-                                borrowed_header_ends: Box::default(),
+                                borrowed_header_ends: std::sync::Arc::from([]),
                                 effects: Vec::new(),
                                 edge: None,
                                 definitions: Vec::new(),
@@ -122,7 +122,7 @@ fn indexed_case_subjects_validate_types_without_granting_cell_facts() {
             root: place(1).root,
             steps: vec![DescriptorContentsStep::Element {
                 element: selected,
-                selector: Some(Box::new(ScalarTerm::value(
+                selector: Some(std::sync::Arc::new(ScalarTerm::value(
                     ValueId::new(1).unwrap(),
                     ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
                 ))),

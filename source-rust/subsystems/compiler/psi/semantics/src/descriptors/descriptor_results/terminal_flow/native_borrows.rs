@@ -455,7 +455,7 @@ impl DescriptorMachine {
             reads.push(observed);
         }
         if known {
-            step.native_borrow = Some(Box::new((destination.clone(), reads)));
+            step.native_borrow = Some(std::sync::Arc::new((destination.clone(), reads)));
         }
         self.originations
             .retain_key(&position, |(location, _)| location != &destination);

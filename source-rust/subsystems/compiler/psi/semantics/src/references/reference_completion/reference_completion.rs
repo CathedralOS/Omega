@@ -242,7 +242,7 @@ fn reference_disposal_checks_both_edges_to_a_sparse_block() {
     let edge = |id, target| DescriptorFlowEdge {
         edge: Some(EdgeId::new(id).unwrap()),
         target: (target, 0),
-        borrowed_header_ends: Box::new([]),
+        borrowed_header_ends: std::sync::Arc::from([]),
         definitions: vec![],
         effects: vec![],
         parameters: vec![],

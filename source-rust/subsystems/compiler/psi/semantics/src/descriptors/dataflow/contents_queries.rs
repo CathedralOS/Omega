@@ -2192,7 +2192,7 @@ impl DescriptorDataflow<'_> {
                             element: *element,
                             selector: term
                                 .filter(|term| term.integer_value().is_none())
-                                .map(Box::new),
+                                .map(std::sync::Arc::new),
                         },
                     });
                     carrier = *element;
@@ -2575,7 +2575,7 @@ mod tests {
             root: location(1).root,
             steps: vec![DescriptorContentsStep::Element {
                 element: StructuralTypeId::new(1).unwrap(),
-                selector: Some(Box::new(ScalarTerm::value(
+                selector: Some(std::sync::Arc::new(ScalarTerm::value(
                     ValueId::new(1).unwrap(),
                     ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
                 ))),

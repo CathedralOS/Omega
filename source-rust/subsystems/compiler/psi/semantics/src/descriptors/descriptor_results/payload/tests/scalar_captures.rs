@@ -2049,7 +2049,7 @@ fn cleanup_rosters_ignore_internal_steps_and_reject_duplicate_named_successors()
         graph.flow.get_mut(&position).unwrap().successors = ids
             .iter()
             .map(|&id| DescriptorFlowEdge {
-                borrowed_header_ends: Box::default(),
+                borrowed_header_ends: std::sync::Arc::from([]),
                 definitions: Vec::new(),
                 edge: EdgeId::new(id),
                 effects: Vec::new(),
