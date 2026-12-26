@@ -109,13 +109,17 @@ pub(crate) fn emit_wasm_module(
                         .function(spec.machine_id)
                         .map(|(order, _)| order);
                     resolve_foreign_export_function_index(
-                        &spec.export_name,
-                        declared_parameter_order,
-                        meta,
-                        abstract_function.parameters.len(),
-                        abstract_function.structural_parameters.len(),
-                        is_memory64,
-                        imported_count,
+                        ForeignExportAdapterRequest {
+                            export_name: &spec.export_name,
+                            declared_parameter_order,
+                            target_meta: meta,
+                            scalar_parameter_count: abstract_function.parameters.len(),
+                            structural_parameter_count: abstract_function
+                                .structural_parameters
+                                .len(),
+                            is_memory64,
+                            imported_function_count: imported_count,
+                        },
                         &mut types,
                         &mut functions,
                     )
@@ -150,6 +154,16 @@ pub(crate) fn emit_wasm_module(
             .functions
             .iter()
             .find(|func| func.machine == entry_mid);
+        let entry_scalar_count = entry_fn.map_or(0, |function| function.parameters.len());
+        let entry_struct_types: Vec<StructuralTypeId> = entry_fn
+            .map(|function| {
+                function
+                    .structural_parameters
+                    .iter()
+                    .map(|sp| sp.structural_type)
+                    .collect()
+            })
+            .unwrap_or_default();
         if is_component_target {
             let run_type_idx = intern_type_vec(
                 &mut types,
@@ -160,8 +174,9 @@ pub(crate) fn emit_wasm_module(
             );
             let mut locals = Vec::new();
             let mut body = Vec::new();
-            emit_entry_call_with_materialized_args(
-                entry_fn,
+            emit_materialized_entry_call(
+                entry_scalar_count,
+                &entry_struct_types,
                 entry_meta,
                 &layouts,
                 is_memory64,
@@ -200,8 +215,9 @@ pub(crate) fn emit_wasm_module(
             );
             let mut locals = Vec::new();
             let mut body = Vec::new();
-            emit_entry_call_with_materialized_args(
-                entry_fn,
+            emit_materialized_entry_call(
+                entry_scalar_count,
+                &entry_struct_types,
                 entry_meta,
                 &layouts,
                 is_memory64,
@@ -572,36 +588,7 @@ fn pre_intern_static_constants(plan: &AbstractOperationPlan, arena: &mut MemoryA
     }
 }
 
-fn emit_entry_call_with_materialized_args(
-    entry_fn: Option<&abstract_operations::AbstractFunction>,
-    entry_meta: &crate::wasm::lower::CompiledFunctionMeta,
-    layouts: &WasmLayouts,
-    is_memory64: bool,
-    locals: &mut Vec<ValType>,
-    body: &mut Vec<Instruction>,
-) -> Result<(), Vec<Diagnostic>> {
-    let scalar_count = entry_fn.map_or(0, |function| function.parameters.len());
-    let struct_types: Vec<StructuralTypeId> = entry_fn
-        .map(|function| {
-            function
-                .structural_parameters
-                .iter()
-                .map(|sp| sp.structural_type)
-                .collect()
-        })
-        .unwrap_or_default();
-    emit_entry_call_with_materialized_params(
-        scalar_count,
-        &struct_types,
-        entry_meta,
-        layouts,
-        is_memory64,
-        locals,
-        body,
-    )
-}
-
-fn emit_entry_call_with_materialized_params(
+fn emit_materialized_entry_call(
     scalar_count: usize,
     struct_types: &[StructuralTypeId],
     entry_meta: &crate::wasm::lower::CompiledFunctionMeta,
@@ -882,18 +869,30 @@ fn parameter_order_requires_export_adapter(
         && has_scalar_after_structural
 }
 
-#[allow(clippy::too_many_arguments)]
-fn resolve_foreign_export_function_index(
-    export_name: &str,
-    declared_parameter_order: Option<&[BoundaryParameterKind]>,
-    target_meta: &crate::wasm::lower::CompiledFunctionMeta,
+struct ForeignExportAdapterRequest<'a> {
+    export_name: &'a str,
+    declared_parameter_order: Option<&'a [BoundaryParameterKind]>,
+    target_meta: &'a crate::wasm::lower::CompiledFunctionMeta,
     scalar_parameter_count: usize,
     structural_parameter_count: usize,
     is_memory64: bool,
     imported_function_count: u32,
+}
+
+fn resolve_foreign_export_function_index(
+    request: ForeignExportAdapterRequest<'_>,
     types: &mut Vec<FuncType>,
     functions: &mut Vec<DefinedFunction>,
 ) -> u32 {
+    let ForeignExportAdapterRequest {
+        export_name,
+        declared_parameter_order,
+        target_meta,
+        scalar_parameter_count,
+        structural_parameter_count,
+        is_memory64,
+        imported_function_count,
+    } = request;
     let Some(parameter_order) = declared_parameter_order else {
         return target_meta.wasm_func_idx;
     };
@@ -1033,7 +1032,7 @@ mod tests {
             };
             let mut locals = Vec::new();
             let mut body = Vec::new();
-            emit_entry_call_with_materialized_params(
+            emit_materialized_entry_call(
                 0,
                 &[extent_ty, extent_ty],
                 &entry_meta,
@@ -1165,13 +1164,15 @@ mod tests {
             ];
 
             let exported_idx = resolve_foreign_export_function_index(
-                "mixed_export",
-                Some(&declared_order),
-                &target_meta,
-                2,
-                2,
-                is_memory64,
-                2,
+                ForeignExportAdapterRequest {
+                    export_name: "mixed_export",
+                    declared_parameter_order: Some(&declared_order),
+                    target_meta: &target_meta,
+                    scalar_parameter_count: 2,
+                    structural_parameter_count: 2,
+                    is_memory64,
+                    imported_function_count: 2,
+                },
                 &mut types,
                 &mut functions,
             );
@@ -1227,13 +1228,15 @@ mod tests {
         let mut functions = Vec::new();
 
         let exported_idx = resolve_foreign_export_function_index(
-            "already_ordered",
-            Some(&declared_order),
-            &target_meta,
-            1,
-            1,
-            false,
-            0,
+            ForeignExportAdapterRequest {
+                export_name: "already_ordered",
+                declared_parameter_order: Some(&declared_order),
+                target_meta: &target_meta,
+                scalar_parameter_count: 1,
+                structural_parameter_count: 1,
+                is_memory64: false,
+                imported_function_count: 0,
+            },
             &mut types,
             &mut functions,
         );

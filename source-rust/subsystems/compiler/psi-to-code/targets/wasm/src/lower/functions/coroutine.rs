@@ -1195,11 +1195,13 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
 
             emit_step_outcome_store(
                 ctrl_ptr,
-                sret_ptr,
-                sret_tid,
-                returned.tag,
-                parked.tag,
-                layout.res_offset,
+                StepOutcomeLayout {
+                    sret_ptr,
+                    sret_tid,
+                    returned_tag: returned.tag,
+                    parked_tag: parked.tag,
+                    res_offset: layout.res_offset,
+                },
                 is_memory64,
                 ctx,
                 out,
@@ -1274,11 +1276,13 @@ pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
 
                 emit_step_outcome_store(
                     ctrl_ptr,
-                    sret_ptr,
-                    sret_tid,
-                    returned.tag,
-                    parked.tag,
-                    layout.res_offset,
+                    StepOutcomeLayout {
+                        sret_ptr,
+                        sret_tid,
+                        returned_tag: returned.tag,
+                        parked_tag: parked.tag,
+                        res_offset: layout.res_offset,
+                    },
                     is_memory64,
                     ctx,
                     out,
@@ -1688,18 +1692,29 @@ fn emit_resume_guard(
     out.push(Instruction::End);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn emit_step_outcome_store(
-    ctrl_ptr: u32,
+#[derive(Clone, Copy)]
+struct StepOutcomeLayout {
     sret_ptr: u32,
     sret_tid: StructuralTypeId,
     returned_tag: u64,
     parked_tag: u64,
     res_offset: u64,
+}
+
+fn emit_step_outcome_store(
+    ctrl_ptr: u32,
+    outcome: StepOutcomeLayout,
     is_memory64: bool,
     ctx: &mut FnLowerCtx<'_>,
     out: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
+    let StepOutcomeLayout {
+        sret_ptr,
+        sret_tid,
+        returned_tag,
+        parked_tag,
+        res_offset,
+    } = outcome;
     let (ret_cid, ret_fields) =
         wasm_sum_case_info(ctx, sret_tid, returned_tag).ok_or_else(|| {
             vec![Diagnostic::error(

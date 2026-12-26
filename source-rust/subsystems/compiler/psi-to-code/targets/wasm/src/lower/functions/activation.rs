@@ -183,53 +183,52 @@ pub fn emit_establish_activation_claim(
     out.push(Instruction::End);
 }
 
+/// Pair of Wasm local indices holding a slice's `(ptr, len)` descriptor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SliceLocals {
+    pub ptr: u32,
+    pub len: u32,
+}
+
 /// Emits the split descriptor computation when `split_at <= len` is already guaranteed.
-#[allow(clippy::too_many_arguments)]
 pub fn emit_split_activation_claim_unchecked(
-    ptr_local: u32,
-    len_local: u32,
+    source: SliceLocals,
     split_at_local: u32,
-    left_ptr_local: u32,
-    left_len_local: u32,
-    right_ptr_local: u32,
-    right_len_local: u32,
+    left: SliceLocals,
+    right: SliceLocals,
     is_memory64: bool,
     out: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::LocalGet(ptr_local));
-    out.push(Instruction::LocalSet(left_ptr_local));
+    out.push(Instruction::LocalGet(source.ptr));
+    out.push(Instruction::LocalSet(left.ptr));
     out.push(Instruction::LocalGet(split_at_local));
-    out.push(Instruction::LocalSet(left_len_local));
+    out.push(Instruction::LocalSet(left.len));
 
-    out.push(Instruction::LocalGet(ptr_local));
+    out.push(Instruction::LocalGet(source.ptr));
     out.push(Instruction::LocalGet(split_at_local));
     emit_addr_add(is_memory64, out);
-    out.push(Instruction::LocalSet(right_ptr_local));
+    out.push(Instruction::LocalSet(right.ptr));
 
-    out.push(Instruction::LocalGet(len_local));
+    out.push(Instruction::LocalGet(source.len));
     out.push(Instruction::LocalGet(split_at_local));
     out.push(if is_memory64 {
         Instruction::I64Sub
     } else {
         Instruction::I32Sub
     });
-    out.push(Instruction::LocalSet(right_len_local));
+    out.push(Instruction::LocalSet(right.len));
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn emit_split_activation_claim(
-    ptr_local: u32,
-    len_local: u32,
+    source: SliceLocals,
     split_at_local: u32,
-    left_ptr_local: u32,
-    left_len_local: u32,
-    right_ptr_local: u32,
-    right_len_local: u32,
+    left: SliceLocals,
+    right: SliceLocals,
     is_memory64: bool,
     out: &mut Vec<Instruction>,
 ) {
     out.push(Instruction::LocalGet(split_at_local));
-    out.push(Instruction::LocalGet(len_local));
+    out.push(Instruction::LocalGet(source.len));
     out.push(if is_memory64 {
         Instruction::I64GtU
     } else {
@@ -239,52 +238,36 @@ pub fn emit_split_activation_claim(
     out.push(Instruction::Unreachable);
     out.push(Instruction::End);
 
-    emit_split_activation_claim_unchecked(
-        ptr_local,
-        len_local,
-        split_at_local,
-        left_ptr_local,
-        left_len_local,
-        right_ptr_local,
-        right_len_local,
-        is_memory64,
-        out,
-    );
+    emit_split_activation_claim_unchecked(source, split_at_local, left, right, is_memory64, out);
 }
 
-/// Emits the merged slice descriptor when `left_ptr + left_len == right_ptr` is already guaranteed.
+/// Emits the merged slice descriptor when `left.ptr + left.len == right.ptr` is already guaranteed.
 pub fn emit_merge_activation_claim_unchecked(
-    left_ptr_local: u32,
-    left_len_local: u32,
+    left: SliceLocals,
     right_len_local: u32,
-    out_ptr_local: u32,
-    out_len_local: u32,
+    merged: SliceLocals,
     is_memory64: bool,
     out: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::LocalGet(left_ptr_local));
-    out.push(Instruction::LocalSet(out_ptr_local));
-    out.push(Instruction::LocalGet(left_len_local));
+    out.push(Instruction::LocalGet(left.ptr));
+    out.push(Instruction::LocalSet(merged.ptr));
+    out.push(Instruction::LocalGet(left.len));
     out.push(Instruction::LocalGet(right_len_local));
     emit_addr_add(is_memory64, out);
-    out.push(Instruction::LocalSet(out_len_local));
+    out.push(Instruction::LocalSet(merged.len));
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn emit_merge_activation_claim(
-    left_ptr_local: u32,
-    left_len_local: u32,
-    right_ptr_local: u32,
-    right_len_local: u32,
-    out_ptr_local: u32,
-    out_len_local: u32,
+    left: SliceLocals,
+    right: SliceLocals,
+    merged: SliceLocals,
     is_memory64: bool,
     out: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::LocalGet(left_ptr_local));
-    out.push(Instruction::LocalGet(left_len_local));
+    out.push(Instruction::LocalGet(left.ptr));
+    out.push(Instruction::LocalGet(left.len));
     emit_addr_add(is_memory64, out);
-    out.push(Instruction::LocalGet(right_ptr_local));
+    out.push(Instruction::LocalGet(right.ptr));
     out.push(if is_memory64 {
         Instruction::I64Ne
     } else {
@@ -294,15 +277,7 @@ pub fn emit_merge_activation_claim(
     out.push(Instruction::Unreachable);
     out.push(Instruction::End);
 
-    emit_merge_activation_claim_unchecked(
-        left_ptr_local,
-        left_len_local,
-        right_len_local,
-        out_ptr_local,
-        out_len_local,
-        is_memory64,
-        out,
-    );
+    emit_merge_activation_claim_unchecked(left, right.len, merged, is_memory64, out);
 }
 
 fn emit_with_capacity_check<F: FnOnce(&mut Vec<Instruction>)>(
@@ -770,12 +745,25 @@ mod tests {
         assert_eq!(hdr.len(), 18);
 
         let mut split_u = Vec::new();
-        emit_split_activation_claim_unchecked(0, 1, 2, 3, 4, 5, 6, false, &mut split_u);
+        emit_split_activation_claim_unchecked(
+            SliceLocals { ptr: 0, len: 1 },
+            2,
+            SliceLocals { ptr: 3, len: 4 },
+            SliceLocals { ptr: 5, len: 6 },
+            false,
+            &mut split_u,
+        );
         assert!(!split_u.contains(&Instruction::Unreachable));
         assert_eq!(split_u.len(), 12);
 
         let mut merge_u = Vec::new();
-        emit_merge_activation_claim_unchecked(0, 1, 3, 4, 5, true, &mut merge_u);
+        emit_merge_activation_claim_unchecked(
+            SliceLocals { ptr: 0, len: 1 },
+            3,
+            SliceLocals { ptr: 4, len: 5 },
+            true,
+            &mut merge_u,
+        );
         assert!(!merge_u.contains(&Instruction::Unreachable));
         assert_eq!(merge_u.len(), 6);
     }

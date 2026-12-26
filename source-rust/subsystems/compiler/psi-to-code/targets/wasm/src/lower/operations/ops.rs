@@ -2074,10 +2074,11 @@ pub(in crate::wasm::lower) fn lower_operation(
                 .unwrap_or(f0 + context.layouts.pointer_size * 2);
                 emit_store_split_claim_slices(
                     sret_ptr,
-                    f0,
-                    f1,
-                    context.tmp_addr_a,
-                    context.tmp_addr_b,
+                    (f0, f1),
+                    crate::wasm::lower::activation::SliceLocals {
+                        ptr: context.tmp_addr_a,
+                        len: context.tmp_addr_b,
+                    },
                     split_loc,
                     context.is_memory64,
                     out,
@@ -2265,26 +2266,24 @@ pub(in crate::wasm::lower) fn lower_operation(
 /// Stores the left `(src_ptr, split_loc)` and right `(src_ptr + split_loc, src_len - split_loc)`
 /// split-claim slices directly to `[sret_ptr + f0]` and `[sret_ptr + f1]` on the stack without
 /// materializing four intermediate locals.
-#[allow(clippy::too_many_arguments)]
 fn emit_store_split_claim_slices(
     sret_ptr: u32,
-    f0: u64,
-    f1: u64,
-    src_ptr: u32,
-    src_len: u32,
+    offsets: (u64, u64),
+    src: crate::wasm::lower::activation::SliceLocals,
     split_loc: u32,
     is_memory64: bool,
     out: &mut Vec<Instruction>,
 ) {
+    let (f0, f1) = offsets;
     let ptr_sz = if is_memory64 { 8 } else { 4 };
-    emit_store_slice_field(sret_ptr, f0, src_ptr, split_loc, is_memory64, out);
+    emit_store_slice_field(sret_ptr, f0, src.ptr, split_loc, is_memory64, out);
     out.push(Instruction::LocalGet(sret_ptr));
-    out.push(Instruction::LocalGet(src_ptr));
+    out.push(Instruction::LocalGet(src.ptr));
     out.push(Instruction::LocalGet(split_loc));
     emit_addr_add(is_memory64, out);
     emit_addr_store(f1, is_memory64, out);
     out.push(Instruction::LocalGet(sret_ptr));
-    out.push(Instruction::LocalGet(src_len));
+    out.push(Instruction::LocalGet(src.len));
     out.push(Instruction::LocalGet(split_loc));
     emit_addr_sub(is_memory64, out);
     emit_addr_store(f1 + ptr_sz, is_memory64, out);
@@ -2992,7 +2991,14 @@ mod tests {
     #[test]
     fn direct_split_and_merge_claim_stores_avoid_temp_locals() {
         let mut split_ops = Vec::new();
-        emit_store_split_claim_slices(0, 8, 24, 1, 2, 3, true, &mut split_ops);
+        emit_store_split_claim_slices(
+            0,
+            (8, 24),
+            crate::wasm::lower::activation::SliceLocals { ptr: 1, len: 2 },
+            3,
+            true,
+            &mut split_ops,
+        );
         assert_eq!(split_ops.len(), 16);
         assert!(
             !split_ops
