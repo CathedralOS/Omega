@@ -24,6 +24,6 @@ mod program;
 pub(crate) mod storage;
 
 pub(crate) use program::{
-    SideTableProgramOptions, finish_side_table_storage, finish_side_table_storage_with_frozen_tail,
-    lower_side_table_program,
+    FinishSideTableStorageOptions, SideTableProgramOptions, TailStorageCapture,
+    finish_side_table_storage, lower_side_table_program,
 };

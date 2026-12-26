@@ -403,7 +403,13 @@ pub(super) fn lower_open_callback_template_forms(
             ) else {
                 continue;
             };
-            if crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration).is_err() {
+            if crate::elaboration::finish_side_table_storage(
+                entry_id,
+                &mut elaboration,
+                crate::elaboration::FinishSideTableStorageOptions::default(),
+            )
+            .is_err()
+            {
                 continue;
             }
             if !publish_layout_observation_scalar_applications(
