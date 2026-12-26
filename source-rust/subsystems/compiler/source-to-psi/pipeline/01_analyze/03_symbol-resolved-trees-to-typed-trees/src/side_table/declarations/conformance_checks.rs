@@ -767,7 +767,7 @@ impl<'input> SideTableTyper<'input> {
                 CanonicalBinderType::Reference {
                     access: *access,
                     lifetime: canonical_lifetime,
-                    referee: Box::new(canonical_referee),
+                    referee: std::sync::Arc::new(canonical_referee),
                 }
             }
             TypeReferenceNode::Slice { element_type } => {
@@ -782,7 +782,7 @@ impl<'input> SideTableTyper<'input> {
                     fallback_span,
                     depth + 1,
                 );
-                CanonicalBinderType::Slice(Box::new(canonical_element))
+                CanonicalBinderType::Slice(std::sync::Arc::new(canonical_element))
             }
             TypeReferenceNode::FixedArray {
                 element_type,
@@ -806,7 +806,7 @@ impl<'input> SideTableTyper<'input> {
                     | FixedArrayLength::Expression(_) => None,
                 };
                 CanonicalBinderType::FixedArray {
-                    element: Box::new(canonical_element),
+                    element: std::sync::Arc::new(canonical_element),
                     length: canonical_length,
                 }
             }
