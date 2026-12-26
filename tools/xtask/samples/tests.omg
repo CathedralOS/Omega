@@ -117,6 +117,26 @@ public machine test_incomplete_review_and_darwin_json()
     assert_true(verify_darwin_record_parsing());
 }
 
+public machine test_saved_psi_readers_agree_on_one_program_fingerprint()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let emitted: @[u8] = "producer notes\npsi program_fingerprint=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
+    let verified: @[u8] = "psi program_fingerprint=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\r\n";
+    let different: @[u8] = "psi program_fingerprint=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdee\n";
+    let duplicate: @[u8] = "psi program_fingerprint=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\npsi program_fingerprint=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
+    let invalid: @[u8] = "psi program_fingerprint=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg";
+    assert_true(|application|::same_inspection_identity(emitted, verified));
+    assert_true(!|application|::same_inspection_identity(emitted, different));
+    assert_true(!|application|::same_inspection_identity(duplicate, verified));
+    assert_true(!|application|::same_inspection_identity(emitted, duplicate));
+    assert_true(!|application|::same_inspection_identity(invalid, invalid));
+    assert_true(!|application|::same_inspection_identity("psi program_fingerprint=", "psi program_fingerprint="));
+    assert_true(!|application|::same_inspection_identity("", ""));
+}
+
 public machine test_observation_agreement()
     satisfies SampleGateTests::run
     terminates?
