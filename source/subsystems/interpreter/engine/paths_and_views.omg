@@ -128,7 +128,8 @@ machine eval_path_segments_loop(
                                         true -> cur_type,
                                         false -> |idx|::lookup_elem_target_type(stypes, cur_type)
                                     };
-                                    let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_INDEX, index.val.lo);
+                                    let base: |st|::PathKey = indexed_base(vm, origin, accumulator, next_ty);
+                                    let next_p: |st|::PathKey = |st|::path_append(base, |st|::SEG_KIND_INDEX, index.val.lo);
                                     eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, origin, remaining - 1u64)
                                 }
                             }
@@ -197,6 +198,32 @@ machine eval_structural_path(
     mutable origin: |st|::PlaceBinding = |st|::empty_place();
     origin.type_id = start_type;
     eval_place_path(reader, semantic, stypes, vm, @mutable origin)
+}
+
+// Index a stored slice from its backing home. Leave the index relative
+// until indexed_path checks the window, just like a top-level slice.
+machine indexed_base(
+    vm: @|st|::InterpreterState,
+    origin: @mutable |st|::PlaceBinding,
+    prefix: |st|::PathKey,
+    element: u64
+) -> |st|::PathKey {
+    transition {
+        prefix.len == 0 || origin.kind != |st|::PLACE_HOME || vm.byte_field_count == 0 -> prefix,
+        _ -> {
+            let path: |st|::PathKey = |st|::path_concat_loop(origin.path, prefix, 0);
+            let field: |st|::PlaceLookupResult = |st|::byte_field_get(vm, origin.root_id, path);
+            transition {
+                !|st|::path_is_valid(@path) -> |st|::invalid_path(),
+                !field.found || field.binding.kind != |st|::PLACE_ELEM_VIEW -> prefix,
+                element == 0 || field.binding.type_id != element || field.binding.root_id == 0 -> |st|::invalid_path(),
+                _ -> {
+                    $origin = field.binding;
+                    |st|::empty_path()
+                }
+            }
+        }
+    }
 }
 
 machine follow_shared_loan(

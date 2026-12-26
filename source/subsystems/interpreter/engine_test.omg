@@ -3161,7 +3161,7 @@ public machine test_mutable_view_moves_into_one_member(
     set_vm_frame(@mutable bufs.vm, 0, |st|::CallFrame { .. });
     let owner: u64 = |st|::fresh_root_id(@mutable bufs.vm);
     let backing: u64 = |st|::fresh_root_id(@mutable bufs.vm);
-    let path: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_FIELD, 9);
+    let path: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_FIELD, 8);
     mutable types: [|structural|::StructuralRow; 1];
     types[0].header.type_id = 32;
     types[0].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
@@ -3191,6 +3191,29 @@ public machine test_mutable_view_moves_into_one_member(
     require_ok(captured.binding.offset == 2 && captured.binding.len == 4 && !|st|::frame_get_place(@bufs.vm, 1).found);
     reader.offset = 0;
     require_ok(!|struct_ops|::construct_member(@mutable reader, bytes, @types[..], @mutable bufs.vm, owner, path, 32));
+
+    // Use the captured window through a runtime index on the record.
+    require_ok(|st|::register_field_map(@mutable bufs.vm, 31, 81, 8, 32, |st|::plain_layout()));
+    mutable record: |st|::PlaceBinding = |st|::PlaceBinding {
+        kind: |st|::PLACE_HOME, root_id: owner, type_id: 31, access: |tags|::ACCESS_MUTABLE_BORROW, ..
+    };
+    require_ok(|st|::frame_set_place(@mutable bufs.vm, 8, record));
+    require_ok(|st|::frame_set_scalar(@mutable bufs.vm, 1, |vals|::u64_val(3)));
+    writer.offset = 0;
+    write_input_view(@mutable writer, @mutable bufs.semantic[..], true, |tags|::ACCESS_MUTABLE_BORROW);
+    reader.offset = 0;
+    let arg: |eng_paths|::StructArgRead = |eng_paths|::eval_structural_argument(@mutable reader, @bufs.semantic[..], @types[..], @bufs.vm);
+    require_ok(arg.status == |codec|::CODEC_OK && arg.binding.kind == |st|::PLACE_HOME);
+    require_ok(arg.binding.root_id == backing && arg.binding.type_id == 34 && arg.binding.access == |tags|::ACCESS_MUTABLE_BORROW);
+    require_ok(arg.binding.path.len == 1 && |st|::starts_with_index(arg.binding.path) && arg.binding.path.id0 == 5);
+    require_ok(|st|::frame_set_scalar(@mutable bufs.vm, 1, |vals|::u64_val(4)));
+    reader.offset = 0;
+    require_ok(|eng_paths|::eval_structural_argument(@mutable reader, @bufs.semantic[..], @types[..], @bufs.vm).status != |codec|::CODEC_OK);
+    require_ok(|st|::frame_set_scalar(@mutable bufs.vm, 1, |vals|::u64_val(0)));
+    record.access = |tags|::ACCESS_SHARED_BORROW;
+    require_ok(|st|::frame_set_place(@mutable bufs.vm, 8, record));
+    reader.offset = 0;
+    require_ok(|eng_paths|::eval_structural_argument(@mutable reader, @bufs.semantic[..], @types[..], @bufs.vm).status != |codec|::CODEC_OK);
 }
 
 machine run_stored_reference(
