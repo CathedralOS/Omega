@@ -269,55 +269,63 @@ fn block_index_by_id(
 
 // CSR index mapping each block index to its slice of `boundary_settlements`
 // indices so untouched blocks can validate bounds without rescanning all settlements.
+// `csr[..block_count + 1]` stores offsets; `csr[block_count + 1..]` stores settlement indices.
 struct BlockSettlements<'a> {
-    offsets: &'a [u32], // Length `block_count + 1` (or empty when there are no settlements).
-    indices: &'a [u32], // Settlement indices into `function.boundary_settlements`.
+    csr: &'a [u32],
+    block_count: usize,
 }
 
 impl<'a> BlockSettlements<'a> {
     fn build(
         function: &SelectedFunction,
-        offsets: &'a mut Vec<u32>,
-        indices: &'a mut Vec<u32>,
-        block_indices: &mut Vec<usize>,
+        csr: &'a mut Vec<u32>,
+        block_indices: &mut Vec<u32>,
     ) -> Self {
-        offsets.clear();
-        indices.clear();
+        csr.clear();
         if function.boundary_settlements.is_empty() {
-            return Self { offsets, indices };
+            return Self {
+                csr,
+                block_count: 0,
+            };
         }
         let block_count = function.blocks.len();
-        offsets.resize(block_count + 1, 0);
+        csr.resize(block_count + 1, 0);
         block_indices.clear();
         block_indices.reserve(function.boundary_settlements.len());
         for settlement in &function.boundary_settlements {
             let block_index = block_index_by_id(&function.blocks, settlement.block);
-            block_indices.push(block_index.unwrap_or(usize::MAX));
+            block_indices.push(block_index.map_or(u32::MAX, |index| index as u32));
             if let Some(block_index) = block_index {
-                offsets[block_index + 1] += 1;
+                csr[block_index + 1] += 1;
             }
         }
         for block_index in 0..block_count {
-            offsets[block_index + 1] += offsets[block_index];
+            csr[block_index + 1] += csr[block_index];
         }
-        indices.resize(offsets[block_count] as usize, 0);
+        let total = csr[block_count] as usize;
+        csr.resize(block_count + 1 + total, 0);
+        let data_base = block_count + 1;
         for (settlement_index, &block_index) in block_indices.iter().enumerate() {
-            if block_index != usize::MAX {
-                let slot = offsets[block_index] as usize;
-                indices[slot] = settlement_index as u32;
-                offsets[block_index] += 1;
+            if block_index != u32::MAX {
+                let block_index = block_index as usize;
+                let slot = csr[block_index] as usize;
+                csr[data_base + slot] = settlement_index as u32;
+                csr[block_index] += 1;
             }
         }
-        offsets.copy_within(0..block_count, 1);
-        offsets[0] = 0;
-        Self { offsets, indices }
+        csr.copy_within(0..block_count, 1);
+        csr[0] = 0;
+        Self { csr, block_count }
     }
 
     fn for_block(&self, block_index: usize) -> &[u32] {
-        if self.offsets.is_empty() {
+        if self.csr.is_empty() {
             return &[];
         }
-        &self.indices[self.offsets[block_index] as usize..self.offsets[block_index + 1] as usize]
+        let data_base = self.block_count + 1;
+        let start = self.csr[block_index] as usize;
+        let end = self.csr[block_index + 1] as usize;
+        &self.csr[data_base + start..data_base + end]
     }
 }
 
@@ -398,8 +406,12 @@ fn rewrite_function_with_counts(
         bounded_settlements(function)?;
         return Ok(None);
     }
-    let (occurrences, rewrite_scratch) =
-        local_occurrence_registers(function, total_instructions, total_operands, scratch)?;
+    local_occurrence_registers(function, total_instructions, total_operands, scratch)?;
+    let occurrences = OccurrencePlan {
+        registers: &scratch.registers,
+        instructions: &scratch.instructions,
+        prepared_operands: &scratch.prepared_operands,
+    };
     if occurrences
         .registers
         .iter()
@@ -417,10 +429,11 @@ fn rewrite_function_with_counts(
     };
     let block_settlements = BlockSettlements::build(
         function,
-        rewrite_scratch.settlement_offsets,
-        rewrite_scratch.settlement_indices,
-        rewrite_scratch.settlement_block_indices,
+        &mut scratch.settlement_csr,
+        &mut scratch.dense_roster,
     );
+    let mut before_buf: Vec<SelectedInstruction> = Vec::new();
+    let mut after_buf: Vec<SelectedInstruction> = Vec::new();
     let mut prepared_instructions = occurrences.instructions.iter();
     let mut registers: Option<Vec<VirtualRegister>> = None;
     let mut block_updates = Vec::new();
@@ -527,12 +540,10 @@ fn rewrite_function_with_counts(
                 prepared,
                 copy_rows,
                 &mut copies,
-                rewrite_scratch.before_buf,
-                rewrite_scratch.after_buf,
+                &mut before_buf,
+                &mut after_buf,
             )?;
-            let inst_changed = inst_changed
-                || !rewrite_scratch.before_buf.is_empty()
-                || !rewrite_scratch.after_buf.is_empty();
+            let inst_changed = inst_changed || !before_buf.is_empty() || !after_buf.is_empty();
             if inst_changed {
                 block_changed = true;
                 let vec = new_instructions.get_or_insert_with(|| {
@@ -540,7 +551,7 @@ fn rewrite_function_with_counts(
                     vec.extend_from_slice(&block.instructions[..inst_index]);
                     vec
                 });
-                vec.append(rewrite_scratch.before_buf);
+                vec.append(&mut before_buf);
                 super::settlement_gaps::push_position(
                     &mut positions,
                     carries_settlements,
@@ -548,7 +559,7 @@ fn rewrite_function_with_counts(
                 )
                 .ok_or(FixedOccurrencesError::IdentityOverflow)?;
                 vec.push(instruction);
-                vec.append(rewrite_scratch.after_buf);
+                vec.append(&mut after_buf);
             } else {
                 super::settlement_gaps::push_position(
                     &mut positions,
@@ -588,20 +599,20 @@ fn rewrite_function_with_counts(
                 term_prepared,
                 copy_rows,
                 &mut copies,
-                rewrite_scratch.before_buf,
-                rewrite_scratch.after_buf,
+                &mut before_buf,
+                &mut after_buf,
             )?;
-            if !rewrite_scratch.after_buf.is_empty() {
+            if !after_buf.is_empty() {
                 return Err(FixedOccurrencesError::ConstraintMismatch);
             }
-            if term_changed || !rewrite_scratch.before_buf.is_empty() {
+            if term_changed || !before_buf.is_empty() {
                 block_changed = true;
                 let vec = new_instructions.get_or_insert_with(|| {
                     let mut vec = Vec::with_capacity(block_inst_count + 4);
                     vec.extend_from_slice(&block.instructions);
                     vec
                 });
-                vec.append(rewrite_scratch.before_buf);
+                vec.append(&mut before_buf);
                 new_terminator = Some(candidate_terminator);
             }
         } else {
@@ -813,13 +824,15 @@ fn materialize(
 
 // Resolves non-identity `tied_to` operand slot IDs: uses a dense flat table
 // when slot IDs are compact (<= 4096 and <= 4 * len + 32), falling back to a
-// sorted table with binary search for sparse slot numbers.
-enum OperandSlotLookup {
-    Dense(Vec<u32>),
-    Sorted(Vec<(u16, usize)>),
+// sorted `(slot << 32) | operand_index` table with binary search for sparse slots.
+struct OperandSlotLookup {
+    dense: bool,
+    entries: Vec<u64>,
 }
 
 impl OperandSlotLookup {
+    const EMPTY: u64 = u64::MAX;
+
     fn build(operands: &[selected_instructions::SelectedOperand]) -> Self {
         let max_slot = operands
             .iter()
@@ -827,39 +840,47 @@ impl OperandSlotLookup {
             .max()
             .unwrap_or(0);
         if max_slot <= 4096 && max_slot <= operands.len().saturating_mul(4).saturating_add(32) {
-            let mut slot_positions = vec![u32::MAX; max_slot + 1];
+            let mut slot_positions = vec![Self::EMPTY; max_slot + 1];
             for (operand_index, operand) in operands.iter().enumerate() {
                 let slot = operand.operand as usize;
-                if slot_positions[slot] == u32::MAX {
-                    slot_positions[slot] = operand_index as u32;
+                if slot_positions[slot] == Self::EMPTY {
+                    slot_positions[slot] = operand_index as u64;
                 }
             }
-            Self::Dense(slot_positions)
+            Self {
+                dense: true,
+                entries: slot_positions,
+            }
         } else {
-            let mut entries: Vec<(u16, usize)> = operands
+            let mut entries: Vec<u64> = operands
                 .iter()
                 .enumerate()
-                .map(|(operand_index, operand)| (operand.operand, operand_index))
+                .map(|(operand_index, operand)| {
+                    (u64::from(operand.operand) << 32) | (operand_index as u64)
+                })
                 .collect();
             entries.sort_unstable();
-            Self::Sorted(entries)
+            Self {
+                dense: false,
+                entries,
+            }
         }
     }
 
     fn find(&self, target_slot: u16) -> Option<usize> {
-        match self {
-            Self::Dense(slot_positions) => slot_positions
+        if self.dense {
+            self.entries
                 .get(target_slot as usize)
                 .copied()
-                .filter(|&position| position != u32::MAX)
-                .map(|position| position as usize),
-            Self::Sorted(entries) => {
-                let position = entries.partition_point(|&(slot, _)| slot < target_slot);
-                entries
-                    .get(position)
-                    .filter(|&&(slot, _)| slot == target_slot)
-                    .map(|&(_, operand_index)| operand_index)
-            }
+                .filter(|&position| position != Self::EMPTY)
+                .map(|position| position as usize)
+        } else {
+            let target_key = u64::from(target_slot) << 32;
+            let position = self.entries.partition_point(|&entry| entry < target_key);
+            self.entries
+                .get(position)
+                .filter(|&&entry| (entry >> 32) as u16 == target_slot)
+                .map(|&entry| (entry & u64::from(u32::MAX)) as usize)
         }
     }
 }
@@ -914,7 +935,7 @@ fn find_component_root(parent_links: &mut [usize], mut operand_index: usize) -> 
 
 fn close_tied_fixed_components(
     operands: &[selected_instructions::SelectedOperand],
-    local_selected: &mut [bool],
+    local_selected: &mut [u32],
     slots_are_identity: bool,
     parent_links: &mut [usize],
     component_fixed: &mut [bool],
@@ -922,7 +943,7 @@ fn close_tied_fixed_components(
     let operand_count = operands.len();
     for operand_index in 0..operand_count {
         parent_links[operand_index] = operand_index;
-        component_fixed[operand_index] = local_selected[operand_index];
+        component_fixed[operand_index] = local_selected[operand_index] != 0;
     }
     let mut slot_lookup: Option<OperandSlotLookup> = None;
     for (operand_index, operand) in operands.iter().enumerate() {
@@ -940,14 +961,14 @@ fn close_tied_fixed_components(
     }
     for (operand_index, selected_slot) in local_selected.iter_mut().enumerate() {
         let root = find_component_root(parent_links, operand_index);
-        *selected_slot = component_fixed[root];
+        *selected_slot = u32::from(component_fixed[root]);
     }
     Ok(())
 }
 
 fn append_fixed_component(
     instruction: &SelectedInstruction,
-    operand_selected: &mut Vec<bool>,
+    operand_selected: &mut Vec<u32>,
 ) -> Result<usize, FixedOccurrencesError> {
     let operands = &instruction.operands;
     let start = operand_selected.len();
@@ -959,7 +980,7 @@ fn append_fixed_component(
         has_fixed |= fixed;
         has_tied |= operand.tied_to.is_some();
         slots_are_identity &= operand.operand as usize == operand_index;
-        operand_selected.push(fixed);
+        operand_selected.push(u32::from(fixed));
     }
     if !has_tied {
         return Ok(start);
@@ -1018,19 +1039,12 @@ const NO_ROSTER_INDEX: u32 = u32::MAX;
 
 #[derive(Default)]
 struct FixedOccurrenceScratch {
-    selected_registers: Vec<VirtualRegisterId>,
-    operand_selected: Vec<bool>,
-    instruction_spans: Vec<(SelectedInstructionId, usize, usize)>,
-    dense_roster: Vec<u32>,
     registers: Vec<PreparedOccurrenceRegister>,
     instructions: Vec<PreparedInstruction>,
     prepared_operands: Vec<u32>,
+    dense_roster: Vec<u32>,
     roster: Vec<(VirtualRegisterId, bool, OccurrenceReferences, Option<usize>)>,
-    settlement_offsets: Vec<u32>,
-    settlement_indices: Vec<u32>,
-    settlement_block_indices: Vec<usize>,
-    before_buf: Vec<SelectedInstruction>,
-    after_buf: Vec<SelectedInstruction>,
+    settlement_csr: Vec<u32>,
 }
 
 struct OccurrencePlan<'a> {
@@ -1137,74 +1151,58 @@ fn lookup_roster(
     }
 }
 
-struct RewriteScratch<'a> {
-    settlement_offsets: &'a mut Vec<u32>,
-    settlement_indices: &'a mut Vec<u32>,
-    settlement_block_indices: &'a mut Vec<usize>,
-    before_buf: &'a mut Vec<SelectedInstruction>,
-    after_buf: &'a mut Vec<SelectedInstruction>,
-}
-
-fn local_occurrence_registers<'a>(
+fn local_occurrence_registers(
     function: &SelectedFunction,
     total_instructions: usize,
     total_operands: usize,
-    scratch: &'a mut FixedOccurrenceScratch,
-) -> Result<(OccurrencePlan<'a>, RewriteScratch<'a>), FixedOccurrencesError> {
-    scratch.selected_registers.clear();
-    scratch.operand_selected.clear();
-    scratch.operand_selected.reserve(total_operands);
-    scratch.instruction_spans.clear();
-    scratch.instruction_spans.reserve(total_instructions);
+    scratch: &mut FixedOccurrenceScratch,
+) -> Result<(), FixedOccurrencesError> {
+    scratch.dense_roster.clear();
     scratch.registers.clear();
     scratch.instructions.clear();
+    scratch.instructions.reserve(total_instructions);
     scratch.prepared_operands.clear();
+    scratch.prepared_operands.reserve(total_operands);
     for instruction in function.blocks.iter().flat_map(|block| {
         block.instructions.iter().chain(std::iter::once(
             selected_instructions::terminator_instruction(&block.terminator),
         ))
     }) {
-        let start = append_fixed_component(instruction, &mut scratch.operand_selected)?;
-        let components = &scratch.operand_selected[start..];
-        scratch.selected_registers.extend(
-            instruction
-                .operands
-                .iter()
-                .zip(components)
-                .filter_map(|(operand, &selected)| selected.then_some(operand.virtual_register)),
-        );
+        let start = append_fixed_component(instruction, &mut scratch.prepared_operands)?;
+        let components = &scratch.prepared_operands[start..];
         scratch
-            .instruction_spans
-            .push((instruction.id, start, instruction.operands.len()));
+            .dense_roster
+            .extend(instruction.operands.iter().zip(components).filter_map(
+                |(operand, &selected)| (selected != 0).then_some(operand.virtual_register.0),
+            ));
+        let operand_start =
+            u32::try_from(start).map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
+        let operand_len = u32::try_from(instruction.operands.len())
+            .map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
+        scratch.instructions.push(PreparedInstruction {
+            id: instruction.id,
+            operand_start,
+            operand_len,
+        });
     }
-    if scratch.selected_registers.is_empty() {
-        return Ok((
-            OccurrencePlan {
-                registers: &scratch.registers,
-                instructions: &scratch.instructions,
-                prepared_operands: &scratch.prepared_operands,
-            },
-            RewriteScratch {
-                settlement_offsets: &mut scratch.settlement_offsets,
-                settlement_indices: &mut scratch.settlement_indices,
-                settlement_block_indices: &mut scratch.settlement_block_indices,
-                before_buf: &mut scratch.before_buf,
-                after_buf: &mut scratch.after_buf,
-            },
-        ));
+    if scratch.dense_roster.is_empty() {
+        return Ok(());
     }
-    if scratch.selected_registers.len() > 1 {
-        scratch.selected_registers.sort_unstable();
-        scratch.selected_registers.dedup();
+    if scratch.dense_roster.len() > 1 {
+        scratch.dense_roster.sort_unstable();
+        scratch.dense_roster.dedup();
     }
     scratch.roster.clear();
-    scratch.roster.extend(
-        scratch
-            .selected_registers
-            .iter()
-            .copied()
-            .map(|identity| (identity, false, OccurrenceReferences::new(), None)),
-    );
+    scratch
+        .roster
+        .extend(scratch.dense_roster.iter().copied().map(|raw_id| {
+            (
+                VirtualRegisterId(raw_id),
+                false,
+                OccurrenceReferences::new(),
+                None,
+            )
+        }));
     let roster = &mut scratch.roster;
     let dense_limit = function
         .virtual_registers
@@ -1233,9 +1231,7 @@ fn local_occurrence_registers<'a>(
             roster[position].1 = register.entry_fixed_view.is_some();
         }
     }
-    let mut instruction_spans = scratch.instruction_spans.iter().copied();
-    scratch.instructions.reserve(total_instructions);
-    scratch.prepared_operands.reserve(total_operands);
+    let mut instruction_cursor = 0usize;
     for (block_index, block) in function.blocks.iter().enumerate() {
         for successor in selected_instructions::terminator_successors(&block.terminator) {
             let mut escape = |register| {
@@ -1267,25 +1263,27 @@ fn local_occurrence_registers<'a>(
             ))
             .enumerate()
         {
-            let (identity, comp_start, comp_len) = instruction_spans
-                .next()
+            let prepared = scratch
+                .instructions
+                .get(instruction_cursor)
                 .ok_or(FixedOccurrencesError::SourceMismatch)?;
-            if identity != instruction.id || comp_len != instruction.operands.len() {
+            instruction_cursor += 1;
+            if prepared.id != instruction.id
+                || prepared.operand_len as usize != instruction.operands.len()
+            {
                 return Err(FixedOccurrencesError::SourceMismatch);
             }
-            let components = &scratch.operand_selected[comp_start..comp_start + comp_len];
-            let operand_start = u32::try_from(scratch.prepared_operands.len())
-                .map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
-            let operand_len =
-                u32::try_from(comp_len).map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
+            let comp_start = prepared.operand_start as usize;
             let is_transport = transport_kind(instruction.kind);
             for (operand_index, operand) in instruction.operands.iter().enumerate() {
+                let slot_pos = comp_start + operand_index;
+                let constrained = scratch.prepared_operands[slot_pos] != 0;
                 let Some(index) = lookup_roster(roster, dense_roster, operand.virtual_register)
                 else {
-                    scratch.prepared_operands.push(NO_ROSTER_INDEX);
+                    scratch.prepared_operands[slot_pos] = NO_ROSTER_INDEX;
                     continue;
                 };
-                let encoded = if components[operand_index] {
+                let encoded = if constrained {
                     u32::try_from(index)
                         .ok()
                         .filter(|&slot| slot != NO_ROSTER_INDEX)
@@ -1293,7 +1291,7 @@ fn local_occurrence_registers<'a>(
                 } else {
                     NO_ROSTER_INDEX
                 };
-                scratch.prepared_operands.push(encoded);
+                scratch.prepared_operands[slot_pos] = encoded;
                 roster[index].2.push(OccurrenceReference {
                     block_index,
                     position,
@@ -1303,19 +1301,14 @@ fn local_occurrence_registers<'a>(
                         && operand.fixed_view.is_none()
                         && operand.tied_to.is_none()
                         && !operand.early_clobber,
-                    constrained: components[operand_index],
+                    constrained,
                     destructive_prefix,
                 });
             }
-            scratch.instructions.push(PreparedInstruction {
-                id: instruction.id,
-                operand_start,
-                operand_len,
-            });
             destructive_prefix += usize::from(!is_transport);
         }
     }
-    if instruction_spans.next().is_some() {
+    if instruction_cursor != scratch.instructions.len() {
         return Err(FixedOccurrencesError::SourceMismatch);
     }
     scratch.registers.reserve(roster.len());
@@ -1373,20 +1366,7 @@ fn local_occurrence_registers<'a>(
                 .instruction_local = true;
         }
     }
-    Ok((
-        OccurrencePlan {
-            registers: &scratch.registers,
-            instructions: &scratch.instructions,
-            prepared_operands: &scratch.prepared_operands,
-        },
-        RewriteScratch {
-            settlement_offsets: &mut scratch.settlement_offsets,
-            settlement_indices: &mut scratch.settlement_indices,
-            settlement_block_indices: &mut scratch.settlement_block_indices,
-            before_buf: &mut scratch.before_buf,
-            after_buf: &mut scratch.after_buf,
-        },
-    ))
+    Ok(())
 }
 
 fn transport_kind(kind: SelectedInstructionKind) -> bool {
@@ -1635,7 +1615,7 @@ mod component_tests {
         let mut selected = Vec::new();
         let start = append_fixed_component(&instruction, &mut selected).expect("valid ties");
         assert_eq!(start, 0);
-        assert_eq!(selected, vec![true, true, true, false, false]);
+        assert_eq!(selected, vec![1, 1, 1, 0, 0]);
     }
 
     #[test]
@@ -1650,8 +1630,8 @@ mod component_tests {
         let mut selected = Vec::new();
         append_fixed_component(&instruction, &mut selected).expect("valid long chain");
         assert_eq!(selected.len(), 40);
-        assert!(selected[..39].iter().all(|&flag| flag));
-        assert!(!selected[39]);
+        assert!(selected[..39].iter().all(|&flag| flag != 0));
+        assert_eq!(selected[39], 0);
     }
 
     #[test]
