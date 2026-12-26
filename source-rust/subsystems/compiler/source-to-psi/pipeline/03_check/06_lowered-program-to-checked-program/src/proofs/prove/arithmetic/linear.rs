@@ -1701,13 +1701,16 @@ impl Prover<'_> {
 
     fn linear_system(&self) -> Option<&CachedLinearSystem> {
         self.linear_system
-            .get_or_init(|| self.build_linear_system_with(false).map(Box::new))
+            .get_or_init(|| {
+                self.build_linear_system_with(false)
+                    .map(std::sync::Arc::new)
+            })
             .as_deref()
     }
 
     fn linear_only_system(&self) -> Option<&CachedLinearSystem> {
         self.linear_only_system
-            .get_or_init(|| self.build_linear_system_with(true).map(Box::new))
+            .get_or_init(|| self.build_linear_system_with(true).map(std::sync::Arc::new))
             .as_deref()
     }
 
@@ -2375,7 +2378,7 @@ impl Prover<'_> {
 
     fn linear_order_premises(&self) -> Option<&CachedLinearOrderPremises> {
         self.linear_order_premises
-            .get_or_init(|| self.build_linear_order_premises().map(Box::new))
+            .get_or_init(|| self.build_linear_order_premises().map(std::sync::Arc::new))
             .as_deref()
     }
 

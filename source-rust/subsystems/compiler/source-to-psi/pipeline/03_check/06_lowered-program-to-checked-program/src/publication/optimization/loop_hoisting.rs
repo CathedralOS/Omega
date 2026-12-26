@@ -343,9 +343,9 @@ impl ParamSource {
 
 // Flat CSR table of scalar arguments arriving at each block across all predecessor edges.
 pub(super) struct FlatIncomingArgs {
-    block_arrival_offsets: Box<[usize]>, // Length `block_count + 1`; slices into `arrival_arg_spans`.
-    arrival_arg_spans: Box<[(usize, usize)]>, // Half-open `(start, end)` ranges into `arg_values`.
-    arg_values: Box<[ValueId]>, // Concatenated scalar argument lists for every incoming edge.
+    block_arrival_offsets: std::sync::Arc<[usize]>, // Length `block_count + 1`; slices into `arrival_arg_spans`.
+    arrival_arg_spans: std::sync::Arc<[(usize, usize)]>, // Half-open `(start, end)` ranges into `arg_values`.
+    arg_values: std::sync::Arc<[ValueId]>, // Concatenated scalar argument lists for every incoming edge.
 }
 
 impl FlatIncomingArgs {
@@ -388,9 +388,9 @@ impl FlatIncomingArgs {
             arrival_counts[target_slot] = cursor + 1;
         }
         Self {
-            block_arrival_offsets: block_arrival_offsets.into_boxed_slice(),
-            arrival_arg_spans: arrival_arg_spans.into_boxed_slice(),
-            arg_values: arg_values.into_boxed_slice(),
+            block_arrival_offsets: std::sync::Arc::from(block_arrival_offsets),
+            arrival_arg_spans: std::sync::Arc::from(arrival_arg_spans),
+            arg_values: std::sync::Arc::from(arg_values),
         }
     }
 

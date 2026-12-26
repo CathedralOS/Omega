@@ -493,7 +493,7 @@ pub(super) struct ReachingKey {
     pub(super) point: (BlockId, usize),
     pub(super) place: Lineage,
     pub(super) query: QueryKind,
-    pub(super) window: Option<Box<DescriptorCallOrigin>>,
+    pub(super) window: Option<std::sync::Arc<DescriptorCallOrigin>>,
 }
 
 #[inline]

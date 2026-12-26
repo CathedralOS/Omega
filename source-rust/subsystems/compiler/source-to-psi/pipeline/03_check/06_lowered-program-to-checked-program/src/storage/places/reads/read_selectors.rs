@@ -22,7 +22,7 @@ pub(in crate::storage::places) struct ReadCell {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum ReadCoordinate {
     Physical(Segment),
-    Expression(Box<ScalarTerm>),
+    Expression(std::sync::Arc<ScalarTerm>),
 }
 
 impl ReadCoordinate {
@@ -77,7 +77,7 @@ impl ReadCoordinate {
             | expression @ ScalarTerm::ByteSequencePredicate { .. }
             | expression @ ScalarTerm::WideInteger { .. }
             | expression @ ScalarTerm::IeeeFloatBits { .. } => {
-                Self::Expression(Box::new(expression))
+                Self::Expression(std::sync::Arc::new(expression))
             }
         }
     }

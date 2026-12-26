@@ -63,7 +63,8 @@ impl<'a> Prover<'a> {
         } else {
             let found = self.contradiction(&Proposition::Falsehood, false);
             if !self.steps_exhausted {
-                self.contradiction_result = Some(found.as_ref().map(|node| Box::new(node.clone())));
+                self.contradiction_result =
+                    Some(found.as_ref().map(|node| std::sync::Arc::new(node.clone())));
             } else if self.speculative_step_limit.is_some() && found.is_none() {
                 self.speculative_no_contradiction = true;
             }

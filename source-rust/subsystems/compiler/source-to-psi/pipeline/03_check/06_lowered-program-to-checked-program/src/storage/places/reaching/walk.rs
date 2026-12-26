@@ -946,7 +946,7 @@ impl<'a> Storage<'a> {
                     point: (block, up_to),
                     place: resolved.place.clone(),
                     query,
-                    window: resolved.single_window().cloned().map(Box::new),
+                    window: resolved.single_window().cloned().map(std::sync::Arc::new),
                 },
                 address,
             );

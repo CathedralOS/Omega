@@ -99,7 +99,7 @@ impl<'a> super::super::Storage<'a> {
             }
         }
         for (position, parents) in selections {
-            formed[position].selected_parents = parents.into_boxed_slice();
+            formed[position].selected_parents = std::sync::Arc::from(parents);
         }
         Ok(())
     }
@@ -1299,7 +1299,7 @@ impl<'a> super::super::Storage<'a> {
                         lineage,
                         parent,
                         lender,
-                        selected_parents: Box::default(),
+                        selected_parents: std::sync::Arc::default(),
                         from,
                         permitted,
                         at,

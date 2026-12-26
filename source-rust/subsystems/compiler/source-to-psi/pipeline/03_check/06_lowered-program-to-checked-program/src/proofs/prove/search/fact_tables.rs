@@ -750,7 +750,7 @@ pub(in crate::proofs::prove) struct BoundFacts {
     /// `ValueFamily` slot (`finite`, `non_nan`, `non_zero`, `non_negative`).
     /// Empty when the fact roster carries no float facts (zero overhead for
     /// integer-only machines).
-    float_fact_masks: Box<[terminal_semantics::FloatFactMask]>,
+    float_fact_masks: std::sync::Arc<[terminal_semantics::FloatFactMask]>,
     math_equalities: Vec<usize>, // `IntegerMathEqual` fact ordinals.
     non_axiom_facts: Vec<usize>, // Fact ordinals with `axiom.is_none()` (assumptions and derived facts).
     pub(in crate::proofs::prove) fallback: Vec<usize>, // Facts whose `visit_value_ids` was incomplete (opaque terms); merged in ordinal order.
@@ -1010,13 +1010,14 @@ impl BoundFacts {
             }
         }
         let float_fact_masks = if float_accumulators.is_empty() {
-            Box::new([])
+            std::sync::Arc::from([])
         } else {
-            float_accumulators
-                .into_iter()
-                .map(terminal_semantics::FloatFactAccumulator::finalize)
-                .collect::<Vec<_>>()
-                .into_boxed_slice()
+            std::sync::Arc::from(
+                float_accumulators
+                    .into_iter()
+                    .map(terminal_semantics::FloatFactAccumulator::finalize)
+                    .collect::<Vec<_>>(),
+            )
         };
         Self {
             has_mixed_or_shifted_order,

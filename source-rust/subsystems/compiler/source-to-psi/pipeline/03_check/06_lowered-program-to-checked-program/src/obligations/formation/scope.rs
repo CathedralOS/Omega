@@ -89,7 +89,7 @@ fn place_proved_goal_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
 #[derive(Clone, Default)]
 pub(super) struct ProvedGoals {
     entries: Vec<(u64, Proposition)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl ProvedGoals {
@@ -118,11 +118,11 @@ impl ProvedGoals {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_PROVED_GOAL_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_PROVED_GOAL_SLOT; capacity];
         for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
             place_proved_goal_slot(&mut slots, entry_hash, entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     pub(super) fn contains(&self, goal: &Proposition) -> bool {
@@ -142,7 +142,7 @@ impl ProvedGoals {
         self.entries.push((hash, goal));
         let entry_count = self.entries.len();
         if entry_count > PROVED_GOALS_INLINE_THRESHOLD {
-            match self.slots.as_deref_mut() {
+            match self.slots.as_mut() {
                 None => {
                     let capacity = entry_count
                         .saturating_mul(2)
@@ -154,8 +154,13 @@ impl ProvedGoals {
                     let capacity = slots.len().saturating_mul(2);
                     self.rebuild_slots(capacity);
                 }
-                Some(slots) => {
-                    place_proved_goal_slot(slots, hash, entry_index);
+                Some(slots_arc) => {
+                    let capacity = slots_arc.len();
+                    if let Some(slots) = std::sync::Arc::get_mut(slots_arc) {
+                        place_proved_goal_slot(slots, hash, entry_index);
+                    } else {
+                        self.rebuild_slots(capacity);
+                    }
                 }
             }
         }
@@ -170,43 +175,52 @@ impl ProvedGoals {
         let Some((entry_index, slot_position)) = self.find_entry_and_slot(goal, hash) else {
             return false;
         };
-        if let Some(slots) = self.slots.as_deref_mut() {
-            let mask = slots.len() - 1;
-            let mut empty_slot = slot_position;
-            let mut scan_slot = (empty_slot + 1) & mask;
-            while slots[scan_slot] != EMPTY_PROVED_GOAL_SLOT {
-                let candidate_slot = slots[scan_slot];
-                let candidate_index = candidate_slot as usize;
-                let natural_slot = (self.entries[candidate_index].0 as usize) & mask;
-                let distance_to_empty = empty_slot.wrapping_sub(natural_slot) & mask;
-                let distance_to_scan = scan_slot.wrapping_sub(natural_slot) & mask;
-                if distance_to_empty < distance_to_scan {
-                    slots[empty_slot] = candidate_slot;
-                    empty_slot = scan_slot;
-                }
-                scan_slot = (scan_slot + 1) & mask;
-            }
-            slots[empty_slot] = EMPTY_PROVED_GOAL_SLOT;
-        }
-        self.entries.swap_remove(entry_index);
-        let moved_from = self.entries.len();
-        if let Some(slots) = self.slots.as_deref_mut() {
-            if moved_from == 0 {
-                self.slots = None;
-            } else if entry_index < moved_from {
-                let moved_from_slot = encode_proved_goal_slot(moved_from);
-                let entry_slot = encode_proved_goal_slot(entry_index);
-                let moved_hash = self.entries[entry_index].0;
+        if let Some(slots_arc) = self.slots.as_mut() {
+            let capacity = slots_arc.len();
+            if let Some(slots) = std::sync::Arc::get_mut(slots_arc) {
                 let mask = slots.len() - 1;
-                let mut probe_slot = (moved_hash as usize) & mask;
-                while slots[probe_slot] != EMPTY_PROVED_GOAL_SLOT {
-                    if slots[probe_slot] == moved_from_slot {
-                        slots[probe_slot] = entry_slot;
-                        break;
+                let mut empty_slot = slot_position;
+                let mut scan_slot = (empty_slot + 1) & mask;
+                while slots[scan_slot] != EMPTY_PROVED_GOAL_SLOT {
+                    let candidate_slot = slots[scan_slot];
+                    let candidate_index = candidate_slot as usize;
+                    let natural_slot = (self.entries[candidate_index].0 as usize) & mask;
+                    let distance_to_empty = empty_slot.wrapping_sub(natural_slot) & mask;
+                    let distance_to_scan = scan_slot.wrapping_sub(natural_slot) & mask;
+                    if distance_to_empty < distance_to_scan {
+                        slots[empty_slot] = candidate_slot;
+                        empty_slot = scan_slot;
                     }
-                    probe_slot = (probe_slot + 1) & mask;
+                    scan_slot = (scan_slot + 1) & mask;
+                }
+                slots[empty_slot] = EMPTY_PROVED_GOAL_SLOT;
+                self.entries.swap_remove(entry_index);
+                let moved_from = self.entries.len();
+                if moved_from == 0 {
+                    self.slots = None;
+                } else if entry_index < moved_from {
+                    let moved_from_slot = encode_proved_goal_slot(moved_from);
+                    let entry_slot = encode_proved_goal_slot(entry_index);
+                    let moved_hash = self.entries[entry_index].0;
+                    let mut probe_slot = (moved_hash as usize) & mask;
+                    while slots[probe_slot] != EMPTY_PROVED_GOAL_SLOT {
+                        if slots[probe_slot] == moved_from_slot {
+                            slots[probe_slot] = entry_slot;
+                            break;
+                        }
+                        probe_slot = (probe_slot + 1) & mask;
+                    }
+                }
+            } else {
+                self.entries.swap_remove(entry_index);
+                if self.entries.is_empty() {
+                    self.slots = None;
+                } else {
+                    self.rebuild_slots(capacity);
                 }
             }
+        } else {
+            self.entries.swap_remove(entry_index);
         }
         true
     }
