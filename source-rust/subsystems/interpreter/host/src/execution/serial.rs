@@ -71,13 +71,17 @@ impl Projection {
                     module,
                     dormant_portable_crossings,
                     |boundary| instance.uses_local_storage(boundary, adapters.storage()),
-                    owner,
-                    row,
-                    fact,
-                    provider,
-                    &mut complete,
-                    &mut computed,
-                    &mut bindings,
+                    RowCaptureEvent {
+                        owner,
+                        row,
+                        fact,
+                        provider,
+                    },
+                    RowCaptureState {
+                        complete: &mut complete,
+                        computed: &mut computed,
+                        bindings: &mut bindings,
+                    },
                     &mut exits,
                     &mut bodies,
                 );
@@ -115,13 +119,17 @@ impl Projection {
                     module,
                     false,
                     |boundary| binding.uses_local_storage(boundary, adapters.storage()),
-                    owner,
-                    row,
-                    fact,
-                    provider,
-                    &mut complete,
-                    &mut computed,
-                    &mut bindings,
+                    RowCaptureEvent {
+                        owner,
+                        row,
+                        fact,
+                        provider,
+                    },
+                    RowCaptureState {
+                        complete: &mut complete,
+                        computed: &mut computed,
+                        bindings: &mut bindings,
+                    },
                     &mut exits,
                     &mut bodies,
                 );
@@ -466,21 +474,39 @@ fn allowed(tag: u8, fact: u8, live: bool) -> bool {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct RowCaptureEvent<'a> {
+    owner: Option<&'a terminal_psi::TerminalMachine>,
+    row: terminal_codec::SynchronizationRow,
+    fact: u8,
+    provider: Option<semantic_vocabulary::MachineId>,
+}
+
+struct RowCaptureState<'a> {
+    complete: &'a mut bool,
+    computed: &'a mut bool,
+    bindings: &'a mut Bindings,
+}
+
 fn capture_row(
     module: &terminal_psi::TerminalModule,
     dormant_portable_crossings: bool,
     uses_local_storage: impl FnOnce(semantic_vocabulary::BoundaryMachineId) -> bool,
-    owner: Option<&terminal_psi::TerminalMachine>,
-    row: terminal_codec::SynchronizationRow,
-    fact: u8,
-    provider: Option<semantic_vocabulary::MachineId>,
-    complete: &mut bool,
-    computed: &mut bool,
-    bindings: &mut Bindings,
+    event: RowCaptureEvent<'_>,
+    state: RowCaptureState<'_>,
     exits: &mut Vec<(u64, u64)>,
     bodies: &mut Vec<Body>,
 ) {
+    let RowCaptureEvent {
+        owner,
+        row,
+        fact,
+        provider,
+    } = event;
+    let RowCaptureState {
+        complete,
+        computed,
+        bindings,
+    } = state;
     // An absent ordinary import alone (253) never authorizes a
     // call. Require the authenticated operation and the very
     // ledger resolver installed by this host before issuing 12.

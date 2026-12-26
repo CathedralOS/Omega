@@ -655,11 +655,13 @@ fn exec_path_open(
         state,
         dfd,
         &path,
-        oflags,
-        read,
-        write,
-        append,
-        follow_symlinks,
+        fs::PathOpenOptions {
+            oflags,
+            read,
+            write,
+            append,
+            follow_symlinks,
+        },
     ) {
         Ok(fd) => {
             state.write_u32(guest_memory, u64::from(opened_fd_ptr), fd)?;

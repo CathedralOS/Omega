@@ -136,34 +136,60 @@ pub struct TerminalInstance<'host, 'artifact> {
     discard: Option<discard::DiscardCustody>, // Present while waiting for abandoned provider calls to settle.
 }
 
-#[allow(clippy::too_many_arguments)]
-fn classify_synchronization_rows(
-    program: &TerminalProgram<'_>,
+struct SynchronizationRowContext<'a, B, E, C> {
+    program: &'a TerminalProgram<'a>,
     entry_machine: semantic_vocabulary::MachineId,
-    required_imports: &[BoundaryMachineId],
-    required_external_completions: &[crate::engine::capabilities::TerminalExternalCompletionDemand],
-    bindings: &BoundarySlots<TerminalImportBinding<'_>>,
-    components: &component_binding::ComponentBindings<'_, '_>,
-    boundary_supply: impl Fn(
-        BoundaryMachineId,
-    ) -> Option<crate::boundary::effects::AdmittedBoundarySupply>,
-    external_bindings_contains: impl Fn(BoundaryMachineId) -> bool,
-    admits_external_completion: impl Fn(
-        crate::engine::capabilities::TerminalExternalCompletionDemand,
-    ) -> bool,
-    descriptors: &[BoundaryMachineId],
-    numeric: &[BoundaryMachineId],
-    timers: &[BoundaryMachineId],
-    synchronous: &[BoundaryMachineId],
+    required_imports: &'a [BoundaryMachineId],
+    required_external_completions:
+        &'a [crate::engine::capabilities::TerminalExternalCompletionDemand],
+    bindings: &'a BoundarySlots<TerminalImportBinding<'a>>,
+    components: &'a component_binding::ComponentBindings<'a, 'a>,
+    boundary_supply: B,
+    external_bindings_contains: E,
+    admits_external_completion: C,
+}
+
+#[derive(Clone, Copy)]
+struct AdapterBoundarySets<'a> {
+    descriptors: &'a [BoundaryMachineId],
+    numeric: &'a [BoundaryMachineId],
+    timers: &'a [BoundaryMachineId],
+    synchronous: &'a [BoundaryMachineId],
+}
+
+fn classify_synchronization_rows<B, E, C>(
+    ctx: SynchronizationRowContext<'_, B, E, C>,
+    adapters: AdapterBoundarySets<'_>,
     mut record: impl FnMut(
         Option<&terminal_psi::TerminalMachine>,
         terminal_codec::SynchronizationRow,
         u8,
         Option<semantic_vocabulary::MachineId>,
     ),
-) {
+) where
+    B: Fn(BoundaryMachineId) -> Option<crate::boundary::effects::AdmittedBoundarySupply>,
+    E: Fn(BoundaryMachineId) -> bool,
+    C: Fn(crate::engine::capabilities::TerminalExternalCompletionDemand) -> bool,
+{
     use crate::boundary::effects::AdmittedBoundarySupply as Supply;
     use terminal_codec::SynchronizationRow as Row;
+    let SynchronizationRowContext {
+        program,
+        entry_machine,
+        required_imports,
+        required_external_completions,
+        bindings,
+        components,
+        boundary_supply,
+        external_bindings_contains,
+        admits_external_completion,
+    } = ctx;
+    let AdapterBoundarySets {
+        descriptors,
+        numeric,
+        timers,
+        synchronous,
+    } = adapters;
 
     let module = program.module();
     let entry = Some(terminal_psi::TargetMachineCallable::Machine(entry_machine));
@@ -386,19 +412,25 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             return None;
         }
         classify_synchronization_rows(
-            &self.program,
-            self.entry,
-            &self.required_imports,
-            &execution.external_demands,
-            &self.bindings,
-            &self.components,
-            |boundary| execution.boundary_supplies.get(&boundary).copied(),
-            |boundary| execution.external_bindings.contains_key(&boundary),
-            |demand| execution.admits_external_completion(demand),
-            descriptors,
-            numeric,
-            timers,
-            synchronous,
+            SynchronizationRowContext {
+                program: &self.program,
+                entry_machine: self.entry,
+                required_imports: &self.required_imports,
+                required_external_completions: &execution.external_demands,
+                bindings: &self.bindings,
+                components: &self.components,
+                boundary_supply: |boundary| execution.boundary_supplies.get(&boundary).copied(),
+                external_bindings_contains: |boundary| {
+                    execution.external_bindings.contains_key(&boundary)
+                },
+                admits_external_completion: |demand| execution.admits_external_completion(demand),
+            },
+            AdapterBoundarySets {
+                descriptors,
+                numeric,
+                timers,
+                synchronous,
+            },
             record,
         );
         Some(self.entry)
