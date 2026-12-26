@@ -105,12 +105,6 @@ machine verify_ok(
     }
 }
 
-machine is_power_of_two_u64(
-    value: u64
-) -> bool8 {
-    value != 0u64 && (value & (value - 1u64)) == 0u64
-}
-
 machine is_power_of_two_u32(
     value: u32
 ) -> bool8 {

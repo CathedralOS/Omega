@@ -472,32 +472,17 @@ public machine build_base_relocations(
                 transition block_end <= rva_index || block_end > byte_length {
                     true -> RelocEmitResult { ok: false, written: position },
                     _ -> {
-                        transition byte_length - block_end < byte_length - rva_index {
-                            false -> RelocEmitResult { ok: false, written: position },
-                            _ -> {
-                                let entry_count: u64 = block_end - rva_index;
-                                let odd: bool8 = (entry_count & 1u64) != 0u64;
-                                transition entry_count <= 1073741820u64 {
-                                    true -> {
-                                        let page_res: RelocEmitResult = emit_one_page(
-                                            rvas,
-                                            byte_length,
-                                            rva_index,
-                                            block_end,
-                                            page,
-                                            entry_count,
-                                            odd,
-                                            out,
-                                            position
-                                        );
-                                        transition page_res.ok {
-                                            false -> page_res,
-                                            _ -> emit_pages(rvas, byte_length, block_end, out, page_res.written)
-                                        }
-                                    },
-                                    _ -> RelocEmitResult { ok: false, written: position }
+                        let entry_count: u64 = block_end - rva_index;
+                        let odd: bool8 = (entry_count & 1u64) != 0u64;
+                        transition entry_count <= 1073741820u64 {
+                            true -> {
+                                let page_res: RelocEmitResult = emit_one_page(rvas, byte_length, rva_index, block_end, page, entry_count, odd, out, position);
+                                transition page_res.ok {
+                                    false -> page_res,
+                                    _ -> emit_pages(rvas, byte_length, block_end, out, page_res.written)
                                 }
-                            }
+                            },
+                            _ -> RelocEmitResult { ok: false, written: position }
                         }
                     }
                 }
