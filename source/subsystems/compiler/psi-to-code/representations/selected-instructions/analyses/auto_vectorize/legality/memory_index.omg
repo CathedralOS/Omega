@@ -393,14 +393,24 @@ machine param_is_view_type_loop(
     }
 }
 
+public machine view_parameter_place(
+    params: @[|avd|::StructuralParamContract],
+    place_id: u32
+) -> ProjectedParamResult {
+    match param_is_view_type_loop(params, place_id, 0u64) {
+        true -> ProjectedParamResult { found: true, place_id: place_id, byte_offset: 0u32 },
+        false -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 }
+    }
+}
+
 public machine view_data_parameter(
     origins: @[PointerOriginEntry],
     params: @[|avd|::StructuralParamContract],
     descriptor_vreg: u32
 ) -> ProjectedParamResult {
     let proj: ProjectedParamResult = projected_parameter(origins, descriptor_vreg);
-    match proj.found && proj.byte_offset == 0u32 && param_is_view_type_loop(params, proj.place_id, 0u64) {
-        true -> ProjectedParamResult { found: true, place_id: proj.place_id, byte_offset: 0u32 },
+    match proj.found && proj.byte_offset == 0u32 {
+        true -> view_parameter_place(params, proj.place_id),
         false -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 }
     }
 }

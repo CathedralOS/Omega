@@ -1,0 +1,97 @@
+// Whole-view parameter length reuse forwarding across blocks, including duplicate
+// observations within the entry block itself (`c3672865` / `#28682`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/published-objects/
+// src/fact_transport/bounds/lengths.rs` and `facts/operands.rs::record_parameter_lengths`.
+
+public data EntryParameterLength [copy] {
+    place_id: u64;
+    canonical_value_id: u64;
+}
+
+public data BlockLengthRead [copy] {
+    in_entry_block: bool8;
+    place_id: u64;
+    value_id: u64;
+}
+
+public data ForwardedLengthPair [copy] {
+    machine_id: u64;
+    value_id: u64;
+    canonical_value_id: u64;
+}
+
+public data LengthForwardResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+machine find_entry_length(
+    lengths: @[EntryParameterLength],
+    count: u64,
+    place_id: u64,
+    index: u64
+) -> u64
+    requires count <= lengths.length && index <= count
+    ensures result <= count
+    terminates by count - index {
+    transition index >= count {
+        true -> count,
+        false ->
+            match lengths[index].place_id == place_id {
+                true -> index,
+                false -> find_entry_length(lengths, count, place_id, index + 1u64)
+            }
+    }
+}
+
+// Records `(machine_id, value_id, canonical_value_id)` for every read (including
+// duplicate entry-block reads) matching an entry parameter length when
+// `value_id != canonical_value_id` (`c3672865` / `#28682`).
+public machine record_parameter_lengths(
+    machine_id: u64,
+    entry_lengths: @[EntryParameterLength],
+    entry_count: u64,
+    reads: @[BlockLengthRead],
+    out_forwarded: @mutable [ForwardedLengthPair],
+    written: u64
+) -> LengthForwardResult
+    requires entry_count <= entry_lengths.length && written <= out_forwarded.length
+    ensures result.count <= out_forwarded.length {
+    walk_reads(machine_id, entry_lengths, entry_count, reads, 0u64, out_forwarded, written)
+
+    machine walk_reads(
+        machine_id: u64,
+        entry_lengths: @[EntryParameterLength],
+        entry_count: u64,
+        reads: @[BlockLengthRead],
+        index: u64,
+        out_forwarded: @mutable [ForwardedLengthPair],
+        written: u64
+    ) -> LengthForwardResult
+        requires entry_count <= entry_lengths.length && index <= reads.length && written <= out_forwarded.length
+        ensures result.count <= out_forwarded.length
+        terminates by reads.length - index {
+        transition index >= reads.length {
+            true -> LengthForwardResult { ok: true, count: written },
+            false -> {
+                let read: @BlockLengthRead = @reads[index];
+                let hit: u64 = find_entry_length(entry_lengths, entry_count, read.place_id, 0u64);
+                match hit < entry_count && read.value_id != entry_lengths[hit].canonical_value_id {
+                    false -> walk_reads(machine_id, entry_lengths, entry_count, reads, index + 1u64, out_forwarded, written),
+                    true ->
+                        match written < out_forwarded.length {
+                            false -> LengthForwardResult { ok: false, count: written },
+                            true -> {
+                                out_forwarded[written] = ForwardedLengthPair {
+                                    machine_id: machine_id,
+                                    value_id: read.value_id,
+                                    canonical_value_id: entry_lengths[hit].canonical_value_id
+                                };
+                                walk_reads(machine_id, entry_lengths, entry_count, reads, index + 1u64, out_forwarded, written + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

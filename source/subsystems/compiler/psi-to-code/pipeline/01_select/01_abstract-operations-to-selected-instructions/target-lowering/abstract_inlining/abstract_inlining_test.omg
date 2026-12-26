@@ -826,3 +826,171 @@ public machine test_collect_feature_probe_branch_blocks()
     );
     require_true(!none_marked && !guarded[1u64] && !guarded[2u64]);
 }
+
+public machine test_layout_budgets_slice_borrows_and_accessor_gate()
+    satisfies AbstractInliningTests::run
+    crashes? Trap {
+    // 1. `#28720` resolved layout byte-size budgets (fail closed on missing layout/place fact).
+    let layouts: [|ai|::ResolvedTypeLayoutEntry; 2] = [
+        |ai|::ResolvedTypeLayoutEntry { structural_type_id: 10u64, byte_size: 4096u64 },
+        |ai|::ResolvedTypeLayoutEntry { structural_type_id: 11u64, byte_size: 16u64 }
+    ];
+    let places_ok: [|ai|::PlaceLayoutFactEntry; 2] = [
+        |ai|::PlaceLayoutFactEntry {
+            place_id: 1u64,
+            structural_type_id: 10u64,
+            is_vector: false,
+            is_parameter: false
+        },
+        |ai|::PlaceLayoutFactEntry {
+            place_id: 2u64,
+            structural_type_id: 11u64,
+            is_vector: true,
+            is_parameter: true
+        }
+    ];
+    let est_ok: [|ai|::LocalEstablishDesc; 1] = [|ai|::LocalEstablishDesc { place_id: 1u64, structural_type_id: 10u64 }];
+    require_true(|ai|::callee_non_vector_local_bytes_from_layouts(@est_ok[..], @places_ok[..], @layouts[..]) == 4096u64);
+    require_true(|ai|::callee_local_frame_bytes_from_layouts(@places_ok[..], @layouts[..]) == 4096u64);
+
+    let est_missing_place: [|ai|::LocalEstablishDesc; 1] = [|ai|::LocalEstablishDesc { place_id: 99u64, structural_type_id: 10u64 }];
+    require_true(|ai|::callee_non_vector_local_bytes_from_layouts(@est_missing_place[..], @places_ok[..], @layouts[..]) == |ai|::MAX_U64_VALUE);
+
+    let places_missing_layout: [|ai|::PlaceLayoutFactEntry; 1] = [|ai|::PlaceLayoutFactEntry { place_id: 3u64, structural_type_id: 777u64, is_vector: false, is_parameter: false }];
+    require_true(|ai|::callee_local_frame_bytes_from_layouts(@places_missing_layout[..], @layouts[..]) == |ai|::MAX_U64_VALUE);
+
+    // 2. `#28720` sealed resident slice borrow BoundaryCall + counted BorrowAt soundness twins.
+    let slice_types: [|compat|::StructuralTypeDesc; 2] = [
+        |compat|::StructuralTypeDesc {
+            type_id: 20u64,
+            shape: |compat|::SHAPE_ELEMENT_VIEW,
+            multiplicity: |compat|::MULT_AFFINE,
+            element_access: |compat|::ACCESS_SHARED_BORROW,
+            ..
+        },
+        |compat|::StructuralTypeDesc {
+            type_id: 21u64,
+            shape: |compat|::SHAPE_RECORD,
+            multiplicity: |compat|::MULT_UNRESTRICTED,
+            ..
+        }
+    ];
+    require_true(|compat|::resident_slice_access(|compat|::BOUNDARY_EXEC_BORROW_SLICE) == |compat|::ACCESS_SHARED_BORROW);
+    require_true(|compat|::resident_slice_access(|compat|::BOUNDARY_EXEC_BORROW_SLICE_MUT) == |compat|::ACCESS_MUTABLE_BORROW);
+    require_true(|compat|::resident_slice_access(|compat|::BOUNDARY_EXEC_OTHER) == |compat|::ACCESS_NONE);
+
+    let bcall_ok: |compat|::BoundaryCallBorrowDesc = |compat|::BoundaryCallBorrowDesc {
+        boundary_execution: |compat|::BOUNDARY_EXEC_BORROW_SLICE,
+        has_suspension_crossing: false,
+        has_completion_claim_sources: false,
+        has_completion_receipts: false,
+        has_result_claims: false,
+        result_is_structural: true,
+        structural_arg_count: 1u64,
+        custody_access: |compat|::ACCESS_SHARED_BORROW,
+        result_structural_type_id: 20u64
+    };
+    require_true(|compat|::boundary_call_slice_borrow_sound(@bcall_ok, @slice_types[..]));
+
+    let bcall_bad_access: |compat|::BoundaryCallBorrowDesc = |compat|::BoundaryCallBorrowDesc {
+        boundary_execution: |compat|::BOUNDARY_EXEC_BORROW_SLICE_MUT,
+        has_suspension_crossing: false,
+        has_completion_claim_sources: false,
+        has_completion_receipts: false,
+        has_result_claims: false,
+        result_is_structural: true,
+        structural_arg_count: 1u64,
+        custody_access: |compat|::ACCESS_MUTABLE_BORROW,
+        result_structural_type_id: 20u64
+    };
+    require_true(!|compat|::boundary_call_slice_borrow_sound(@bcall_bad_access, @slice_types[..]));
+
+    let bcall_bad_claim: |compat|::BoundaryCallBorrowDesc = |compat|::BoundaryCallBorrowDesc {
+        boundary_execution: |compat|::BOUNDARY_EXEC_BORROW_SLICE,
+        has_suspension_crossing: false,
+        has_completion_claim_sources: false,
+        has_completion_receipts: false,
+        has_result_claims: true,
+        result_is_structural: true,
+        structural_arg_count: 1u64,
+        custody_access: |compat|::ACCESS_SHARED_BORROW,
+        result_structural_type_id: 20u64
+    };
+    require_true(!|compat|::boundary_call_slice_borrow_sound(@bcall_bad_claim, @slice_types[..]));
+
+    let counted_ok: |compat|::CountedSliceBorrowAtDesc = |compat|::CountedSliceBorrowAtDesc {
+        has_element_count: true,
+        result_structural_type_id: 20u64,
+        origin_resolved: false,
+        escapes: false,
+        has_opening: false,
+        has_claim_transfers: false
+    };
+    let counted_non_slice: |compat|::CountedSliceBorrowAtDesc = |compat|::CountedSliceBorrowAtDesc {
+        has_element_count: true,
+        result_structural_type_id: 21u64,
+        origin_resolved: true,
+        escapes: false,
+        has_opening: false,
+        has_claim_transfers: false
+    };
+    let uncounted_unresolved: |compat|::CountedSliceBorrowAtDesc = |compat|::CountedSliceBorrowAtDesc {
+        has_element_count: false,
+        result_structural_type_id: 20u64,
+        origin_resolved: false,
+        escapes: false,
+        has_opening: false,
+        has_claim_transfers: false
+    };
+    require_true(|compat|::borrow_at_counted_slice_sound(@counted_ok, @slice_types[..]));
+    require_true(!|compat|::borrow_at_counted_slice_sound(@counted_non_slice, @slice_types[..]));
+    require_true(!|compat|::borrow_at_counted_slice_sound(@uncounted_unresolved, @slice_types[..]));
+
+    // 3. `#28757` extended read-accessor budget and runtime-index refusal twins.
+    let acc_ops_ok: [u8; 2] = [|ai|::ACC_OP_PURE_GUARD_OR_BRANCH, |ai|::ACC_OP_STORAGE_READ];
+    let acc_ops_pure: [u8; 1] = [|ai|::ACC_OP_PURE_GUARD_OR_BRANCH];
+    let acc_ops_bad: [u8; 2] = [|ai|::ACC_OP_STORAGE_READ, |ai|::ACC_OP_DISALLOWED];
+    require_true(|ai|::is_read_accessor_ops(true, @acc_ops_ok[..]));
+    require_true(!|ai|::is_read_accessor_ops(false, @acc_ops_ok[..]));
+    require_true(!|ai|::is_read_accessor_ops(true, @acc_ops_pure[..]));
+    require_true(!|ai|::is_read_accessor_ops(true, @acc_ops_bad[..]));
+
+    let accessor_facts: |ai|::CalleeInlineFacts = |ai|::CalleeInlineFacts {
+        op_count: 28u64,
+        block_count: 6u64,
+        local_frame_bytes: 0u64,
+        local_bytes: 0u64,
+        is_simd_or_bitop: false,
+        has_cfg_loop: false,
+        sound: true
+    };
+    require_true(!|ai|::callee_within_budget(accessor_facts, 2u64, |ai|::INLINE_MODE_FULL_ACYCLIC, 8180u64, 0u64));
+    require_true(|ai|::callee_within_budget_with_accessor(accessor_facts, true, 2u64, |ai|::INLINE_MODE_FULL_ACYCLIC, 8180u64, 0u64));
+    require_true(!|ai|::callee_within_budget_with_accessor(accessor_facts, false, 2u64, |ai|::INLINE_MODE_FULL_ACYCLIC, 8180u64, 0u64));
+
+    let segs_indexed: [|compat|::StructuralPathSegmentDesc; 1] = [|compat|::StructuralPathSegmentDesc { kind: |compat|::SEG_RUNTIME_INDEX, field_identity: 0u64 }];
+    let segs_plain: [|compat|::StructuralPathSegmentDesc; 1] = [|compat|::StructuralPathSegmentDesc { kind: |compat|::SEG_FIELD, field_identity: 1u64 }];
+    let args_one: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 2u64, path_start: 0u64, path_len: 1u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
+    require_true(!|compat|::accessor_runtime_index_allowed(
+        8180u64,
+        |ai|::CALLER_MAX_OPS,
+        28u64,
+        |ai|::TINY_WRAPPER_MAX_OPS,
+        6u64,
+        |ai|::TINY_WRAPPER_MAX_BLOCKS,
+        false,
+        @args_one[..],
+        @segs_indexed[..]
+    ));
+    require_true(|compat|::accessor_runtime_index_allowed(
+        8180u64,
+        |ai|::CALLER_MAX_OPS,
+        28u64,
+        |ai|::TINY_WRAPPER_MAX_OPS,
+        6u64,
+        |ai|::TINY_WRAPPER_MAX_BLOCKS,
+        false,
+        @args_one[..],
+        @segs_plain[..]
+    ));
+}

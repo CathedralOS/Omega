@@ -10,8 +10,10 @@
 
 use geometry/allocation.omg as al;
 use geometry/backing_geometry.omg as bg;
+use fact_transport/bounds/lengths.omg as ftlen;
 use fact_transport/fact_transport.omg as ft;
 use fact_transport/entry_and_widening.omg as ftew;
+use fact_transport/tokens/legalized_tokens.omg as ftlt;
 use containers/obj_verify.omg as ov;
 use containers/replay_archive.omg as ra;
 use geometry/source_sites.omg as ss;
@@ -97,4 +99,42 @@ public machine po_check_object_originals(
     encoding_ptr_eq: bool8
 ) -> u8 {
     |vpo|::check_object_originals(has_original_encoding, original_identity, machine_identity, encoding_ptr_eq)
+}
+
+public machine po_collect_closed_direct_call_constants(
+    surface: @|ftlt|::ClosedConstantModuleSurface,
+    initial_constants: @[|ftlt|::IntegerConstantRow],
+    terminal_ops: @[|ftlt|::TerminalIntegerConstantOp],
+    machines: @[|ftlt|::ClosedConstantMachineDesc],
+    param_value_ids: @[u64],
+    sites: @[|ftlt|::DirectCallSiteDesc],
+    call_args: @[u64],
+    base_scratch: @mutable [|ftlt|::IntegerConstantRow],
+    out_constants: @mutable [|ftlt|::IntegerConstantRow]
+) -> |ftlt|::ClosedConstantsResult
+    ensures result.count <= out_constants.length {
+    |ftlt|::collect_closed_direct_call_constants(
+        surface,
+        initial_constants,
+        terminal_ops,
+        machines,
+        param_value_ids,
+        sites,
+        call_args,
+        base_scratch,
+        out_constants
+    )
+}
+
+public machine po_record_parameter_lengths(
+    machine_id: u64,
+    entry_lengths: @[|ftlen|::EntryParameterLength],
+    entry_count: u64,
+    reads: @[|ftlen|::BlockLengthRead],
+    out_forwarded: @mutable [|ftlen|::ForwardedLengthPair],
+    written: u64
+) -> |ftlen|::LengthForwardResult
+    requires entry_count <= entry_lengths.length && written <= out_forwarded.length
+    ensures result.count <= out_forwarded.length {
+    |ftlen|::record_parameter_lengths(machine_id, entry_lengths, entry_count, reads, out_forwarded, written)
 }

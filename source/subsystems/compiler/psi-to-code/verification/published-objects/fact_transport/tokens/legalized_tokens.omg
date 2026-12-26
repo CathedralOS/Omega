@@ -1,0 +1,662 @@
+// Independent closed private-callee direct-call constant derivation for fact transport.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/published-objects/
+// src/fact_transport/tokens/legalized_tokens.rs::collect_closed_direct_call_constants` (`c3672865`).
+//
+// Fails closed whenever a calling policy failed resolution, provider exports or
+// provider candidates are non-empty, a machine is reachable outside direct
+// module invocations (entry, selected_application, callable descriptor, program
+// entry contract, interrupt registration, callback, task demand, or calling
+// policy target), or any direct call site passes a non-constant or disagreeing value.
+
+public data IntegerConstantRow [copy] {
+    machine_id: u64;
+    value_id: u64;
+    value_hi: i64;
+    value_lo: u64;
+}
+
+public data TerminalIntegerConstantOp [copy] {
+    machine_id: u64;
+    result_value_id: u64;
+    has_scalar_result: bool8;
+    value_hi: i64;
+    value_lo: u64;
+}
+
+public data ClosedConstantModuleSurface [copy] {
+    has_unresolved_calling_policy: bool8;
+    provider_exports_empty: bool8;
+    provider_candidates_empty: bool8;
+    callbacks_empty: bool8;
+    task_demands_empty: bool8;
+}
+
+public data ClosedConstantMachineDesc [copy] {
+    machine_id: u64;
+    is_lowered: bool8;
+    param_start: u64;
+    param_count: u64;
+    is_entry: bool8;
+    has_selected_application: bool8;
+    has_callable_descriptor: bool8;
+    is_program_entry_contract: bool8;
+    is_interrupt_registration: bool8;
+    has_declaration: bool8;
+    matches_callback_body: bool8;
+    matches_task_demand: bool8;
+    matches_calling_policy_target: bool8;
+}
+
+public data DirectCallSiteDesc [copy] {
+    callee_machine_id: u64;
+    caller_machine_id: u64;
+    arg_start: u64;
+    arg_count: u64;
+}
+
+public data ClosedConstantsResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+machine constant_key_lt(
+    left: @IntegerConstantRow,
+    right: @IntegerConstantRow
+) -> bool8 {
+    transition {
+        left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
+        left.value_id != right.value_id -> left.value_id < right.value_id,
+        left.value_hi != right.value_hi -> left.value_hi < right.value_hi,
+        _ -> left.value_lo < right.value_lo
+    }
+}
+
+machine constant_key_eq(
+    left: @IntegerConstantRow,
+    right: @IntegerConstantRow
+) -> bool8 {
+    left.machine_id == right.machine_id && left.value_id == right.value_id && left.value_hi == right.value_hi && left.value_lo == right.value_lo
+}
+
+machine constant_value_eq(
+    left: @IntegerConstantRow,
+    right: @IntegerConstantRow
+) -> bool8 {
+    left.value_hi == right.value_hi && left.value_lo == right.value_lo
+}
+
+machine sift_down_constants(
+    items: @mutable [IntegerConstantRow],
+    heap_count: u64,
+    root_index: u64
+)
+    requires heap_count <= items.length && root_index < heap_count
+    terminates by heap_count - root_index {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match constant_key_lt(@items[left_child], @items[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            match best_child < heap_count && heap_count - best_child < heap_count - root_index && constant_key_lt(@items[root_index], @items[best_child]) {
+                false -> {},
+                true -> {
+                    let saved: IntegerConstantRow = items[root_index];
+                    items[root_index] = items[best_child];
+                    items[best_child] = saved;
+                    sift_down_constants(items, heap_count, best_child)
+                }
+            }
+        }
+    }
+}
+
+machine build_constant_heap(
+    items: @mutable [IntegerConstantRow],
+    heap_count: u64,
+    next_parent: u64
+)
+    requires heap_count <= items.length && next_parent <= heap_count
+    terminates by next_parent {
+    transition next_parent > 0u64 {
+        false -> {},
+        true -> {
+            let parent_index: u64 = next_parent - 1u64;
+            sift_down_constants(items, heap_count, parent_index);
+            build_constant_heap(items, heap_count, parent_index)
+        }
+    }
+}
+
+machine drain_constant_heap(
+    items: @mutable [IntegerConstantRow],
+    remaining: u64
+)
+    requires remaining <= items.length
+    terminates by remaining {
+    transition remaining > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = remaining - 1u64;
+            let top: IntegerConstantRow = items[0u64];
+            items[0u64] = items[last_index];
+            items[last_index] = top;
+            sift_down_constants(items, last_index, 0u64);
+            drain_constant_heap(items, last_index)
+        }
+    }
+}
+
+machine sort_constants_heapsort(
+    items: @mutable [IntegerConstantRow],
+    count: u64
+)
+    requires count <= items.length {
+    match count <= 1u64 {
+        true -> {},
+        false -> {
+            build_constant_heap(items, count, count / 2u64);
+            drain_constant_heap(items, count);
+        }
+    }
+}
+
+machine dedup_sorted_constants(
+    items: @mutable [IntegerConstantRow],
+    count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires count <= items.length && read_index <= count && write_index <= read_index
+    ensures result <= count
+    terminates by count - read_index {
+    transition read_index >= count {
+        true -> write_index,
+        false -> {
+            let duplicate: bool8 = write_index > 0u64 && constant_key_eq(@items[write_index - 1u64], @items[read_index]);
+            match duplicate {
+                true -> dedup_sorted_constants(items, count, read_index + 1u64, write_index),
+                false -> {
+                    items[write_index] = items[read_index];
+                    dedup_sorted_constants(items, count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_and_dedup_constants(
+    items: @mutable [IntegerConstantRow],
+    count: u64
+) -> u64
+    requires count <= items.length
+    ensures result <= count {
+    sort_constants_heapsort(items, count);
+    dedup_sorted_constants(items, count, 0u64, 0u64)
+}
+
+machine lookup_constant_loop(
+    sorted_constants: @[IntegerConstantRow],
+    count: u64,
+    machine_id: u64,
+    value_id: u64,
+    low_index: u64,
+    remaining_span: u64
+) -> u64
+    requires count <= sorted_constants.length && low_index <= count && remaining_span <= count - low_index
+    ensures result <= count
+    terminates by remaining_span {
+    transition remaining_span == 0u64 {
+        true -> count,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < count - low_index {
+                false -> count,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let row: @IntegerConstantRow = @sorted_constants[mid_index];
+                    transition {
+                        row.machine_id == machine_id && row.value_id == value_id -> mid_index,
+                        row.machine_id < machine_id || (row.machine_id == machine_id && row.value_id < value_id) -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            transition next_low <= count && next_span <= count - next_low && next_span < remaining_span {
+                                true -> lookup_constant_loop(sorted_constants, count, machine_id, value_id, next_low, next_span),
+                                false -> count
+                            }
+                        },
+                        _ -> lookup_constant_loop(sorted_constants, count, machine_id, value_id, low_index, half_span)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_integer_constant(
+    sorted_constants: @[IntegerConstantRow],
+    count: u64,
+    machine_id: u64,
+    value_id: u64
+) -> u64
+    requires count <= sorted_constants.length
+    ensures result <= count {
+    lookup_constant_loop(sorted_constants, count, machine_id, value_id, 0u64, count)
+}
+
+public machine module_surface_forbids_closed_constants(
+    surface: @ClosedConstantModuleSurface
+) -> bool8 {
+    surface.has_unresolved_calling_policy || !surface.provider_exports_empty || !surface.provider_candidates_empty
+}
+
+public machine machine_is_externally_reachable(
+    surface: @ClosedConstantModuleSurface,
+    machine_desc: @ClosedConstantMachineDesc
+) -> bool8 {
+    let direct_exposure: bool8 = machine_desc.is_entry || machine_desc.has_selected_application || machine_desc.has_callable_descriptor || machine_desc.is_program_entry_contract
+        || machine_desc.is_interrupt_registration || machine_desc.matches_calling_policy_target;
+    let declaration_exposure: bool8 = match machine_desc.has_declaration {
+        true -> machine_desc.matches_callback_body || machine_desc.matches_task_demand,
+        false -> !surface.callbacks_empty || !surface.task_demands_empty
+    };
+    direct_exposure || declaration_exposure
+}
+
+machine append_terminal_constants(
+    terminal_ops: @[TerminalIntegerConstantOp],
+    index: u64,
+    out_buf: @mutable [IntegerConstantRow],
+    written: u64
+) -> ClosedConstantsResult
+    requires index <= terminal_ops.length && written <= out_buf.length
+    ensures result.count <= out_buf.length
+    terminates by terminal_ops.length - index {
+    transition index >= terminal_ops.length {
+        true -> ClosedConstantsResult { ok: true, count: written },
+        false -> {
+            let op: @TerminalIntegerConstantOp = @terminal_ops[index];
+            match !op.has_scalar_result {
+                true -> append_terminal_constants(terminal_ops, index + 1u64, out_buf, written),
+                false ->
+                    match written < out_buf.length {
+                        false -> ClosedConstantsResult { ok: false, count: written },
+                        true -> {
+                            out_buf[written] = IntegerConstantRow {
+                                machine_id: op.machine_id,
+                                value_id: op.result_value_id,
+                                value_hi: op.value_hi,
+                                value_lo: op.value_lo
+                            };
+                            append_terminal_constants(terminal_ops, index + 1u64, out_buf, written + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+data SiteParamCheck [copy] {
+    valid: bool8;
+    has_agreed: bool8;
+    value_hi: i64;
+    value_lo: u64;
+}
+
+machine check_param_across_sites(
+    base_constants: @[IntegerConstantRow],
+    base_count: u64,
+    sites: @[DirectCallSiteDesc],
+    call_args: @[u64],
+    callee_id: u64,
+    slot: u64,
+    site_index: u64,
+    state: SiteParamCheck
+) -> SiteParamCheck
+    requires base_count <= base_constants.length && site_index <= sites.length
+    terminates by sites.length - site_index {
+    transition !state.valid || site_index >= sites.length {
+        true -> state,
+        false -> {
+            let site: @DirectCallSiteDesc = @sites[site_index];
+            match site.callee_machine_id != callee_id {
+                true -> check_param_across_sites(base_constants, base_count, sites, call_args, callee_id, slot, site_index + 1u64, state),
+                false -> check_matching_site(base_constants, base_count, sites, call_args, callee_id, slot, site_index, site, state)
+            }
+        }
+    }
+
+    machine check_matching_site(
+        base_constants: @[IntegerConstantRow],
+        base_count: u64,
+        sites: @[DirectCallSiteDesc],
+        call_args: @[u64],
+        callee_id: u64,
+        slot: u64,
+        site_index: u64,
+        site: @DirectCallSiteDesc,
+        state: SiteParamCheck
+    ) -> SiteParamCheck
+        requires base_count <= base_constants.length && site_index < sites.length
+        terminates by sites.length - site_index {
+        let invalid: SiteParamCheck = SiteParamCheck {
+            valid: false,
+            has_agreed: false,
+            value_hi: 0i64,
+            value_lo: 0u64
+        };
+        transition slot >= site.arg_count || site.arg_start > call_args.length || slot >= call_args.length - site.arg_start {
+            true -> invalid,
+            false -> {
+                let arg_value_id: u64 = call_args[site.arg_start + slot];
+                let hit: u64 = lookup_integer_constant(base_constants, base_count, site.caller_machine_id, arg_value_id);
+                transition hit >= base_count {
+                    true -> invalid,
+                    false -> {
+                        let row: @IntegerConstantRow = @base_constants[hit];
+                        let agrees: bool8 = !state.has_agreed || (state.value_hi == row.value_hi && state.value_lo == row.value_lo);
+                        match agrees {
+                            false -> invalid,
+                            true -> {
+                                let next_state: SiteParamCheck = SiteParamCheck {
+                                    valid: true,
+                                    has_agreed: true,
+                                    value_hi: row.value_hi,
+                                    value_lo: row.value_lo
+                                };
+                                check_param_across_sites(base_constants, base_count, sites, call_args, callee_id, slot, site_index + 1u64, next_state)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_and_validate_sites(
+    sites: @[DirectCallSiteDesc],
+    callee_id: u64,
+    param_count: u64,
+    index: u64,
+    matched_count: u64
+) -> u64
+    requires index <= sites.length
+    terminates by sites.length - index {
+    transition index >= sites.length {
+        true -> matched_count,
+        false -> {
+            let site: @DirectCallSiteDesc = @sites[index];
+            match site.callee_machine_id != callee_id {
+                true -> count_and_validate_sites(sites, callee_id, param_count, index + 1u64, matched_count),
+                false ->
+                    match site.arg_count != param_count {
+                        true -> 0u64,
+                        false -> {
+                            let next_count: u64 = match matched_count < 18446744073709551615u64 {
+                                true -> matched_count + 1u64,
+                                false -> matched_count
+                            };
+                            count_and_validate_sites(sites, callee_id, param_count, index + 1u64, next_count)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine derive_machine_params(
+    base_constants: @[IntegerConstantRow],
+    base_count: u64,
+    param_value_ids: @[u64],
+    sites: @[DirectCallSiteDesc],
+    call_args: @[u64],
+    machine_desc: @ClosedConstantMachineDesc,
+    slot: u64,
+    out_constants: @mutable [IntegerConstantRow],
+    written: u64
+) -> ClosedConstantsResult
+    requires base_count <= base_constants.length && written <= out_constants.length && slot <= machine_desc.param_count
+    ensures result.count <= out_constants.length
+    terminates by machine_desc.param_count - slot {
+    transition slot >= machine_desc.param_count {
+        true -> ClosedConstantsResult { ok: true, count: written },
+        false -> {
+            let param_bounds_ok: bool8 = machine_desc.param_start <= param_value_ids.length && slot < param_value_ids.length - machine_desc.param_start;
+            transition !param_bounds_ok {
+                true -> ClosedConstantsResult { ok: false, count: written },
+                false -> {
+                    let start_state: SiteParamCheck = SiteParamCheck {
+                        valid: true,
+                        has_agreed: false,
+                        value_hi: 0i64,
+                        value_lo: 0u64
+                    };
+                    let check: SiteParamCheck = check_param_across_sites(
+                        base_constants,
+                        base_count,
+                        sites,
+                        call_args,
+                        machine_desc.machine_id,
+                        slot,
+                        0u64,
+                        start_state
+                    );
+                    match check.valid && check.has_agreed {
+                        false ->
+                            derive_machine_params(
+                                base_constants,
+                                base_count,
+                                param_value_ids,
+                                sites,
+                                call_args,
+                                machine_desc,
+                                slot + 1u64,
+                                out_constants,
+                                written
+                            ),
+                        true ->
+                            match written < out_constants.length {
+                                false -> ClosedConstantsResult { ok: false, count: written },
+                                true -> {
+                                    out_constants[written] = IntegerConstantRow {
+                                        machine_id: machine_desc.machine_id,
+                                        value_id: param_value_ids[machine_desc.param_start + slot],
+                                        value_hi: check.value_hi,
+                                        value_lo: check.value_lo
+                                    };
+                                    derive_machine_params(
+                                        base_constants,
+                                        base_count,
+                                        param_value_ids,
+                                        sites,
+                                        call_args,
+                                        machine_desc,
+                                        slot + 1u64,
+                                        out_constants,
+                                        written + 1u64
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine derive_all_machines(
+    surface: @ClosedConstantModuleSurface,
+    base_constants: @[IntegerConstantRow],
+    base_count: u64,
+    machines: @[ClosedConstantMachineDesc],
+    param_value_ids: @[u64],
+    sites: @[DirectCallSiteDesc],
+    call_args: @[u64],
+    machine_index: u64,
+    out_constants: @mutable [IntegerConstantRow],
+    written: u64
+) -> ClosedConstantsResult
+    requires base_count <= base_constants.length && machine_index <= machines.length && written <= out_constants.length
+    ensures result.count <= out_constants.length
+    terminates by machines.length - machine_index {
+    transition machine_index >= machines.length {
+        true -> ClosedConstantsResult { ok: true, count: written },
+        false -> {
+            let desc: @ClosedConstantMachineDesc = @machines[machine_index];
+            let skip: bool8 = !desc.is_lowered || desc.param_count == 0u64 || machine_is_externally_reachable(surface, desc);
+            match skip {
+                true ->
+                    derive_all_machines(
+                        surface,
+                        base_constants,
+                        base_count,
+                        machines,
+                        param_value_ids,
+                        sites,
+                        call_args,
+                        machine_index + 1u64,
+                        out_constants,
+                        written
+                    ),
+                false -> {
+                    let site_count: u64 = count_and_validate_sites(sites, desc.machine_id, desc.param_count, 0u64, 0u64);
+                    match site_count == 0u64 {
+                        true ->
+                            derive_all_machines(
+                                surface,
+                                base_constants,
+                                base_count,
+                                machines,
+                                param_value_ids,
+                                sites,
+                                call_args,
+                                machine_index + 1u64,
+                                out_constants,
+                                written
+                            ),
+                        false -> {
+                            let step: ClosedConstantsResult = derive_machine_params(
+                                base_constants,
+                                base_count,
+                                param_value_ids,
+                                sites,
+                                call_args,
+                                desc,
+                                0u64,
+                                out_constants,
+                                written
+                            );
+                            match !step.ok {
+                                true -> step,
+                                false ->
+                                    derive_all_machines(
+                                        surface,
+                                        base_constants,
+                                        base_count,
+                                        machines,
+                                        param_value_ids,
+                                        sites,
+                                        call_args,
+                                        machine_index + 1u64,
+                                        out_constants,
+                                        step.count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_closed_direct_call_constants(
+    surface: @ClosedConstantModuleSurface,
+    initial_constants: @[IntegerConstantRow],
+    terminal_ops: @[TerminalIntegerConstantOp],
+    machines: @[ClosedConstantMachineDesc],
+    param_value_ids: @[u64],
+    sites: @[DirectCallSiteDesc],
+    call_args: @[u64],
+    base_scratch: @mutable [IntegerConstantRow],
+    out_constants: @mutable [IntegerConstantRow]
+) -> ClosedConstantsResult
+    ensures result.count <= out_constants.length {
+    let copied_init: ClosedConstantsResult = copy_constants(initial_constants, 0u64, out_constants, 0u64);
+    transition !copied_init.ok {
+        true -> copied_init,
+        false -> {
+            let init_count: u64 = sort_and_dedup_constants(out_constants, copied_init.count);
+            transition module_surface_forbids_closed_constants(surface) {
+                true -> ClosedConstantsResult { ok: true, count: init_count },
+                false -> {
+                    let base_init: ClosedConstantsResult = copy_constants(out_constants[..init_count], 0u64, base_scratch, 0u64);
+                    transition !base_init.ok {
+                        true -> ClosedConstantsResult { ok: false, count: init_count },
+                        false -> {
+                            let base_with_term: ClosedConstantsResult = append_terminal_constants(terminal_ops, 0u64, base_scratch, base_init.count);
+                            transition !base_with_term.ok {
+                                true -> ClosedConstantsResult { ok: false, count: init_count },
+                                false -> {
+                                    let base_count: u64 = sort_and_dedup_constants(base_scratch, base_with_term.count);
+                                    let derived: ClosedConstantsResult = derive_all_machines(
+                                        surface,
+                                        base_scratch[..base_count],
+                                        base_count,
+                                        machines,
+                                        param_value_ids,
+                                        sites,
+                                        call_args,
+                                        0u64,
+                                        out_constants,
+                                        init_count
+                                    );
+                                    transition !derived.ok {
+                                        true -> derived,
+                                        false -> ClosedConstantsResult {
+                                                ok: true,
+                                                count: sort_and_dedup_constants(out_constants, derived.count)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_constants(
+        source: @[IntegerConstantRow],
+        index: u64,
+        destination: @mutable [IntegerConstantRow],
+        written: u64
+    ) -> ClosedConstantsResult
+        requires index <= source.length && written <= destination.length
+        ensures result.count <= destination.length
+        terminates by source.length - index {
+        transition index >= source.length {
+            true -> ClosedConstantsResult { ok: true, count: written },
+            false ->
+                match written < destination.length {
+                    false -> ClosedConstantsResult { ok: false, count: written },
+                    true -> {
+                        destination[written] = source[index];
+                        copy_constants(source, index + 1u64, destination, written + 1u64)
+                    }
+                }
+        }
+    }
+}

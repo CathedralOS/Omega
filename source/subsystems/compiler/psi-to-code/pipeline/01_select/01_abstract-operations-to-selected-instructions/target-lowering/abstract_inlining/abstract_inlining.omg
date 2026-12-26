@@ -19,6 +19,8 @@ public const SIMD_LEAF_MAX_BLOCKS: u64 = 20u64;
 public const SIMD_LEAF_MAX_LOCAL_BYTES: u64 = 256u64;
 public const TINY_WRAPPER_MAX_OPS: u64 = 16u64;
 public const TINY_WRAPPER_MAX_BLOCKS: u64 = 4u64;
+public const ACCESSOR_MAX_OPS: u64 = 32u64;
+public const ACCESSOR_MAX_BLOCKS: u64 = 8u64;
 public const LOOP_CALLEE_MAX_OPS: u64 = 160u64;
 public const LOOP_CALLEE_MAX_BLOCKS: u64 = 24u64;
 public const LOOP_CALLEE_MAX_LOCAL_BYTES: u64 = 256u64;
@@ -1171,6 +1173,203 @@ public machine compute_bottom_up_inline_waves(
                 };
                 compute_scc_heights(node_count, scc_count, edge_offsets, edge_targets, scc_of, scc_height, scc_id + 1u64, updated_max)
             }
+        }
+    }
+}
+
+// Resolved structural layout byte-size lookup entry (`fc1f82cf` / `#28720`).
+// Register classification can leave `place_facts.byte_size` unset; resolve from
+// authored/padded/strided structural layouts and fail closed to `MAX_U64_VALUE`.
+public data ResolvedTypeLayoutEntry [copy] {
+    structural_type_id: u64;
+    byte_size: u64;
+}
+
+public data PlaceLayoutFactEntry [copy] {
+    place_id: u64;
+    structural_type_id: u64;
+    is_vector: bool8;
+    is_parameter: bool8;
+}
+
+public data LocalEstablishDesc [copy] {
+    place_id: u64;
+    structural_type_id: u64;
+}
+
+// Read-accessor operation classification tags (`93bf1fe1` / `#28757`).
+public const ACC_OP_DISALLOWED: u8 = 0u8;
+public const ACC_OP_STORAGE_READ: u8 = 1u8;
+public const ACC_OP_PURE_GUARD_OR_BRANCH: u8 = 2u8;
+
+machine find_layout_bytes(
+    layouts: @[ResolvedTypeLayoutEntry],
+    type_id: u64,
+    index: u64
+) -> u64
+    requires index <= layouts.length
+    terminates by layouts.length - index {
+    transition index >= layouts.length {
+        true -> MAX_U64_VALUE,
+        false ->
+            match layouts[index].structural_type_id == type_id {
+                true -> layouts[index].byte_size,
+                false -> find_layout_bytes(layouts, type_id, index + 1u64)
+            }
+    }
+}
+
+machine find_place_fact_index(
+    place_facts: @[PlaceLayoutFactEntry],
+    place_id: u64,
+    index: u64
+) -> u64
+    requires index <= place_facts.length
+    terminates by place_facts.length - index {
+    transition index >= place_facts.length {
+        true -> place_facts.length,
+        false ->
+            match place_facts[index].place_id == place_id {
+                true -> index,
+                false -> find_place_fact_index(place_facts, place_id, index + 1u64)
+            }
+    }
+}
+
+// Computes non-vector local establishment bytes >32B using resolved layouts.
+// Fails closed to `MAX_U64_VALUE` when an establishment has no place fact or no layout.
+public machine callee_non_vector_local_bytes_from_layouts(
+    establishments: @[LocalEstablishDesc],
+    place_facts: @[PlaceLayoutFactEntry],
+    layouts: @[ResolvedTypeLayoutEntry]
+) -> u64 {
+    sum_loop(establishments, place_facts, layouts, 0u64, 0u64)
+
+    machine sum_loop(
+        establishments: @[LocalEstablishDesc],
+        place_facts: @[PlaceLayoutFactEntry],
+        layouts: @[ResolvedTypeLayoutEntry],
+        index: u64,
+        total: u64
+    ) -> u64
+        requires index <= establishments.length
+        terminates by establishments.length - index {
+        transition index >= establishments.length {
+            true -> total,
+            false -> {
+                let est: @LocalEstablishDesc = @establishments[index];
+                let slot_index: u64 = find_place_fact_index(place_facts, est.place_id, 0u64);
+                transition slot_index >= place_facts.length {
+                    true -> MAX_U64_VALUE,
+                    false ->
+                        match place_facts[slot_index].is_vector {
+                            true -> sum_loop(establishments, place_facts, layouts, index + 1u64, total),
+                            false -> {
+                                let size: u64 = find_layout_bytes(layouts, est.structural_type_id, 0u64);
+                                transition size == MAX_U64_VALUE {
+                                    true -> MAX_U64_VALUE,
+                                    false -> {
+                                        let next_total: u64 = match size > 32u64 {
+                                            true -> saturating_add_u64(total, size),
+                                            false -> total
+                                        };
+                                        sum_loop(establishments, place_facts, layouts, index + 1u64, next_total)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Computes total non-parameter frame bytes using resolved layouts.
+// Fails closed to `MAX_U64_VALUE` when any non-parameter place lacks a resolved layout.
+public machine callee_local_frame_bytes_from_layouts(
+    place_facts: @[PlaceLayoutFactEntry],
+    layouts: @[ResolvedTypeLayoutEntry]
+) -> u64 {
+    sum_frame_loop(place_facts, layouts, 0u64, 0u64)
+
+    machine sum_frame_loop(
+        place_facts: @[PlaceLayoutFactEntry],
+        layouts: @[ResolvedTypeLayoutEntry],
+        index: u64,
+        total: u64
+    ) -> u64
+        requires index <= place_facts.length
+        terminates by place_facts.length - index {
+        transition index >= place_facts.length {
+            true -> total,
+            false -> {
+                let fact: @PlaceLayoutFactEntry = @place_facts[index];
+                match fact.is_parameter {
+                    true -> sum_frame_loop(place_facts, layouts, index + 1u64, total),
+                    false -> {
+                        let size: u64 = find_layout_bytes(layouts, fact.structural_type_id, 0u64);
+                        transition size == MAX_U64_VALUE {
+                            true -> MAX_U64_VALUE,
+                            false -> sum_frame_loop(place_facts, layouts, index + 1u64, saturating_add_u64(total, size))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `abstract_inlining.rs::is_read_accessor` (`93bf1fe1` / `#28757`).
+public machine is_read_accessor_ops(
+    returns_scalar: bool8,
+    op_classes: @[u8]
+) -> bool8 {
+    transition !returns_scalar {
+        true -> false,
+        false -> scan_ops(op_classes, 0u64, false)
+    }
+
+    machine scan_ops(
+        op_classes: @[u8],
+        index: u64,
+        reads_storage: bool8
+    ) -> bool8
+        requires index <= op_classes.length
+        terminates by op_classes.length - index {
+        transition index >= op_classes.length {
+            true -> reads_storage,
+            false -> {
+                let tag: u8 = op_classes[index];
+                transition {
+                    tag == ACC_OP_STORAGE_READ -> scan_ops(op_classes, index + 1u64, true),
+                    tag == ACC_OP_PURE_GUARD_OR_BRANCH -> scan_ops(op_classes, index + 1u64, reads_storage),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+// Extended budget gate matching `93bf1fe1` (`#28757`): when `caller_ops + ops`
+// exceeds `CALLER_MAX_OPS` (still below `SMALL_LEAF_CALLER_MAX_OPS`), admit
+// loop-free zero-local scalar read accessors up to `ACCESSOR_MAX_OPS` /
+// `ACCESSOR_MAX_BLOCKS`.
+public machine callee_within_budget_with_accessor(
+    facts: CalleeInlineFacts,
+    is_read_accessor: bool8,
+    call_sites: u64,
+    mode: u8,
+    caller_ops: u64,
+    caller_local_bytes: u64
+) -> bool8 {
+    match callee_within_budget(facts, call_sites, mode, caller_ops, caller_local_bytes) {
+        true -> true,
+        false -> {
+            let caller_ops_ok: bool8 = caller_ops <= SMALL_LEAF_CALLER_MAX_OPS && facts.op_count <= SMALL_LEAF_CALLER_MAX_OPS - caller_ops;
+            let frame_ok: bool8 = facts.local_frame_bytes == 0u64 && facts.local_bytes == 0u64;
+            let accessor_ok: bool8 = mode == INLINE_MODE_FULL_ACYCLIC && is_read_accessor && !facts.has_cfg_loop && facts.op_count <= ACCESSOR_MAX_OPS
+                && facts.block_count <= ACCESSOR_MAX_BLOCKS;
+            caller_ops_ok && frame_ok && accessor_ok
         }
     }
 }
