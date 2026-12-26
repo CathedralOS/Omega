@@ -683,7 +683,7 @@ struct SumWord {
 struct SumReachability {
     inline_index: usize,
     inline: SumWord,
-    words: Box<[SumWord]>,
+    words: std::sync::Arc<[SumWord]>,
     head: usize,
 }
 
@@ -694,7 +694,8 @@ impl SumReachability {
         if index == self.inline_index {
             &mut self.inline
         } else {
-            &mut self.words[index]
+            &mut std::sync::Arc::get_mut(&mut self.words)
+                .expect("SumReachability words uniquely owned")[index]
         }
     }
 
@@ -710,7 +711,7 @@ impl SumReachability {
         if self.inline.seen == 0 {
             self.inline_index = index;
         } else if index != self.inline_index && self.words.is_empty() {
-            self.words = vec![SumWord::default(); types.len().div_ceil(64)].into_boxed_slice();
+            self.words = std::sync::Arc::from(vec![SumWord::default(); types.len().div_ceil(64)]);
         }
         let bit = 1u64 << (slot % 64);
         let head = self.head;

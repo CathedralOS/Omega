@@ -182,7 +182,7 @@ fn invocation_site_hash(site: InvocationSite) -> u64 {
 #[derive(Clone, Debug)]
 pub struct SiteTable<V> {
     rows: Vec<(InvocationSite, V)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<Arc<[u32]>>,
 }
 
 impl<V> Default for SiteTable<V> {
@@ -226,7 +226,7 @@ impl<V> SiteTable<V> {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SITE_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SITE_SLOT; slot_count];
         let mask = slot_count - 1;
         for (row_position, (candidate, _)) in self.rows.iter().enumerate() {
             let mut slot_position = (invocation_site_hash(*candidate) as usize) & mask;
@@ -235,23 +235,28 @@ impl<V> SiteTable<V> {
             }
             slots[slot_position] = encode_site_slot(row_position);
         }
-        self.slots = Some(slots);
+        self.slots = Some(Arc::from(slots));
     }
 
     fn index_new_row(&mut self, row_position: usize) {
-        if let Some(slots) = &mut self.slots {
-            if self.rows.len() * 2 >= slots.len() {
-                let next_slot_count = slots.len() * 2;
+        if let Some(slots_arc) = &mut self.slots {
+            let slot_count = slots_arc.len();
+            if self.rows.len() * 2 >= slot_count {
+                let next_slot_count = slot_count * 2;
                 self.rebuild_slots(next_slot_count);
                 return;
             }
-            let mask = slots.len() - 1;
-            let mut slot_position =
-                (invocation_site_hash(self.rows[row_position].0) as usize) & mask;
-            while slots[slot_position] != EMPTY_SITE_SLOT {
-                slot_position = (slot_position + 1) & mask;
+            if let Some(slots) = Arc::get_mut(slots_arc) {
+                let mask = slot_count - 1;
+                let mut slot_position =
+                    (invocation_site_hash(self.rows[row_position].0) as usize) & mask;
+                while slots[slot_position] != EMPTY_SITE_SLOT {
+                    slot_position = (slot_position + 1) & mask;
+                }
+                slots[slot_position] = encode_site_slot(row_position);
+            } else {
+                self.rebuild_slots(slot_count);
             }
-            slots[slot_position] = encode_site_slot(row_position);
         } else if self.rows.len() > SITE_TABLE_INLINE_LIMIT {
             let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
             self.rebuild_slots(initial_slot_count);
@@ -314,8 +319,8 @@ struct TypeClaims {
 /// claim path tables, built once per `ModuleAnalyses` and shared across all
 /// machines in parallel (and across `ReusableModuleAnalyses` epochs).
 pub(crate) struct SharedClaimCatalogue {
-    sorted_entries: Box<[(StructuralTypeId, usize)]>, // Strictly sorted `(id, declaration_index)` aligned with `paths_by_slot`.
-    paths_by_slot: Box<[std::sync::OnceLock<Result<Box<[Vec<Path>]>, Error>>]>,
+    sorted_entries: Arc<[(StructuralTypeId, usize)]>, // Strictly sorted `(id, declaration_index)` aligned with `paths_by_slot`.
+    paths_by_slot: Arc<[std::sync::OnceLock<Result<Arc<[Vec<Path>]>, Error>>]>,
     roster: crate::owned_structure::ClaimRoster,
 }
 
@@ -360,7 +365,7 @@ pub(super) enum FieldCustody<'a> {
 
 pub(super) struct Flow<'shared, 'types> {
     // Reused across operations and blocks, outside the cloned frontier.
-    pub(super) resident_claim_words: Box<[u64]>,
+    pub(super) resident_claim_words: Arc<[u64]>,
     mode: Mode,
     catalogues: CatalogueLedger<'shared, 'types>,
     fresh_results: BindingTable<OperationId>,

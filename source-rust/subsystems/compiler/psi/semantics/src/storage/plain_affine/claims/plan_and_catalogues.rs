@@ -171,7 +171,7 @@ impl SharedClaimCatalogue {
         let roster =
             crate::owned_structure::ClaimRoster::prepare(types).map_err(Error::malformed)?;
         Ok(Self {
-            sorted_entries: sorted_entries.into_boxed_slice(),
+            sorted_entries: Arc::from(sorted_entries),
             paths_by_slot,
             roster,
         })
@@ -202,7 +202,7 @@ impl SharedClaimCatalogue {
             let lookup = |identity| self.declaration(declarations, identity);
             let claim_types = crate::owned_structure::ClaimTypes::prepared(&lookup, &self.roster);
             crate::owned_structure::claim_catalogue(&claim_types, root, usize::MAX)
-                .map(Vec::into_boxed_slice)
+                .map(Arc::from)
                 .map_err(Error::malformed)
         }) {
             Ok(paths) => Ok(paths.as_ref()),

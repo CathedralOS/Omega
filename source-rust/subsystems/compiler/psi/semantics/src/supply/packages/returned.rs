@@ -36,7 +36,7 @@ fn hash_input_key(
 #[derive(Clone, Default)]
 struct InputReferentTable {
     entries: Vec<(u64, Input, StructuralTypeId)>, // `(hash, input, ty)` so rehashes never recompute path hashes.
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl InputReferentTable {
@@ -102,15 +102,20 @@ impl InputReferentTable {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
-        let mask = slots.len() - 1;
+        let slots_arc = self.slots.as_mut().expect("promoted slots exist");
+        let capacity = slots_arc.len();
+        let mask = capacity - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let slot_value = slots[slot_position];
+            let slot_value = slots_arc[slot_position];
             if slot_value == EMPTY_SLOT {
                 let entry_index = self.entries.len();
                 self.entries.push((hash, input, ty));
-                slots[slot_position] = entry_index as u32;
+                if let Some(slots) = std::sync::Arc::get_mut(slots_arc) {
+                    slots[slot_position] = entry_index as u32;
+                } else {
+                    self.rebuild_slots(capacity);
+                }
                 return;
             }
             let entry_index = slot_value as usize;
@@ -124,7 +129,7 @@ impl InputReferentTable {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, &(entry_hash, _, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (entry_hash as usize) & mask;
@@ -133,7 +138,7 @@ impl InputReferentTable {
             }
             slots[slot_position] = entry_index as u32;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 
@@ -143,7 +148,7 @@ impl InputReferentTable {
 #[derive(Clone, Default)]
 pub(crate) struct ReturnedReferences {
     entries: Vec<(u64, Vec<StructuralPathSegment>, InputReferentTable)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl ReturnedReferences {
@@ -210,17 +215,22 @@ impl ReturnedReferences {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
-        let mask = slots.len() - 1;
+        let slots_arc = self.slots.as_mut().expect("promoted slots exist");
+        let capacity = slots_arc.len();
+        let mask = capacity - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let slot_value = slots[slot_position];
+            let slot_value = slots_arc[slot_position];
             if slot_value == EMPTY_SLOT {
                 let entry_index = self.entries.len();
                 let mut table = InputReferentTable::default();
                 table.insert(input, ty);
                 self.entries.push((hash, field, table));
-                slots[slot_position] = entry_index as u32;
+                if let Some(slots) = std::sync::Arc::get_mut(slots_arc) {
+                    slots[slot_position] = entry_index as u32;
+                } else {
+                    self.rebuild_slots(capacity);
+                }
                 return;
             }
             let (entry_hash, entry_field, table) = &mut self.entries[slot_value as usize];
@@ -233,7 +243,7 @@ impl ReturnedReferences {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (*entry_hash as usize) & mask;
@@ -242,7 +252,7 @@ impl ReturnedReferences {
             }
             slots[slot_position] = entry_index as u32;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 
@@ -347,7 +357,7 @@ struct Lender {
 #[derive(Default)]
 struct LenderInterner {
     entries: Vec<(u64, Lender)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl LenderInterner {
@@ -366,11 +376,11 @@ impl LenderInterner {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity];
         for (entry_index, &(hash, _)) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, hash, entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn get(&self, entry_index: usize) -> Option<&Lender> {
@@ -417,7 +427,8 @@ impl LenderInterner {
             let new_capacity = slots.len().saturating_mul(2);
             self.rebuild_slots(new_capacity);
         } else if let Some(slots) = &mut self.slots {
-            slots[slot_position] = entry_index as u32;
+            std::sync::Arc::get_mut(slots).expect("LenderInterner slots uniquely owned")
+                [slot_position] = entry_index as u32;
         }
         entry_index
     }
@@ -427,7 +438,7 @@ impl LenderInterner {
 #[derive(Default)]
 struct SeenReachingStates {
     entries: Vec<(u64, DescriptorPosition, DescriptorLocation)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl SeenReachingStates {
@@ -446,11 +457,11 @@ impl SeenReachingStates {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity];
         for (entry_index, &(hash, _, _)) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, hash, entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn insert(&mut self, position: DescriptorPosition, location: &DescriptorLocation) -> bool {
@@ -491,7 +502,8 @@ impl SeenReachingStates {
             let new_capacity = slots.len().saturating_mul(2);
             self.rebuild_slots(new_capacity);
         } else if let Some(slots) = &mut self.slots {
-            slots[slot_position] = entry_index as u32;
+            std::sync::Arc::get_mut(slots).expect("SeenReachingStates slots uniquely owned")
+                [slot_position] = entry_index as u32;
         }
         true
     }

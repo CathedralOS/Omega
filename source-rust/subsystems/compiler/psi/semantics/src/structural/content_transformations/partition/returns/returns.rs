@@ -278,7 +278,7 @@ enum Boolean {
     Less(Term, Term),
     AtMost(Term, Term),
     Equal(Term, Term),
-    Not(Box<Boolean>),
+    Not(std::sync::Arc<Boolean>),
 }
 
 impl Boolean {
@@ -770,8 +770,8 @@ impl Flow {
                     }
                     (Boolean::Literal(false), other) | (other, Boolean::Literal(false)) => {
                         Some(match other {
-                            Boolean::Not(inner) => (**inner).clone(),
-                            negated => Boolean::Not(Box::new(negated.clone())),
+                            Boolean::Not(inner) => inner.as_ref().clone(),
+                            negated => Boolean::Not(std::sync::Arc::new(negated.clone())),
                         })
                     }
                     _ => None,

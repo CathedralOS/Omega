@@ -37,7 +37,7 @@ struct WitnessWork {
     head: usize,         // 1-based word index of worklist head, or 0 when empty.
     inline_index: usize, // Word index stored in `inline` before spilling to `words`.
     inline: WitnessWord, // Single-word inline buffer avoiding heap allocation for 1-word graphs.
-    words: Box<[WitnessWord]>,
+    words: std::sync::Arc<[WitnessWord]>,
     word_count: usize,
 }
 
@@ -51,10 +51,12 @@ impl WitnessWork {
             if index == self.inline_index {
                 return &mut self.inline;
             }
-            self.words = vec![WitnessWord::default(); self.word_count].into_boxed_slice();
-            self.words[self.inline_index] = self.inline;
+            let mut words = vec![WitnessWord::default(); self.word_count];
+            words[self.inline_index] = self.inline;
+            self.words = std::sync::Arc::from(words);
         }
-        &mut self.words[index]
+        &mut std::sync::Arc::get_mut(&mut self.words).expect("WitnessWork words uniquely owned")
+            [index]
     }
 
     fn insert(&mut self, slot: usize) {

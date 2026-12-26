@@ -180,7 +180,7 @@ fn hash_call_input_key(key: (MachineId, ValueId)) -> u64 {
 #[derive(Default)]
 struct VisitedCallInputSet {
     entries: Vec<(MachineId, ValueId)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl VisitedCallInputSet {
@@ -207,7 +207,8 @@ impl VisitedCallInputSet {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("VisitedCallInputSet slots uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_position = (hash_call_input_key(key) as usize) & mask;
         loop {
@@ -226,7 +227,7 @@ impl VisitedCallInputSet {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_VISITED_CALL_INPUT_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_VISITED_CALL_INPUT_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, &entry_key) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_call_input_key(entry_key) as usize) & mask;
@@ -235,7 +236,7 @@ impl VisitedCallInputSet {
             }
             slots[slot_position] = Self::encode_slot(entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 

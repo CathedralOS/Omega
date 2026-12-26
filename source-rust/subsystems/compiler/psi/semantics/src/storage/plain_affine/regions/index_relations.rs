@@ -30,15 +30,15 @@ enum BoolFact {
     Equal(Term, Term),
     Less(Term, Term),
     AtMost(Term, Term),
-    Not(Box<BoolFact>),
+    Not(std::sync::Arc<BoolFact>),
 }
 
 impl BoolFact {
     fn negate(self) -> Self {
         match self {
             Self::Literal(value) => Self::Literal(!value),
-            Self::Not(inner) => *inner,
-            other => Self::Not(Box::new(other)),
+            Self::Not(inner) => std::sync::Arc::unwrap_or_clone(inner),
+            other => Self::Not(std::sync::Arc::new(other)),
         }
     }
 
@@ -81,7 +81,7 @@ fn hash_value_id(id: ValueId) -> u64 {
 #[derive(Clone, Default)]
 struct AtomRepresentativeMap {
     entries: Vec<(u64, Term, Term)>, // `(term_hash, alias, representative)`.
-    slots: Option<Box<[u32]>>, // Power-of-two slot table holding entry indices, or `EMPTY_INDEX_OPEN_SLOT`.
+    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two slot table holding entry indices, or `EMPTY_INDEX_OPEN_SLOT`.
 }
 
 impl AtomRepresentativeMap {
@@ -139,15 +139,20 @@ impl AtomRepresentativeMap {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
-        let mask = slots.len() - 1;
+        let slots_arc = self.slots.as_mut().expect("promoted slots exist");
+        let capacity = slots_arc.len();
+        let mask = capacity - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let slot_value = slots[slot_position];
+            let slot_value = slots_arc[slot_position];
             if slot_value == EMPTY_INDEX_OPEN_SLOT {
                 let entry_index = self.entries.len();
                 self.entries.push((hash, alias, representative));
-                slots[slot_position] = encode_index_open_slot(entry_index);
+                if let Some(slots) = std::sync::Arc::get_mut(slots_arc) {
+                    slots[slot_position] = encode_index_open_slot(entry_index);
+                } else {
+                    self.rebuild_slots(capacity);
+                }
                 return true;
             }
             let (entry_hash, existing_alias, existing_rep) = &mut self.entries[slot_value as usize];
@@ -160,7 +165,7 @@ impl AtomRepresentativeMap {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_INDEX_OPEN_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_INDEX_OPEN_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (*entry_hash as usize) & mask;
@@ -169,13 +174,13 @@ impl AtomRepresentativeMap {
             }
             slots[slot_position] = encode_index_open_slot(entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 
 struct ValueTable<V> {
     entries: Vec<(ValueId, V)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl<V> Default for ValueTable<V> {
@@ -227,7 +232,8 @@ impl<V> ValueTable<V> {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("ValueTable slots uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_position = (hash_value_id(key) as usize) & mask;
         loop {
@@ -266,7 +272,8 @@ impl<V> ValueTable<V> {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("ValueTable slots uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_position = (hash_value_id(key) as usize) & mask;
         loop {
@@ -291,7 +298,7 @@ impl<V> ValueTable<V> {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_INDEX_OPEN_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_INDEX_OPEN_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_value_id(entry_key) as usize) & mask;
@@ -300,7 +307,7 @@ impl<V> ValueTable<V> {
             }
             slots[slot_position] = encode_index_open_slot(entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 
@@ -316,7 +323,7 @@ fn hash_term_pair(left: &Term, right: &Term) -> u64 {
 #[derive(Clone, Default)]
 struct TermPairSet {
     entries: Vec<(u64, Term, Term)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl TermPairSet {
@@ -384,15 +391,20 @@ impl TermPairSet {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
-        let mask = slots.len() - 1;
+        let slots_arc = self.slots.as_mut().expect("promoted slots exist");
+        let capacity = slots_arc.len();
+        let mask = capacity - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let slot_value = slots[slot_position];
+            let slot_value = slots_arc[slot_position];
             if slot_value == EMPTY_INDEX_OPEN_SLOT {
                 let entry_index = self.entries.len();
                 self.entries.push((hash, left, right));
-                slots[slot_position] = encode_index_open_slot(entry_index);
+                if let Some(slots) = std::sync::Arc::get_mut(slots_arc) {
+                    slots[slot_position] = encode_index_open_slot(entry_index);
+                } else {
+                    self.rebuild_slots(capacity);
+                }
                 return true;
             }
             let (entry_hash, existing_left, existing_right) = &self.entries[slot_value as usize];
@@ -423,7 +435,7 @@ impl TermPairSet {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_INDEX_OPEN_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_INDEX_OPEN_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (*entry_hash as usize) & mask;
@@ -432,7 +444,7 @@ impl TermPairSet {
             }
             slots[slot_position] = encode_index_open_slot(entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 

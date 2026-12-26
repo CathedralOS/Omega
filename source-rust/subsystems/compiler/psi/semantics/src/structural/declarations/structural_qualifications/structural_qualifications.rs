@@ -345,7 +345,7 @@ struct Declared<'a> {
     borrowed_block_params: Vec<PlaceId>,
     /// Sorted roots with a projected membership through `AllElements`, found
     /// once on the first query.
-    wildcard_roots: std::cell::OnceCell<Box<[PlaceId]>>,
+    wildcard_roots: std::cell::OnceCell<std::sync::Arc<[PlaceId]>>,
 }
 
 impl<'a> Declared<'a> {
@@ -676,13 +676,13 @@ fn writes_default_storage(effect: Option<access_vocabulary::AccessOperation>) ->
 /// declared structural type. Computing this once per module lets per-machine
 /// `DefaultRequirements` share the slice instead of rescanning all types.
 pub struct PreparedTypeDefaults {
-    type_defaults: Box<[bool]>,
+    type_defaults: std::sync::Arc<[bool]>,
 }
 
 impl PreparedTypeDefaults {
     pub fn new(types: &[StructuralTypeDeclaration]) -> Result<Self, &'static str> {
         Ok(Self {
-            type_defaults: compute_type_defaults(types)?,
+            type_defaults: std::sync::Arc::from(compute_type_defaults(types)?),
         })
     }
 
