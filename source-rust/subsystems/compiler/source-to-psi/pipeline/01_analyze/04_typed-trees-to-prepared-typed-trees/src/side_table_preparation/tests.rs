@@ -213,68 +213,74 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
 
     let call_u32 = syntax
         .expressions
-        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-            callee: ExpressionHandle::invalid(),
-            receiver: ExpressionHandle::invalid(),
-            target: Identifier::generated("identity"),
-            target_is_static: false,
-            is_runtime_invoke: false,
-            lifetime_arguments: Box::new([]),
-            machine_arguments: Box::new([StaticMachineArgument {
-                type_reference: arg_u32_type_ref,
-                ..Default::default()
-            }]),
-            arguments: Default::default(),
-            evidence_arguments: Default::default(),
-            operational_acknowledgement: Default::default(),
-        })));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
+                callee: ExpressionHandle::invalid(),
+                receiver: ExpressionHandle::invalid(),
+                target: Identifier::generated("identity"),
+                target_is_static: false,
+                is_runtime_invoke: false,
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
+                    type_reference: arg_u32_type_ref,
+                    ..Default::default()
+                }]),
+                arguments: Default::default(),
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            },
+        )));
     let call_u64 = syntax
         .expressions
-        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-            callee: ExpressionHandle::invalid(),
-            receiver: ExpressionHandle::invalid(),
-            target: Identifier::generated("identity"),
-            target_is_static: false,
-            is_runtime_invoke: false,
-            lifetime_arguments: Box::new([]),
-            machine_arguments: Box::new([StaticMachineArgument {
-                type_reference: arg_u64_type_ref,
-                ..Default::default()
-            }]),
-            arguments: Default::default(),
-            evidence_arguments: Default::default(),
-            operational_acknowledgement: Default::default(),
-        })));
-    let call_provider =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
+                callee: ExpressionHandle::invalid(),
+                receiver: ExpressionHandle::invalid(),
+                target: Identifier::generated("identity"),
+                target_is_static: false,
+                is_runtime_invoke: false,
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
+                    type_reference: arg_u64_type_ref,
+                    ..Default::default()
+                }]),
+                arguments: Default::default(),
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            },
+        )));
+    let call_provider = syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
                 callee: ExpressionHandle::invalid(),
                 receiver: ExpressionHandle::invalid(),
                 target: Identifier::generated("Clock"),
                 target_is_static: false,
                 is_runtime_invoke: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([]),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
                 arguments: Default::default(),
                 evidence_arguments: Default::default(),
                 operational_acknowledgement: Default::default(),
-            })));
-    let call_selection =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+            },
+        )));
+    let call_selection = syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
                 callee: ExpressionHandle::invalid(),
                 receiver: ExpressionHandle::invalid(),
                 target: Identifier::generated("select"),
                 target_is_static: false,
                 is_runtime_invoke: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([]),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
                 arguments: Default::default(),
                 evidence_arguments: Default::default(),
                 operational_acknowledgement: Default::default(),
-            })));
+            },
+        )));
 
     let stmt_u32 = syntax
         .statements
@@ -757,21 +763,23 @@ fn explicit_provider_binding_closes_provider_machine_and_substitutes_compound_re
     let arg_u32_ref = syntax.type_references.insert_unit();
     let call_req = syntax
         .expressions
-        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-            callee: ExpressionHandle::invalid(),
-            receiver: ExpressionHandle::invalid(),
-            target: Identifier::generated("Req"),
-            target_is_static: false,
-            is_runtime_invoke: false,
-            lifetime_arguments: Box::new([]),
-            machine_arguments: Box::new([StaticMachineArgument {
-                type_reference: arg_u32_ref,
-                ..Default::default()
-            }]),
-            arguments: Default::default(),
-            evidence_arguments: Default::default(),
-            operational_acknowledgement: Default::default(),
-        })));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
+                callee: ExpressionHandle::invalid(),
+                receiver: ExpressionHandle::invalid(),
+                target: Identifier::generated("Req"),
+                target_is_static: false,
+                is_runtime_invoke: false,
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
+                    type_reference: arg_u32_ref,
+                    ..Default::default()
+                }]),
+                arguments: Default::default(),
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            },
+        )));
     let call_stmt = syntax
         .statements
         .insert(StatementNode::Expression(call_req));
@@ -903,21 +911,22 @@ fn indexes_conformance_methods_dispatches_by_receiver_and_prepares_domain_predic
         members: Default::default(),
         application: None,
     });
-    let method_call =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+    let method_call = syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
                 callee: ExpressionHandle::invalid(),
                 receiver: receiver_expr,
                 target: Identifier::generated("score"),
                 target_is_static: false,
                 is_runtime_invoke: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([]),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
                 arguments: HandleSpan::empty(),
                 evidence_arguments: HandleSpan::empty(),
                 operational_acknowledgement: Default::default(),
-            })));
+            },
+        )));
     let call_stmt = syntax
         .statements
         .insert(StatementNode::Expression(method_call));
@@ -1076,24 +1085,25 @@ fn check_forwarded_type(argument: &str) {
         name: argument_identifier("T"),
         ..Default::default()
     });
-    let call_same =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+    let call_same = syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
                 callee: ExpressionHandle::default(),
                 receiver: ExpressionHandle::default(),
                 target: Identifier::generated("same"),
                 target_is_static: false,
                 is_runtime_invoke: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([StaticMachineArgument {
-                    path: Box::new([argument_identifier("T")]),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
+                    path: std::sync::Arc::from([argument_identifier("T")]),
                     ..Default::default()
                 }]),
                 arguments: Default::default(),
                 evidence_arguments: Default::default(),
                 operational_acknowledgement: Default::default(),
-            })));
+            },
+        )));
     let compare_body_stmt = syntax
         .statements
         .insert(StatementNode::Expression(call_same));
@@ -1112,24 +1122,25 @@ fn check_forwarded_type(argument: &str) {
     }));
 
     // machine main() -> bool { compare::<{argument}>() }
-    let call_compare =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+    let call_compare = syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
                 callee: ExpressionHandle::default(),
                 receiver: ExpressionHandle::default(),
                 target: Identifier::generated("compare"),
                 target_is_static: false,
                 is_runtime_invoke: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([StaticMachineArgument {
-                    path: Box::new([argument_identifier(argument)]),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
+                    path: std::sync::Arc::from([argument_identifier(argument)]),
                     ..Default::default()
                 }]),
                 arguments: Default::default(),
                 evidence_arguments: Default::default(),
                 operational_acknowledgement: Default::default(),
-            })));
+            },
+        )));
     let main_body_stmt = syntax
         .statements
         .insert(StatementNode::Expression(call_compare));
@@ -1414,21 +1425,22 @@ fn closes_builtin_atomic_method_calls_and_refuses_unknown_methods() {
         members: Default::default(),
         application: None,
     });
-    let good_call =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+    let good_call = syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
                 callee: ExpressionHandle::default(),
                 receiver: receiver_good,
                 target: Identifier::generated("fetch_or"),
                 target_is_static: false,
                 is_runtime_invoke: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([]),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
                 arguments: Default::default(),
                 evidence_arguments: Default::default(),
                 operational_acknowledgement: Default::default(),
-            })));
+            },
+        )));
     let good_stmt = syntax
         .statements
         .insert(StatementNode::Expression(good_call));
@@ -1490,21 +1502,22 @@ fn closes_builtin_atomic_method_calls_and_refuses_unknown_methods() {
         members: Default::default(),
         application: None,
     });
-    let bad_call =
-        bad_syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+    let bad_call = bad_syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
                 callee: ExpressionHandle::default(),
                 receiver: receiver_bad,
                 target: Identifier::generated("not_an_atomic_op"),
                 target_is_static: false,
                 is_runtime_invoke: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([]),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
                 arguments: Default::default(),
                 evidence_arguments: Default::default(),
                 operational_acknowledgement: Default::default(),
-            })));
+            },
+        )));
     let bad_stmt = bad_syntax
         .statements
         .insert(StatementNode::Expression(bad_call));
@@ -1776,21 +1789,22 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
             members: Default::default(),
             application: None,
         });
-        let call_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: callee_expr,
                     receiver: ExpressionHandle::default(),
                     target: Default::default(),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
                     arguments: Default::default(),
                     evidence_arguments: Default::default(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let stmt = syntax
             .statements
             .insert(StatementNode::Expression(call_expr));
@@ -1861,7 +1875,7 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
         let machine_arguments: Vec<StaticMachineArgument> = if use_evidence_projection {
             vec![StaticMachineArgument {
                 type_reference: Default::default(),
-                path: Box::new([]),
+                path: std::sync::Arc::from([]),
                 application: None,
                 const_literal: None,
                 evidence_projection: Some(EvidenceProjection {
@@ -1873,28 +1887,29 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
             (0..explicit_arg_count)
                 .map(|_| StaticMachineArgument {
                     type_reference: Default::default(),
-                    path: Box::new([Identifier::generated("u32")]),
+                    path: std::sync::Arc::from([Identifier::generated("u32")]),
                     application: None,
                     const_literal: None,
                     evidence_projection: None,
                 })
                 .collect()
         };
-        let call_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: callee_expr,
                     receiver: ExpressionHandle::default(),
                     target: Default::default(),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: machine_arguments.into_boxed_slice(),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: machine_arguments.into(),
                     arguments: args_span,
                     evidence_arguments: Default::default(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let stmt = syntax
             .statements
             .insert(StatementNode::Expression(call_expr));
@@ -1964,21 +1979,22 @@ fn prepares_build_facet_method_calls_and_refuses_unknown_build_facet_method() {
             members: Default::default(),
             application: None,
         });
-        let call_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: ExpressionHandle::default(),
                     receiver: receiver_expr,
                     target: Identifier::generated(method_name),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
                     arguments: Default::default(),
                     evidence_arguments: Default::default(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let stmt = syntax
             .statements
             .insert(StatementNode::Expression(call_expr));
@@ -2064,28 +2080,30 @@ fn layout_query(
 ) -> ExpressionHandle {
     syntax
         .expressions
-        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-            callee: ExpressionHandle::default(),
-            receiver: ExpressionHandle::default(),
-            target: Identifier::generated(query),
-            target_is_static: false,
-            is_runtime_invoke: false,
-            lifetime_arguments: Box::new([]),
-            machine_arguments: Box::new([StaticMachineArgument {
-                type_reference,
-                path: if type_reference.is_valid() {
-                    Box::new([])
-                } else {
-                    Box::new([Identifier::generated(name)])
-                },
-                application: None,
-                const_literal: None,
-                evidence_projection: None,
-            }]),
-            arguments: Default::default(),
-            evidence_arguments: Default::default(),
-            operational_acknowledgement: Default::default(),
-        })))
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
+                callee: ExpressionHandle::default(),
+                receiver: ExpressionHandle::default(),
+                target: Identifier::generated(query),
+                target_is_static: false,
+                is_runtime_invoke: false,
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
+                    type_reference,
+                    path: if type_reference.is_valid() {
+                        std::sync::Arc::from([])
+                    } else {
+                        std::sync::Arc::from([Identifier::generated(name)])
+                    },
+                    application: None,
+                    const_literal: None,
+                    evidence_projection: None,
+                }]),
+                arguments: Default::default(),
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            },
+        )))
 }
 
 #[test]
@@ -2096,7 +2114,8 @@ fn preparation_requires_a_layout_route_and_one_type_operand() {
         unreachable!()
     };
     let arg = duplicate.machine_arguments[0].clone();
-    duplicate.machine_arguments = Box::new([arg.clone(), arg]);
+    std::sync::Arc::make_mut(&mut duplicate).machine_arguments =
+        std::sync::Arc::from([arg.clone(), arg]);
     let extra = syntax.expressions.insert(ExpressionNode::Call(duplicate));
     let items = [direct, extra].map(|initializer| {
         syntax.push_root_item(Item::Const(
@@ -2327,21 +2346,22 @@ fn evaluates_const_layout_queries_and_refuses_non_const_runtime_call() {
 
     // Negative twin: ordinary runtime call in const initializer must still fail closed.
     let mut bad_syntax = SyntaxTrees::new(SourceId(1));
-    let bad_call =
-        bad_syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+    let bad_call = bad_syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
                 callee: ExpressionHandle::default(),
                 receiver: ExpressionHandle::default(),
                 target: Identifier::generated("runtime_fn"),
                 target_is_static: false,
                 is_runtime_invoke: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([]),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
                 arguments: Default::default(),
                 evidence_arguments: Default::default(),
                 operational_acknowledgement: Default::default(),
-            })));
+            },
+        )));
     let bad_const = bad_syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
         name: Identifier::generated("BAD"),
         initializer: bad_call,
@@ -2613,19 +2633,19 @@ fn validates_nominal_machine_parameter_satisfies_contract() {
         }));
 
         // machine main() { walk::<supplied_callback>(); }
-        let call_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: ExpressionHandle::default(),
                     receiver: ExpressionHandle::default(),
                     target: Identifier::generated("walk"),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([StaticMachineArgument {
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([StaticMachineArgument {
                         type_reference: Default::default(),
-                        path: Box::new([argument_identifier(supplied_callback)]),
+                        path: std::sync::Arc::from([argument_identifier(supplied_callback)]),
                         application: None,
                         const_literal: None,
                         evidence_projection: None,
@@ -2633,7 +2653,8 @@ fn validates_nominal_machine_parameter_satisfies_contract() {
                     arguments: Default::default(),
                     evidence_arguments: Default::default(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let call_stmt = syntax
             .statements
             .insert(StatementNode::Expression(call_expr));
@@ -2800,14 +2821,14 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
         let mut static_args = vec![
             StaticMachineArgument {
                 type_reference: Default::default(),
-                path: Box::new([argument_identifier("Subject")]),
+                path: std::sync::Arc::from([argument_identifier("Subject")]),
                 application: None,
                 const_literal: None,
                 evidence_projection: None,
             },
             StaticMachineArgument {
                 type_reference: Default::default(),
-                path: Box::new([argument_identifier("describe")]),
+                path: std::sync::Arc::from([argument_identifier("describe")]),
                 application: None,
                 const_literal: None,
                 evidence_projection: None,
@@ -2816,34 +2837,35 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
         if extra_static_arg {
             static_args.push(StaticMachineArgument {
                 type_reference: Default::default(),
-                path: Box::new([argument_identifier("Counts")]),
+                path: std::sync::Arc::from([argument_identifier("Counts")]),
                 application: None,
                 const_literal: None,
                 evidence_projection: None,
             });
             static_args.push(StaticMachineArgument {
                 type_reference: Default::default(),
-                path: Box::new([argument_identifier("Counts")]),
+                path: std::sync::Arc::from([argument_identifier("Counts")]),
                 application: None,
                 const_literal: None,
                 evidence_projection: None,
             });
         }
-        let call_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: ExpressionHandle::default(),
                     receiver: ExpressionHandle::default(),
                     target: Identifier::generated("inspect_record_fields"),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: static_args.into_boxed_slice(),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: static_args.into(),
                     arguments: HandleSpan::from_parts(arg_list, 1),
                     evidence_arguments: Default::default(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let call_stmt = syntax
             .statements
             .insert(StatementNode::Expression(call_expr));
@@ -3124,27 +3146,27 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
             application: None,
         });
         let arg_list = syntax.expressions.append_expression_handle(arg_expr);
-        let call_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: ExpressionHandle::default(),
                     receiver: ExpressionHandle::default(),
                     target: Identifier::generated("inspect_record_fields"),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([
                         StaticMachineArgument {
                             type_reference: Default::default(),
-                            path: Box::new([argument_identifier("Subject")]),
+                            path: std::sync::Arc::from([argument_identifier("Subject")]),
                             application: None,
                             const_literal: None,
                             evidence_projection: None,
                         },
                         StaticMachineArgument {
                             type_reference: Default::default(),
-                            path: Box::new([argument_identifier("describe")]),
+                            path: std::sync::Arc::from([argument_identifier("describe")]),
                             application: None,
                             const_literal: None,
                             evidence_projection: None,
@@ -3153,7 +3175,8 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
                     arguments: HandleSpan::from_parts(arg_list, 1),
                     evidence_arguments: Default::default(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let call_stmt = syntax
             .statements
             .insert(StatementNode::Expression(call_expr));
@@ -3376,34 +3399,34 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
                 syntax_trees::types::TypeReferenceNode::ConstExpression(arr_sup_expr),
             );
 
-            let call_expr =
-                syntax
-                    .expressions
-                    .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+            let call_expr = syntax
+                .expressions
+                .insert(ExpressionNode::Call(std::sync::Arc::new(
+                    TableCallExpression {
                         callee: ExpressionHandle::default(),
                         receiver: ExpressionHandle::default(),
                         target: Identifier::generated("selected"),
                         target_is_static: false,
                         is_runtime_invoke: false,
-                        lifetime_arguments: Box::new([]),
-                        machine_arguments: Box::new([
+                        lifetime_arguments: std::sync::Arc::from([]),
+                        machine_arguments: std::sync::Arc::from([
                             StaticMachineArgument {
                                 type_reference: arr_req_tref,
-                                path: Box::new([]),
+                                path: std::sync::Arc::from([]),
                                 application: None,
                                 const_literal: None,
                                 evidence_projection: None,
                             },
                             StaticMachineArgument {
                                 type_reference: Default::default(),
-                                path: Box::new([argument_identifier("Selected")]),
-                                application: Some(Box::new(
+                                path: std::sync::Arc::from([argument_identifier("Selected")]),
+                                application: Some(std::sync::Arc::new(
                                     syntax_trees::expression::StaticSymbolApplication {
                                         member: Default::default(),
-                                        lifetime_arguments: Box::new([]),
-                                        arguments: Box::new([StaticMachineArgument {
+                                        lifetime_arguments: std::sync::Arc::from([]),
+                                        arguments: std::sync::Arc::from([StaticMachineArgument {
                                             type_reference: arr_sup_tref,
-                                            path: Box::new([]),
+                                            path: std::sync::Arc::from([]),
                                             application: None,
                                             const_literal: None,
                                             evidence_projection: None,
@@ -3417,7 +3440,8 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
                         arguments: Default::default(),
                         evidence_arguments: Default::default(),
                         operational_acknowledgement: Default::default(),
-                    })));
+                    },
+                )));
             let call_stmt = syntax
                 .statements
                 .insert(StatementNode::Expression(call_expr));
@@ -3522,21 +3546,22 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
         }));
 
         // Nested machine `place` (inside `push_heap<T>`), calls sibling nested `up()`.
-        let call_up_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_up_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: ExpressionHandle::default(),
                     receiver: ExpressionHandle::default(),
                     target: Identifier::generated("up"),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
                     arguments: Default::default(),
                     evidence_arguments: Default::default(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let place_stmt = syntax
             .statements
             .insert(StatementNode::Expression(call_up_expr));
@@ -3554,21 +3579,22 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
         }));
 
         // Generic parent `push_heap<T>` calling nested `place()`.
-        let call_place_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_place_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: ExpressionHandle::default(),
                     receiver: ExpressionHandle::default(),
                     target: Identifier::generated("place"),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
                     arguments: Default::default(),
                     evidence_arguments: Default::default(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let push_stmt = syntax
             .statements
             .insert(StatementNode::Expression(call_place_expr));
@@ -3594,29 +3620,30 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
 
         // Monomorphic `main` calling `push_heap::<u64>()` (or wrong arity `::<u64, u64>()`).
         let u64_arg = StaticMachineArgument {
-            path: Box::new([Identifier::generated("u64")]),
+            path: std::sync::Arc::from([Identifier::generated("u64")]),
             ..Default::default()
         };
         let static_args = if pass_wrong_arity {
-            vec![u64_arg.clone(), u64_arg].into_boxed_slice()
+            std::sync::Arc::from([u64_arg.clone(), u64_arg])
         } else {
-            vec![u64_arg].into_boxed_slice()
+            std::sync::Arc::from([u64_arg])
         };
-        let call_push_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_push_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: ExpressionHandle::default(),
                     receiver: ExpressionHandle::default(),
                     target: Identifier::generated("push_heap"),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
                     machine_arguments: static_args,
                     arguments: Default::default(),
                     evidence_arguments: Default::default(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let main_stmt = syntax
             .statements
             .insert(StatementNode::Expression(call_push_expr));
@@ -3728,21 +3755,22 @@ fn pure_machine_const_init_defers_while_effectful_machine_refuses_fail_closed() 
             states: arena::HandleSpan::from_parts(state_h, 1),
             ..Default::default()
         }));
-        let call_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: ExpressionHandle::default(),
                     receiver: ExpressionHandle::default(),
                     target: Identifier::generated("make_entry"),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
                     arguments: Default::default(),
                     evidence_arguments: Default::default(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let const_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
             name: Identifier::generated("ENTRY"),
             initializer: call_expr,
@@ -3807,24 +3835,25 @@ fn const_literal_static_arg_encodes_via_spec_const_value_without_type_id_collisi
     }));
 
     // Call `kernel::<5>()` where raw `5` would collide with `TypeId::U8` if not encoded.
-    let call_expr =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+    let call_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
                 callee: ExpressionHandle::default(),
                 receiver: ExpressionHandle::default(),
                 target: Identifier::generated("kernel"),
                 target_is_static: false,
                 is_runtime_invoke: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([StaticMachineArgument {
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([StaticMachineArgument {
                     const_literal: Some(IntegerLiteral::from_value(5)),
                     ..Default::default()
                 }]),
                 arguments: Default::default(),
                 evidence_arguments: Default::default(),
                 operational_acknowledgement: Default::default(),
-            })));
+            },
+        )));
     let main_stmt = syntax
         .statements
         .insert(StatementNode::Expression(call_expr));
@@ -4113,21 +4142,22 @@ fn applied_generic_conformance_static_call_uses_receiver_type_arguments() {
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(9)));
     let call_args = syntax.expressions.insert_expression_handles([arg_expr]);
-    let call_expr =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+    let call_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
                 callee: ExpressionHandle::invalid(),
                 receiver: receiver_expr,
                 target: Identifier::generated("plan"),
                 target_is_static: true,
                 is_runtime_invoke: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([]),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
                 arguments: call_args,
                 evidence_arguments: HandleSpan::empty(),
                 operational_acknowledgement: Default::default(),
-            })));
+            },
+        )));
     let call_stmt = syntax
         .statements
         .insert(StatementNode::Expression(call_expr));

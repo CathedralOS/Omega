@@ -96,7 +96,7 @@ impl SyntaxCopy<'_> {
         };
         match self.type_references.type_reference(actual) {
             TypeReferenceNode::Named(name) => StaticMachineArgument {
-                path: Box::new([name.clone()]),
+                path: std::sync::Arc::from([name.clone()]),
                 ..Default::default()
             },
             TypeReferenceNode::Generic {
@@ -104,17 +104,19 @@ impl SyntaxCopy<'_> {
                 lifetime_arguments,
                 arguments,
             } => StaticMachineArgument {
-                path: Box::new([base_name.clone()]),
-                application: Some(Box::new(crate::expression::StaticSymbolApplication {
-                    member: arena::Handle::invalid(),
-                    lifetime_arguments: lifetime_arguments.clone().into_boxed_slice(),
-                    arguments: self
-                        .type_references
-                        .type_reference_handles(*arguments)
-                        .iter()
-                        .map(|argument| self.static_argument_for_actual(*argument))
-                        .collect(),
-                })),
+                path: std::sync::Arc::from([base_name.clone()]),
+                application: Some(std::sync::Arc::new(
+                    crate::expression::StaticSymbolApplication {
+                        member: arena::Handle::invalid(),
+                        lifetime_arguments: lifetime_arguments.clone().into(),
+                        arguments: self
+                            .type_references
+                            .type_reference_handles(*arguments)
+                            .iter()
+                            .map(|argument| self.static_argument_for_actual(*argument))
+                            .collect(),
+                    },
+                )),
                 ..Default::default()
             },
             TypeReferenceNode::StaticSelection(argument) => (**argument).clone(),
@@ -213,20 +215,31 @@ impl SyntaxCopy<'_> {
         }
         argument.type_reference = self.copy_type_reference_handle(other, argument.type_reference);
         if let Some(application) = &mut argument.application {
-            for name in &mut application.lifetime_arguments {
-                *name = self.copied_lifetime(other, name);
-            }
-            for nested in application.arguments.iter_mut() {
-                self.remap_static_machine_argument(other, nested);
-            }
-            if application.member.is_valid() {
+            let lifetime_arguments = application
+                .lifetime_arguments
+                .iter()
+                .map(|name| self.copied_lifetime(other, name))
+                .collect();
+            let arguments = application
+                .arguments
+                .iter()
+                .map(|nested| self.copy_static_machine_argument(other, nested))
+                .collect();
+            let member = if application.member.is_valid() {
                 let member = other
                     .expressions
                     .static_member(application.member)
                     .expect("qualified static member belongs to the copied syntax table");
                 let copied = self.copy_static_machine_argument(other, member);
-                application.member = self.expressions.insert_static_member(copied);
-            }
+                self.expressions.insert_static_member(copied)
+            } else {
+                application.member
+            };
+            *application = std::sync::Arc::new(crate::expression::StaticSymbolApplication {
+                member,
+                lifetime_arguments,
+                arguments,
+            });
         }
     }
 
@@ -1277,26 +1290,28 @@ impl SyntaxCopy<'_> {
                 };
                 ExpressionNode::Cast(self.expressions.insert_cast(copied))
             }
-            ExpressionNode::Call(call) => ExpressionNode::Call(Box::new(TableCallExpression {
-                callee: self.copy_expression_handle(other, call.callee),
-                target_is_static: call.target_is_static,
-                is_runtime_invoke: call.is_runtime_invoke,
-                receiver: self.copy_expression_handle(other, call.receiver),
-                target: call.target.clone(),
-                lifetime_arguments: call.lifetime_arguments.clone(),
-                machine_arguments: if call.machine_arguments.is_empty() {
-                    Box::default()
-                } else {
-                    call.machine_arguments
-                        .iter()
-                        .map(|argument| self.copy_static_machine_argument(other, argument))
-                        .collect()
-                },
-                arguments: self.copy_expression_handle_list(other, call.arguments),
-                evidence_arguments: self
-                    .copy_expression_identifier_span(other, call.evidence_arguments),
-                operational_acknowledgement: call.operational_acknowledgement,
-            })),
+            ExpressionNode::Call(call) => {
+                ExpressionNode::Call(std::sync::Arc::new(TableCallExpression {
+                    callee: self.copy_expression_handle(other, call.callee),
+                    target_is_static: call.target_is_static,
+                    is_runtime_invoke: call.is_runtime_invoke,
+                    receiver: self.copy_expression_handle(other, call.receiver),
+                    target: call.target.clone(),
+                    lifetime_arguments: call.lifetime_arguments.clone(),
+                    machine_arguments: if call.machine_arguments.is_empty() {
+                        std::sync::Arc::clone(&call.machine_arguments)
+                    } else {
+                        call.machine_arguments
+                            .iter()
+                            .map(|argument| self.copy_static_machine_argument(other, argument))
+                            .collect()
+                    },
+                    arguments: self.copy_expression_handle_list(other, call.arguments),
+                    evidence_arguments: self
+                        .copy_expression_identifier_span(other, call.evidence_arguments),
+                    operational_acknowledgement: call.operational_acknowledgement,
+                }))
+            }
             ExpressionNode::Float(value) => ExpressionNode::Float(value.clone()),
             ExpressionNode::UndeterminedNaN(format) => ExpressionNode::UndeterminedNaN(*format),
             ExpressionNode::Indexed(indexed) => ExpressionNode::Indexed(TableIndexedExpression {
@@ -1356,7 +1371,7 @@ impl SyntaxCopy<'_> {
             }),
             ExpressionNode::RequirementBinding(binding) => {
                 let machine = self.copy_expression_handle(other, binding.machine);
-                ExpressionNode::RequirementBinding(Box::new(
+                ExpressionNode::RequirementBinding(std::sync::Arc::new(
                     crate::expression::TableRequirementBinding {
                         machine,
                         trait_name: binding.trait_name.clone(),

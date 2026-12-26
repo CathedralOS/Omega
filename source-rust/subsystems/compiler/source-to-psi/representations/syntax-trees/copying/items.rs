@@ -1108,7 +1108,7 @@ mod tests {
             .type_references
             .insert(TypeReferenceNode::StaticSelection(std::sync::Arc::new(
                 StaticMachineArgument {
-                    path: Box::new([Identifier::new("Size", second)]),
+                    path: std::sync::Arc::from([Identifier::new("Size", second)]),
                     ..Default::default()
                 },
             )));

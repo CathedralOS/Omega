@@ -640,7 +640,7 @@ impl<'input> SideTableTyper<'input> {
                     .iter()
                     .map(|name| name.as_str(ast)),
             );
-            for nested in &application.arguments {
+            for nested in application.arguments.iter() {
                 Self::collect_written_lifetimes_in_static_argument(ast, nested, lifetimes);
             }
         }
@@ -1286,7 +1286,7 @@ impl<'input> SideTableTyper<'input> {
                         stack.push(selection.type_reference);
                     }
                     if let Some(app) = &selection.application {
-                        for arg in &app.arguments {
+                        for arg in app.arguments.iter() {
                             if arg.type_reference.is_valid() {
                                 stack.push(arg.type_reference);
                             }
@@ -1334,7 +1334,7 @@ impl<'input> SideTableTyper<'input> {
             | TypeReferenceNode::ConstructorCarrier(selection) => {
                 if let Some(app) = &selection.application {
                     let mut type_args = Vec::with_capacity(app.arguments.len());
-                    for arg in &app.arguments {
+                    for arg in app.arguments.iter() {
                         type_args.push(arg.type_reference);
                     }
                     Some((

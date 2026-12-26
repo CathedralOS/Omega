@@ -133,7 +133,7 @@ impl<'input> SideTableTyper<'input> {
                             || self.find_alias(symbol.raw()).is_some())
                     {
                         let mut lowered_args = Vec::new();
-                        for arg in &app.arguments {
+                        for arg in app.arguments.iter() {
                             if let Some(arg_ty) = self.lower_static_machine_argument(arg, span) {
                                 lowered_args.push(arg_ty.raw());
                             }

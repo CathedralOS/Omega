@@ -361,7 +361,7 @@ fn resolve_item_body_inner(
                     );
                 }
                 if let Some(application) = policy.application.as_ref() {
-                    for argument in &application.arguments {
+                    for argument in application.arguments.iter() {
                         if argument.type_reference.is_valid()
                             && let TypeReferenceNode::ConstExpression(expression) =
                                 ast.type_references.type_reference(argument.type_reference)
@@ -873,7 +873,7 @@ fn resolve_item_body_inner(
                 .as_deref()
                 .and_then(|policy| policy.application.as_ref())
             {
-                for argument in &application.arguments {
+                for argument in application.arguments.iter() {
                     if argument.type_reference.is_valid()
                         && let TypeReferenceNode::ConstExpression(expression) =
                             ast.type_references.type_reference(argument.type_reference)

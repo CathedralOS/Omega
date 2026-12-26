@@ -1118,7 +1118,7 @@ fn collect_refs_in_expr(
                         }
                     }
                 };
-            for arg in &call.machine_arguments {
+            for arg in call.machine_arguments.iter() {
                 record_static_arg(arg);
             }
             if call.callee.is_valid()
@@ -1127,7 +1127,7 @@ fn collect_refs_in_expr(
                     ..
                 } = context.syntax.expressions.expression(call.callee)
             {
-                for arg in &app.arguments {
+                for arg in app.arguments.iter() {
                     record_static_arg(arg);
                 }
             }

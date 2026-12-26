@@ -736,18 +736,20 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
     let call_arg_span = ast.expressions.insert_expression_handles([arg_expr]);
     let call_expr = ast
         .expressions
-        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-            callee: Default::default(),
-            receiver: Default::default(),
-            target: Identifier::generated("read_shared"),
-            target_is_static: false,
-            is_runtime_invoke: false,
-            lifetime_arguments: Box::new([]),
-            machine_arguments: Box::new([]),
-            arguments: call_arg_span,
-            evidence_arguments: HandleSpan::empty(),
-            operational_acknowledgement: Default::default(),
-        })));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
+                callee: Default::default(),
+                receiver: Default::default(),
+                target: Identifier::generated("read_shared"),
+                target_is_static: false,
+                is_runtime_invoke: false,
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
+                arguments: call_arg_span,
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            },
+        )));
     let local_type_ref = ast
         .type_references
         .insert_named(Identifier::generated("u32"));

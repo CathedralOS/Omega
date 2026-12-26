@@ -47,7 +47,7 @@ fn shared_case_subject_syntax() -> (SyntaxTrees, ExpressionHandle, ExpressionHan
             qualifier: None,
             member: Identifier::generated("a"),
             position: None,
-            case_variant: Some(Box::new(Identifier::generated("Both"))),
+            case_variant: Some(std::sync::Arc::new(Identifier::generated("Both"))),
         },
         Default::default(),
     );
@@ -94,7 +94,7 @@ fn expression_copy_preserves_shared_subject_and_isolates_transactions() {
             qualifier: None,
             member: Identifier::generated("a"),
             position: None,
-            case_variant: Some(Box::new(Identifier::generated("Both"))),
+            case_variant: Some(std::sync::Arc::new(Identifier::generated("Both"))),
         },
         SourceSpan::default(),
     );
@@ -1020,18 +1020,20 @@ fn syntax_trees_extend_from_preserves_statement_call_arguments() {
         .append_identifier_path_member(Identifier::generated("non_negative"));
     let expression = file
         .expressions
-        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-            callee,
-            target_is_static: false,
-            is_runtime_invoke: false,
-            receiver: self_value,
-            target: Identifier::generated("take_non_negative"),
-            lifetime_arguments: Box::default(),
-            machine_arguments: Box::default(),
-            arguments: HandleSpan::from_parts(argument, 1),
-            evidence_arguments: HandleSpan::from_parts(proof, 1),
-            operational_acknowledgement: Default::default(),
-        })));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
+                callee,
+                target_is_static: false,
+                is_runtime_invoke: false,
+                receiver: self_value,
+                target: Identifier::generated("take_non_negative"),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
+                arguments: HandleSpan::from_parts(argument, 1),
+                evidence_arguments: HandleSpan::from_parts(proof, 1),
+                operational_acknowledgement: Default::default(),
+            },
+        )));
     let call = file.statements.insert(StatementNode::Call(TableCall {
         expression,
         discards_result: false,
@@ -1115,20 +1117,22 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
         },
         Default::default(),
     );
-    let nested_call =
-        file.expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+    let nested_call = file
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
                 callee: nested_callee,
                 target_is_static: false,
                 is_runtime_invoke: false,
                 receiver: player,
                 target: Identifier::generated("xp_required"),
-                lifetime_arguments: Box::default(),
-                machine_arguments: Box::default(),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
                 arguments: nested_arguments,
                 evidence_arguments: Default::default(),
                 operational_acknowledgement: Default::default(),
-            })));
+            },
+        )));
 
     let zero = file
         .expressions
@@ -1145,18 +1149,20 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
     });
     let max_call = file
         .expressions
-        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-            callee: max_callee,
-            target_is_static: false,
-            is_runtime_invoke: false,
-            receiver: ExpressionHandle::invalid(),
-            target: Identifier::generated("max"),
-            lifetime_arguments: Box::default(),
-            machine_arguments: Box::default(),
-            arguments: max_arguments,
-            evidence_arguments: Default::default(),
-            operational_acknowledgement: Default::default(),
-        })));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
+                callee: max_callee,
+                target_is_static: false,
+                is_runtime_invoke: false,
+                receiver: ExpressionHandle::invalid(),
+                target: Identifier::generated("max"),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
+                arguments: max_arguments,
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            },
+        )));
 
     let statement = file
         .statements

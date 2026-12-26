@@ -914,7 +914,7 @@ pub(super) fn resolve_static_machine_argument(
         );
     }
     if let Some(application) = &argument.application {
-        for sub_arg in &application.arguments {
+        for sub_arg in application.arguments.iter() {
             resolve_static_machine_argument(
                 ast,
                 sink,
@@ -933,7 +933,7 @@ pub(super) fn resolve_static_machine_argument(
                 break;
             };
             if let Some(member_app) = &member.application {
-                for sub_arg in &member_app.arguments {
+                for sub_arg in member_app.arguments.iter() {
                     resolve_static_machine_argument(
                         ast,
                         sink,

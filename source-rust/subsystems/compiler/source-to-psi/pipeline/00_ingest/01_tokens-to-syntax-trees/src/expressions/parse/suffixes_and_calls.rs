@@ -378,7 +378,7 @@ impl Machine {
                 machine_arguments,
             } => {
                 let call = syntax_trees.expressions.insert_spanned(
-                    ExpressionNode::Call(Box::new(TableCallExpression {
+                    ExpressionNode::Call(std::sync::Arc::new(TableCallExpression {
                         callee: ExpressionHandle::invalid(),
                         receiver,
                         target,

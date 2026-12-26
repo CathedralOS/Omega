@@ -234,18 +234,20 @@ fn parse_fact_list<'tokens, 'source>(
                     input = rest;
                     syntax_trees
                         .expressions
-                        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-                            callee: ExpressionHandle::invalid(),
-                            target_is_static: false,
-                            is_runtime_invoke: false,
-                            receiver: value,
-                            target: predicate,
-                            lifetime_arguments: Box::default(),
-                            machine_arguments: Box::default(),
-                            arguments: HandleSpan::empty(),
-                            evidence_arguments: Default::default(),
-                            operational_acknowledgement: Default::default(),
-                        })))
+                        .insert(ExpressionNode::Call(std::sync::Arc::new(
+                            TableCallExpression {
+                                callee: ExpressionHandle::invalid(),
+                                target_is_static: false,
+                                is_runtime_invoke: false,
+                                receiver: value,
+                                target: predicate,
+                                lifetime_arguments: std::sync::Arc::from([]),
+                                machine_arguments: std::sync::Arc::from([]),
+                                arguments: HandleSpan::empty(),
+                                evidence_arguments: Default::default(),
+                                operational_acknowledgement: Default::default(),
+                            },
+                        )))
                 }
             } else {
                 value

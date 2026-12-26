@@ -474,7 +474,7 @@ mod tests {
             name: Identifier::generated("Sealed"),
             target_type: domain_target_ref,
             access_policy: Some(std::sync::Arc::new(StaticMachineArgument {
-                path: Box::from([Identifier::generated("SealPolicy")]),
+                path: std::sync::Arc::from([Identifier::generated("SealPolicy")]),
                 ..Default::default()
             })),
             ..Default::default()
@@ -492,21 +492,22 @@ mod tests {
             ..Default::default()
         }));
 
-        let call_helper =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_helper = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: ExpressionHandle::invalid(),
                     receiver: ExpressionHandle::invalid(),
                     target: Identifier::generated("helper"),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
                     arguments: HandleSpan::empty(),
                     evidence_arguments: HandleSpan::empty(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let call_stmt = syntax
             .statements
             .insert(StatementNode::Expression(call_helper));

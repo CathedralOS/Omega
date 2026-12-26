@@ -144,10 +144,10 @@ mod tests {
         let mut trees = SyntaxTrees::default();
         let applied = trees.expressions.insert(ExpressionNode::Name {
             members: HandleSpan::empty(),
-            application: Some(Box::new(StaticSymbolApplication {
+            application: Some(std::sync::Arc::new(StaticSymbolApplication {
                 member: Default::default(),
-                lifetime_arguments: Box::default(),
-                arguments: Box::default(),
+                lifetime_arguments: std::sync::Arc::from([]),
+                arguments: std::sync::Arc::from([]),
             })),
         });
         assert!(!trees.has_empty_receiver_path(applied));

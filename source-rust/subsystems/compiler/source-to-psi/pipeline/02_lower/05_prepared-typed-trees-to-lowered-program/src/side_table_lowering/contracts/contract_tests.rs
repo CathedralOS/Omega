@@ -61,18 +61,20 @@ fn make_call_expr(
     }
     syntax
         .expressions
-        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-            callee,
-            receiver: ExpressionHandle::invalid(),
-            target: ident(callee_name, pos),
-            target_is_static: false,
-            is_runtime_invoke: false,
-            lifetime_arguments: Box::new([]),
-            machine_arguments: Box::new([]),
-            arguments: arg_span,
-            evidence_arguments: HandleSpan::empty(),
-            operational_acknowledgement: Default::default(),
-        })))
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
+                callee,
+                receiver: ExpressionHandle::invalid(),
+                target: ident(callee_name, pos),
+                target_is_static: false,
+                is_runtime_invoke: false,
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
+                arguments: arg_span,
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            },
+        )))
 }
 
 fn push_params(
@@ -303,24 +305,26 @@ fn predicate_alias_forwards_only_representable_constants() {
             let callee = make_name_expr(&mut syntax, name, position);
             syntax
                 .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-                    callee,
-                    target: ident(name, position),
-                    machine_arguments: Box::new([argument]),
-                    receiver: ExpressionHandle::invalid(),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    arguments: HandleSpan::empty(),
-                    evidence_arguments: HandleSpan::empty(),
-                    operational_acknowledgement: Default::default(),
-                })))
+                .insert(ExpressionNode::Call(std::sync::Arc::new(
+                    TableCallExpression {
+                        callee,
+                        target: ident(name, position),
+                        machine_arguments: std::sync::Arc::from([argument]),
+                        receiver: ExpressionHandle::invalid(),
+                        target_is_static: false,
+                        is_runtime_invoke: false,
+                        lifetime_arguments: std::sync::Arc::from([]),
+                        arguments: HandleSpan::empty(),
+                        evidence_arguments: HandleSpan::empty(),
+                        operational_acknowledgement: Default::default(),
+                    },
+                )))
         };
         let forwarded = call(
             "matches",
             40,
             StaticMachineArgument {
-                path: Box::new([ident("Bound", 48)]),
+                path: std::sync::Arc::from([ident("Bound", 48)]),
                 ..Default::default()
             },
         );
@@ -1030,21 +1034,23 @@ fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
         let proof_recv = make_name_expr(&mut syntax, "Proof", 100);
         let flag_arg = make_name_expr(&mut syntax, "flag", 106);
         let args_span = syntax.expressions.insert_expression_handles([flag_arg]);
-        let holds_call = syntax.expressions.insert(ExpressionNode::Call(Box::new(
-            syntax_trees::expression::TableCallExpression {
-                callee: ExpressionHandle::invalid(),
-                receiver: proof_recv,
-                target: ident("holds", 112),
-                target_is_static: true,
-                is_runtime_invoke: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([]),
-                arguments: args_span,
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: language_core::CallOperationalAcknowledgement::default(
-                ),
-            },
-        )));
+        let holds_call = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                syntax_trees::expression::TableCallExpression {
+                    callee: ExpressionHandle::invalid(),
+                    receiver: proof_recv,
+                    target: ident("holds", 112),
+                    target_is_static: true,
+                    is_runtime_invoke: false,
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
+                    arguments: args_span,
+                    evidence_arguments: HandleSpan::empty(),
+                    operational_acknowledgement:
+                        language_core::CallOperationalAcknowledgement::default(),
+                },
+            )));
         let fact_h = syntax
             .items
             .append_proof_fact(ProofFact::Expression(holds_call));
@@ -1551,38 +1557,40 @@ fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
             application: None,
         });
         let lhs_a0 = syntax.expressions.append_expression_handle(lhs_arg);
-        let lhs_call =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let lhs_call = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: f64_meaning_callee,
                     receiver: ExpressionHandle::invalid(),
                     target: ident("meaning", 20),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
                     arguments: HandleSpan::from_parts(lhs_a0, 1),
                     evidence_arguments: HandleSpan::empty(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let rhs_arg = make_name_expr(&mut syntax, "x", 34);
         let rhs_a0 = syntax.expressions.append_expression_handle(rhs_arg);
-        let rhs_call =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let rhs_call = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: f64_meaning_callee,
                     receiver: ExpressionHandle::invalid(),
                     target: ident("meaning", 30),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
                     arguments: HandleSpan::from_parts(rhs_a0, 1),
                     evidence_arguments: HandleSpan::empty(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let id_m0 = syntax
             .expressions
             .append_identifier_path_member(ident("proof", 40));
@@ -1591,10 +1599,10 @@ fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
             .append_identifier_path_member(ident("Identity", 46));
         let id_callee = syntax.expressions.insert(ExpressionNode::Name {
             members: HandleSpan::from_parts(id_m0, 2),
-            application: Some(Box::new(
+            application: Some(std::sync::Arc::new(
                 syntax_trees::expression::StaticSymbolApplication {
                     member: arena::Handle::invalid(),
-                    lifetime_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
                     arguments: vec![syntax_trees::expression::StaticMachineArgument {
                         path: vec![ident("float_meaning", 55), ident("FloatMeaning", 70)].into(),
                         ..Default::default()
@@ -1605,21 +1613,22 @@ fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
         });
         let id_a0 = syntax.expressions.append_expression_handle(lhs_call);
         let _id_a1 = syntax.expressions.append_expression_handle(rhs_call);
-        let id_call =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let id_call = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: id_callee,
                     receiver: ExpressionHandle::invalid(),
                     target: ident("Identity", 46),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
                     arguments: HandleSpan::from_parts(id_a0, 2),
                     evidence_arguments: HandleSpan::empty(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let fact_h = syntax
             .items
             .append_proof_fact(ProofFact::Expression(id_call));
@@ -2563,22 +2572,23 @@ fn pure_boolean_literal_body_synthesizes_ensures_for_transition_and_call_bodies(
         let wrapper_params = push_params(&mut syntax, &[wrapper_param]);
         let call_arg = make_name_expr(&mut syntax, "flag", 6);
         let call_args = syntax.expressions.insert_expression_handles([call_arg]);
-        let call_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: ExpressionHandle::invalid(),
                     receiver: ExpressionHandle::invalid(),
                     target: ident("always_holds", 7),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
                     arguments: call_args,
                     evidence_arguments: HandleSpan::empty(),
                     operational_acknowledgement:
                         language_core::CallOperationalAcknowledgement::default(),
-                })));
+                },
+            )));
         let call_stmt = syntax.statements.insert(StatementNode::Call(TableCall {
             expression: call_expr,
             discards_result: false,

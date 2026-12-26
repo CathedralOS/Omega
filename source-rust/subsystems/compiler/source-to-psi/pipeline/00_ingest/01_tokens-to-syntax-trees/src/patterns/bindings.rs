@@ -612,9 +612,10 @@ fn rewrite_expression_filtered(
             else {
                 unreachable!("call rewrite plan must match Call expression")
             };
-            call.callee = new_callee;
-            call.receiver = new_receiver;
-            call.arguments = new_arguments;
+            let call_ref = std::sync::Arc::make_mut(&mut call);
+            call_ref.callee = new_callee;
+            call_ref.receiver = new_receiver;
+            call_ref.arguments = new_arguments;
             ExpressionNode::Call(call)
         }
         RewritePlan::Cast(cast) => {

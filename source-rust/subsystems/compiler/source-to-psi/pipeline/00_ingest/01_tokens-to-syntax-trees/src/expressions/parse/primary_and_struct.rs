@@ -493,7 +493,7 @@ impl Machine {
                 );
             }
             let mut members = HandleSpan::empty();
-            for member in path.path {
+            for member in path.path.iter().cloned() {
                 syntax_trees
                     .expressions
                     .append_identifier_path_member_to_span(&mut members, member);

@@ -211,7 +211,7 @@ impl NestedData {
                     } => *name = qualified,
                     TypeReferenceNode::ConstructorCarrier(selection)
                     | TypeReferenceNode::StaticSelection(selection) => {
-                        std::sync::Arc::make_mut(selection).path[0] = qualified
+                        std::sync::Arc::make_mut(selection).path_mut()[0] = qualified
                     }
                     TypeReferenceNode::Reference { .. }
                     | TypeReferenceNode::Constrained { .. }
