@@ -930,31 +930,35 @@ pub(super) fn optimize_pure_region_with_lanes(
                 graph.find_const(EClassId(raw))
             }));
         let mut prices = std::cell::RefCell::new(byte_cost::RegionPrices::default());
-        let dp = DpExtraction::solve_legal_roots_with_exact_preference_and_scratch(
+        let dp = DpExtraction::solve_legal_roots_in(
             &graph,
             model,
             &scratch.root_classes,
-            |node| emit_rows.can_emit_node(node, &scratch.region_live_units),
-            |node| prices.borrow_mut().node_bytes(&graph, emit_rows, node),
-            |class, node| {
-                if checked_arithmetic.is_empty() {
-                    return true;
-                }
-                let start = checked_arithmetic.partition_point(|(result, ..)| result.0 < class.0);
-                let mut has_exact_entry = false;
-                for &(result, _, checked, obligation, accepted_fact) in &checked_arithmetic[start..]
-                {
-                    if result != class {
-                        break;
-                    }
-                    has_exact_entry = true;
-                    if checked_arithmetic_kind(&graph, checked, node, obligation, accepted_fact)
-                        .is_some()
-                    {
+            super::dp_extract::DpSolveCallbacks {
+                can_emit: |node| emit_rows.can_emit_node(node, &scratch.region_live_units),
+                price: |node| prices.borrow_mut().node_bytes(&graph, emit_rows, node),
+                preserves_exact: |class: EClassId, node| {
+                    if checked_arithmetic.is_empty() {
                         return true;
                     }
-                }
-                !has_exact_entry
+                    let start =
+                        checked_arithmetic.partition_point(|(result, ..)| result.0 < class.0);
+                    let mut has_exact_entry = false;
+                    for &(result, _, checked, obligation, accepted_fact) in
+                        &checked_arithmetic[start..]
+                    {
+                        if result != class {
+                            break;
+                        }
+                        has_exact_entry = true;
+                        if checked_arithmetic_kind(&graph, checked, node, obligation, accepted_fact)
+                            .is_some()
+                        {
+                            return true;
+                        }
+                    }
+                    !has_exact_entry
+                },
             },
             &mut dp_scratch_slot,
         )?;

@@ -433,6 +433,13 @@ pub(crate) struct DpScratch {
 // No choice (None), priced extraction (Some), or a recorded fallback.
 pub(super) type ExtractionRoute = Result<Option<u8>, &'static str>;
 
+/// Legality, pricing, and checked-arithmetic preference callbacks for DP extraction.
+pub(crate) struct DpSolveCallbacks<CanEmit, Price, PreservesExact> {
+    pub(crate) can_emit: CanEmit,
+    pub(crate) price: Price,
+    pub(crate) preserves_exact: PreservesExact,
+}
+
 impl DpExtraction {
     /// Runs bottom-up Sethi-Ullman register-pressure-aware DP over `eg`.
     #[cfg(any(test, feature = "dag-profile"))]
@@ -465,51 +472,41 @@ impl DpExtraction {
         can_emit: impl Fn(ENode) -> bool,
         price: impl Fn(ENode) -> Option<u32>,
     ) -> Option<Self> {
-        Self::solve_legal_roots_with_exact_preference(eg, model, roots, can_emit, price, |_, _| {
-            true
-        })
-    }
-
-    /// Rank only existing legal alternatives, breaking equal-cost ties in favor
-    /// of alternatives that preserve checked exact arithmetic (`preserves_exact`).
-    #[cfg(test)]
-    pub(crate) fn solve_legal_roots_with_exact_preference(
-        eg: &AeGraph,
-        model: &TargetCostModel,
-        roots: &[EClassId],
-        can_emit: impl Fn(ENode) -> bool,
-        price: impl Fn(ENode) -> Option<u32>,
-        preserves_exact: impl Fn(EClassId, ENode) -> bool,
-    ) -> Option<Self> {
         let mut scratch = DpScratch::default();
-        Self::solve_legal_roots_with_exact_preference_and_scratch(
+        Self::solve_legal_roots_in(
             eg,
             model,
             roots,
-            can_emit,
-            price,
-            preserves_exact,
+            DpSolveCallbacks {
+                can_emit,
+                price,
+                preserves_exact: |_, _| true,
+            },
             &mut scratch,
         )
     }
 
-    pub(crate) fn solve_legal_roots_with_exact_preference_and_scratch(
+    /// Rank only existing legal alternatives using reusable `scratch`,
+    /// breaking equal-cost ties in favor of alternatives that preserve checked
+    /// exact arithmetic (`callbacks.preserves_exact`).
+    pub(crate) fn solve_legal_roots_in<CanEmit, Price, PreservesExact>(
         eg: &AeGraph,
         model: &TargetCostModel,
         roots: &[EClassId],
-        can_emit: impl Fn(ENode) -> bool,
-        price: impl Fn(ENode) -> Option<u32>,
-        preserves_exact: impl Fn(EClassId, ENode) -> bool,
+        callbacks: DpSolveCallbacks<CanEmit, Price, PreservesExact>,
         scratch: &mut DpScratch,
-    ) -> Option<Self> {
+    ) -> Option<Self>
+    where
+        CanEmit: Fn(ENode) -> bool,
+        Price: Fn(ENode) -> Option<u32>,
+        PreservesExact: Fn(EClassId, ENode) -> bool,
+    {
         let mut route = Err("no_legal_plan");
-        let result = Self::solve_recorded_with_exact_preference_and_scratch(
+        let result = Self::solve_recorded_in(
             eg,
             model,
             roots,
-            can_emit,
-            price,
-            preserves_exact,
+            callbacks,
             model.search.exact.then_some(&mut route),
             scratch,
         );
@@ -557,51 +554,39 @@ impl DpExtraction {
         price: impl Fn(ENode) -> Option<u32>,
         route: Option<&mut ExtractionRoute>,
     ) -> Option<Self> {
-        Self::solve_recorded_with_exact_preference(
-            eg,
-            model,
-            roots,
-            can_emit,
-            price,
-            |_, _| true,
-            route,
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn solve_recorded_with_exact_preference(
-        eg: &AeGraph,
-        model: &TargetCostModel,
-        roots: &[EClassId],
-        can_emit: impl Fn(ENode) -> bool,
-        price: impl Fn(ENode) -> Option<u32>,
-        preserves_exact: impl Fn(EClassId, ENode) -> bool,
-        route: Option<&mut ExtractionRoute>,
-    ) -> Option<Self> {
         let mut scratch = DpScratch::default();
-        Self::solve_recorded_with_exact_preference_and_scratch(
+        Self::solve_recorded_in(
             eg,
             model,
             roots,
-            can_emit,
-            price,
-            preserves_exact,
+            DpSolveCallbacks {
+                can_emit,
+                price,
+                preserves_exact: |_, _| true,
+            },
             route,
             &mut scratch,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn solve_recorded_with_exact_preference_and_scratch(
+    fn solve_recorded_in<CanEmit, Price, PreservesExact>(
         eg: &AeGraph,
         model: &TargetCostModel,
         roots: &[EClassId],
-        can_emit: impl Fn(ENode) -> bool,
-        price: impl Fn(ENode) -> Option<u32>,
-        preserves_exact: impl Fn(EClassId, ENode) -> bool,
+        callbacks: DpSolveCallbacks<CanEmit, Price, PreservesExact>,
         mut route: Option<&mut ExtractionRoute>,
         scratch: &mut DpScratch,
-    ) -> Option<Self> {
+    ) -> Option<Self>
+    where
+        CanEmit: Fn(ENode) -> bool,
+        Price: Fn(ENode) -> Option<u32>,
+        PreservesExact: Fn(EClassId, ENode) -> bool,
+    {
+        let DpSolveCallbacks {
+            can_emit,
+            price,
+            preserves_exact,
+        } = callbacks;
         eg.topological_order_into(
             &mut scratch.topo_state,
             &mut scratch.topo_stack,

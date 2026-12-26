@@ -297,18 +297,7 @@ pub(crate) fn contract(
     contract_inner(function, constraints, catalog, None, &mut scratch)
 }
 
-#[allow(dead_code)]
-pub(crate) fn contract_with_tracking(
-    function: &mut SelectedFunction,
-    constraints: &SelectedConstraintKeys,
-    catalog: &PreparedRegisterConstraintCatalog,
-    tracking: &mut crate::instruction_selection::selection::scalar_graph::fact_transport::SelectionFactTracking,
-) -> Result<(), SelectedInstructionError> {
-    let mut scratch = JumpContractionScratch::default();
-    contract_inner(function, constraints, catalog, Some(tracking), &mut scratch)
-}
-
-pub(crate) fn contract_with_tracking_and_scratch(
+pub(crate) fn contract_in(
     function: &mut SelectedFunction,
     constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,

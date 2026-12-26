@@ -163,7 +163,7 @@ pub(crate) fn cleanup_for_target(function: &mut SelectedFunction, target: target
     cleanup_inner(function, callee_saved_fp, true, None, None, None);
 }
 
-/// Worker-local reusable backing allocations for `cleanup_for_target_with_scratch`
+/// Worker-local reusable backing allocations for `cleanup_for_target_in`
 /// so multi-thousand-function builds avoid reallocating index vectors per function.
 #[derive(Default)]
 pub(crate) struct CleanupScratch {
@@ -197,22 +197,16 @@ impl CleanupScratch {
     }
 }
 
-#[allow(dead_code)]
-pub(crate) fn cleanup_for_target_with_scratch(
-    function: &mut SelectedFunction,
-    target: target::NativeTarget,
-    register_flags: &mut Vec<bool>,
-    scratch: &mut CleanupScratch,
-) {
-    cleanup_for_target_with_scratch_and_structural(function, target, register_flags, scratch, None);
+pub(crate) struct ViewDescriptorCleanupContext<'a> {
+    pub(crate) register_flags: &'a mut Vec<bool>,
+    pub(crate) scratch: &'a mut CleanupScratch,
+    pub(crate) structural_override: Option<&'a legalized_operations::LegalizedStructuralContract>,
 }
 
-pub(crate) fn cleanup_for_target_with_scratch_and_structural(
+pub(crate) fn cleanup_for_target_in(
     function: &mut SelectedFunction,
     target: target::NativeTarget,
-    register_flags: &mut Vec<bool>,
-    scratch: &mut CleanupScratch,
-    structural_override: Option<&legalized_operations::LegalizedStructuralContract>,
+    context: ViewDescriptorCleanupContext<'_>,
 ) {
     let callee_saved_fp_regs = effective_callee_saved_fp_registers(function, target);
     let enable_loop_float_hoist = target.architecture == target::Architecture::X86_64;
@@ -220,9 +214,9 @@ pub(crate) fn cleanup_for_target_with_scratch_and_structural(
         function,
         callee_saved_fp_regs,
         enable_loop_float_hoist,
-        Some(register_flags),
-        Some(scratch),
-        structural_override,
+        Some(context.register_flags),
+        Some(context.scratch),
+        context.structural_override,
     );
 }
 
