@@ -2,6 +2,7 @@
 // assumptions at the block boundary. Follow only definitions in this block,
 // stopping at an unmodelled effect instead of reusing a pre-write fact.
 use bounds/embed_equations.omg;
+use engine/compound_proof.omg;
 use engine/check_workspace.omg as flow;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;
@@ -42,7 +43,7 @@ public machine proves(
             index >= program.result_field_identity_count || index >= program.result_field_identities.length -> true,
             |ir|::result_field_identities_at(program, index).owner != owner ->
                 proves_all_field_identities(program, facts, verdict, workspace, machine_idx, block_local_slot, owner, block, index + 1u64),
-            proves_one_field_identity(program, facts, owner, block, |ir|::result_field_identities_at(program, index)) || |embed_equations|::proves_result_field_identity(program, facts, verdict, workspace, machine_idx, block_local_slot, block.term_val_a, |ir|::result_field_identities_at(program, index)) ->
+            proves_one_field_identity(program, facts, owner, block, |ir|::result_field_identities_at(program, index)) || |embed_equations|::proves_result_field_identity(program, facts, verdict, workspace, machine_idx, block_local_slot, block.term_val_a, |ir|::result_field_identities_at(program, index)) || proves_length_from_edges(program, facts, verdict, workspace, machine_idx, block_local_slot, block.term_val_a, index) ->
                 proves_all_field_identities(program, facts, verdict, workspace, machine_idx, block_local_slot, owner, block, index + 1u64),
             _ -> false
         }
@@ -492,7 +493,55 @@ machine matches_parameter_field(
     }
 }
 
-machine length_identity_depth(
+// A returned slice can be constrained by a dominating comparison even
+// when its defining instruction precedes the return block. Only immutable
+// by-value parameter paths can participate in this fallback.
+machine proves_length_from_edges(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_id: u32,
+    block: u64,
+    value: u32,
+    index: u64
+) -> bool8
+    requires index < program.result_field_identities.length {
+    let goal: |ir|::ResultFieldIdentity = |ir|::result_field_identities_at(program, index);
+    let owner: u64 = (machine_id as u64) -| 1u64;
+    let slot: u64 = (value as u64) -| 1u64;
+    transition {
+        !goal.result_is_length || goal.owner != owner || owner >= program.machines.length || slot >= program.insts.length || value == 0u32 -> false,
+        goal.extra_prefix_depth > 6u8 || (goal.position == 0u32 && goal.extra_prefix_depth != 0u8) || (!goal.source_has_field && (goal.position != 0u32 || goal.source_position != 0u32)) ->
+            false,
+        _ -> {
+            let returned: u32 = |ir|::machines_at(program, owner).return_type;
+            |types|::type_kind(@facts.pool, returned) == |types|::TY_KIND_REFERENCE && |types|::type_kind(
+                @facts.pool,
+                |types|::type_data_a(@facts.pool, returned)
+            ) == |types|::TY_KIND_SLICE && |ir|::insts_at(program, slot).type_id == returned && |compound_proof|::prove(
+                program,
+                facts,
+                verdict,
+                workspace,
+                |compound_proof|::Query {
+                    machine_id: machine_id,
+                    block: block,
+                    carrier: |types|::TYPE_U64,
+                    relation: |ir|::ParameterRelation::Equal,
+                    left: value,
+                    left_length: true,
+                    right: goal.parameter,
+                    right_parameter: true,
+                    identity: index + 1u64,
+                    ..
+                }
+            )
+        }
+    }
+}
+
+public machine length_identity_depth(
     id: |ir|::ResultFieldIdentity
 ) -> u64 {
     transition {
@@ -502,7 +551,7 @@ machine length_identity_depth(
     }
 }
 
-machine length_identity_offset_at(
+public machine length_identity_offset_at(
     id: |ir|::ResultFieldIdentity,
     step: u64
 ) -> u32 {

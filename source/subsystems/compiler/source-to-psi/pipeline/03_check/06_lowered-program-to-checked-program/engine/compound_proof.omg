@@ -24,6 +24,7 @@ public data Query [copy] {
     right: u32;
     right_length: bool8;
     right_parameter: bool8;
+    identity: u64;
     field: u32;
     inner: u32;
     offset: u64;
@@ -49,9 +50,10 @@ machine discharge(
     };
     let equality: bool8 = query.relation in |ir|::ParameterRelation::Equal;
     let left: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, @mutable problem, cells, query.left, query.left_length, equality, 0i64);
-    let right: |graph|::Endpoint = match query.right_parameter {
-        true -> |terms|::parameter(program, @mutable problem, cells, query.right, query.field, query.inner, query.right_length),
-        false -> |terms|::operand(program, facts, verdict, workspace, @mutable problem, cells, query.right, query.right_length, equality, 0i64)
+    let right: |graph|::Endpoint = match {
+        query.identity != 0u64 -> |terms|::identity_source(program, facts, @mutable problem, cells, query.identity),
+        query.right_parameter -> |terms|::parameter(program, @mutable problem, cells, query.right, query.field, query.inner, query.right_length),
+        _ -> |terms|::operand(program, facts, verdict, workspace, @mutable problem, cells, query.right, query.right_length, equality, 0i64)
     };
     transition left.subject == |graph|::INVALID || right.subject == |graph|::INVALID || query.offset > 9223372036854775807u64 {
         true -> false,

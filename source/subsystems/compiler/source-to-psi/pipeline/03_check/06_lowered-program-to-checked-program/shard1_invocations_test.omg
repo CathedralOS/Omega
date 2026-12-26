@@ -68,6 +68,103 @@ public machine compound_use_site_twins()
     require_true(compound_use(QUERY_RESULT, false) == |verdict|::CHECK_REFUSAL_POSTCONDITION);
 }
 
+// The edge fixes the selected leaf of an immutable, two-level record.
+// Reading the adjacent leaf cannot establish the same length equation.
+public machine returned_extent_follows_nested_field()
+    satisfies CompoundProofTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    require_true(returned_extent(0u32) == |verdict|::CHECK_REFUSAL_NONE);
+}
+
+public machine returned_extent_refuses_sibling_field()
+    satisfies CompoundProofTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    require_true(returned_extent(1u32) == |verdict|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+machine returned_extent(
+    leaf: u32
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    init_test_program(@mutable program);
+    let slice: u32 = seed_u8_slice_type(@mutable program);
+    let carrier: u32 = |types|::TYPE_U64;
+    let header: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10, 0, 0);
+    let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 11, 0, 0);
+    |ir|::set_record_at(@mutable program, 9, |ir|::SourceRecord::Fields { first: 0, count: 2 });
+    |ir|::set_record_at(@mutable program, 10, |ir|::SourceRecord::Fields { first: 2, count: 1 });
+    _ = |ir|::set_fields_at(@mutable program, 0, |ir|::SourceField { symbol: 12, type_id: carrier,.. });
+    _ = |ir|::set_fields_at(@mutable program, 1, |ir|::SourceField { symbol: 13, type_id: carrier,.. });
+    _ = |ir|::set_fields_at(@mutable program, 2, |ir|::SourceField { symbol: 14, type_id: header,.. });
+    program.field_count = 3;
+    let input: u32 = |ir|::append_local(@mutable program, 1, record, true, false);
+    let bytes: u32 = |ir|::append_local(@mutable program, 2, slice, true, false);
+    let count: u32 = |ir|::append_local(@mutable program, 3, carrier, true, false);
+    let entry: u32 = |ir|::append_block(@mutable program);
+    let taken: u32 = |ir|::append_block(@mutable program);
+    let failed: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, entry);
+    let root: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, record, input, 0, 0);
+    let value: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, slice, bytes, 0, 0);
+    let alias_value: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, carrier, count, 0, 0);
+    let nested: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_FIELD_READ, header, root, 0, 0);
+    let size: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_FIELD_READ, carrier, nested, 0, 0);
+    let guard: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_EQ, |types|::TYPE_BOOL, alias_value, size, 0);
+    |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_BRANCH, guard, 0, taken, failed);
+    |ir|::begin_block_insts(@mutable program, taken);
+    |ir|::set_block_terminator(@mutable program, taken, |ir|::TERM_RETURN, value, 0, 0, 0);
+    |ir|::begin_block_insts(@mutable program, failed);
+    |ir|::set_block_terminator(@mutable program, failed, |ir|::TERM_CRASH, |ir|::CRASH_TRAP, 0, 0, 0);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 943,
+            spec_id: 943,
+            param_count: 3,
+            local_count: 3,
+            return_type: slice,
+            entry_block: entry,
+            block_count: 3,
+            ..
+        }
+    );
+    // The non-returning arm declares crashes? Trap. Only the return arm
+    // can establish the length postcondition.
+    require_true(|ir|::append_crash_route(@mutable program, |ir|::LoweredCrashRoute { machine_id: 1, cause: |ir|::CRASH_TRAP, unconditional: true,.. }, 943));
+    require_true(|ir|::append_comparison(
+        @mutable program,
+        |ir|::ParameterComparison {
+            owner: 0,
+            carrier: carrier,
+            left: bytes,
+            left_length: true,
+            right: count,
+            relation: |ir|::ParameterRelation::Equal,
+            ..
+        },
+        943
+    ));
+    require_true(|ir|::append_result_field_identity(
+        @mutable program,
+        |ir|::ResultFieldIdentity {
+            owner: 0,
+            parameter: input,
+            result_is_length: true,
+            source_has_field: true,
+            position: 1,
+            source_position: leaf,
+            ..
+        }
+    ));
+    let refusal: u8 = run_checker_kind(@program);
+    |ir|::lowered_program_release(move program);
+    refusal
+}
+
 machine compound_use(
     site: u8,
     sufficient: bool8

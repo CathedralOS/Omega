@@ -10,6 +10,7 @@ use {stage06_discharge_knowledge_index}/goals.omg;
 use {stage06_discharge_knowledge_index}/substitution.omg as bindings;
 use {stage06_discharge_knowledge_index}/knowledge_index.omg as knowledge;
 use invocations/entry_guards.omg as guards;
+use results/result_fields.omg as fields;
 
 public data Problem [copy] {
     arena: |goals|::Goals;
@@ -96,6 +97,64 @@ public machine parameter(
                     );
                     let outer: |graph|::Endpoint = project(problem, cells, root, field, false);
                     project(problem, cells, outer, inner, length)
+                }
+            }
+        }
+    }
+}
+
+public machine identity_source(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    problem: @mutable Problem,
+    cells: @mutable [|graph|::Cell],
+    identity: u64
+) -> |graph|::Endpoint {
+    transition identity == 0u64 || identity > program.result_field_identity_count || identity > program.result_field_identities.length {
+        true -> |graph|::point(|graph|::INVALID),
+        false -> {
+            let goal: |ir|::ResultFieldIdentity = |ir|::result_field_identities_at(program, identity - 1u64);
+            let local: u64 = goal.parameter as u64;
+            let depth: u64 = |fields|::length_identity_depth(goal);
+            transition {
+                !goal.result_is_length || goal.owner != (problem.machine_id as u64) -| 1u64 || local == 0u64 || local > program.locals.length ->
+                    |graph|::point(|graph|::INVALID),
+                depth == 0u64 -> parameter(program, problem, cells, goal.parameter, 0u32, 0u32, false),
+                _ -> {
+                    let kind: u8 = |types|::type_kind(@facts.pool, |ir|::locals_at(program, local - 1u64).type_id);
+                    let first: u32 = |fields|::length_identity_offset_at(goal, 0u64);
+                    transition (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && first < 4294967295u32 && depth <= 8u64 {
+                        false -> |graph|::point(|graph|::INVALID),
+                        true -> {
+                            let root: |graph|::Endpoint = parameter(program, problem, cells, goal.parameter, first + 1u32, 0u32, false);
+                            suffix(problem, cells, root, goal, 1u64, depth)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine suffix(
+        problem: @mutable Problem,
+        cells: @mutable [|graph|::Cell],
+        current: |graph|::Endpoint,
+        goal: |ir|::ResultFieldIdentity,
+        step: u64,
+        depth: u64
+    ) -> |graph|::Endpoint
+        requires step <= depth
+        terminates by depth - step {
+        transition step == depth || current.subject == |graph|::INVALID {
+            true -> current,
+            false -> {
+                let offset: u32 = |fields|::length_identity_offset_at(goal, step);
+                transition offset < 4294967295u32 {
+                    false -> |graph|::point(|graph|::INVALID),
+                    true -> {
+                        let child: |graph|::Endpoint = project(problem, cells, current, offset + 1u32, false);
+                        suffix(problem, cells, child, goal, step + 1u64, depth)
+                    }
                 }
             }
         }
