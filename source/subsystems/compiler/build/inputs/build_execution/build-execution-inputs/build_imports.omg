@@ -94,8 +94,8 @@ public machine selection_header_empty(
     SelectionHeader { product: false, additional: 0u64, count: 0u64 }
 }
 
-// Imports keep their original use ordinals. Repeated local paths select
-// one captured file regardless of the number of aliases.
+// Copyable application snapshots still embed this layout. Source discovery
+// owns DynamicEntryImports and borrows its slices only after growth.
 public data EntryImports [copy] {
     capture_only: bool8;
     edges: [Occurrence; IMPORT_CAPACITY];
@@ -187,23 +187,48 @@ machine allocate_owners(
     }
 }
 
-// A request contributes at most one occurrence and one new path.
-// Borrow the tables only after all growth has completed.
+// A corrupt cursor must not become valid merely because reservation grew
+// the backing buffers. Reject it before changing any storage.
+machine valid_import_prefix(
+    imports: @DynamicEntryImports
+) -> bool8 {
+    imports.header.count <= imports.edges.length && imports.header.used <= imports.paths.length && imports.header.entry_length <= imports.header.used
+        && imports.header.local_count <= imports.local_paths.length && imports.header.local_count <= imports.owners.length && imports.header.package_count <= imports.packages.length
+}
+
+// Reserve the spelling and the parallel path/owner rows together. A path
+// reservation alone needs neither an occurrence nor a pending package.
+machine reserve_local(
+    imports: @mutable DynamicEntryImports,
+    name_bytes: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let used: u64 = imports.header.used;
+    let count: u64 = imports.header.local_count;
+    transition valid_import_prefix(@($imports)) && count < INVALID_SLOT && used <= INVALID_SLOT - 4u64 && name_bytes <= INVALID_SLOT - 4u64 - used {
+        false -> false,
+        true -> {
+            let next: u64 = count + 1u64;
+            |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable imports.paths, used + name_bytes + 4u64) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|custody|::TextSpan>(
+                @mutable imports.local_paths,
+                next
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable imports.owners, next)
+        }
+    }
+}
+
 public machine reserve_request(
     imports: @mutable DynamicEntryImports,
     name_bytes: u64,
     package: bool8
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    let local_count: u64 = imports.header.local_count +| 1;
-    let width: u64 = imports.header.used +| name_bytes +| 4;
-    |dynamic_buffer|::ensure_len_zeroed_in_place::<Occurrence>(@mutable imports.edges, imports.header.count +| 1) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
-        @mutable imports.paths,
-        width
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|custody|::TextSpan>(@mutable imports.local_paths, local_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
-        @mutable imports.owners,
-        local_count
-    ) && (!package || |dynamic_buffer|::ensure_len_zeroed_in_place::<PendingPackage>(@mutable imports.packages, imports.header.package_count +| 1))
+    let count: u64 = imports.header.count;
+    let packages: u64 = imports.header.package_count;
+    count < INVALID_SLOT && packages < INVALID_SLOT && reserve_local(imports, name_bytes) && |dynamic_buffer|::ensure_len_zeroed_in_place::<Occurrence>(
+        @mutable imports.edges,
+        count + 1u64
+    ) && (!package || |dynamic_buffer|::ensure_len_zeroed_in_place::<PendingPackage>(@mutable imports.packages, packages + 1u64))
 }
 
 public machine enqueue_dynamic(
@@ -212,21 +237,17 @@ public machine enqueue_dynamic(
     imports: @mutable DynamicEntryImports
 ) -> u64
     reaches |vm|::OsPageMemory {
-    transition reserve_request(imports, name.length, false) {
+    transition reserve_local(imports, name.length) {
         false -> INVALID_SLOT,
         true ->
-            match reserve_slices(
-                    name,
-                    owner,
-                    @mutable imports.header,
-                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable imports.paths),
-                    |dynamic_buffer|::as_mut_slice::<|custody|::TextSpan>(@mutable imports.local_paths),
-                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable imports.owners)
-                ) {
-                Reservation::Local { slot } -> slot,
-                Reservation::Invalid -> INVALID_SLOT,
-                Reservation::Entry -> INVALID_SLOT
-            }
+            enqueue_member_slices(
+                name,
+                owner,
+                @mutable imports.header,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable imports.paths),
+                |dynamic_buffer|::as_mut_slice::<|custody|::TextSpan>(@mutable imports.local_paths),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable imports.owners)
+            )
     }
 }
 

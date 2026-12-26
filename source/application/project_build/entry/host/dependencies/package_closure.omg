@@ -75,9 +75,6 @@ public data Closure {
     // Accounted child package provider and native selections retained across VM reuse.
     child_providers: u64;
     child_natives: u64;
-    // A child can enable unsafe atoms, or name a service without
-    // using it in an edge. Keep that fact after the child VM is reused.
-    has_service_or_unsafe_requests: bool8;
     enabled_unsafe_atoms: u8;
     service_audits: u64;
     service_exclusions: u64;
@@ -299,7 +296,6 @@ public machine reset(
     result.ceilings.bound = 0;
     result.child_providers = 0;
     result.child_natives = 0;
-    result.has_service_or_unsafe_requests = false;
     result.enabled_unsafe_atoms = 0u8;
     result.service_audits = 0u64;
     result.service_exclusions = 0u64;
@@ -375,7 +371,6 @@ machine retain_requests_scoped(
     let known: u64 = services +| pending_services;
     let reflected: bool8 = returned && known != 0 && known <= described && services <= host.roots.services.length && pending_services <= host.roots.deferred.length
         && host.roots.option_count <= host.roots.options.length;
-    result.has_service_or_unsafe_requests = result.has_service_or_unsafe_requests || known != 0 || host.roots.unsafe_enables != 0;
     let policy_tickets: u64 = host.roots.boundary_acceptances +| host.roots.representation_selections +| host.roots.service_audits +| host.roots.service_exclusions;
     let accounted: u64 = providers +| groups +| described +| natives +| host.roots.unsafe_enables +| policy_tickets;
     let consumed_after_commit: u64 = consumed -| committed;
@@ -1248,7 +1243,8 @@ public machine validate(
     let prior: Status = result.status;
     let state: Status = match {
         !(prior in Status::Pending) -> prior,
-        result.ceilings.bound != result.ceilings.count -> Status::Invalid,
+        result.ceilings.bound != result.ceilings.count || result.ceilings.count > buffers.ceilings.services.length || result.ceilings.used > buffers.ceilings.names.length ->
+            Status::Invalid,
         result.count == 0 || result.count > buffers.packages.length || result.length > buffers.edges.length || result.used > buffers.aliases.length ->
             Status::Invalid,
         result.count <= VALIDATE_PACKAGES_SMALL && result.length <= VALIDATE_EDGES_SMALL -> validate_closure_small(@$result, buffers, role),
@@ -1274,11 +1270,12 @@ public machine finish_application(
     plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Status
     reaches |vm|::OsPageMemory {
-    finish(result, buffers, issuer, issuer_bytes, host, host_bufs, activation_buffers, work, plan, plan_buffers, true, false)
+    finish(result, buffers, issuer, issuer_bytes, host, host_bufs, activation_buffers, work, plan, plan_buffers, true)
 }
 
-// Registered tests can use ordinary package imports. Unlike an Application,
-// this path has no subsequent step to bind services, providers or natives.
+// A service ceiling constrains an ordinary edge. Test entries check the
+// actual crossings after lowering, using the same closure as a Package check.
+// Only child selections captured before VM reuse can supply those entries.
 public machine finish_test_package(
     result: @mutable Closure,
     buffers: @mutable ClosureBuffers,
@@ -1287,19 +1284,47 @@ public machine finish_test_package(
     host_bufs: @|requests|::HostBuffers,
     activation_buffers: @|tickets|::ActivationBuffers,
     work: @|children|::Workspace,
+    captured: @[|provenance|::PackageKeyIdentity],
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Status
     reaches |vm|::OsPageMemory {
-    let status: Status = match |paths|::canonical_host_root(directory) {
-        true -> finish(result, buffers, Issuer::Local, directory, host, host_bufs, activation_buffers, work, plan, plan_buffers, false, false),
-        false -> Status::Invalid
+    let needs_capture: bool8 = result.child_providers != 0 || result.child_natives != 0 || result.enabled_unsafe_atoms != 0;
+    let status: Status = match {
+        host.roots.provider_count != 0 || host.roots.native_count != 0 || host.roots.unsafe_enables != 0 -> Status::Invalid,
+        host.roots.service_count > host.roots.catalog.count || (needs_capture && captured.length == 0) -> Status::Invalid,
+        _ -> finish_checked_package(result, buffers, directory, host, host_bufs, activation_buffers, work, plan, plan_buffers)
     };
-    result.status = status;
-    status
+    let keys: @[|graph|::PackageKeyDigest] = packages_slice(@$buffers);
+    result.status = match {
+        !(status in Status::Closed) -> status,
+        result.count > keys.length || !child_owners(@keys[..result.count], @result.root, captured, 0) -> Status::Invalid,
+        _ -> Status::Closed
+    };
+    result.status
+
+    machine child_owners(
+        packages: @[|graph|::PackageKeyDigest],
+        root: @|graph|::PackageKeyDigest,
+        owners: @[|provenance|::PackageKeyIdentity],
+        index: u64
+    ) -> bool8
+        requires index <= owners.length
+        terminates by owners.length - index {
+        transition index == owners.length {
+            true -> true,
+            false -> {
+                let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: owners[index].digest };
+                transition {
+                    |graph|::digest_eq(root, @key) || |graph|::binary_search_package(packages, @key) >= packages.length -> false,
+                    _ -> child_owners(packages, root, owners, index + 1)
+                }
+            }
+        }
+    }
 }
 
-// Standalone `--check` of a Package product validates its dependency closure
+// A Package product validates its dependency closure
 // including service reach ceilings, providers, and native requests.
 public machine finish_checked_package(
     result: @mutable Closure,
@@ -1314,7 +1339,7 @@ public machine finish_checked_package(
 ) -> Status
     reaches |vm|::OsPageMemory {
     let status: Status = match |paths|::canonical_host_root(directory) {
-        true -> finish(result, buffers, Issuer::Local, directory, host, host_bufs, activation_buffers, work, plan, plan_buffers, false, true),
+        true -> finish(result, buffers, Issuer::Local, directory, host, host_bufs, activation_buffers, work, plan, plan_buffers, false),
         false -> Status::Invalid
     };
     result.status = status;
@@ -1332,8 +1357,7 @@ machine finish(
     work: @|children|::Workspace,
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers,
-    application: bool8,
-    allow_package_requests: bool8
+    application: bool8
 ) -> Status
     reaches |vm|::OsPageMemory {
     let kind: u8 = match application {
@@ -1364,9 +1388,7 @@ machine finish(
                 }
             };
             let status: Status = match {
-                !application && !allow_package_requests && (result.requires_admission || result.has_service_or_unsafe_requests || result.ceilings.count != 0 || result.child_providers != 0 || result.child_natives != 0) ->
-                    Status::Invalid,
-                !application && allow_package_requests && result.requires_admission -> Status::Invalid,
+                !application && result.requires_admission -> Status::Invalid,
                 _ -> validate(result, @($buffers), role)
             };
             match status {

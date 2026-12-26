@@ -15,9 +15,10 @@ use machine_batch.omg as mb;
 use machine_inputs.omg as mi;
 
 public machine formation_check_expression_depth(
-    depth: u64
+    depth: u64,
+    node_count: u64
 ) -> u64 {
-    |f_proj|::check_expression_depth(depth)
+    |f_proj|::check_expression_depth(depth, node_count)
 }
 
 public machine formation_validate_embedded_scalar(

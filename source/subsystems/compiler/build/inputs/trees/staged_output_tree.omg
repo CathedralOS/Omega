@@ -13,7 +13,6 @@ public const FILE_MODE: u32 = 33188; // 0o100644
 public const EXECUTABLE_FILE_MODE: u32 = 33261; // 0o100755
 public const SYMLINK_MODE: u32 = 40960; // 0o120000
 
-public const MAX_STAGED_OUTPUT_ENTRIES: u64 = 4096;
 public const MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES: u64 = 268435456; // 256 MiB
 
 public const ENTRY_DIRECTORY: u8 = 0;
@@ -476,25 +475,21 @@ machine checked_retained_commitment_core(
     use_slots: bool8,
     scratch_slots: @mutable [u64]
 ) -> CommitmentResult {
-    match entries.length > MAX_STAGED_OUTPUT_ENTRIES {
-        true -> fail_commitment(TREE_TOO_MANY_ENTRIES),
-        false ->
-            match scratch_digests.length < entries.length || scratch_lens.length < entries.length || (use_slots && scratch_slots.length < entries.length) {
-                true -> fail_commitment(TREE_SCRATCH_TOO_SMALL),
-                false -> {
-                    match use_slots {
-                        true -> clear_slots(scratch_slots, 0u64),
-                        false -> {}
-                    };
-                    mutable enc: |de|::DomainDigestEncoder;
-                    let domain: [u8; 31] = commitment_domain();
-                    |de|::dde_init(@mutable enc, @domain[..]);
-                    |de|::dde_u32(@mutable enc, STAGED_OUTPUT_TREE_SCHEMA_VERSION);
-                    |de|::dde_byte(@mutable enc, STAGED_OUTPUT_ROOT_TAG);
-                    |de|::dde_u64(@mutable enc, entries.length);
-                    step(entries, paths, payloads, @mutable enc, scratch_digests, scratch_lens, use_slots, scratch_slots, 0, 0, 0, 0, 0, 0)
-                }
-            }
+    match scratch_digests.length < entries.length || scratch_lens.length < entries.length || (use_slots && scratch_slots.length < entries.length) {
+        true -> fail_commitment(TREE_SCRATCH_TOO_SMALL),
+        false -> {
+            match use_slots {
+                true -> clear_slots(scratch_slots, 0u64),
+                false -> {}
+            };
+            mutable enc: |de|::DomainDigestEncoder;
+            let domain: [u8; 31] = commitment_domain();
+            |de|::dde_init(@mutable enc, @domain[..]);
+            |de|::dde_u32(@mutable enc, STAGED_OUTPUT_TREE_SCHEMA_VERSION);
+            |de|::dde_byte(@mutable enc, STAGED_OUTPUT_ROOT_TAG);
+            |de|::dde_u64(@mutable enc, entries.length);
+            step(entries, paths, payloads, @mutable enc, scratch_digests, scratch_lens, use_slots, scratch_slots, 0, 0, 0, 0, 0, 0)
+        }
     }
 
     machine step(

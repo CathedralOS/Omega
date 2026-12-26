@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use descriptors_mapped_and_staging.omg as dms;
 use filesystem_runtime.omg as entrypoints;
 use obligations_and_custody.omg as obl;
@@ -5,6 +7,7 @@ use runtime_ledger_and_attempts.omg as rla;
 
 public trait FilesystemRuntimeTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -16,18 +19,13 @@ data PoolWrite [copy] {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures cond {
     transition cond {
-        true -> ok(),
-        _ -> fail()
-    }
-
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap {
-        crash Trap;
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
 
@@ -70,8 +68,21 @@ machine copy_literal(
     }
 }
 
+machine empty_obligations(
+) -> |dyn|::DynamicBuffer<|obl|::OutputObligationRow>
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |dyn|::allocate::<|obl|::OutputObligationRow>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dyn|::CreateOutcome::Ok { buffer } -> move buffer
+    }
+}
+
 public machine test_obligations_completion_failure_and_custody()
     satisfies FilesystemRuntimeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable pool: [u8; 256];
     let p_out_a: PoolWrite = append_literal(@mutable pool[..], 0u64, "out/a.bin");
@@ -80,42 +91,26 @@ public machine test_obligations_completion_failure_and_custody()
     let p_out_b: PoolWrite = append_literal(@mutable pool[..], p_out_a_sub.next_len, "out/b.bin");
 
     // 1. Require obligations + ancestor/descendant collision checks.
-    mutable obligations: [|obl|::OutputObligationRow; 4];
-    let second_value: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable obligations[..], 0u64, 1u64, p_out_a.span);
+    mutable rows: |dyn|::DynamicBuffer<|obl|::OutputObligationRow> = empty_obligations();
+    let second_value: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable rows, 1u64, p_out_a.span);
     require_true(second_value.status == |obl|::RT_OK && second_value.obligation_id == 0u64 && second_value.next_count == 1u64);
 
     // Exact duplicate, ancestor ("out"), and descendant ("out/a.bin/nested") all collide.
-    let r_dup: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(
-        @pool[..],
-        @mutable obligations[..],
-        second_value.next_count,
-        2u64,
-        p_out_a.span
-    );
+    let r_dup: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable rows, 2u64, p_out_a.span);
     require_true(r_dup.status == |obl|::RT_ERR_NAME_COLLISION);
-    let r_anc: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(
-        @pool[..],
-        @mutable obligations[..],
-        second_value.next_count,
-        2u64,
-        p_out.span
-    );
+    let r_anc: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable rows, 2u64, p_out.span);
     require_true(r_anc.status == |obl|::RT_ERR_NAME_COLLISION);
-    let r_desc: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(
-        @pool[..],
-        @mutable obligations[..],
-        second_value.next_count,
-        2u64,
-        p_out_a_sub.span
-    );
+    let r_desc: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable rows, 2u64, p_out_a_sub.span);
     require_true(r_desc.status == |obl|::RT_ERR_NAME_COLLISION);
 
     // Disjoint sibling succeeds.
-    let r2: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable obligations[..], second_value.next_count, 2u64, p_out_b.span);
+    let r2: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable rows, 2u64, p_out_b.span);
     require_true(r2.status == |obl|::RT_OK && r2.obligation_id == 1u64 && r2.next_count == 2u64);
 
     // 2. Sealed check & completion receipt.
     let sealed: [|obl|::SealedOutputRow; 1] = [|obl|::SealedOutputRow { name: p_out_a.span, sealed_at: 4u64 }];
+    let obligations: @mutable [|obl|::OutputObligationRow] = |dyn|::as_mut_slice::<|obl|::OutputObligationRow>(@mutable rows);
+    require_true(obligations.length == 2u64 && r2.next_count == 2u64);
     let can_a: |obl|::CanCompleteOutcome = |obl|::can_complete_obligation(@pool[..], @obligations[..], r2.next_count, @sealed[..], 1u64, 0u64, p_out_a.span);
     require_true(can_a.status == |obl|::RT_OK && can_a.can_complete);
     let can_b: |obl|::CanCompleteOutcome = |obl|::can_complete_obligation(@pool[..], @obligations[..], r2.next_count, @sealed[..], 1u64, 1u64, p_out_b.span);
@@ -124,7 +119,7 @@ public machine test_obligations_completion_failure_and_custody()
     mutable receipts: [|obl|::OutputReceiptRow; 4];
     let comp_unsealed: |obl|::CompleteOutputOutcome = |obl|::complete_output_obligation(
         @pool[..],
-        @mutable obligations[..],
+        obligations,
         r2.next_count,
         @sealed[..],
         1u64,
@@ -138,7 +133,7 @@ public machine test_obligations_completion_failure_and_custody()
 
     let comp_a: |obl|::CompleteOutputOutcome = |obl|::complete_output_obligation(
         @pool[..],
-        @mutable obligations[..],
+        obligations,
         r2.next_count,
         @sealed[..],
         1u64,
@@ -153,10 +148,10 @@ public machine test_obligations_completion_failure_and_custody()
 
     // Consuming an already-completed obligation fails.
     require_true(|obl|::check_pending_obligation(@obligations[..], r2.next_count, 0u64) == |obl|::RT_ERR_ALREADY_CONSUMED);
-    require_true(|obl|::fail_output_obligation(@mutable obligations[..], r2.next_count, 6u64, 0u64) == |obl|::RT_ERR_ALREADY_CONSUMED);
+    require_true(|obl|::fail_output_obligation(obligations, r2.next_count, 6u64, 0u64) == |obl|::RT_ERR_ALREADY_CONSUMED);
 
     // Failing pending obligation 1 succeeds.
-    require_true(|obl|::fail_output_obligation(@mutable obligations[..], r2.next_count, 6u64, 1u64) == |obl|::RT_OK);
+    require_true(|obl|::fail_output_obligation(obligations, r2.next_count, 6u64, 1u64) == |obl|::RT_OK);
     require_true(obligations[1u64].state == |obl|::OBL_STATE_FAILED && obligations[1u64].failed_at == 6u64);
 
     // 3. Custody finish accounting.
@@ -194,10 +189,12 @@ public machine test_obligations_completion_failure_and_custody()
         comp_a.next_receipt_count
     );
     require_true(fin_ok.status == |obl|::RT_OK && fin_ok.total_rows == 9u64 && fin_ok.total_bytes == 37u64);
+    |dyn|::release::<|obl|::OutputObligationRow>(move rows);
 }
 
 public machine test_descriptors_mapped_readers_and_staging()
     satisfies FilesystemRuntimeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable pool: [u8; 256];
     let p_src: PoolWrite = append_literal(@mutable pool[..], 0u64, "src/lib.omg");
@@ -270,6 +267,7 @@ public machine test_descriptors_mapped_readers_and_staging()
 
 public machine test_runtime_ledger_resolution_forwarding_and_attempts()
     satisfies FilesystemRuntimeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable pool: [u8; 512];
     let p_good: PoolWrite = append_literal(@mutable pool[..], 0u64, "src/lib.omg");
@@ -448,28 +446,31 @@ public machine test_runtime_ledger_resolution_forwarding_and_attempts()
 
 public machine test_fail_closed_spans_flags_tags_and_attempt_lifecycle()
     satisfies FilesystemRuntimeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable pool: [u8; 64];
     let p_a: PoolWrite = append_literal(@mutable pool[..], 0u64, "out/a.bin");
     let p_b: PoolWrite = append_literal(@mutable pool[..], p_a.next_len, "out/b.bin");
 
     // Empty and OOB candidate spans must fail closed in require_output_obligation.
-    mutable obligations: [|obl|::OutputObligationRow; 4];
+    mutable rows: |dyn|::DynamicBuffer<|obl|::OutputObligationRow> = empty_obligations();
     let empty_span: |obl|::TextSpan = |obl|::TextSpan { offset: 0u64, len: 0u64 };
     let oob_span: |obl|::TextSpan = |obl|::TextSpan { offset: 60u64, len: 10u64 };
-    require_true(|obl|::require_output_obligation(@pool[..], @mutable obligations[..], 0u64, 1u64, empty_span).status == |obl|::RT_ERR_NAME_COLLISION);
-    require_true(|obl|::require_output_obligation(@pool[..], @mutable obligations[..], 0u64, 1u64, oob_span).status == |obl|::RT_ERR_NAME_COLLISION);
+    require_true(|obl|::require_output_obligation(@pool[..], @mutable rows, 1u64, empty_span).status == |obl|::RT_ERR_NAME_COLLISION);
+    require_true(|obl|::require_output_obligation(@pool[..], @mutable rows, 1u64, oob_span).status == |obl|::RT_ERR_NAME_COLLISION);
 
     // Cross-obligation completion with a different sealed path must fail closed.
-    let first_value: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable obligations[..], 0u64, 1u64, p_a.span);
+    let first_value: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable rows, 1u64, p_a.span);
     require_true(first_value.status == |obl|::RT_OK);
     let sealed_b: [|obl|::SealedOutputRow; 1] = [|obl|::SealedOutputRow { name: p_b.span, sealed_at: 2u64 }];
+    let obligations: @mutable [|obl|::OutputObligationRow] = |dyn|::as_mut_slice::<|obl|::OutputObligationRow>(@mutable rows);
+    require_true(obligations.length == 1u64);
     let cross_can: |obl|::CanCompleteOutcome = |obl|::can_complete_obligation(@pool[..], @obligations[..], 1u64, @sealed_b[..], 1u64, 0u64, p_b.span);
     require_true(cross_can.status == |obl|::RT_ERR_NAME_COLLISION && !cross_can.can_complete);
     mutable receipts: [|obl|::OutputReceiptRow; 2];
     let cross_comp: |obl|::CompleteOutputOutcome = |obl|::complete_output_obligation(
         @pool[..],
-        @mutable obligations[..],
+        obligations,
         1u64,
         @sealed_b[..],
         1u64,
@@ -480,6 +481,7 @@ public machine test_fail_closed_spans_flags_tags_and_attempt_lifecycle()
         p_b.span
     );
     require_true(cross_comp.status == |obl|::RT_ERR_NAME_COLLISION && obligations[0u64].state == |obl|::OBL_STATE_PENDING);
+    |dyn|::release::<|obl|::OutputObligationRow>(move rows);
 
     // wants_write == true must refuse even when flags == 0; missing mapping with IO_OK or unknown tag must fail closed.
     require_true(|dms|::classify_open_flags(0i32, true) == |dms|::OPEN_FLAGS_REFUSE_WRITE);
@@ -543,8 +545,53 @@ public machine test_fail_closed_spans_flags_tags_and_attempt_lifecycle()
     require_true(|rla|::refuse_access(second_arg.state, @mutable attempts[..], 1u64, 9u8).status == |rla|::LEDGER_ERR_INVALID_ORDINAL);
 }
 
+// Seed a valid prefix in one pass so the scale check does one collision scan.
+public machine test_grow_obligations_and_reject_invalid_names()
+    satisfies FilesystemRuntimeTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable rows: |dyn|::DynamicBuffer<|obl|::OutputObligationRow> = empty_obligations();
+    mutable pool: [u8; 8192];
+    seed(@mutable pool[..], @mutable rows, 0u64);
+    let name: |obl|::TextSpan = |obl|::TextSpan { offset: 0, len: 1 };
+    let added: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable rows, 42, name);
+    require_true(added.status == |obl|::RT_OK && added.obligation_id == 4096 && rows.length == 4097);
+    let invalid: |obl|::TextSpan = |obl|::TextSpan { offset: 8192, len: 1 };
+    require_true(|obl|::require_output_obligation(@pool[..], @mutable rows, 43, invalid).status == |obl|::RT_ERR_NAME_COLLISION);
+    require_true(|obl|::check_pending_obligation(|dyn|::as_slice::<|obl|::OutputObligationRow>(@rows), rows.length, 4097) == |obl|::RT_ERR_UNKNOWN_OBLIGATION);
+    require_true(rows.length == 4097);
+    |dyn|::release::<|obl|::OutputObligationRow>(move rows);
+
+    machine seed(
+        pool: @mutable [u8],
+        rows: @mutable |dyn|::DynamicBuffer<|obl|::OutputObligationRow>,
+        index: u64
+    )
+        requires index <= pool.length
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        terminates by pool.length - index {
+        transition index < pool.length && index + 1u64 < pool.length {
+            true -> {
+                pool[index] = (48u64 + (index / 128u64) % 64u64) as u8;
+                pool[index + 1u64] = (48u64 + (index / 2u64) % 64u64) as u8;
+                let row: |obl|::OutputObligationRow = |obl|::OutputObligationRow {
+                    root: |obl|::BUILD_OUTPUT_ROOT_IDENTITY,
+                    name: |obl|::TextSpan { offset: index, len: 2u64 },
+                    state: |obl|::OBL_STATE_PENDING,
+                    ..
+                };
+                require_true(|dyn|::push_in_place::<|obl|::OutputObligationRow>(rows, row));
+                seed(pool, rows, index + 2u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_wired_filesystem_runtime_entrypoints()
     satisfies FilesystemRuntimeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_true(|entrypoints|::classify_open_flags(0i32, false) == |dms|::OPEN_FLAGS_READ_OK);
     require_true(|entrypoints|::classify_open_flags(0i32, true) == |dms|::OPEN_FLAGS_REFUSE_WRITE);

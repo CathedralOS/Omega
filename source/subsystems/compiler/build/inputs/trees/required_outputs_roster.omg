@@ -11,8 +11,6 @@ public const ROSTER_ERR_INVALID_PATH: u8 = 2u8;
 public const ROSTER_ERR_COLLISION: u8 = 3u8;
 public const ROSTER_ERR_CAPACITY: u8 = 4u8;
 
-public const REQUIRED_OUTPUT_LIMIT: u64 = 4096u64;
-
 public data RosterCanonicalizeResult [copy] {
     status: u8;
     len: u64;

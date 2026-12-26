@@ -26,10 +26,6 @@ const EDGE_NONE: u8 = 0u8;
 const EDGE_STRICT: u8 = 1u8;
 const EDGE_PRESERVE: u8 = 2u8;
 const EDGE_UNPROVED: u8 = 3u8;
-const MAX_SPARSE_CALLEES: u64 = 262144u64;
-const CALLEE_BUCKETS: u64 = 524288u64;
-const MAX_SPARSE_TAIL_CALLERS: u64 = 131072u64;
-const TAIL_CALLER_BUCKETS: u64 = 262144u64;
 
 public data SparseCalleeTable [linear] {
     count: u64;

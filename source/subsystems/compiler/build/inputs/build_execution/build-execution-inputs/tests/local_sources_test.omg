@@ -1,4 +1,6 @@
 use {build_inputs}/dependency_graph.omg as graph;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use source_bytes.omg;
 use build_imports.omg as authored;
 use prelude_sources.omg as prelude;
@@ -9,6 +11,10 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_facade_build_inputs}/imports.omg as ids;
 
 public trait LocalSourceTests {
+    machine growth()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+
     machine run()
         crashes? Trap;
 }
@@ -23,6 +29,67 @@ machine check(
             crash Trap;
         },
         false -> {}
+    }
+}
+
+public machine test_grow_paths_owners_and_pending_packages()
+    satisfies LocalSourceTests::growth
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |authored|::allocate_imports() {
+        |authored|::DynamicEntryImportsAllocation::Failed -> {
+            crash Trap;
+        },
+        |authored|::DynamicEntryImportsAllocation::Ready { storage } -> {
+            mutable imports: |authored|::DynamicEntryImports = move storage;
+            check(!|authored|::reserve_request(@mutable imports, |authored|::INVALID_SLOT, true));
+            check(imports.paths.length == 0 && imports.header.count == 0);
+            check(|authored|::enqueue_dynamic("unit", 0, @mutable imports) == 0);
+            // The same path can appear under different dependency owners.
+            // Seed that prefix directly to avoid a quadratic sequence of lookups.
+            let span: |custody|::TextSpan = |custody|::TextSpan { start: 0, len: 8 };
+            check(|dyn|::resize_fill_in_place::<|custody|::TextSpan>(@mutable imports.local_paths, 4096, span));
+            check(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable imports.owners, 4096));
+            fill_owners(|dyn|::as_mut_slice::<u64>(@mutable imports.owners), 0);
+            imports.header.local_count = 4096;
+            check(|authored|::enqueue_dynamic("unit", 4096, @mutable imports) == 4096);
+            check(|authored|::enqueue_dynamic("unit", 4096, @mutable imports) == 4096);
+            check(imports.header.local_count == 4097 && imports.header.used == 16 && imports.edges.length == 0);
+            check(|authored|::enqueue_dynamic("../escape", 4097, @mutable imports) == |authored|::INVALID_SLOT);
+            check(imports.header.local_count == 4097 && imports.header.used == 16);
+
+            let packages: [|graph|::PackageKeyDigest; 0] = [];
+            let edges: [|graph|::PackageDependencyEdge; 0] = [];
+            let root: |ids|::Identifier = |ids|::source_name(1u32, 0u64, 0u64, 3u64);
+            let parts: [|ids|::Identifier; 1] = [|ids|::source_name(1u32, 0u64, 3u64, 7u64)];
+            check(|authored|::select_dynamic("depcore", 0, 1, root, @parts[..], 0, @mutable imports, |authored|::Scope::Build, @packages[..], @edges[..], ""));
+            let pending: @[|authored|::PendingPackage] = |dyn|::as_slice::<|authored|::PendingPackage>(@imports.packages);
+            check(pending.length > 0);
+            let first: |authored|::PendingPackage = pending[0];
+            check(|dyn|::resize_fill_in_place::<|authored|::PendingPackage>(@mutable imports.packages, 2048, first));
+            imports.header.package_count = 2048;
+            check(|authored|::select_dynamic("depcore", 0, 1, root, @parts[..], 2048, @mutable imports, |authored|::Scope::Build, @packages[..], @edges[..], ""));
+            let grown: @[|authored|::PendingPackage] = |dyn|::as_slice::<|authored|::PendingPackage>(@imports.packages);
+            check(imports.header.package_count == 2049 && grown.length >= 2049 && grown[0].ordinal == 0 && grown[2048].ordinal == 2048);
+            imports.header.package_count = grown.length +| 1;
+            check(!|authored|::reserve_request(@mutable imports, 7, true));
+            |authored|::release_dynamic_entry_imports(move imports);
+        }
+    }
+
+    machine fill_owners(
+        owners: @mutable [u64],
+        index: u64
+    )
+        requires index <= owners.length
+        terminates by owners.length - index {
+        transition index < owners.length {
+            false -> {},
+            true -> {
+                owners[index] = index;
+                fill_owners(owners, index + 1u64)
+            }
+        }
     }
 }
 

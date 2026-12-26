@@ -26,6 +26,7 @@ machine build(
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../facade/build_inputs" }));
     _ = builder.tests.group::<|locals|::LocalSourceTests::run>();
+    _ = builder.tests.group::<|locals|::LocalSourceTests::growth>();
     _ = builder.tests.group::<|test|::BuildExecutionInputsTests::run>();
     _ = builder.tests.group::<|checked_units|::CheckedUnitsTests::run>();
     _ = builder.tests.group::<|successors|::SuccessorTests::run>();

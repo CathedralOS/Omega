@@ -5,7 +5,7 @@
 // Validates projection domain/algebra/fingerprint headers, direct single-pass
 // ASCII decimal natural parsing (no leading zeros, no UTF-8/string parser
 // overhead), unsigned/address scalar embedding admissibility, expression
-// depth ceilings (`<= 256`), and monotonic interval-set ordering.
+// path bounds, and monotonic interval-set ordering.
 
 public const ALGEBRA_COUNTED_QUANTITY: u8 = 0u8;
 public const ALGEBRA_INTERVAL_SET: u8 = 1u8;
@@ -19,8 +19,6 @@ public const PROJ_MALFORMED_DECIMAL: u64 = 2u64;
 public const PROJ_BAD_EMBEDDING: u64 = 3u64;
 public const PROJ_DEPTH_EXCEEDED: u64 = 4u64;
 public const PROJ_UNORDERED_INTERVAL: u64 = 5u64;
-
-public const MAX_PROJECTION_DEPTH: u64 = 256u64;
 
 public data ProjectionHeaderRow [copy] {
     decl_domain_id: u64;
@@ -57,10 +55,13 @@ public machine validate_projection_header(
     }
 }
 
+// Depth is zero-based. A simple path in an expression with node_count
+// nodes has fewer than node_count edges, including the root at depth zero.
 public machine check_expression_depth(
-    depth: u64
+    depth: u64,
+    node_count: u64
 ) -> u64 {
-    match depth > MAX_PROJECTION_DEPTH {
+    match depth >= node_count {
         true -> PROJ_DEPTH_EXCEEDED,
         false -> PROJ_OK
     }

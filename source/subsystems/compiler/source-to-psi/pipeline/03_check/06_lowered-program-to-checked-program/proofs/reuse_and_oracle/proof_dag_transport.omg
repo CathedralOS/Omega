@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Proof DAG transport using `TransportedProofIndex`.
 
 use transport_and_oracle_tables.omg as tables;
@@ -1855,36 +1856,50 @@ public machine local_transport_proof_dag(
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
     ensures result.counts.transport_index_entry_count <= transport_entries.length {
-    mutable work_stack: [|model|::WorkFrame; 64];
-    transport_proof_dag_slice(
-        policy,
-        instantiation,
-        specialization_values,
-        call_actuals,
-        explicit_values,
-        explicit_assumptions,
-        explicit_axioms,
-        source_terms,
-        source_maths,
-        source_props,
-        source_prop_children,
-        source_proofs,
-        source_proof_children,
-        source_def_axioms,
-        source_lit_axioms,
-        root_proof_index,
-        dest_terms,
-        dest_maths,
-        dest_props,
-        dest_prop_children,
-        dest_proofs,
-        dest_proof_children,
-        dest_def_axioms,
-        dest_lit_axioms,
-        transport_entries,
-        transport_buckets,
-        counts,
-        @mutable work_stack[..],
-        |model|::MAX_TRANSPORT_WORK_STEPS
-    )
+    let slots: u64 = (source_terms.length +| source_maths.length +| source_props.length +| source_prop_children.length +| source_proofs.length +| source_proof_children.length +| source_def_axioms.length +| source_lit_axioms.length +| 1u64) *| 3u64;
+    transition |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+        |dyn|::CreateOutcome::Failed -> {
+            |model|::NodeTransportResult {
+                status: |model|::STATUS_CAPACITY_EXCEEDED,
+                result_node_index: |model|::INVALID_INDEX,
+                counts: counts
+            }
+        },
+        |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
+            mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
+            let outcome: |model|::NodeTransportResult = transport_proof_dag_slice(
+                policy,
+                instantiation,
+                specialization_values,
+                call_actuals,
+                explicit_values,
+                explicit_assumptions,
+                explicit_axioms,
+                source_terms,
+                source_maths,
+                source_props,
+                source_prop_children,
+                source_proofs,
+                source_proof_children,
+                source_def_axioms,
+                source_lit_axioms,
+                root_proof_index,
+                dest_terms,
+                dest_maths,
+                dest_props,
+                dest_prop_children,
+                dest_proofs,
+                dest_proof_children,
+                dest_def_axioms,
+                dest_lit_axioms,
+                transport_entries,
+                transport_buckets,
+                counts,
+                |dyn|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
+                |model|::transport_steps(slots)
+            );
+            |dyn|::release::<|model|::WorkFrame>(move work_stack);
+            outcome
+        }
+    }
 }

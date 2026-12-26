@@ -5408,7 +5408,8 @@ machine accept_child(
                             // Retain this package's selections once, before visiting its dependencies.
                             let length: u64 = |children|::package_length(result);
                             match length > 0 && length <= child.execution.product_text.length && !child.query.inputs.packages.requires_admission
-                                    && (child.execution.dependencies.providers.count != 0 || child.execution.dependencies.native.count != 0) && !capture_child_selections_for(
+                                    && (child.execution.dependencies.providers.count != 0 || child.execution.dependencies.native.count != 0 || child.execution.dependencies.host.roots.unsafe_enables != 0)
+                                    && !capture_child_selections_for(
                                     child.used_retained_prelude,
                                     |acquisition|::package_identity(@cursor_copy, @child.execution.product_text[..length]),
                                     target,
@@ -6614,6 +6615,19 @@ machine admit_reach(
 ) -> bool8
     reaches |process|::StandardError + |vm|::OsPageMemory {
     let result: |reach|::Result = |plan_core|::product_reach(packages, packages_bufs, registered, product, product_checked, scratch);
+    report_reach(command, path, packages, packages_bufs, product.slot.owner, product_checked, result)
+}
+
+machine report_reach(
+    command: SourceCommand,
+    path: @[u8],
+    packages: @|packages|::Closure,
+    packages_bufs: @|packages|::ClosureBuffers,
+    target: u8,
+    product_checked: @|frontend|::Stage06Workspace,
+    result: |reach|::Result
+) -> bool8
+    reaches |process|::StandardError {
     transition result {
         |reach|::Result::Admitted -> true,
         |reach|::Result::Unresolved -> fail_child(command, path, "unresolved Product dependency reach"),
@@ -6623,7 +6637,7 @@ machine admit_reach(
                 "boundary requirement `",
                 spelling(@product_checked.resolved, member),
                 "` has no provider on target `",
-                |targets|::profile_target_name(product.slot.owner),
+                |targets|::profile_target_name(target),
                 "`"
             );
             false
@@ -7379,6 +7393,10 @@ machine prepare_test_sources<'a>(
                 build.prefix,
                 frozen,
                 access,
+                match registered {
+                    true -> |plan_core|::RetainedChildren::Present { retained: @buffers.child_selections },
+                    false -> |plan_core|::RetainedChildren::None
+                },
                 @mutable child.query.inputs,
                 @mutable buffers.child_packages,
                 @mutable slabs.query,
@@ -7436,6 +7454,7 @@ machine close_test_package<'a>(
                 |local|::PlanResult::InvalidDependencies { reason } -> fail_child(build.command, build.display_path, |plan_core|::child_reason(reason)),
                 |local|::PlanResult::Invalid { status } -> fail_child(build.command, build.display_path, |planner|::plan_status_message(status)),
                 |local|::PlanResult::NeedsPackages -> {
+                    let first_service: u64 = child.query.inputs.packages.ceilings.count;
                     let status: |packages|::Status = |packages|::finish_test_package(
                         @mutable child.query.inputs.packages,
                         @mutable buffers.child_packages,
@@ -7444,16 +7463,21 @@ machine close_test_package<'a>(
                         @buffers.root_session.host_bufs,
                         @buffers.root_session.activation,
                         @buffers.child_candidates,
+                        |db|::as_slice::<|provenance|::PackageKeyIdentity>(@buffers.child_selections.packages),
                         @mutable planning.validated,
                         @buffers.product_plan
                     );
                     transition {
                         child.query.inputs.packages.requires_admission ->
                             fail_child(build.command, build.display_path, |packages|::admission_reason_message(child.query.inputs.packages.admission_reason)),
+                        status in |packages|::Status::Cycle -> fail_child(build.command, build.display_path, "cyclic package dependency"),
+                        status in |packages|::Status::Capacity -> fail_child(build.command, build.display_path, "package dependencies exceed hosted storage"),
                         !(status in |packages|::Status::Closed) || !|packages|::readable(@child.query.inputs.packages, @buffers.child_packages) ->
                             fail_child(build.command, build.display_path, "registered test package requires a closed graph of ordinary dependencies"),
                         !|provenance|::package_key_eq(file.package_identity, |packages|::identity(@child.query.inputs.packages, @buffers.child_packages, 0)) ->
                             fail_child(build.command, build.display_path, "registered test package does not match its Build issuer"),
+                        !|build_sources|::capture_services(inputs, inputs_pool, @build_workspace.parsed.roots, @mutable child.query.inputs.packages, @mutable buffers.child_packages, first_service) ->
+                            fail_child(build.command, build.display_path, "invalid dependency service import"),
                         _ -> {
                             execution.dependencies.groups.package = |registrations|::CheckedPackage {
                                 issuer: execution.dependencies.host.registrations.owner.activation_id,
@@ -7499,7 +7523,7 @@ machine select_registered_imports(
 }
 
 // Prepare the local Product page referenced by registered Build test groups.
-machine prepare_registered_test_product<'library>(
+machine prepare_registered_test_product<'library, 'children>(
     command: SourceCommand,
     display_path: @[u8],
     inputs: @|build_sources|::Workspace,
@@ -7510,6 +7534,7 @@ machine prepare_registered_test_product<'library>(
     prefix: @[u8],
     frozen: bool8,
     access: |hosted_sources|::Access<'library>,
+    retained_children: |plan_core|::RetainedChildren<'children>,
     pages: @mutable |build_sources|::Workspace,
     packages_bufs: @mutable |packages|::ClosureBuffers,
     page_slabs: @mutable |page_slabs|::PageStorage,
@@ -7576,13 +7601,30 @@ machine prepare_registered_test_product<'library>(
                                 @captured_bytes[..path.len],
                                 prefix,
                                 inventory,
-                                |plan_core|::RetainedChildren::None,
+                                retained_children,
                                 RootProviders::None,
                                 pages,
                                 packages_bufs,
                                 page_slabs,
                                 product_checked
                             );
+                            match loaded in |plan_core|::SourceCheck::Pending && retained_children in |plan_core|::RetainedChildren::Present {
+                                true -> {
+                                    let count: u64 = pages.packages.ceilings.count;
+                                    match |plan_core|::bind_services(
+                                            pages,
+                                            packages_bufs,
+                                            |page_slabs|::slice_resolved(@page_slabs.additional_bindings),
+                                            @product_checked.resolved,
+                                            0,
+                                            count
+                                        ) != count || !bind_test_children(retained_children, pages, packages_bufs, page_slabs, product_checked) {
+                                        true -> |ir|::record_refusal(@mutable product_checked.lowered, |ir|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
                             let check: |plan_core|::SourceCheck = check_lowered_product(
                                 loaded,
                                 source,
@@ -7625,6 +7667,31 @@ machine prepare_registered_test_product<'library>(
                 }
             }
         }
+    }
+}
+
+// Adapter specialization replaces the lowered program. Bind the retained
+// selections to each new program before asking the checker for a verdict.
+machine bind_test_children<'children>(
+    children: |plan_core|::RetainedChildren<'children>,
+    pages: @|build_sources|::Workspace,
+    packages_bufs: @|packages|::ClosureBuffers,
+    slabs: @|page_slabs|::PageStorage,
+    checked: @mutable |frontend|::Stage06Workspace
+) -> bool8 {
+    match children {
+        |plan_core|::RetainedChildren::None -> false,
+        |plan_core|::RetainedChildren::Present { retained } ->
+            |child_selections|::bind(
+                retained,
+                |build_sources|::product_view(pages, @slabs.scratch.sources),
+                packages_bufs,
+                |page_slabs|::slice_resolved(@slabs.additional_bindings),
+                |page_slabs|::slice_bytes(@slabs.product_pool),
+                @checked.resolved,
+                @checked.typed,
+                @mutable checked.lowered
+            )
     }
 }
 
@@ -7776,10 +7843,17 @@ machine prepare_test_run<'a>(
                                 @slabs.query.prepared_pages,
                                 parsed_scratch
                             );
+                            let registered: bool8 = execution.dependencies.groups.package.issuer != 0;
+                            let retained: |plan_core|::RetainedChildren = match registered {
+                                true -> |plan_core|::RetainedChildren::Present { retained: @buffers.child_selections },
+                                false -> |plan_core|::RetainedChildren::None
+                            };
                             let ready: |test_entries|::DiscoveryOutcome = match {
                                 !(discovery in |test_entries|::DiscoveryOutcome::Ready) -> discovery,
-                                !prepare_adapters(roster, @mutable child.query.inputs, @mutable slabs.query, product, @mutable slabs.bound_checked, parsed_scratch) ->
+                                !prepare_adapters(roster, retained, @buffers.child_packages, @mutable child.query.inputs, @mutable slabs.query, product, @mutable slabs.bound_checked, parsed_scratch) ->
                                     |test_entries|::DiscoveryOutcome::AdapterRefused,
+                                registered && !admit_test_dependencies(build, roster, @child.query.inputs.packages, @buffers.child_packages, @slabs.bound_checked, |publication_api|::target_input_mut(@mutable child.publication.publication)) ->
+                                    |test_entries|::DiscoveryOutcome::DiscoveryFailed,
                                 _ -> |registered_plan|::report(roster, route, build.target, execution, @buffers.root_session.group_names, @slabs.bound_checked)
                             };
                             match ready in |test_entries|::DiscoveryOutcome::Ready {
@@ -7805,10 +7879,80 @@ machine prepare_test_run<'a>(
     }
 }
 
+// The final verdict belongs to the specialized program. Start at the
+// fixture when one was selected, just as test publication does.
+machine admit_test_dependencies<'a>(
+    build: RegisteredBuild<'a>,
+    plan: @|roster|::Plan,
+    packages: @|packages|::Closure,
+    buffers: @|packages|::ClosureBuffers,
+    checked: @|frontend|::Stage06Workspace,
+    scratch: @mutable |canonical|::CanonicalPublishInput
+) -> bool8
+    reaches |process|::StandardError + |vm|::OsPageMemory {
+    let count: u64 = plan.count;
+    transition {
+        count > plan.tests.length || !|packages|::readable(packages, buffers) -> false,
+        count == 0 -> true,
+        (|verdict|::program_unsafe_atoms_union(@checked.verdict) & (packages.enabled_unsafe_atoms ^ 15u8)) != 0u8 ->
+            fail_child(build.command, build.display_path, "registered test uses unauthorized unsafe operations"),
+        _ ->
+            match |db|::allocate_zeroed::<u64>(count) {
+                |db|::CreateOutcome::<u64>::Failed -> fail_child(build.command, build.display_path, "cannot allocate registered test entries"),
+                |db|::CreateOutcome::<u64>::Ok { buffer as owned } -> {
+                    mutable entries: |db|::DynamicBuffer<u64> = move owned;
+                    let result: |reach|::Result = match select_entries(@plan.tests[..count], checked, |db|::as_mut_slice::<u64>(@mutable entries), 0) {
+                        false -> |reach|::Result::Unresolved,
+                        true ->
+                            |reach|::check_entries(
+                                packages,
+                                buffers,
+                                |reach|::Selection { registered: true, target: build.target },
+                                @checked.lowered,
+                                @checked.verdict,
+                                |db|::as_slice::<u64>(@entries),
+                                scratch
+                            )
+                    };
+                    |db|::release::<u64>(move entries);
+                    report_reach(build.command, build.display_path, packages, buffers, build.target, checked, result)
+                }
+            }
+    }
+
+    machine select_entries(
+        tests: @[|roster|::Test],
+        checked: @|frontend|::Stage06Workspace,
+        entries: @mutable [u64],
+        index: u64
+    ) -> bool8
+        requires index <= tests.length
+        terminates by tests.length - index {
+        transition {
+            index == tests.length -> entries.length == tests.length,
+            index >= entries.length -> false,
+            _ -> {
+                let test: |roster|::Test = tests[index];
+                let spec: u32 = match test.adapter == 0 {
+                    true -> |prep|::find_monomorphic_spec(@checked.prepared.specs, test.symbol),
+                    false -> |adapter_requests|::specialization(@checked.prepared, test.adapter, test.symbol)
+                };
+                entries[index] = |ir|::find_machine_by_spec(@checked.lowered, spec) as u64;
+                transition entries[index] == 0 {
+                    true -> false,
+                    false -> select_entries(tests, checked, entries, index + 1)
+                }
+            }
+        }
+    }
+}
+
 // Specialize only selected pairs. Keep the captured Product and its
 // typing pages, then rerun ordinary preparation, lowering and checking.
-machine prepare_adapters(
+machine prepare_adapters<'children>(
     plan: @|roster|::Plan,
+    children: |plan_core|::RetainedChildren<'children>,
+    packages_bufs: @|packages|::ClosureBuffers,
     pages: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |bound|::Workspace,
@@ -7828,6 +7972,8 @@ machine prepare_adapters(
                     mutable requests_buf: |db|::DynamicBuffer<|adapter_requests|::Request> = move owned_requests;
                     let ok: bool8 = prepare_adapters_with_requests(
                         plan,
+                        children,
+                        packages_bufs,
                         pages,
                         slabs,
                         product,
@@ -7842,8 +7988,10 @@ machine prepare_adapters(
     }
 }
 
-machine prepare_adapters_with_requests(
+machine prepare_adapters_with_requests<'children>(
     plan: @|roster|::Plan,
+    children: |plan_core|::RetainedChildren<'children>,
+    packages_bufs: @|packages|::ClosureBuffers,
     pages: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |bound|::Workspace,
@@ -7865,6 +8013,7 @@ machine prepare_adapters_with_requests(
         !(|plan_core|::load_entry_from_slabs(@pages.entry_binding, @slabs.typed_pages, @slabs.prepared_pages, product_checked) in |plan_core|::SourceCheck::Pending) ->
             false,
         !|ir|::is_ok(@product_checked.lowered) -> false,
+        children in |plan_core|::RetainedChildren::Present && !bind_test_children(children, pages, packages_bufs, slabs, product_checked) -> false,
         _ -> {
             transition check_in_fresh_scratch(product_checked) {
                 ScratchCheck::AllocationFailed -> false,

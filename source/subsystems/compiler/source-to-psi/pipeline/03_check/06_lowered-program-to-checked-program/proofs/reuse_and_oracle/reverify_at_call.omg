@@ -218,7 +218,90 @@ machine reverify_at_call_transport(
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
     ensures result.counts.transport_index_entry_count <= transport_entries.length {
-    mutable dummy_state: |model|::InstantiationState = |terms_and_equality|::instantiation_state_new(0u64, 0u64, 0u64);
+    transition |terms_and_equality|::instantiation_state_new(0u64, 0u64, 0u64) {
+        |terms_and_equality|::CreateState::Failed -> reverify_at_call_err(|model|::STATUS_CAPACITY_EXCEEDED, counts),
+        |terms_and_equality|::CreateState::Ready { state as dummy_state } -> {
+            let outcome: |model|::ReverifyAtCallResult = reverify_at_call_transport_with_state(
+                @dummy_state,
+                caller_values,
+                call_scalar_actuals,
+                callee_terms,
+                callee_maths,
+                callee_props,
+                callee_prop_children,
+                callee_requires,
+                callee_ensures_prop,
+                saved_proofs,
+                saved_proof_children,
+                saved_def_axioms,
+                saved_lit_axioms,
+                saved_root_proof_index,
+                dest_terms,
+                dest_maths,
+                dest_props,
+                dest_prop_children,
+                dest_proofs,
+                dest_proof_children,
+                dest_def_axioms,
+                dest_lit_axioms,
+                out_requires_props,
+                transport_entries,
+                transport_buckets,
+                counts
+            );
+            |terms_and_equality|::release_state(move dummy_state);
+            outcome
+        }
+    }
+}
+
+machine reverify_at_call_transport_with_state(
+    dummy_state: @|model|::InstantiationState,
+    caller_values: @[|model|::ValueTableRow],
+    call_scalar_actuals: @[u64],
+    callee_terms: @[|model|::ScalarTermNode],
+    callee_maths: @[|model|::IntegerMathTermNode],
+    callee_props: @[|model|::PropositionNode],
+    callee_prop_children: @[u64],
+    callee_requires: @[u64],
+    callee_ensures_prop: u64,
+    saved_proofs: @[|model|::ProofNodeRecord],
+    saved_proof_children: @[u64],
+    saved_def_axioms: @[u64],
+    saved_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
+    saved_root_proof_index: u64,
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
+    dest_prop_children: @mutable [u64],
+    dest_proofs: @mutable [|model|::ProofNodeRecord],
+    dest_proof_children: @mutable [u64],
+    dest_def_axioms: @mutable [u64],
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
+    out_requires_props: @mutable [u64],
+    transport_entries: @mutable [|tables|::TransportedProofEntry],
+    transport_buckets: @mutable [u32],
+    counts: |model|::ArenaCounts
+) -> |model|::ReverifyAtCallResult
+    requires callee_requires.length <= out_requires_props.length
+    requires counts.scalar_term_count <= dest_terms.length
+    requires counts.math_term_count <= dest_maths.length
+    requires counts.proposition_count <= dest_props.length
+    requires counts.prop_child_count <= dest_prop_children.length
+    requires counts.proof_node_count <= dest_proofs.length
+    requires counts.proof_child_count <= dest_proof_children.length
+    requires counts.def_axiom_count <= dest_def_axioms.length
+    requires counts.lit_axiom_count <= dest_lit_axioms.length
+    requires counts.transport_index_entry_count <= transport_entries.length
+    ensures result.counts.scalar_term_count <= dest_terms.length
+    ensures result.counts.math_term_count <= dest_maths.length
+    ensures result.counts.proposition_count <= dest_props.length
+    ensures result.counts.prop_child_count <= dest_prop_children.length
+    ensures result.counts.proof_node_count <= dest_proofs.length
+    ensures result.counts.proof_child_count <= dest_proof_children.length
+    ensures result.counts.def_axiom_count <= dest_def_axioms.length
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
+    ensures result.counts.transport_index_entry_count <= transport_entries.length {
     mutable empty_explicit_vals: [|model|::ExplicitValueMapping; 1];
     mutable empty_explicit_assumptions: [|model|::ExplicitAssumptionSubstitution; 1];
     mutable empty_explicit_axioms: [|model|::ExplicitAxiomMapping; 1];
@@ -239,7 +322,7 @@ machine reverify_at_call_transport(
     };
     let moved_goal: |model|::NodeTransportResult = |term_transport|::local_transport_proposition(
         call_policy,
-        @dummy_state,
+        dummy_state,
         caller_values,
         call_scalar_actuals,
         @empty_explicit_vals[0u64..0u64],
@@ -259,7 +342,7 @@ machine reverify_at_call_transport(
         true -> {
             let moved_reqs: |model|::NodeTransportResult = transport_callee_requires_list_step(
                 call_policy,
-                @dummy_state,
+                dummy_state,
                 caller_values,
                 call_scalar_actuals,
                 @empty_explicit_vals[0u64..0u64],
@@ -302,7 +385,7 @@ machine reverify_at_call_transport(
                 true -> {
                     let moved_proof: |model|::NodeTransportResult = |proof_dag_transport|::local_transport_proof_dag(
                         call_policy,
-                        @dummy_state,
+                        dummy_state,
                         caller_values,
                         call_scalar_actuals,
                         @empty_explicit_vals[0u64..0u64],

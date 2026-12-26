@@ -163,8 +163,8 @@ public machine test_stage06_subsystems()
     ));
 
     // 3. obligations
-    require_ok(|s6_obligations|::formation_check_expression_depth(256) == 0);
-    require_ok(|s6_obligations|::formation_check_expression_depth(257) != 0);
+    require_ok(|s6_obligations|::formation_check_expression_depth(512u64, 513u64) == 0);
+    require_ok(|s6_obligations|::formation_check_expression_depth(512u64, 512u64) != 0);
 
     // 4. proofs/equality
     require_ok(|s6_eq|::summands_within_budget(|s6_eq|::SummandCountResult { ok: true, count: 4 }, 8));

@@ -213,8 +213,17 @@ public machine test_summands_counting_and_budget_guard()
         @mutable eq_stack[..]
     );
     assert_true(r_both.ok && r_both.count == 6u64);
-    assert_true(|rear|::summands_within_budget(r_both, |rear|::MAX_SUMMANDS));
+    assert_true(|rear|::summands_within_budget(r_both, 6u64));
     assert_true(!|rear|::summands_within_budget(r_both, 5u64));
+
+    // Three copies of the six-summand product expand to 216 summands.
+    nodes[15u64] = make_app(1u64, 14u64);
+    nodes[16u64] = make_app(15u64, 14u64);
+    nodes[17u64] = make_app(15u64, 16u64);
+    let expanded: |rear|::SummandCountResult = |ds|::local_count_summands(@nodes[..], 18u64, 1u64, 0u64, |rear|::EXPAND_BOTH, 17u64);
+    assert_true(expanded.ok && expanded.count == 216u64);
+    assert_true(|rear|::summands_within_budget(expanded, 216u64));
+    assert_true(!|rear|::summands_within_budget(expanded, 215u64));
 }
 
 public machine test_expansion_attempts_one_way_and_mutual()
