@@ -5398,8 +5398,8 @@ machine select_child(
                         requester,
                         root,
                         base_dir,
-                        @child.scopes,
-                        @buffers.child_scopes,
+                        @mutable child.scopes,
+                        @mutable buffers.child_scopes,
                         @mutable child.execution.product_text[..],
                         |hosted|::HostTarget::profile(),
                         "",
@@ -5414,26 +5414,41 @@ machine select_child(
                         @mutable buffers.child_candidates,
                         @mutable buffers.cursor_spellings
                     );
-                    let issuer_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(issuer_bufs);
-                    let issuer_text: @[u8] = |requests|::text_slice(issuer_bufs);
-                    let position: u64 = match slot < issuer_deps.length {
-                        true -> issuer_deps[slot].locator.offset,
-                        false -> issuer_text.length
-                    };
-                    let length: u64 = match slot < issuer_deps.length {
-                        true -> issuer_deps[slot].locator.length,
-                        false -> 0u64
-                    };
-                    match {
-                        selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled || selected in |acquisition|::Result::Reused -> {},
-                        slot >= issuer_deps.length || position > issuer_text.length || length > issuer_text.length - position -> {
-                            _ = fail_child(command, path, invalid);
-                        },
-                        _ -> {
-                            _ = fail_child(command, @issuer_text[position..position + length], capture_error(selected));
-                        }
+                    match selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled || selected in |acquisition|::Result::Reused {
+                        true -> {},
+                        false -> report_capture_failure(command, path, issuer_bufs, slot, selected, invalid)
                     };
                     selected
+                }
+            }
+        }
+    }
+}
+
+machine report_capture_failure(
+    command: SourceCommand,
+    path: @[u8],
+    issuer: @|requests|::HostBuffers,
+    slot: u64,
+    selected: |acquisition|::Result,
+    invalid: @[u8]
+)
+    reaches |process|::StandardError {
+    let dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(issuer);
+    let text: @[u8] = |requests|::text_slice(issuer);
+    transition slot >= dependencies.length {
+        true -> {
+            _ = fail_child(command, path, invalid);
+        },
+        false -> {
+            let start: u64 = dependencies[slot].locator.offset;
+            let length: u64 = dependencies[slot].locator.length;
+            transition start > text.length || length > text.length - start {
+                true -> {
+                    _ = fail_child(command, path, invalid);
+                },
+                false -> {
+                    _ = fail_child(command, @text[start..start + length], capture_error(selected));
                 }
             }
         }

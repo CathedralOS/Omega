@@ -4,6 +4,8 @@
 // consumes its own acquisition cursor and checks its own registration batch.
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {omega}/language/core/collections/byte_observation.omg as observation;
+use host/dependencies/dependency_requests.omg as requests;
 use activation/receiver_inputs.omg as receiver;
 use host/dependencies/staged_children.omg as children;
 use {source_admission}/custody.omg;
@@ -14,12 +16,15 @@ use {wire}/codec_bytes.omg as bytes;
 public data Key [copy] {
     case Unavailable;
     case Captured(installed: bool8, identity: [u8; 32], capture: [u8; 32]);
+    case Entry(identity: [u8; 32], source: |views|::FieldSpan);
 }
 
 public data Declaration [copy] {
     installed: bool8;
     identity: [u8; 32];
     capture: [u8; 32];
+    source: |views|::FieldSpan;
+    previous: u64;
     result: |receiver|::Invocation;
     name: |views|::FieldSpan;
 }
@@ -30,6 +35,7 @@ public data Table {
 }
 
 public data Buffers [linear] {
+    heads: |db|::DynamicBuffer<u64>;
     rows: |db|::DynamicBuffer<Declaration>;
     text: |db|::DynamicBuffer<u8>;
 }
@@ -50,7 +56,18 @@ public machine allocate_buffers(
                     |db|::release::<Declaration>(move rows);
                     BuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::<u8>::Ok { buffer as text } -> BuffersOutcome::Ok { buffers: Buffers { rows: move rows, text: move text } }
+                |db|::CreateOutcome::<u8>::Ok { buffer as text } ->
+                    match |db|::allocate::<u64>(0u64) {
+                        |db|::CreateOutcome::<u64>::Failed -> {
+                            |db|::release::<u8>(move text);
+                            |db|::release::<Declaration>(move rows);
+                            BuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<u64>::Ok { buffer as heads } ->
+                            BuffersOutcome::Ok {
+                                buffers: Buffers { heads: move heads, rows: move rows, text: move text }
+                            }
+                    }
             }
     }
 }
@@ -59,7 +76,8 @@ public machine release_buffers(
     buffers: Buffers
 )
     reaches |os_vm|::OsPageMemory {
-    let { rows, text } = move buffers;
+    let { heads, rows, text } = move buffers;
+    |db|::release::<u64>(move heads);
     |db|::release::<u8>(move text);
     |db|::release::<Declaration>(move rows);
 }
@@ -70,6 +88,7 @@ public machine reset(
 ) {
     table.count = 0;
     table.used = 0;
+    |db|::clear::<u64>(@mutable buffers.heads);
     |db|::clear::<Declaration>(@mutable buffers.rows);
     |db|::clear::<u8>(@mutable buffers.text);
 }
@@ -146,56 +165,233 @@ public data Lookup [copy] {
     case Found(result: |receiver|::Invocation);
 }
 
+// The issuer owns Product ceilings. Only live execution grants and child
+// arguments make a registration ineligible for the empty-input traversal.
+// Frozen libraries take the supplied-library route outside this walk.
+public machine empty_backing(
+    request: @|requests|::Dependency,
+    argument_count: u64,
+    argument_bytes: u64
+) -> bool8 {
+    argument_count == 0 && argument_bytes == 0 && !request.inherit_network && request.program_count == 0 && request.remap_count == 0
+}
+
+// A digest selects a bucket, never a declaration. One-based links point
+// strictly backwards, so a bad link cannot silently convert a hit to a miss.
+machine bucket(
+    identity: @[u8; 32],
+    length: u64
+) -> u64
+    requires length != 0 {
+    |observation|::load_u64_le(@identity[..], 0) % length
+}
+
+machine link(
+    rows: @mutable [Declaration],
+    heads: @mutable [u64],
+    index: u64
+) -> bool8 {
+    transition {
+        index >= rows.length || heads.length == 0 -> false,
+        _ -> {
+            let slot: u64 = bucket(@rows[index].identity, heads.length);
+            transition {
+                slot >= heads.length || heads[slot] > index -> false,
+                _ -> {
+                    rows[index].previous = heads[slot];
+                    heads[slot] = index + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Double at load one. Growth rebuilds only the dense links and leaves
+// pending source spans and completed declarations at their original offsets.
+machine reserve_index(
+    buffers: @mutable Buffers,
+    count: u64
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
+    transition {
+        count > buffers.rows.length || count > buffers.heads.length -> false,
+        count < buffers.heads.length -> true,
+        _ -> {
+            let length: u64 = match count == 0 {
+                true -> 1u64,
+                false -> count +| count
+            };
+            transition {
+                length <= count || !|db|::ensure_capacity_in_place::<u64>(@mutable buffers.heads, length) -> false,
+                _ -> {
+                    |db|::clear::<u64>(@mutable buffers.heads);
+                    |db|::resize_zeroed_in_place::<u64>(@mutable buffers.heads, length) && rebuild(
+                        |db|::as_mut_slice::<Declaration>(@mutable buffers.rows),
+                        |db|::as_mut_slice::<u64>(@mutable buffers.heads),
+                        count,
+                        0
+                    )
+                }
+            }
+        }
+    }
+
+    machine rebuild(
+        rows: @mutable [Declaration],
+        heads: @mutable [u64],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires index <= count
+        terminates by count - index {
+        transition {
+            index == count -> true,
+            !link(rows, heads, index) -> false,
+            _ -> rebuild(rows, heads, count, index + 1)
+        }
+    }
+}
+
 public machine lookup(
     table: @Table,
     buffers: @Buffers,
     key: Key,
     output: @mutable [u8]
 ) -> Lookup {
-    let rows_slice: @[Declaration] = |db|::as_slice::<Declaration>(@buffers.rows);
-    let text_slice: @[u8] = |db|::as_slice::<u8>(@buffers.text);
     transition key {
         Key::Unavailable -> Lookup::Missing,
-        Key::Captured { installed, identity, capture } -> {
+        Key::Captured { installed, identity, capture } -> probe(table, buffers, installed, @identity, @capture, "", output),
+        Key::Entry { identity, source } -> {
+            let text: @[u8] = |db|::as_slice::<u8>(@buffers.text);
+            mutable empty: [u8; 32];
             transition {
-                table.used > text_slice.length || table.count > rows_slice.length -> Lookup::Invalid,
-                _ -> find(table, rows_slice, text_slice, installed, @identity, @capture, output, 0)
+                table.used > text.length || source.length == 0 || source.offset > table.used || source.length > table.used - source.offset -> Lookup::Invalid,
+                _ -> probe(table, buffers, false, @identity, @empty, @text[source.offset..source.offset + source.length], output)
+            }
+        }
+    }
+}
+
+machine probe(
+    table: @Table,
+    buffers: @Buffers,
+    installed: bool8,
+    identity: @[u8; 32],
+    capture: @[u8; 32],
+    entry: @[u8],
+    output: @mutable [u8]
+) -> Lookup {
+    let heads: @[u64] = |db|::as_slice::<u64>(@buffers.heads);
+    let rows: @[Declaration] = |db|::as_slice::<Declaration>(@buffers.rows);
+    let text: @[u8] = |db|::as_slice::<u8>(@buffers.text);
+    transition {
+        table.used > text.length || table.count > rows.length || table.count > heads.length -> Lookup::Invalid,
+        table.count == 0 -> Lookup::Missing,
+        _ -> {
+            let slot: u64 = bucket(identity, heads.length);
+            transition {
+                slot >= heads.length || heads[slot] > table.count -> Lookup::Invalid,
+                _ -> find(rows, @text[..table.used], installed, identity, capture, entry, output, heads[slot])
             }
         }
     }
 }
 
 machine find(
-    table: @Table,
-    rows_slice: @[Declaration],
-    text_slice: @[u8],
+    rows: @[Declaration],
+    text: @[u8],
     installed: bool8,
     identity: @[u8; 32],
     capture: @[u8; 32],
+    entry: @[u8],
     output: @mutable [u8],
-    index: u64
+    current: u64
 ) -> Lookup
-    requires index <= table.count
-    terminates by table.count - index {
+    terminates by current {
     let all: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: 32 };
     transition {
-        index == table.count -> Lookup::Missing,
-        index >= rows_slice.length -> Lookup::Invalid,
+        current == 0 -> Lookup::Missing,
+        current > rows.length -> Lookup::Invalid,
         _ -> {
-            let row: Declaration = rows_slice[index];
+            let index: u64 = current - 1;
+            let previous: u64 = rows[index].previous;
             transition {
-                row.installed != installed || !|views|::view_bytes_equal(@row.identity[..], all, @identity[..]) ->
-                    find(table, rows_slice, text_slice, installed, identity, capture, output, index + 1),
-                !|views|::view_bytes_equal(@row.capture[..], all, @capture[..]) -> Lookup::Changed,
+                previous >= current -> Lookup::Invalid,
+                rows[index].installed != installed || !|views|::view_bytes_equal(@rows[index].identity[..], all, @identity[..]) ->
+                    find(rows, text, installed, identity, capture, entry, output, previous),
+                rows[index].source.length != entry.length -> Lookup::Changed,
+                entry.length != 0 && !|views|::view_bytes_equal(text, rows[index].source, entry) -> Lookup::Changed,
+                entry.length == 0 && !|views|::view_bytes_equal(@rows[index].capture[..], all, @capture[..]) -> Lookup::Changed,
                 _ -> {
-                    let position: u64 = row.name.offset;
-                    let size: u64 = row.name.length;
+                    let position: u64 = rows[index].name.offset;
+                    let size: u64 = rows[index].name.length;
+                    let end: u64 = position +| size;
                     transition {
-                        size == 0 || size != |children|::package_length(row.result) || table.used > text_slice.length || position > table.used || size > table.used - position ->
+                        size == 0 || size != |children|::package_length(rows[index].result) || position >= end || end > text.length || end - position != size ->
                             Lookup::Invalid,
-                        !|bytes|::patch_bytes(output, 0, @text_slice[position..position + size]) -> Lookup::Invalid,
-                        _ -> Lookup::Found { result: row.result }
+                        !|bytes|::patch_bytes(output, 0, @text[position..end]) -> Lookup::Invalid,
+                        _ -> Lookup::Found { result: rows[index].result }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Compare a fresh single-file capture directly with its retained bytes.
+// Save the bytes before descending, but publish the key only in remember.
+// With imports, compare the full ordered capture including paths and modes.
+public machine select_path(
+    table: @mutable Table,
+    buffers: @mutable Buffers,
+    request: @|requests|::Dependency,
+    argument_count: u64,
+    argument_bytes: u64,
+    directory: @[u8],
+    pool: @[u8],
+    entry: u64,
+    files: @[|custody|::SourceFile],
+    executable: @[bool8],
+    count: u64,
+    pending: @mutable Key,
+    output: @mutable [u8]
+) -> Lookup
+    reaches |os_vm|::OsPageMemory {
+    $pending = Key::Unavailable;
+    transition {
+        !(request.source in |requests|::Source::Path) || directory.length == 0 || entry == 0 || entry > pool.length -> Lookup::Invalid,
+        !empty_backing(request, argument_count, argument_bytes) -> Lookup::Missing,
+        count != 0 -> {
+            let key: Key = identify(directory, pool, entry, files, executable, count);
+            transition key in Key::Unavailable {
+                true -> Lookup::Invalid,
+                false -> {
+                    let result: Lookup = lookup(table, buffers, key, output);
+                    match result in Lookup::Missing {
+                        true -> {
+                            $pending = key;
+                        },
+                        false -> {}
+                    };
+                    result
+                }
+            }
+        },
+        _ -> {
+            let identity: [u8; 32] = |digest|::content_identity(directory);
+            mutable empty: [u8; 32];
+            let result: Lookup = probe(table, buffers, false, @identity, @empty, @pool[..entry], output);
+            transition {
+                !(result in Lookup::Missing) -> result,
+                table.used != buffers.text.length || !|db|::extend_bytes_in_place(@mutable buffers.text, @pool[..entry]) -> Lookup::Invalid,
+                _ -> {
+                    $pending = Key::Entry {
+                        identity: identity,
+                        source: |views|::FieldSpan { offset: table.used, length: entry }
+                    };
+                    table.used = buffers.text.length;
+                    Lookup::Missing
                 }
             }
         }
@@ -212,36 +408,46 @@ public machine remember(
     text: @[u8]
 ) -> bool8
     reaches |os_vm|::OsPageMemory {
-    let size: u64 = |children|::package_length(result);
-    let next: u64 = table.count;
     transition key {
         Key::Unavailable -> true,
-        Key::Captured { installed, identity, capture } -> {
-            transition {
-                size == 0 || size > text.length -> false,
-                !|db|::ensure_len_zeroed_in_place::<Declaration>(@mutable buffers.rows, next +| 1u64) -> false,
-                !|db|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.text, table.used +| size) -> false,
-                _ -> {
-                    let rows_mut: @mutable [Declaration] = |db|::as_mut_slice::<Declaration>(@mutable buffers.rows);
-                    let text_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable buffers.text);
-                    transition next >= rows_mut.length {
-                        true -> false,
-                        false -> {
-                            let saved: |bytes|::WriteResult = |bytes|::write_bytes(text_mut, table.used, @text[..size]);
-                            transition saved.ok {
-                                false -> false,
-                                true -> {
-                                    rows_mut[next] = Declaration {
-                                        installed: installed,
-                                        identity: identity,
-                                        capture: capture,
-                                        result: result,
-                                        name: |views|::FieldSpan { offset: table.used, length: size }
-                                    };
-                                    table.used = saved.next_pos;
-                                    table.count = next + 1;
-                                    true
-                                }
+        Key::Captured { installed, identity, capture } ->
+            commit(table, buffers, Declaration { installed: installed, identity: identity, capture: capture, result: result,.. }, text),
+        Key::Entry { identity, source } ->
+            source.length != 0 && source.offset <= table.used && source.length <= table.used - source.offset && commit(
+                table,
+                buffers,
+                Declaration { identity: identity, source: source, result: result, .. },
+                text
+            )
+    }
+
+    machine commit(
+        table: @mutable Table,
+        buffers: @mutable Buffers,
+        row: Declaration,
+        text: @[u8]
+    ) -> bool8
+        reaches |os_vm|::OsPageMemory {
+        let size: u64 = |children|::package_length(row.result);
+        let next: u64 = table.count;
+        transition {
+            size == 0 || size > text.length || table.used != buffers.text.length -> false,
+            !reserve_index(buffers, next) -> false,
+            !|db|::ensure_len_zeroed_in_place::<Declaration>(@mutable buffers.rows, next +| 1u64) -> false,
+            !|db|::extend_bytes_in_place(@mutable buffers.text, @text[..size]) -> false,
+            _ -> {
+                let rows: @mutable [Declaration] = |db|::as_mut_slice::<Declaration>(@mutable buffers.rows);
+                transition next >= rows.length {
+                    true -> false,
+                    false -> {
+                        rows[next] = row;
+                        rows[next].name = |views|::FieldSpan { offset: table.used, length: size };
+                        transition link(rows, |db|::as_mut_slice::<u64>(@mutable buffers.heads), next) {
+                            false -> false,
+                            true -> {
+                                table.used = buffers.text.length;
+                                table.count = next + 1;
+                                true
                             }
                         }
                     }

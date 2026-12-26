@@ -1068,3 +1068,210 @@ public machine test_installed_declaration_requires_matching_catalog_and_content(
     |scope|::reset(@mutable buffers.stack, @mutable buffers.scope_buffers, @mutable buffers.packages, @mutable buffers.closure_bufs);
     require_ok(|checked|::lookup(@buffers.stack.completed, @buffers.scope_buffers.completed, key, @mutable output[..]) in |checked|::Lookup::Missing);
 }
+
+// Exercise the issued Product registrations as decoded from dependency::add.
+// Both aliases resolve to the same directory. The first ceiling is reflected,
+// the second stays deferred until the issuer's Product imports are checked.
+machine issue_paths(
+    buffers: @mutable Buffers,
+    network: bool8
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    require_ok(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "OsPageMemory|io|::Print"));
+    buffers.host.roots.service_bytes = 23;
+    buffers.host.roots.catalog.count = 1;
+    buffers.host.roots.catalog.services[0] = |options|::ServiceNode { identity_index: 3, .. };
+    buffers.host.roots.catalog.names[0] = |paths|::PathSpan { offset: 0, len: 12 };
+    require_ok(|db|::push_in_place::<u32>(@mutable buffers.host_bufs.service_ids, 3));
+    require_ok(|db|::push_in_place::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred, |paths|::PathSpan { offset: 12, len: 11 }));
+    require_ok(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 0, "firstlibsecondlib"));
+    buffers.host.used = 17;
+    let edges: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    require_ok(edges.length >= 2);
+    edges[0] = |requests|::Dependency {
+        source: |requests|::Source::Path,
+        alias: |views|::FieldSpan { offset: 0, length: 5 },
+        locator: |views|::FieldSpan { offset: 5, length: 3 },
+        service_count: 1,
+        ..
+    };
+    edges[1] = |requests|::Dependency {
+        source: |requests|::Source::Path,
+        alias: |views|::FieldSpan { offset: 8, length: 6 },
+        locator: |views|::FieldSpan { offset: 14, length: 3 },
+        service_start: 1,
+        deferred_count: 1,
+        inherit_network: network,
+        ..
+    };
+    require_ok(|tickets|::finish(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, true) in |tickets|::Completion::Returned);
+}
+
+machine visit_path(
+    buffers: @mutable Buffers,
+    slot: u64,
+    arguments: u64,
+    eval_count: @mutable u64
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    let edge: |requests|::Dependency = dep_at(@buffers.host_bufs, slot);
+    mutable files: [|custody|::SourceFile; 1];
+    mutable flags: [bool8; 1];
+    mutable pending: |checked|::Key;
+    mutable output: [u8; 3];
+    let selection: |checked|::Lookup = |checked|::select_path(
+        @mutable buffers.stack.completed,
+        @mutable buffers.scope_buffers.completed,
+        @edge,
+        arguments,
+        arguments,
+        "app/lib",
+        "entry",
+        5,
+        @files[..],
+        @flags[..],
+        0,
+        @mutable pending,
+        @mutable output[..]
+    );
+    let child: |receiver|::Invocation = match selection {
+        |checked|::Lookup::Missing -> {
+            $eval_count = $eval_count +| 1;
+            require_ok(|codec|::patch_bytes(@mutable output[..], 0, "lib"));
+            named(|project|::PRODUCT_VARIANT_PACKAGE, 3)
+        },
+        |checked|::Lookup::Found { result } -> result,
+        |checked|::Lookup::Invalid -> {
+            crash Trap;
+        },
+        |checked|::Lookup::Changed -> {
+            crash Trap;
+        }
+    };
+    require_ok(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: 3 }, "lib"));
+    require_ok(|children|::retain_path(
+        @buffers.host,
+        @buffers.host_bufs,
+        slot,
+        marker_at(@buffers.host_bufs, slot),
+        edge.alias,
+        "app",
+        "app/lib",
+        |children|::Member::Unavailable,
+        child,
+        0,
+        @output[..],
+        @mutable buffers.work
+    ) in |children|::Result::Retained);
+    require_ok(|checked|::remember(@mutable buffers.stack.completed, @mutable buffers.scope_buffers.completed, pending, child, @output[..]));
+}
+
+public machine test_one_child_build_preserves_each_product_service_ceiling(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    issue_paths(buffers, false);
+    mutable eval_count: u64 = 0;
+    visit_path(buffers, 0, 0, @mutable eval_count);
+    visit_path(buffers, 1, 0, @mutable eval_count);
+    require_ok(eval_count == 1 && buffers.stack.completed.count == 1);
+    mutable manifest: |planner|::ParsedBuildManifest;
+    |planner|::manifest_init(@mutable manifest);
+    require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
+    let edges: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
+    let services: @[|reach|::ServiceByteSpan] = |planner|::manifest_services_slice(@buffers.manifest_buffers);
+    let text: @[u8] = |planner|::manifest_text_slice(@buffers.manifest_buffers);
+    require_ok(manifest.dependency_count == 2 && manifest.service_count == 2 && edges.length >= 2 && services.length >= 2);
+    require_ok(edges[0].service_end == 1 && edges[1].service_end == 2);
+    require_ok(|views|::view_bytes_equal(text, |views|::FieldSpan { offset: services[0].offset, length: services[0].length }, "OsPageMemory"));
+    require_ok(|views|::view_bytes_equal(
+        text,
+        |views|::FieldSpan { offset: services[1].offset, length: services[1].length },
+        "deferred-product-service(|io|::Print)"
+    ));
+}
+
+public machine test_delegated_network_needs_another_child_build(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    issue_paths(buffers, true);
+    mutable eval_count: u64 = 0;
+    visit_path(buffers, 0, 0, @mutable eval_count);
+    visit_path(buffers, 1, 0, @mutable eval_count);
+    require_ok(eval_count == 2 && buffers.stack.completed.count == 1);
+    mutable edge: |requests|::Dependency = dep_at(@buffers.host_bufs, 0);
+    edge.program_count = 1;
+    require_ok(!|checked|::empty_backing(@edge, 0, 0));
+    edge.program_count = 0;
+    edge.remap_count = 1;
+    require_ok(!|checked|::empty_backing(@edge, 0, 0));
+}
+
+public machine test_different_arguments_need_another_child_build(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    issue_paths(buffers, false);
+    mutable eval_count: u64 = 0;
+    visit_path(buffers, 0, 0, @mutable eval_count);
+    visit_path(buffers, 1, 1, @mutable eval_count);
+    require_ok(eval_count == 2 && buffers.stack.completed.count == 1);
+}
+
+public machine test_changed_entry_is_rejected_after_index_growth_and_collisions(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    issue_paths(buffers, false);
+    mutable eval_count: u64 = 0;
+    visit_path(buffers, 0, 0, @mutable eval_count);
+    mutable identity: [u8; 32];
+    mutable content: [u8; 32];
+    let first: |checked|::Key = |checked|::Key::Captured { installed: true, identity: identity, capture: content };
+    identity[31] = 1;
+    let second: |checked|::Key = |checked|::Key::Captured { installed: true, identity: identity, capture: content };
+    let child: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
+    require_ok(|checked|::remember(@mutable buffers.stack.completed, @mutable buffers.scope_buffers.completed, first, child, "one"));
+    require_ok(|checked|::remember(@mutable buffers.stack.completed, @mutable buffers.scope_buffers.completed, second, child, "two"));
+    mutable output: [u8; 3];
+    require_ok(|checked|::lookup(@buffers.stack.completed, @buffers.scope_buffers.completed, first, @mutable output[..]) in |checked|::Lookup::Found);
+    require_ok(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: 3 }, "one"));
+    require_ok(|checked|::lookup(@buffers.stack.completed, @buffers.scope_buffers.completed, second, @mutable output[..]) in |checked|::Lookup::Found);
+    require_ok(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: 3 }, "two"));
+    let edge: |requests|::Dependency = dep_at(@buffers.host_bufs, 1);
+    mutable files: [|custody|::SourceFile; 1];
+    mutable flags: [bool8; 1];
+    mutable pending: |checked|::Key;
+    require_ok(|checked|::select_path(
+        @mutable buffers.stack.completed,
+        @mutable buffers.scope_buffers.completed,
+        @edge,
+        0,
+        0,
+        "app/lib",
+        "enter",
+        5,
+        @files[..],
+        @flags[..],
+        0,
+        @mutable pending,
+        @mutable output[..]
+    ) in |checked|::Lookup::Changed);
+    require_ok(pending in |checked|::Key::Unavailable);
+    visit_path(buffers, 1, 0, @mutable eval_count);
+    require_ok(eval_count == 1);
+}
