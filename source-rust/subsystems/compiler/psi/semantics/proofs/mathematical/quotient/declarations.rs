@@ -2,41 +2,58 @@
 
 use super::*;
 
-fn is_set_declaration(arena: &mut TermArena) -> Declaration {
-    let identity = || id(v("X"), v("x"), v("y"));
-    let body = pis(
-        [
-            ("x", v("X")),
-            ("y", v("X")),
-            ("p", identity()),
-            ("q", identity()),
-        ],
-        id(identity(), v("p"), v("q")),
+fn is_set_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let x_ty = s.v("X");
+    let x = s.v("x");
+    let y = s.v("y");
+    let p = s.v("p");
+    let q = s.v("q");
+    let identity = s.id(x_ty, x, y);
+    let statement = s.id(identity, p, q);
+    let body = s.pis(
+        [("x", x_ty), ("y", x_ty), ("p", identity), ("q", identity)],
+        statement,
     );
-    theorem(arena, 1, vec![("X", ty(0))], ty(0), body)
+    let u0 = s.ty(0);
+    s.theorem(arena, 1, &[("X", u0)], u0, body)
 }
 
-fn quotient_declaration(arena: &mut TermArena) -> Declaration {
-    let statement = pi_description(sort(carrier_level()));
-    assume(arena, 2, &statement)
+fn quotient_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let carrier = s.sort(carrier_level());
+    let statement = pi_description(s, carrier);
+    s.assume(arena, 2, statement)
 }
 
-fn project_declaration(arena: &mut TermArena) -> Declaration {
-    let statement = pi_description(pi("_", v("A"), quotient_of()));
-    assume(arena, 2, &statement)
+fn project_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let a = s.v("A");
+    let q = quotient_of(s);
+    let arrow = s.pi("_", a, q);
+    let statement = pi_description(s, arrow);
+    s.assume(arena, 2, statement)
 }
 
-fn set_quotient_declaration(arena: &mut TermArena) -> Declaration {
-    let statement = pi_description(is_set(carrier_level(), quotient_of()));
-    assume(arena, 2, &statement)
+fn set_quotient_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let q = quotient_of(s);
+    let set_q = is_set(s, carrier_level(), q);
+    let statement = pi_description(s, set_q);
+    s.assume(arena, 2, statement)
 }
 
-fn sound_declaration(arena: &mut TermArena) -> Declaration {
-    let statement = pi_description(related_pis(
-        "_",
-        id(quotient_of(), project_of(v("a")), project_of(v("b"))),
-    ));
-    assume(arena, 2, &statement)
+fn sound_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let q = quotient_of(s);
+    let a = s.v("a");
+    let b = s.v("b");
+    let proj_a = project_of(s, a);
+    let proj_b = project_of(s, b);
+    let eq = s.id(q, proj_a, proj_b);
+    let body = related_pis(s, "_", eq);
+    let statement = pi_description(s, body);
+    s.assume(arena, 2, statement)
 }
 
 /// Effectivity is consistent only for a propositional equivalence
@@ -45,196 +62,227 @@ fn sound_declaration(arena: &mut TermArena) -> Declaration {
 /// constant relation `λ_ _. Id Two zero one` would let
 /// `effective(x, x, refl)` prove `Id Two zero one`. The quotient type
 /// itself stays indexed only by `A` and `R`, as the spec requires.
-fn effective_declaration(arena: &mut TermArena) -> Declaration {
-    let statement = pi_description(pis(
+fn effective_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let a_ty = s.v("A");
+    let a = s.v("a");
+    let b = s.v("b");
+    let c = s.v("c");
+    let r = s.v("r");
+    let s_var = s.v("s");
+    let rel_ab = related(s, a, b);
+    let rel_aa = related(s, a, a);
+    let rel_ba = related(s, b, a);
+    let rel_bc = related(s, b, c);
+    let rel_ac = related(s, a, c);
+    let rel_eq = s.id(rel_ab, r, s_var);
+    let propositional = s.pis(
+        [("a", a_ty), ("b", a_ty), ("r", rel_ab), ("s", rel_ab)],
+        rel_eq,
+    );
+    let reflexive = s.pi("a", a_ty, rel_aa);
+    let symmetric = related_pis(s, "_", rel_ba);
+    let transitive = s.pis(
         [
-            (
-                "propositional",
-                pis(
-                    [
-                        ("a", v("A")),
-                        ("b", v("A")),
-                        ("r", related(v("a"), v("b"))),
-                        ("s", related(v("a"), v("b"))),
-                    ],
-                    id(related(v("a"), v("b")), v("r"), v("s")),
-                ),
-            ),
-            ("reflexive", pi("a", v("A"), related(v("a"), v("a")))),
-            ("symmetric", related_pis("_", related(v("b"), v("a")))),
-            (
-                "transitive",
-                pis(
-                    [
-                        ("a", v("A")),
-                        ("b", v("A")),
-                        ("c", v("A")),
-                        ("_", related(v("a"), v("b"))),
-                        ("_", related(v("b"), v("c"))),
-                    ],
-                    related(v("a"), v("c")),
-                ),
-            ),
-            ("a", v("A")),
-            ("b", v("A")),
-            (
-                "_",
-                id(quotient_of(), project_of(v("a")), project_of(v("b"))),
-            ),
+            ("a", a_ty),
+            ("b", a_ty),
+            ("c", a_ty),
+            ("_", rel_ab),
+            ("_", rel_bc),
         ],
-        related(v("a"), v("b")),
-    ));
-    assume(arena, 2, &statement)
+        rel_ac,
+    );
+    let q = quotient_of(s);
+    let proj_a = project_of(s, a);
+    let proj_b = project_of(s, b);
+    let proj_eq = s.id(q, proj_a, proj_b);
+    let rest = s.pis(
+        [
+            ("propositional", propositional),
+            ("reflexive", reflexive),
+            ("symmetric", symmetric),
+            ("transitive", transitive),
+            ("a", a_ty),
+            ("b", a_ty),
+            ("_", proj_eq),
+        ],
+        rel_ab,
+    );
+    let statement = pi_description(s, rest);
+    s.assume(arena, 2, statement)
 }
 
-fn transport_declaration(arena: &mut TermArena) -> Declaration {
-    let motive = lam(
-        "y",
-        quotient_of(),
-        lam(
-            "_",
-            id(quotient_of(), project_of(v("a")), v("y")),
-            app(v("P"), v("y")),
-        ),
-    );
-    let mut binders = described(vec![("P", motive_type())]);
-    binders.extend(related_binders("r"));
-    let premise = app(v("P"), project_of(v("a")));
-    let statement = pi("_", premise.clone(), app(v("P"), project_of(v("b"))));
-    let soundness = sound_of(v("a"), v("b"), v("r"));
-    let body = lam(
-        "h",
-        premise,
-        jelim(motive, v("h"), project_of(v("b")), soundness),
-    );
-    theorem(arena, 3, binders, statement, body)
+fn transport_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let q = quotient_of(s);
+    let p_fn = s.v("P");
+    let a = s.v("a");
+    let b = s.v("b");
+    let r = s.v("r");
+    let y = s.v("y");
+    let h = s.v("h");
+    let proj_a = project_of(s, a);
+    let proj_b = project_of(s, b);
+    let py = s.app(p_fn, y);
+    let eq_ay = s.id(q, proj_a, y);
+    let motive_inner = s.lam("_", eq_ay, py);
+    let motive = s.lam("y", q, motive_inner);
+    let m_ty = motive_type(s);
+    let mut binders = described(s, &[("P", m_ty)]);
+    binders.extend(related_binders(s, "r"));
+    let premise = s.app(p_fn, proj_a);
+    let conclusion = s.app(p_fn, proj_b);
+    let statement = s.pi("_", premise, conclusion);
+    let soundness = sound_of(s, a, b, r);
+    let elim = s.jelim(motive, h, proj_b, soundness);
+    let body = s.lam("h", premise, elim);
+    s.theorem(arena, 3, &binders, statement, body)
 }
 
-fn pi_cases(rest: Syntax) -> Syntax {
-    let transported = apps(
-        motive_scheme(QUOTIENT_TRANSPORT),
-        [
-            v("A"),
-            v("R"),
-            v("P"),
-            v("a"),
-            v("b"),
-            v("r"),
-            app(v("d"), v("a")),
-        ],
-    );
-    let sets = pi(
-        "z",
-        quotient_of(),
-        is_set(Level::Parameter(2), app(v("P"), v("z"))),
-    );
-    let respects = id(
-        app(v("P"), project_of(v("b"))),
-        transported,
-        app(v("d"), v("b")),
-    );
-    pis(
-        [
-            ("P", motive_type()),
-            ("sets", sets),
-            ("d", pi("a", v("A"), app(v("P"), project_of(v("a"))))),
-            ("c", related_pis("r", respects)),
-        ],
+fn pi_cases(s: &mut SyntaxArena, rest: Syntax) -> Syntax {
+    let a_ty = s.v("A");
+    let r_rel = s.v("R");
+    let p_fn = s.v("P");
+    let d_fn = s.v("d");
+    let a = s.v("a");
+    let b = s.v("b");
+    let r = s.v("r");
+    let z = s.v("z");
+    let q = quotient_of(s);
+    let proj_a = project_of(s, a);
+    let proj_b = project_of(s, b);
+    let d_a = s.app(d_fn, a);
+    let d_b = s.app(d_fn, b);
+    let transport = motive_scheme(s, QUOTIENT_TRANSPORT);
+    let transported = s.apps(transport, [a_ty, r_rel, p_fn, a, b, r, d_a]);
+    let pz = s.app(p_fn, z);
+    let set_pz = is_set(s, Level::Parameter(2), pz);
+    let sets = s.pi("z", q, set_pz);
+    let p_proj_b = s.app(p_fn, proj_b);
+    let respects = s.id(p_proj_b, transported, d_b);
+    let m_ty = motive_type(s);
+    let p_proj_a = s.app(p_fn, proj_a);
+    let d_ty = s.pi("a", a_ty, p_proj_a);
+    let c_ty = related_pis(s, "r", respects);
+    s.pis(
+        [("P", m_ty), ("sets", sets), ("d", d_ty), ("c", c_ty)],
         rest,
     )
 }
 
-fn related_binders(evidence: &'static str) -> [(&'static str, Syntax); 3] {
-    [
-        ("a", v("A")),
-        ("b", v("A")),
-        (evidence, related(v("a"), v("b"))),
-    ]
+fn related_binders(s: &mut SyntaxArena, evidence: &'static str) -> [(&'static str, Syntax); 3] {
+    let a_ty = s.v("A");
+    let a = s.v("a");
+    let b = s.v("b");
+    let rel = related(s, a, b);
+    [("a", a_ty), ("b", a_ty), (evidence, rel)]
 }
 
-fn related_pis(evidence: &'static str, rest: Syntax) -> Syntax {
-    pis(related_binders(evidence), rest)
+fn related_pis(s: &mut SyntaxArena, evidence: &'static str, rest: Syntax) -> Syntax {
+    let binders = related_binders(s, evidence);
+    s.pis(binders, rest)
 }
 
-fn related_lams(rest: Syntax) -> Syntax {
-    lams(related_binders("r"), rest)
+fn related_lams(s: &mut SyntaxArena, rest: Syntax) -> Syntax {
+    let binders = related_binders(s, "r");
+    s.lams(binders, rest)
 }
 
-fn elim_declaration(arena: &mut TermArena) -> Declaration {
-    let statement = pi_description(pi_cases(pi("z", quotient_of(), app(v("P"), v("z")))));
-    assume(arena, 3, &statement)
+fn elim_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let q = quotient_of(s);
+    let p_fn = s.v("P");
+    let z = s.v("z");
+    let pz = s.app(p_fn, z);
+    let target = s.pi("z", q, pz);
+    let cases = pi_cases(s, target);
+    let statement = pi_description(s, cases);
+    s.assume(arena, 3, statement)
 }
 
-fn beta_declaration(arena: &mut TermArena) -> Declaration {
-    let section = apps(
-        motive_scheme(QUOTIENT_ELIM),
-        [
-            v("A"),
-            v("R"),
-            v("P"),
-            v("sets"),
-            v("d"),
-            v("c"),
-            project_of(v("a")),
-        ],
-    );
-    let computes = id(
-        app(v("P"), project_of(v("a"))),
-        section,
-        app(v("d"), v("a")),
-    );
-    let statement = pi_description(pi_cases(pi("a", v("A"), computes)));
-    assume(arena, 3, &statement)
+fn beta_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let a_ty = s.v("A");
+    let r_rel = s.v("R");
+    let p_fn = s.v("P");
+    let sets = s.v("sets");
+    let d_fn = s.v("d");
+    let c = s.v("c");
+    let a = s.v("a");
+    let proj_a = project_of(s, a);
+    let elim = motive_scheme(s, QUOTIENT_ELIM);
+    let section = s.apps(elim, [a_ty, r_rel, p_fn, sets, d_fn, c, proj_a]);
+    let p_proj_a = s.app(p_fn, proj_a);
+    let d_a = s.app(d_fn, a);
+    let computes = s.id(p_proj_a, section, d_a);
+    let target = s.pi("a", a_ty, computes);
+    let cases = pi_cases(s, target);
+    let statement = pi_description(s, cases);
+    s.assume(arena, 3, statement)
 }
 
-fn id_trans_declaration(arena: &mut TermArena) -> Declaration {
-    let motive = lam(
-        "z2",
-        v("B"),
-        lam(
-            "_",
-            id(v("B"), v("y"), v("z2")),
-            id(v("B"), v("x"), v("z2")),
-        ),
-    );
-    let binders = vec![
-        ("B", ty(0)),
-        ("x", v("B")),
-        ("y", v("B")),
-        ("z", v("B")),
-        ("p", id(v("B"), v("x"), v("y"))),
-        ("q", id(v("B"), v("y"), v("z"))),
+fn id_trans_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let b_ty = s.v("B");
+    let x = s.v("x");
+    let y = s.v("y");
+    let z = s.v("z");
+    let z2 = s.v("z2");
+    let p = s.v("p");
+    let q = s.v("q");
+    let eq_yz2 = s.id(b_ty, y, z2);
+    let eq_xz2 = s.id(b_ty, x, z2);
+    let motive_inner = s.lam("_", eq_yz2, eq_xz2);
+    let motive = s.lam("z2", b_ty, motive_inner);
+    let u0 = s.ty(0);
+    let eq_xy = s.id(b_ty, x, y);
+    let eq_yz = s.id(b_ty, y, z);
+    let eq_xz = s.id(b_ty, x, z);
+    let binders = [
+        ("B", u0),
+        ("x", b_ty),
+        ("y", b_ty),
+        ("z", b_ty),
+        ("p", eq_xy),
+        ("q", eq_yz),
     ];
-    let body = jelim(motive, v("p"), v("z"), v("q"));
-    theorem(arena, 1, binders, id(v("B"), v("x"), v("z")), body)
+    let body = s.jelim(motive, p, z, q);
+    s.theorem(arena, 1, &binders, eq_xz, body)
 }
 
-fn transport_const_declaration(arena: &mut TermArena) -> Declaration {
-    let constant_motive = || lam("y2", v("A"), lam("_", id(v("A"), v("x"), v("y2")), v("B")));
-    let inner = jelim(constant_motive(), v("b"), v("y"), v("p"));
-    let outer_motive = lam(
-        "y2",
-        v("A"),
-        lam(
-            "p2",
-            id(v("A"), v("x"), v("y2")),
-            id(
-                v("B"),
-                jelim(constant_motive(), v("b"), v("y2"), v("p2")),
-                v("b"),
-            ),
-        ),
-    );
-    let binders = vec![
-        ("A", ty(0)),
-        ("B", ty(1)),
-        ("x", v("A")),
-        ("y", v("A")),
-        ("p", id(v("A"), v("x"), v("y"))),
-        ("b", v("B")),
+fn transport_const_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let a_ty = s.v("A");
+    let b_ty = s.v("B");
+    let x = s.v("x");
+    let y = s.v("y");
+    let y2 = s.v("y2");
+    let p = s.v("p");
+    let p2 = s.v("p2");
+    let b = s.v("b");
+    let eq_xy2 = s.id(a_ty, x, y2);
+    let const_inner = s.lam("_", eq_xy2, b_ty);
+    let constant_motive = s.lam("y2", a_ty, const_inner);
+    let inner = s.jelim(constant_motive, b, y, p);
+    let inner_y2 = s.jelim(constant_motive, b, y2, p2);
+    let outer_target = s.id(b_ty, inner_y2, b);
+    let outer_inner = s.lam("p2", eq_xy2, outer_target);
+    let outer_motive = s.lam("y2", a_ty, outer_inner);
+    let u0 = s.ty(0);
+    let u1 = s.ty(1);
+    let eq_xy = s.id(a_ty, x, y);
+    let binders = [
+        ("A", u0),
+        ("B", u1),
+        ("x", a_ty),
+        ("y", a_ty),
+        ("p", eq_xy),
+        ("b", b_ty),
     ];
-    let body = jelim(outer_motive, refl(v("B"), v("b")), v("y"), v("p"));
-    theorem(arena, 2, binders, id(v("B"), inner, v("b")), body)
+    let base = s.refl(b_ty, b);
+    let body = s.jelim(outer_motive, base, y, p);
+    let statement = s.id(b_ty, inner, b);
+    s.theorem(arena, 2, &binders, statement, body)
 }
 
 /// The section `lift` takes to `elim` at the constant family `λ_. B`:
@@ -242,462 +290,440 @@ fn transport_const_declaration(arena: &mut TermArena) -> Declaration {
 /// congruence `respect` gives once transport along a constant family is
 /// cancelled. [`lift_beta_declaration`] cites the same three, so its
 /// point computation is about exactly the section `lift` defines.
-fn lift_section() -> [Syntax; 3] {
-    let constant_family = lam("_", quotient_of(), v("B"));
-    let soundness = sound_of(v("a"), v("b"), v("r"));
-    let transported_case = apps(
-        scheme_at(
-            QUOTIENT_TRANSPORT_CONST,
-            vec![carrier_level(), Level::Parameter(2)],
-        ),
-        [
-            quotient_of(),
-            v("B"),
-            project_of(v("a")),
-            project_of(v("b")),
-            soundness,
-            app(v("f"), v("a")),
-        ],
+fn lift_section(s: &mut SyntaxArena) -> [Syntax; 3] {
+    let a_ty = s.v("A");
+    let r_rel = s.v("R");
+    let b_ty = s.v("B");
+    let f_fn = s.v("f");
+    let set_b = s.v("setB");
+    let respect = s.v("respect");
+    let a = s.v("a");
+    let b = s.v("b");
+    let r = s.v("r");
+    let q = quotient_of(s);
+    let proj_a = project_of(s, a);
+    let proj_b = project_of(s, b);
+    let f_a = s.app(f_fn, a);
+    let f_b = s.app(f_fn, b);
+    let constant_family = s.lam("_", q, b_ty);
+    let soundness = sound_of(s, a, b, r);
+    let transport_const = s.scheme_at(
+        QUOTIENT_TRANSPORT_CONST,
+        [carrier_level(), Level::Parameter(2)],
     );
-    let transported = apps(
-        motive_scheme(QUOTIENT_TRANSPORT),
-        [
-            v("A"),
-            v("R"),
-            constant_family.clone(),
-            v("a"),
-            v("b"),
-            v("r"),
-            app(v("f"), v("a")),
-        ],
+    let transported_case = s.apps(transport_const, [q, b_ty, proj_a, proj_b, soundness, f_a]);
+    let transport = motive_scheme(s, QUOTIENT_TRANSPORT);
+    let transported = s.apps(transport, [a_ty, r_rel, constant_family, a, b, r, f_a]);
+    let id_trans = s.scheme_at(QUOTIENT_ID_TRANS, [Level::Parameter(2)]);
+    let respect_abr = s.apps(respect, [a, b, r]);
+    let coherence_body = s.apps(
+        id_trans,
+        [b_ty, transported, f_a, f_b, transported_case, respect_abr],
     );
-    let coherence = related_lams(apps(
-        scheme_at(QUOTIENT_ID_TRANS, vec![Level::Parameter(2)]),
-        [
-            v("B"),
-            transported,
-            app(v("f"), v("a")),
-            app(v("f"), v("b")),
-            transported_case,
-            apps(v("respect"), [v("a"), v("b"), v("r")]),
-        ],
-    ));
-    [
-        constant_family,
-        lam("_", quotient_of(), v("setB")),
-        coherence,
-    ]
+    let coherence = related_lams(s, coherence_body);
+    let sets = s.lam("_", q, set_b);
+    [constant_family, sets, coherence]
 }
 
 /// What `lift` and its point computation bind after `A` and `R`: the
 /// result set `B`, the operation on representatives and its congruence.
-fn lift_binders() -> Vec<(&'static str, Syntax)> {
-    described(vec![
-        ("B", ty(2)),
-        ("setB", is_set(Level::Parameter(2), v("B"))),
-        ("f", pi("_", v("A"), v("B"))),
-        (
-            "respect",
-            related_pis("_", id(v("B"), app(v("f"), v("a")), app(v("f"), v("b")))),
-        ),
-    ])
+fn lift_binders(s: &mut SyntaxArena) -> Vec<(&'static str, Syntax)> {
+    let a_ty = s.v("A");
+    let b_ty = s.v("B");
+    let f_fn = s.v("f");
+    let a = s.v("a");
+    let b = s.v("b");
+    let u2 = s.ty(2);
+    let set_b = is_set(s, Level::Parameter(2), b_ty);
+    let f_ty = s.pi("_", a_ty, b_ty);
+    let f_a = s.app(f_fn, a);
+    let f_b = s.app(f_fn, b);
+    let eq_fa_fb = s.id(b_ty, f_a, f_b);
+    let respect_ty = related_pis(s, "_", eq_fa_fb);
+    described(
+        s,
+        &[
+            ("B", u2),
+            ("setB", set_b),
+            ("f", f_ty),
+            ("respect", respect_ty),
+        ],
+    )
 }
 
-fn lift_declaration(arena: &mut TermArena) -> Declaration {
-    let [family, sets, coherence] = lift_section();
-    let section = apps(
-        motive_scheme(QUOTIENT_ELIM),
-        [v("A"), v("R"), family, sets, v("f"), coherence, v("z")],
-    );
-    let statement = pi("_", quotient_of(), v("B"));
-    theorem(
-        arena,
-        3,
-        lift_binders(),
-        statement,
-        lam("z", quotient_of(), section),
-    )
+fn lift_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let [family, sets, coherence] = lift_section(s);
+    let a_ty = s.v("A");
+    let r_rel = s.v("R");
+    let b_ty = s.v("B");
+    let f_fn = s.v("f");
+    let z = s.v("z");
+    let q = quotient_of(s);
+    let elim = motive_scheme(s, QUOTIENT_ELIM);
+    let section = s.apps(elim, [a_ty, r_rel, family, sets, f_fn, coherence, z]);
+    let statement = s.pi("_", q, b_ty);
+    let binders = lift_binders(s);
+    let body = s.lam("z", q, section);
+    s.theorem(arena, 3, &binders, statement, body)
 }
 
 /// The point computation of `lift`: at the class of `a` it is `f a`.
 /// Derived from `beta` at the section `lift` defines, so it adds no
 /// assumption and no conversion rule; only the kernel's unfolding of the
 /// derived `lift` relates the two.
-fn lift_beta_declaration(arena: &mut TermArena) -> Declaration {
-    let [family, sets, coherence] = lift_section();
-    let lifted = apps(
-        motive_scheme(QUOTIENT_LIFT),
-        [
-            v("A"),
-            v("R"),
-            v("B"),
-            v("setB"),
-            v("f"),
-            v("respect"),
-            project_of(v("a")),
-        ],
-    );
-    let statement = id(v("B"), lifted, app(v("f"), v("a")));
-    let body = apps(
-        motive_scheme(QUOTIENT_BETA),
-        [v("A"), v("R"), family, sets, v("f"), coherence, v("a")],
-    );
-    let mut binders = lift_binders();
-    binders.push(("a", v("A")));
-    theorem(arena, 3, binders, statement, body)
+fn lift_beta_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let [family, sets, coherence] = lift_section(s);
+    let a_ty = s.v("A");
+    let r_rel = s.v("R");
+    let b_ty = s.v("B");
+    let set_b = s.v("setB");
+    let f_fn = s.v("f");
+    let respect = s.v("respect");
+    let a = s.v("a");
+    let proj_a = project_of(s, a);
+    let lift = motive_scheme(s, QUOTIENT_LIFT);
+    let lifted = s.apps(lift, [a_ty, r_rel, b_ty, set_b, f_fn, respect, proj_a]);
+    let f_a = s.app(f_fn, a);
+    let statement = s.id(b_ty, lifted, f_a);
+    let beta = motive_scheme(s, QUOTIENT_BETA);
+    let body = s.apps(beta, [a_ty, r_rel, family, sets, f_fn, coherence, a]);
+    let mut binders = lift_binders(s);
+    binders.push(("a", a_ty));
+    s.theorem(arena, 3, &binders, statement, body)
 }
 
-fn identity_binders() -> Vec<(&'static str, Syntax)> {
-    vec![
-        ("X", ty(0)),
-        ("x", v("X")),
-        ("y", v("X")),
-        ("p", id(v("X"), v("x"), v("y"))),
-    ]
+fn identity_binders(s: &mut SyntaxArena) -> [(&'static str, Syntax); 4] {
+    let u0 = s.ty(0);
+    let x_ty = s.v("X");
+    let x = s.v("x");
+    let y = s.v("y");
+    let eq_xy = s.id(x_ty, x, y);
+    [("X", u0), ("x", x_ty), ("y", x_ty), ("p", eq_xy)]
 }
 
-fn id_sym_declaration(arena: &mut TermArena) -> Declaration {
-    let motive = lam(
-        "y2",
-        v("X"),
-        lam(
-            "_",
-            id(v("X"), v("x"), v("y2")),
-            id(v("X"), v("y2"), v("x")),
-        ),
-    );
-    let body = jelim(motive, refl(v("X"), v("x")), v("y"), v("p"));
-    theorem(
-        arena,
-        1,
-        identity_binders(),
-        id(v("X"), v("y"), v("x")),
-        body,
-    )
+fn id_sym_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let x_ty = s.v("X");
+    let x = s.v("x");
+    let y = s.v("y");
+    let y2 = s.v("y2");
+    let p = s.v("p");
+    let eq_xy2 = s.id(x_ty, x, y2);
+    let eq_y2x = s.id(x_ty, y2, x);
+    let motive_inner = s.lam("_", eq_xy2, eq_y2x);
+    let motive = s.lam("y2", x_ty, motive_inner);
+    let base = s.refl(x_ty, x);
+    let body = s.jelim(motive, base, y, p);
+    let binders = identity_binders(s);
+    let statement = s.id(x_ty, y, x);
+    s.theorem(arena, 1, &binders, statement, body)
 }
 
-fn cancelled(endpoint: &'static str, proof: &'static str) -> Syntax {
-    let level = vec![Level::Parameter(0)];
-    apps(
-        scheme_at(QUOTIENT_ID_TRANS, level.clone()),
-        [
-            v("X"),
-            v(endpoint),
-            v("x"),
-            v(endpoint),
-            apps(
-                scheme_at(QUOTIENT_ID_SYM, level),
-                [v("X"), v("x"), v(endpoint), v(proof)],
-            ),
-            v(proof),
-        ],
-    )
+fn cancelled(s: &mut SyntaxArena, endpoint: &'static str, proof: &'static str) -> Syntax {
+    let x_ty = s.v("X");
+    let x = s.v("x");
+    let end = s.v(endpoint);
+    let prf = s.v(proof);
+    let id_sym = s.scheme_at(QUOTIENT_ID_SYM, [Level::Parameter(0)]);
+    let sym = s.apps(id_sym, [x_ty, x, end, prf]);
+    let id_trans = s.scheme_at(QUOTIENT_ID_TRANS, [Level::Parameter(0)]);
+    s.apps(id_trans, [x_ty, end, x, end, sym, prf])
 }
 
-fn id_cancel_declaration(arena: &mut TermArena) -> Declaration {
-    let cancels = |endpoint: &'static str, proof: &'static str| {
-        id(
-            id(v("X"), v(endpoint), v(endpoint)),
-            cancelled(endpoint, proof),
-            refl(v("X"), v(endpoint)),
-        )
+fn id_cancel_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let cancels = |s: &mut SyntaxArena, endpoint: &'static str, proof: &'static str| {
+        let x_ty = s.v("X");
+        let end = s.v(endpoint);
+        let id_ee = s.id(x_ty, end, end);
+        let lhs = cancelled(s, endpoint, proof);
+        let rhs = s.refl(x_ty, end);
+        s.id(id_ee, lhs, rhs)
     };
-    let motive = lam(
-        "y2",
-        v("X"),
-        lam("p2", id(v("X"), v("x"), v("y2")), cancels("y2", "p2")),
-    );
-    let base = refl(id(v("X"), v("x"), v("x")), refl(v("X"), v("x")));
-    let body = jelim(motive, base, v("y"), v("p"));
-    theorem(arena, 1, identity_binders(), cancels("y", "p"), body)
+    let x_ty = s.v("X");
+    let x = s.v("x");
+    let y = s.v("y");
+    let y2 = s.v("y2");
+    let p = s.v("p");
+    let eq_xy2 = s.id(x_ty, x, y2);
+    let cancels_y2 = cancels(s, "y2", "p2");
+    let motive_inner = s.lam("p2", eq_xy2, cancels_y2);
+    let motive = s.lam("y2", x_ty, motive_inner);
+    let eq_xx = s.id(x_ty, x, x);
+    let refl_x = s.refl(x_ty, x);
+    let base = s.refl(eq_xx, refl_x);
+    let body = s.jelim(motive, base, y, p);
+    let binders = identity_binders(s);
+    let statement = cancels(s, "y", "p");
+    s.theorem(arena, 1, &binders, statement, body)
 }
 
-fn prop_is_set_declaration(arena: &mut TermArena) -> Declaration {
-    let level = || vec![Level::Parameter(0)];
-    let prop = |endpoint: &'static str| apps(v("f"), [v("x"), v(endpoint)]);
-    let normal = |endpoint: &'static str| {
-        apps(
-            scheme_at(QUOTIENT_ID_TRANS, level()),
-            [
-                v("X"),
-                v("x"),
-                v("x"),
-                v(endpoint),
-                apps(
-                    scheme_at(QUOTIENT_ID_SYM, level()),
-                    [v("X"), v("x"), v("x"), prop("x")],
-                ),
-                prop(endpoint),
-            ],
-        )
+fn prop_is_set_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let x_ty = s.v("X");
+    let f_fn = s.v("f");
+    let x = s.v("x");
+    let y = s.v("y");
+    let y2 = s.v("y2");
+    let x2 = s.v("x2");
+    let p = s.v("p");
+    let q = s.v("q");
+    let p2 = s.v("p2");
+    let prop = |s: &mut SyntaxArena, endpoint: Syntax| s.apps(f_fn, [x, endpoint]);
+    let normal = |s: &mut SyntaxArena, endpoint: Syntax| {
+        let id_sym = s.scheme_at(QUOTIENT_ID_SYM, [Level::Parameter(0)]);
+        let prop_x = prop(s, x);
+        let sym = s.apps(id_sym, [x_ty, x, x, prop_x]);
+        let prop_end = prop(s, endpoint);
+        let id_trans = s.scheme_at(QUOTIENT_ID_TRANS, [Level::Parameter(0)]);
+        s.apps(id_trans, [x_ty, x, x, endpoint, sym, prop_end])
     };
-    let path_motive = lam(
-        "y2",
-        v("X"),
-        lam(
-            "p2",
-            id(v("X"), v("x"), v("y2")),
-            id(id(v("X"), v("x"), v("y2")), v("p2"), normal("y2")),
-        ),
-    );
-    let path_base = apps(
-        scheme_at(QUOTIENT_ID_SYM, level()),
+    let eq_xy2 = s.id(x_ty, x, y2);
+    let norm_y2 = normal(s, y2);
+    let path_target = s.id(eq_xy2, p2, norm_y2);
+    let path_motive_inner = s.lam("p2", eq_xy2, path_target);
+    let path_motive = s.lam("y2", x_ty, path_motive_inner);
+    let eq_xx = s.id(x_ty, x, x);
+    let norm_x = normal(s, x);
+    let refl_x = s.refl(x_ty, x);
+    let prop_x = prop(s, x);
+    let id_cancel = s.scheme_at(QUOTIENT_ID_CANCEL, [Level::Parameter(0)]);
+    let cancel_x = s.apps(id_cancel, [x_ty, x, x, prop_x]);
+    let id_sym_base = s.scheme_at(QUOTIENT_ID_SYM, [Level::Parameter(0)]);
+    let path_base = s.apps(id_sym_base, [eq_xx, norm_x, refl_x, cancel_x]);
+    let path_p = s.jelim(path_motive, path_base, y, p);
+    let path_q = s.jelim(path_motive, path_base, y, q);
+    let eq_x2y2 = s.id(x_ty, x2, y2);
+    let is_prop_inner = s.pi("y2", x_ty, eq_x2y2);
+    let is_prop = s.pi("x2", x_ty, is_prop_inner);
+    let identity_xy = s.id(x_ty, x, y);
+    let norm_y = normal(s, y);
+    let id_sym_q = s.scheme_at(QUOTIENT_ID_SYM, [Level::Parameter(0)]);
+    let sym_q = s.apps(id_sym_q, [identity_xy, q, norm_y, path_q]);
+    let id_trans_pq = s.scheme_at(QUOTIENT_ID_TRANS, [Level::Parameter(0)]);
+    let body_inner = s.apps(id_trans_pq, [identity_xy, p, norm_y, q, path_p, sym_q]);
+    let body = s.lams(
         [
-            id(v("X"), v("x"), v("x")),
-            normal("x"),
-            refl(v("X"), v("x")),
-            apps(
-                scheme_at(QUOTIENT_ID_CANCEL, level()),
-                [v("X"), v("x"), v("x"), prop("x")],
-            ),
+            ("x", x_ty),
+            ("y", x_ty),
+            ("p", identity_xy),
+            ("q", identity_xy),
         ],
+        body_inner,
     );
-    let path =
-        |proof: &'static str| jelim(path_motive.clone(), path_base.clone(), v("y"), v(proof));
-    let is_prop = pi("x2", v("X"), pi("y2", v("X"), id(v("X"), v("x2"), v("y2"))));
-    let identity_xy = id(v("X"), v("x"), v("y"));
-    let body = lams(
-        [
-            ("x", v("X")),
-            ("y", v("X")),
-            ("p", identity_xy.clone()),
-            ("q", identity_xy.clone()),
-        ],
-        apps(
-            scheme_at(QUOTIENT_ID_TRANS, level()),
-            [
-                identity_xy.clone(),
-                v("p"),
-                normal("y"),
-                v("q"),
-                path("p"),
-                apps(
-                    scheme_at(QUOTIENT_ID_SYM, level()),
-                    [identity_xy.clone(), v("q"), normal("y"), path("q")],
-                ),
-            ],
-        ),
-    );
-    let binders = vec![("X", ty(0)), ("f", is_prop)];
-    theorem(arena, 1, binders, is_set(Level::Parameter(0), v("X")), body)
+    let u0 = s.ty(0);
+    let binders = [("X", u0), ("f", is_prop)];
+    let statement = is_set(s, Level::Parameter(0), x_ty);
+    s.theorem(arena, 1, &binders, statement, body)
 }
 
-fn box_prop_declaration(arena: &mut TermArena) -> Declaration {
-    let boxed_s = || boxed(v("S"));
-    let inner_motive = lam(
-        "y3",
-        boxed_s(),
-        id(boxed_s(), box_intro(v("S"), v("a")), v("y3")),
-    );
-    let outer_motive = lam(
-        "x2",
-        boxed_s(),
-        pi("y2", boxed_s(), id(boxed_s(), v("x2"), v("y2"))),
-    );
-    let case = lam(
-        "a",
-        v("S"),
-        lam(
-            "y2",
-            boxed_s(),
-            box_elim(
-                inner_motive,
-                lam("b", v("S"), refl(boxed_s(), box_intro(v("S"), v("a")))),
-                v("y2"),
-            ),
-        ),
-    );
-    let binders = vec![("S", strict(0)), ("x", boxed_s()), ("y", boxed_s())];
-    let body = app(box_elim(outer_motive, case, v("x")), v("y"));
-    theorem(arena, 1, binders, id(boxed_s(), v("x"), v("y")), body)
+fn box_prop_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let s_ty = s.v("S");
+    let a = s.v("a");
+    let x = s.v("x");
+    let y = s.v("y");
+    let x2 = s.v("x2");
+    let y2 = s.v("y2");
+    let y3 = s.v("y3");
+    let boxed_s = s.boxed(s_ty);
+    let intro_a = s.box_intro(s_ty, a);
+    let inner_target = s.id(boxed_s, intro_a, y3);
+    let inner_motive = s.lam("y3", boxed_s, inner_target);
+    let outer_eq = s.id(boxed_s, x2, y2);
+    let outer_pi = s.pi("y2", boxed_s, outer_eq);
+    let outer_motive = s.lam("x2", boxed_s, outer_pi);
+    let refl_intro_a = s.refl(boxed_s, intro_a);
+    let inner_case = s.lam("b", s_ty, refl_intro_a);
+    let inner_elim = s.box_elim(inner_motive, inner_case, y2);
+    let case_y2 = s.lam("y2", boxed_s, inner_elim);
+    let case = s.lam("a", s_ty, case_y2);
+    let s0 = s.strict(0);
+    let binders = [("S", s0), ("x", boxed_s), ("y", boxed_s)];
+    let outer_elim = s.box_elim(outer_motive, case, x);
+    let body = s.app(outer_elim, y);
+    let statement = s.id(boxed_s, x, y);
+    s.theorem(arena, 1, &binders, statement, body)
 }
 
-fn ind_prop_declaration(arena: &mut TermArena) -> Declaration {
-    let strict_level = || vec![Level::Parameter(2)];
-    let boxed_family = lam("z2", quotient_of(), boxed(app(v("P"), v("z2"))));
-    let sets = lam(
-        "z3",
-        quotient_of(),
-        apps(
-            scheme_at(QUOTIENT_PROP_IS_SET, strict_level()),
-            [
-                boxed(app(v("P"), v("z3"))),
-                apps(
-                    scheme_at(QUOTIENT_BOX_PROP, strict_level()),
-                    [app(v("P"), v("z3"))],
-                ),
-            ],
-        ),
-    );
-    let case = lam(
-        "a",
-        v("A"),
-        box_intro(app(v("P"), project_of(v("a"))), app(v("d"), v("a"))),
-    );
-    let coherence = related_lams(apps(
-        scheme_at(QUOTIENT_BOX_PROP, strict_level()),
-        [
-            app(v("P"), project_of(v("b"))),
-            apps(
-                motive_scheme(QUOTIENT_TRANSPORT),
-                [
-                    v("A"),
-                    v("R"),
-                    boxed_family.clone(),
-                    v("a"),
-                    v("b"),
-                    v("r"),
-                    app(case.clone(), v("a")),
-                ],
-            ),
-            app(case.clone(), v("b")),
-        ],
-    ));
-    let section = apps(
-        motive_scheme(QUOTIENT_ELIM),
-        [v("A"), v("R"), boxed_family, sets, case, coherence, v("z")],
-    );
-    let unboxed = box_elim(
-        lam("_", boxed(app(v("P"), v("z"))), app(v("P"), v("z"))),
-        lam("t", app(v("P"), v("z")), v("t")),
-        section,
-    );
-    let binders = described(vec![
-        ("P", pi("_", quotient_of(), strict(2))),
-        ("d", pi("a", v("A"), app(v("P"), project_of(v("a"))))),
-        ("z", quotient_of()),
-    ]);
-    theorem(arena, 3, binders, app(v("P"), v("z")), unboxed)
+fn ind_prop_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let a_ty = s.v("A");
+    let r_rel = s.v("R");
+    let p_fn = s.v("P");
+    let d_fn = s.v("d");
+    let a = s.v("a");
+    let b = s.v("b");
+    let r = s.v("r");
+    let z = s.v("z");
+    let z2 = s.v("z2");
+    let z3 = s.v("z3");
+    let t = s.v("t");
+    let q = quotient_of(s);
+    let proj_a = project_of(s, a);
+    let proj_b = project_of(s, b);
+    let pz2 = s.app(p_fn, z2);
+    let boxed_pz2 = s.boxed(pz2);
+    let boxed_family = s.lam("z2", q, boxed_pz2);
+    let pz3 = s.app(p_fn, z3);
+    let boxed_pz3 = s.boxed(pz3);
+    let box_prop_z3 = s.scheme_at(QUOTIENT_BOX_PROP, [Level::Parameter(2)]);
+    let box_prop_app = s.apps(box_prop_z3, [pz3]);
+    let prop_is_set = s.scheme_at(QUOTIENT_PROP_IS_SET, [Level::Parameter(2)]);
+    let sets_body = s.apps(prop_is_set, [boxed_pz3, box_prop_app]);
+    let sets = s.lam("z3", q, sets_body);
+    let p_proj_a = s.app(p_fn, proj_a);
+    let d_a = s.app(d_fn, a);
+    let intro_a = s.box_intro(p_proj_a, d_a);
+    let case = s.lam("a", a_ty, intro_a);
+    let p_proj_b = s.app(p_fn, proj_b);
+    let case_a = s.app(case, a);
+    let case_b = s.app(case, b);
+    let transport = motive_scheme(s, QUOTIENT_TRANSPORT);
+    let transported = s.apps(transport, [a_ty, r_rel, boxed_family, a, b, r, case_a]);
+    let box_prop_coh = s.scheme_at(QUOTIENT_BOX_PROP, [Level::Parameter(2)]);
+    let coherence_body = s.apps(box_prop_coh, [p_proj_b, transported, case_b]);
+    let coherence = related_lams(s, coherence_body);
+    let elim = motive_scheme(s, QUOTIENT_ELIM);
+    let section = s.apps(elim, [a_ty, r_rel, boxed_family, sets, case, coherence, z]);
+    let pz = s.app(p_fn, z);
+    let boxed_pz = s.boxed(pz);
+    let unbox_motive = s.lam("_", boxed_pz, pz);
+    let unbox_body = s.lam("t", pz, t);
+    let unboxed = s.box_elim(unbox_motive, unbox_body, section);
+    let s2 = s.strict(2);
+    let p_ty = s.pi("_", q, s2);
+    let d_ty = s.pi("a", a_ty, p_proj_a);
+    let binders = described(s, &[("P", p_ty), ("d", d_ty), ("z", q)]);
+    s.theorem(arena, 3, &binders, pz, unboxed)
 }
 
-fn coverage_declaration(arena: &mut TermArena) -> Declaration {
-    let covered = |anchor: Syntax| {
-        squash(sigma(
-            "a2",
-            v("A"),
-            id(quotient_of(), project_of(v("a2")), anchor),
-        ))
+fn coverage_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let a_ty = s.v("A");
+    let r_rel = s.v("R");
+    let a = s.v("a");
+    let a2 = s.v("a2");
+    let z = s.v("z");
+    let z2 = s.v("z2");
+    let q = quotient_of(s);
+    let proj_a = project_of(s, a);
+    let proj_a2 = project_of(s, a2);
+    let covered = |s: &mut SyntaxArena, anchor: Syntax| {
+        let eq = s.id(q, proj_a2, anchor);
+        let witness = s.sigma("a2", a_ty, eq);
+        s.squash(witness)
     };
-    let case = lam(
-        "a",
-        v("A"),
-        squash_intro(
-            sigma(
-                "a2",
-                v("A"),
-                id(quotient_of(), project_of(v("a2")), project_of(v("a"))),
-            ),
-            pair(v("a"), refl(quotient_of(), project_of(v("a")))),
-        ),
+    let eq_a2_a = s.id(q, proj_a2, proj_a);
+    let witness_a = s.sigma("a2", a_ty, eq_a2_a);
+    let refl_a = s.refl(q, proj_a);
+    let pair_a = s.pair(a, refl_a);
+    let intro_a = s.squash_intro(witness_a, pair_a);
+    let case = s.lam("a", a_ty, intro_a);
+    let covered_z2 = covered(s, z2);
+    let motive = s.lam("z2", q, covered_z2);
+    let ind_prop = s.scheme_at(
+        QUOTIENT_IND_PROP,
+        [Level::Parameter(0), Level::Parameter(1), carrier_level()],
     );
-    let motive = lam("z2", quotient_of(), covered(v("z2")));
-    let body = apps(
-        scheme_at(
-            QUOTIENT_IND_PROP,
-            vec![Level::Parameter(0), Level::Parameter(1), carrier_level()],
-        ),
-        [v("A"), v("R"), motive, case, v("z")],
-    );
-    let binders = described(vec![("z", quotient_of())]);
-    theorem(arena, 2, binders, covered(v("z")), body)
+    let body = s.apps(ind_prop, [a_ty, r_rel, motive, case, z]);
+    let binders = described(s, &[("z", q)]);
+    let statement = covered(s, z);
+    s.theorem(arena, 2, &binders, statement, body)
 }
 
-fn unique_declaration(arena: &mut TermArena) -> Declaration {
-    let agree = |at: Syntax| {
-        id(
-            app(v("P"), at.clone()),
-            app(v("s1"), at.clone()),
-            app(v("s2"), at),
-        )
+fn unique_declaration(arena: &mut TermArena, s: &mut SyntaxArena) -> Declaration {
+    s.clear();
+    let a_ty = s.v("A");
+    let r_rel = s.v("R");
+    let p_fn = s.v("P");
+    let sets_v = s.v("sets");
+    let s1 = s.v("s1");
+    let s2 = s.v("s2");
+    let h_fn = s.v("h");
+    let a = s.v("a");
+    let b = s.v("b");
+    let r = s.v("r");
+    let z = s.v("z");
+    let z2 = s.v("z2");
+    let z3 = s.v("z3");
+    let q = quotient_of(s);
+    let proj_a = project_of(s, a);
+    let proj_b = project_of(s, b);
+    let agree = |s: &mut SyntaxArena, at: Syntax| {
+        let p_at = s.app(p_fn, at);
+        let s1_at = s.app(s1, at);
+        let s2_at = s.app(s2, at);
+        s.id(p_at, s1_at, s2_at)
     };
-    let identity_family = lam("z2", quotient_of(), agree(v("z2")));
-    let sets = lam(
-        "z3",
-        quotient_of(),
-        apps(
-            scheme_at(QUOTIENT_PROP_IS_SET, vec![Level::Parameter(2)]),
-            [
-                agree(v("z3")),
-                apps(
-                    v("sets"),
-                    [v("z3"), app(v("s1"), v("z3")), app(v("s2"), v("z3"))],
-                ),
-            ],
-        ),
-    );
-    let coherence = related_lams(apps(
-        v("sets"),
-        [
-            project_of(v("b")),
-            app(v("s1"), project_of(v("b"))),
-            app(v("s2"), project_of(v("b"))),
-            apps(
-                motive_scheme(QUOTIENT_TRANSPORT),
-                [
-                    v("A"),
-                    v("R"),
-                    identity_family.clone(),
-                    v("a"),
-                    v("b"),
-                    v("r"),
-                    app(v("h"), v("a")),
-                ],
-            ),
-            app(v("h"), v("b")),
-        ],
-    ));
-    let section_type = || pi("z", quotient_of(), app(v("P"), v("z")));
-    let binders = described(vec![
-        ("P", motive_type()),
-        (
-            "sets",
-            pi(
-                "z",
-                quotient_of(),
-                is_set(Level::Parameter(2), app(v("P"), v("z"))),
-            ),
-        ),
-        ("s1", section_type()),
-        ("s2", section_type()),
-        ("h", pi("a", v("A"), agree(project_of(v("a"))))),
-        ("z", quotient_of()),
-    ]);
-    let body = apps(
-        motive_scheme(QUOTIENT_ELIM),
-        [
-            v("A"),
-            v("R"),
-            identity_family,
-            sets,
-            v("h"),
-            coherence,
-            v("z"),
+    let agree_z2 = agree(s, z2);
+    let identity_family = s.lam("z2", q, agree_z2);
+    let agree_z3 = agree(s, z3);
+    let s1_z3 = s.app(s1, z3);
+    let s2_z3 = s.app(s2, z3);
+    let sets_z3 = s.apps(sets_v, [z3, s1_z3, s2_z3]);
+    let prop_is_set = s.scheme_at(QUOTIENT_PROP_IS_SET, [Level::Parameter(2)]);
+    let sets_body = s.apps(prop_is_set, [agree_z3, sets_z3]);
+    let sets = s.lam("z3", q, sets_body);
+    let s1_proj_b = s.app(s1, proj_b);
+    let s2_proj_b = s.app(s2, proj_b);
+    let h_a = s.app(h_fn, a);
+    let h_b = s.app(h_fn, b);
+    let transport = motive_scheme(s, QUOTIENT_TRANSPORT);
+    let transported = s.apps(transport, [a_ty, r_rel, identity_family, a, b, r, h_a]);
+    let coherence_body = s.apps(sets_v, [proj_b, s1_proj_b, s2_proj_b, transported, h_b]);
+    let coherence = related_lams(s, coherence_body);
+    let pz = s.app(p_fn, z);
+    let section_type = s.pi("z", q, pz);
+    let m_ty = motive_type(s);
+    let set_pz = is_set(s, Level::Parameter(2), pz);
+    let sets_ty = s.pi("z", q, set_pz);
+    let agree_proj_a = agree(s, proj_a);
+    let h_ty = s.pi("a", a_ty, agree_proj_a);
+    let binders = described(
+        s,
+        &[
+            ("P", m_ty),
+            ("sets", sets_ty),
+            ("s1", section_type),
+            ("s2", section_type),
+            ("h", h_ty),
+            ("z", q),
         ],
     );
-    theorem(arena, 3, binders, agree(v("z")), body)
+    let elim = motive_scheme(s, QUOTIENT_ELIM);
+    let body = s.apps(
+        elim,
+        [a_ty, r_rel, identity_family, sets, h_fn, coherence, z],
+    );
+    let statement = agree(s, z);
+    s.theorem(arena, 3, &binders, statement, body)
 }
 
 pub fn quotient_scheme(arena: &mut TermArena) -> Vec<Declaration> {
+    let mut dsl = SyntaxArena::new();
     vec![
-        is_set_declaration(arena),
-        quotient_declaration(arena),
-        project_declaration(arena),
-        set_quotient_declaration(arena),
-        sound_declaration(arena),
-        effective_declaration(arena),
-        transport_declaration(arena),
-        elim_declaration(arena),
-        beta_declaration(arena),
-        id_trans_declaration(arena),
-        transport_const_declaration(arena),
-        lift_declaration(arena),
-        id_sym_declaration(arena),
-        id_cancel_declaration(arena),
-        prop_is_set_declaration(arena),
-        box_prop_declaration(arena),
-        ind_prop_declaration(arena),
-        coverage_declaration(arena),
-        unique_declaration(arena),
-        lift_beta_declaration(arena),
+        is_set_declaration(arena, &mut dsl),
+        quotient_declaration(arena, &mut dsl),
+        project_declaration(arena, &mut dsl),
+        set_quotient_declaration(arena, &mut dsl),
+        sound_declaration(arena, &mut dsl),
+        effective_declaration(arena, &mut dsl),
+        transport_declaration(arena, &mut dsl),
+        elim_declaration(arena, &mut dsl),
+        beta_declaration(arena, &mut dsl),
+        id_trans_declaration(arena, &mut dsl),
+        transport_const_declaration(arena, &mut dsl),
+        lift_declaration(arena, &mut dsl),
+        id_sym_declaration(arena, &mut dsl),
+        id_cancel_declaration(arena, &mut dsl),
+        prop_is_set_declaration(arena, &mut dsl),
+        box_prop_declaration(arena, &mut dsl),
+        ind_prop_declaration(arena, &mut dsl),
+        coverage_declaration(arena, &mut dsl),
+        unique_declaration(arena, &mut dsl),
+        lift_beta_declaration(arena, &mut dsl),
     ]
 }

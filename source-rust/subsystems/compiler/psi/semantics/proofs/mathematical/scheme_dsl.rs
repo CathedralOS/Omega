@@ -3,299 +3,381 @@
 use super::signature::Declaration;
 use super::term::{Level, Sort, Term, TermArena, TermHandle};
 
-#[derive(Clone)]
-pub enum Syntax {
+/// Compact handle into a [`SyntaxArena`] node vector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Syntax(u32);
+
+enum SyntaxNode {
     Variable(&'static str),
     Sort(Sort),
-    Pi(&'static str, Box<Syntax>, Box<Syntax>),
-    Lambda(&'static str, Box<Syntax>, Box<Syntax>),
-    Apply(Box<Syntax>, Box<Syntax>),
-    Sigma(&'static str, Box<Syntax>, Box<Syntax>),
-    Pair(Box<Syntax>, Box<Syntax>),
-    Fst(Box<Syntax>),
-    Snd(Box<Syntax>),
-    Id(Box<Syntax>, Box<Syntax>, Box<Syntax>),
-    Refl(Box<Syntax>, Box<Syntax>),
-    IdElim(Box<Syntax>, Box<Syntax>, Box<Syntax>, Box<Syntax>),
-    Squash(Box<Syntax>),
-    SquashIntro(Box<Syntax>, Box<Syntax>),
-    Boxed(Box<Syntax>),
-    BoxIntro(Box<Syntax>, Box<Syntax>),
-    BoxElim(Box<Syntax>, Box<Syntax>, Box<Syntax>),
-    Scheme(u32, Vec<Level>),
+    Pi(&'static str, Syntax, Syntax),
+    Lambda(&'static str, Syntax, Syntax),
+    Apply(Syntax, Syntax),
+    Sigma(&'static str, Syntax, Syntax),
+    Pair(Syntax, Syntax),
+    Fst(Syntax),
+    Snd(Syntax),
+    Id(Syntax, Syntax, Syntax),
+    Refl(Syntax, Syntax),
+    IdElim(Syntax, Syntax, Syntax, Syntax),
+    Squash(Syntax),
+    SquashIntro(Syntax, Syntax),
+    Boxed(Syntax),
+    BoxIntro(Syntax, Syntax),
+    BoxElim(Syntax, Syntax, Syntax),
+    Scheme {
+        declaration: u32,
+        levels_start: u32,
+        levels_len: u32,
+    },
     Two,
-    CaseTwo(Box<Syntax>, Box<Syntax>, Box<Syntax>, Box<Syntax>),
+    CaseTwo(Syntax, Syntax, Syntax, Syntax),
 }
 
-/// Binds the same `binders` around a statement and its proof without cloning
-/// the binder syntax trees.
-pub(crate) fn theorem(
-    arena: &mut TermArena,
-    level_arity: u32,
-    binders: Vec<(&'static str, Syntax)>,
-    statement: Syntax,
-    body: Syntax,
-) -> Declaration {
-    let mut scope = Vec::with_capacity(binders.len());
-    let mut domains = Vec::with_capacity(binders.len());
-    for (name, domain) in &binders {
-        domains.push(build(arena, &mut scope, domain));
-        scope.push(name);
+/// Flat arena for constructing named-binder scheme syntax without per-node heap allocations.
+#[derive(Default)]
+pub struct SyntaxArena {
+    nodes: Vec<SyntaxNode>,
+    levels: Vec<Level>,
+}
+
+impl SyntaxArena {
+    pub fn new() -> Self {
+        Self::default()
     }
-    let mut ty = build(arena, &mut scope, &statement);
-    let mut proof = build(arena, &mut scope, &body);
-    for &domain in domains.iter().rev() {
-        ty = arena.insert(Term::Pi {
-            domain,
-            codomain: ty,
-        });
-        proof = arena.insert(Term::Lambda {
-            domain,
-            body: proof,
-        });
+
+    /// Discards previously constructed syntax nodes while retaining backing capacity.
+    pub fn clear(&mut self) {
+        self.nodes.clear();
+        self.levels.clear();
     }
-    Declaration::definition(level_arity, ty, proof)
-}
 
-pub(crate) fn assume(arena: &mut TermArena, level_arity: u32, statement: &Syntax) -> Declaration {
-    Declaration::assumption(level_arity, build(arena, &mut Vec::new(), statement))
-}
+    fn push(&mut self, node: SyntaxNode) -> Syntax {
+        let index = u32::try_from(self.nodes.len()).expect("scheme syntax arena overflow");
+        self.nodes.push(node);
+        Syntax(index)
+    }
 
-pub fn build(arena: &mut TermArena, scope: &mut Vec<&'static str>, syntax: &Syntax) -> TermHandle {
-    match syntax {
-        Syntax::Variable(name) => {
-            let position = scope
-                .iter()
-                .rposition(|bound| bound == name)
-                .unwrap_or_else(|| panic!("unbound scheme variable {name}"));
-            let index = scope.len() - 1 - position;
-            arena.insert(Term::Variable(index as u32))
-        }
-        Syntax::Sort(sort) => arena.insert(Term::Sort(sort.clone())),
-        Syntax::Pi(name, domain, codomain) | Syntax::Sigma(name, domain, codomain) => {
-            let domain = build(arena, scope, domain);
+    /// Binds the same `binders` around a statement and its proof without cloning
+    /// the binder syntax trees.
+    pub(crate) fn theorem(
+        &self,
+        arena: &mut TermArena,
+        level_arity: u32,
+        binders: &[(&'static str, Syntax)],
+        statement: Syntax,
+        body: Syntax,
+    ) -> Declaration {
+        let mut scope = Vec::with_capacity(binders.len());
+        let mut domains = Vec::with_capacity(binders.len());
+        for &(name, domain) in binders {
+            domains.push(self.build(arena, &mut scope, domain));
             scope.push(name);
-            let codomain = build(arena, scope, codomain);
-            scope.pop();
-            if matches!(syntax, Syntax::Pi(..)) {
+        }
+        let mut ty = self.build(arena, &mut scope, statement);
+        let mut proof = self.build(arena, &mut scope, body);
+        for &domain in domains.iter().rev() {
+            ty = arena.insert(Term::Pi {
+                domain,
+                codomain: ty,
+            });
+            proof = arena.insert(Term::Lambda {
+                domain,
+                body: proof,
+            });
+        }
+        Declaration::definition(level_arity, ty, proof)
+    }
+
+    pub(crate) fn assume(
+        &self,
+        arena: &mut TermArena,
+        level_arity: u32,
+        statement: Syntax,
+    ) -> Declaration {
+        Declaration::assumption(level_arity, self.build(arena, &mut Vec::new(), statement))
+    }
+
+    pub fn build(
+        &self,
+        arena: &mut TermArena,
+        scope: &mut Vec<&'static str>,
+        syntax: Syntax,
+    ) -> TermHandle {
+        match &self.nodes[syntax.0 as usize] {
+            SyntaxNode::Variable(name) => {
+                let position = scope
+                    .iter()
+                    .rposition(|bound| bound == name)
+                    .unwrap_or_else(|| panic!("unbound scheme variable {name}"));
+                let index = scope.len() - 1 - position;
+                arena.insert(Term::Variable(index as u32))
+            }
+            SyntaxNode::Sort(sort) => arena.insert(Term::Sort(sort.clone())),
+            SyntaxNode::Pi(name, domain, codomain) => {
+                let domain = self.build(arena, scope, *domain);
+                scope.push(name);
+                let codomain = self.build(arena, scope, *codomain);
+                scope.pop();
                 arena.insert(Term::Pi { domain, codomain })
-            } else {
+            }
+            SyntaxNode::Sigma(name, domain, codomain) => {
+                let domain = self.build(arena, scope, *domain);
+                scope.push(name);
+                let codomain = self.build(arena, scope, *codomain);
+                scope.pop();
                 arena.insert(Term::Sigma { domain, codomain })
             }
-        }
-        Syntax::Lambda(name, domain, body) => {
-            let domain = build(arena, scope, domain);
-            scope.push(name);
-            let body = build(arena, scope, body);
-            scope.pop();
-            arena.insert(Term::Lambda { domain, body })
-        }
-        Syntax::Apply(function, argument) => {
-            let function = build(arena, scope, function);
-            let argument = build(arena, scope, argument);
-            arena.insert(Term::Apply { function, argument })
-        }
-        Syntax::Pair(first, second) => {
-            let first = build(arena, scope, first);
-            let second = build(arena, scope, second);
-            arena.insert(Term::Pair { first, second })
-        }
-        Syntax::Fst(pair) => {
-            let pair = build(arena, scope, pair);
-            arena.insert(Term::Fst { pair })
-        }
-        Syntax::Snd(pair) => {
-            let pair = build(arena, scope, pair);
-            arena.insert(Term::Snd { pair })
-        }
-        Syntax::Id(ty, left, right) => {
-            let ty = build(arena, scope, ty);
-            let left = build(arena, scope, left);
-            let right = build(arena, scope, right);
-            arena.insert(Term::Id { ty, left, right })
-        }
-        Syntax::Refl(ty, value) => {
-            let ty = build(arena, scope, ty);
-            let value = build(arena, scope, value);
-            arena.insert(Term::Refl { ty, value })
-        }
-        Syntax::IdElim(motive, base, endpoint, proof) => {
-            let motive = build(arena, scope, motive);
-            let base = build(arena, scope, base);
-            let endpoint = build(arena, scope, endpoint);
-            let proof = build(arena, scope, proof);
-            arena.insert(Term::IdElim {
-                motive,
-                base,
-                endpoint,
-                proof,
-            })
-        }
-        Syntax::Squash(ty) => {
-            let ty = build(arena, scope, ty);
-            arena.insert(Term::Squash { ty })
-        }
-        Syntax::SquashIntro(ty, value) => {
-            let ty = build(arena, scope, ty);
-            let value = build(arena, scope, value);
-            arena.insert(Term::SquashIntro { ty, value })
-        }
-        Syntax::Boxed(ty) => {
-            let ty = build(arena, scope, ty);
-            arena.insert(Term::Box { ty })
-        }
-        Syntax::BoxIntro(ty, value) => {
-            let ty = build(arena, scope, ty);
-            let value = build(arena, scope, value);
-            arena.insert(Term::BoxIntro { ty, value })
-        }
-        Syntax::BoxElim(motive, body, scrutinee) => {
-            let motive = build(arena, scope, motive);
-            let body = build(arena, scope, body);
-            let scrutinee = build(arena, scope, scrutinee);
-            arena.insert(Term::BoxElim {
-                motive,
-                body,
-                scrutinee,
-            })
-        }
-        Syntax::Scheme(declaration, levels) => arena.insert(Term::Constant {
-            declaration: *declaration,
-            levels: levels.clone(),
-        }),
-        Syntax::Two => arena.insert(Term::Two),
-        Syntax::CaseTwo(motive, zero_branch, one_branch, scrutinee) => {
-            let motive = build(arena, scope, motive);
-            let zero_branch = build(arena, scope, zero_branch);
-            let one_branch = build(arena, scope, one_branch);
-            let scrutinee = build(arena, scope, scrutinee);
-            arena.insert(Term::CaseTwo {
-                motive,
-                zero_branch,
-                one_branch,
-                scrutinee,
-            })
+            SyntaxNode::Lambda(name, domain, body) => {
+                let domain = self.build(arena, scope, *domain);
+                scope.push(name);
+                let body = self.build(arena, scope, *body);
+                scope.pop();
+                arena.insert(Term::Lambda { domain, body })
+            }
+            SyntaxNode::Apply(function, argument) => {
+                let function = self.build(arena, scope, *function);
+                let argument = self.build(arena, scope, *argument);
+                arena.insert(Term::Apply { function, argument })
+            }
+            SyntaxNode::Pair(first, second) => {
+                let first = self.build(arena, scope, *first);
+                let second = self.build(arena, scope, *second);
+                arena.insert(Term::Pair { first, second })
+            }
+            SyntaxNode::Fst(pair) => {
+                let pair = self.build(arena, scope, *pair);
+                arena.insert(Term::Fst { pair })
+            }
+            SyntaxNode::Snd(pair) => {
+                let pair = self.build(arena, scope, *pair);
+                arena.insert(Term::Snd { pair })
+            }
+            SyntaxNode::Id(ty, left, right) => {
+                let ty = self.build(arena, scope, *ty);
+                let left = self.build(arena, scope, *left);
+                let right = self.build(arena, scope, *right);
+                arena.insert(Term::Id { ty, left, right })
+            }
+            SyntaxNode::Refl(ty, value) => {
+                let ty = self.build(arena, scope, *ty);
+                let value = self.build(arena, scope, *value);
+                arena.insert(Term::Refl { ty, value })
+            }
+            SyntaxNode::IdElim(motive, base, endpoint, proof) => {
+                let motive = self.build(arena, scope, *motive);
+                let base = self.build(arena, scope, *base);
+                let endpoint = self.build(arena, scope, *endpoint);
+                let proof = self.build(arena, scope, *proof);
+                arena.insert(Term::IdElim {
+                    motive,
+                    base,
+                    endpoint,
+                    proof,
+                })
+            }
+            SyntaxNode::Squash(ty) => {
+                let ty = self.build(arena, scope, *ty);
+                arena.insert(Term::Squash { ty })
+            }
+            SyntaxNode::SquashIntro(ty, value) => {
+                let ty = self.build(arena, scope, *ty);
+                let value = self.build(arena, scope, *value);
+                arena.insert(Term::SquashIntro { ty, value })
+            }
+            SyntaxNode::Boxed(ty) => {
+                let ty = self.build(arena, scope, *ty);
+                arena.insert(Term::Box { ty })
+            }
+            SyntaxNode::BoxIntro(ty, value) => {
+                let ty = self.build(arena, scope, *ty);
+                let value = self.build(arena, scope, *value);
+                arena.insert(Term::BoxIntro { ty, value })
+            }
+            SyntaxNode::BoxElim(motive, body, scrutinee) => {
+                let motive = self.build(arena, scope, *motive);
+                let body = self.build(arena, scope, *body);
+                let scrutinee = self.build(arena, scope, *scrutinee);
+                arena.insert(Term::BoxElim {
+                    motive,
+                    body,
+                    scrutinee,
+                })
+            }
+            SyntaxNode::Scheme {
+                declaration,
+                levels_start,
+                levels_len,
+            } => {
+                let start = *levels_start as usize;
+                let end = start + *levels_len as usize;
+                arena.insert(Term::Constant {
+                    declaration: *declaration,
+                    levels: self.levels[start..end].to_vec(),
+                })
+            }
+            SyntaxNode::Two => arena.insert(Term::Two),
+            SyntaxNode::CaseTwo(motive, zero_branch, one_branch, scrutinee) => {
+                let motive = self.build(arena, scope, *motive);
+                let zero_branch = self.build(arena, scope, *zero_branch);
+                let one_branch = self.build(arena, scope, *one_branch);
+                let scrutinee = self.build(arena, scope, *scrutinee);
+                arena.insert(Term::CaseTwo {
+                    motive,
+                    zero_branch,
+                    one_branch,
+                    scrutinee,
+                })
+            }
         }
     }
-}
 
-pub fn v(name: &'static str) -> Syntax {
-    Syntax::Variable(name)
-}
+    pub fn v(&mut self, name: &'static str) -> Syntax {
+        self.push(SyntaxNode::Variable(name))
+    }
 
-pub fn sort(level: Level) -> Syntax {
-    Syntax::Sort(Sort::Type(level))
-}
+    pub fn sort(&mut self, level: Level) -> Syntax {
+        self.push(SyntaxNode::Sort(Sort::Type(level)))
+    }
 
-pub(crate) fn ty(parameter: u32) -> Syntax {
-    sort(Level::Parameter(parameter))
-}
+    pub(crate) fn ty(&mut self, parameter: u32) -> Syntax {
+        self.sort(Level::Parameter(parameter))
+    }
 
-pub(crate) fn strict(parameter: u32) -> Syntax {
-    Syntax::Sort(Sort::Strict(Level::Parameter(parameter)))
-}
+    pub(crate) fn strict(&mut self, parameter: u32) -> Syntax {
+        self.push(SyntaxNode::Sort(Sort::Strict(Level::Parameter(parameter))))
+    }
 
-pub(crate) fn app(function: Syntax, argument: Syntax) -> Syntax {
-    Syntax::Apply(Box::new(function), Box::new(argument))
-}
+    pub(crate) fn app(&mut self, function: Syntax, argument: Syntax) -> Syntax {
+        self.push(SyntaxNode::Apply(function, argument))
+    }
 
-pub fn apps(function: Syntax, arguments: impl IntoIterator<Item = Syntax>) -> Syntax {
-    arguments.into_iter().fold(function, app)
-}
+    pub fn apps(
+        &mut self,
+        function: Syntax,
+        arguments: impl IntoIterator<Item = Syntax>,
+    ) -> Syntax {
+        arguments
+            .into_iter()
+            .fold(function, |acc, arg| self.app(acc, arg))
+    }
 
-pub fn pi(name: &'static str, domain: Syntax, codomain: Syntax) -> Syntax {
-    Syntax::Pi(name, Box::new(domain), Box::new(codomain))
-}
+    pub fn pi(&mut self, name: &'static str, domain: Syntax, codomain: Syntax) -> Syntax {
+        self.push(SyntaxNode::Pi(name, domain, codomain))
+    }
 
-pub fn pis<I>(binders: I, body: Syntax) -> Syntax
-where
-    I: IntoIterator<Item = (&'static str, Syntax)>,
-    I::IntoIter: DoubleEndedIterator,
-{
-    binders
-        .into_iter()
-        .rev()
-        .fold(body, |inner, (name, domain)| pi(name, domain, inner))
-}
+    pub fn pis<I>(&mut self, binders: I, body: Syntax) -> Syntax
+    where
+        I: IntoIterator<Item = (&'static str, Syntax)>,
+        I::IntoIter: DoubleEndedIterator,
+    {
+        binders
+            .into_iter()
+            .rev()
+            .fold(body, |inner, (name, domain)| self.pi(name, domain, inner))
+    }
 
-pub(crate) fn lams<I>(binders: I, body: Syntax) -> Syntax
-where
-    I: IntoIterator<Item = (&'static str, Syntax)>,
-    I::IntoIter: DoubleEndedIterator,
-{
-    binders
-        .into_iter()
-        .rev()
-        .fold(body, |inner, (name, domain)| lam(name, domain, inner))
-}
+    pub(crate) fn lams<I>(&mut self, binders: I, body: Syntax) -> Syntax
+    where
+        I: IntoIterator<Item = (&'static str, Syntax)>,
+        I::IntoIter: DoubleEndedIterator,
+    {
+        binders
+            .into_iter()
+            .rev()
+            .fold(body, |inner, (name, domain)| self.lam(name, domain, inner))
+    }
 
-pub fn lam(name: &'static str, domain: Syntax, body: Syntax) -> Syntax {
-    Syntax::Lambda(name, Box::new(domain), Box::new(body))
-}
+    pub fn lam(&mut self, name: &'static str, domain: Syntax, body: Syntax) -> Syntax {
+        self.push(SyntaxNode::Lambda(name, domain, body))
+    }
 
-pub fn sigma(name: &'static str, domain: Syntax, codomain: Syntax) -> Syntax {
-    Syntax::Sigma(name, Box::new(domain), Box::new(codomain))
-}
+    pub fn sigma(&mut self, name: &'static str, domain: Syntax, codomain: Syntax) -> Syntax {
+        self.push(SyntaxNode::Sigma(name, domain, codomain))
+    }
 
-pub(crate) fn pair(first: Syntax, second: Syntax) -> Syntax {
-    Syntax::Pair(Box::new(first), Box::new(second))
-}
+    pub(crate) fn pair(&mut self, first: Syntax, second: Syntax) -> Syntax {
+        self.push(SyntaxNode::Pair(first, second))
+    }
 
-pub fn id(ty: Syntax, left: Syntax, right: Syntax) -> Syntax {
-    Syntax::Id(Box::new(ty), Box::new(left), Box::new(right))
-}
+    pub fn fst(&mut self, pair: Syntax) -> Syntax {
+        self.push(SyntaxNode::Fst(pair))
+    }
 
-pub(crate) fn refl(ty: Syntax, value: Syntax) -> Syntax {
-    Syntax::Refl(Box::new(ty), Box::new(value))
-}
+    pub fn snd(&mut self, pair: Syntax) -> Syntax {
+        self.push(SyntaxNode::Snd(pair))
+    }
 
-pub(crate) fn jelim(motive: Syntax, base: Syntax, endpoint: Syntax, proof: Syntax) -> Syntax {
-    Syntax::IdElim(
-        Box::new(motive),
-        Box::new(base),
-        Box::new(endpoint),
-        Box::new(proof),
-    )
-}
+    pub fn id(&mut self, ty: Syntax, left: Syntax, right: Syntax) -> Syntax {
+        self.push(SyntaxNode::Id(ty, left, right))
+    }
 
-pub(crate) fn squash(ty: Syntax) -> Syntax {
-    Syntax::Squash(Box::new(ty))
-}
+    pub(crate) fn refl(&mut self, ty: Syntax, value: Syntax) -> Syntax {
+        self.push(SyntaxNode::Refl(ty, value))
+    }
 
-pub(crate) fn squash_intro(ty: Syntax, value: Syntax) -> Syntax {
-    Syntax::SquashIntro(Box::new(ty), Box::new(value))
-}
+    pub(crate) fn jelim(
+        &mut self,
+        motive: Syntax,
+        base: Syntax,
+        endpoint: Syntax,
+        proof: Syntax,
+    ) -> Syntax {
+        self.push(SyntaxNode::IdElim(motive, base, endpoint, proof))
+    }
 
-pub(crate) fn boxed(ty: Syntax) -> Syntax {
-    Syntax::Boxed(Box::new(ty))
-}
+    pub(crate) fn squash(&mut self, ty: Syntax) -> Syntax {
+        self.push(SyntaxNode::Squash(ty))
+    }
 
-pub(crate) fn box_intro(ty: Syntax, value: Syntax) -> Syntax {
-    Syntax::BoxIntro(Box::new(ty), Box::new(value))
-}
+    pub(crate) fn squash_intro(&mut self, ty: Syntax, value: Syntax) -> Syntax {
+        self.push(SyntaxNode::SquashIntro(ty, value))
+    }
 
-pub(crate) fn box_elim(motive: Syntax, body: Syntax, scrutinee: Syntax) -> Syntax {
-    Syntax::BoxElim(Box::new(motive), Box::new(body), Box::new(scrutinee))
-}
+    pub(crate) fn boxed(&mut self, ty: Syntax) -> Syntax {
+        self.push(SyntaxNode::Boxed(ty))
+    }
 
-pub fn scheme_at(declaration: u32, levels: Vec<Level>) -> Syntax {
-    Syntax::Scheme(declaration, levels)
-}
+    pub(crate) fn box_intro(&mut self, ty: Syntax, value: Syntax) -> Syntax {
+        self.push(SyntaxNode::BoxIntro(ty, value))
+    }
 
-pub fn two() -> Syntax {
-    Syntax::Two
-}
+    pub(crate) fn box_elim(&mut self, motive: Syntax, body: Syntax, scrutinee: Syntax) -> Syntax {
+        self.push(SyntaxNode::BoxElim(motive, body, scrutinee))
+    }
 
-pub fn case_two(
-    motive: Syntax,
-    zero_branch: Syntax,
-    one_branch: Syntax,
-    scrutinee: Syntax,
-) -> Syntax {
-    Syntax::CaseTwo(
-        Box::new(motive),
-        Box::new(zero_branch),
-        Box::new(one_branch),
-        Box::new(scrutinee),
-    )
+    pub fn scheme_at(
+        &mut self,
+        declaration: u32,
+        levels: impl IntoIterator<Item = Level>,
+    ) -> Syntax {
+        let levels_start = u32::try_from(self.levels.len()).expect("scheme levels arena overflow");
+        self.levels.extend(levels);
+        let levels_len = u32::try_from(self.levels.len() - levels_start as usize)
+            .expect("scheme levels count overflow");
+        self.push(SyntaxNode::Scheme {
+            declaration,
+            levels_start,
+            levels_len,
+        })
+    }
+
+    pub fn two(&mut self) -> Syntax {
+        self.push(SyntaxNode::Two)
+    }
+
+    pub fn case_two(
+        &mut self,
+        motive: Syntax,
+        zero_branch: Syntax,
+        one_branch: Syntax,
+        scrutinee: Syntax,
+    ) -> Syntax {
+        self.push(SyntaxNode::CaseTwo(
+            motive,
+            zero_branch,
+            one_branch,
+            scrutinee,
+        ))
+    }
 }
