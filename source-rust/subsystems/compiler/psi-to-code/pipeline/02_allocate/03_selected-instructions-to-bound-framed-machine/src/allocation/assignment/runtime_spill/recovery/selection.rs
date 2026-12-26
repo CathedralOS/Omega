@@ -105,7 +105,7 @@ impl<'ranges> FailedDomain<'ranges> {
             {
                 neighbors.iter().map(|&neighbor| (neighbor, 1)).collect()
             } else {
-                let reg_count = index.live_points.len();
+                let reg_count = index.register_slot_count();
                 // Use a flat bitset to deduplicate component leaders in O(deg)
                 // when neighbor fanout is high and IDs fit in a small table;
                 // otherwise sort+dedup avoids allocating a sparse bitset.
@@ -169,7 +169,7 @@ impl<'ranges> FailedDomain<'ranges> {
                 intrinsic: false,
             };
         }
-        let reg_count = index.live_points.len();
+        let reg_count = index.register_slot_count();
         let total_neighbors: usize = members
             .iter()
             .map(|&member| index.register_degree(member))
@@ -550,11 +550,7 @@ impl<'ranges> FailedDomain<'ranges> {
     #[inline]
     fn live_points_of(&self, register: VirtualRegisterId) -> u64 {
         if let Some(index) = self.index {
-            index
-                .live_points
-                .get(register.0 as usize)
-                .copied()
-                .unwrap_or(0)
+            index.live_points_of(register)
         } else {
             self.ranges
                 .virtual_registers
@@ -573,11 +569,7 @@ impl<'ranges> FailedDomain<'ranges> {
     #[inline]
     fn occurrence_count_of(&self, register: VirtualRegisterId) -> u32 {
         if let Some(index) = self.index {
-            index
-                .occurrence_counts
-                .get(register.0 as usize)
-                .copied()
-                .unwrap_or(0)
+            index.occurrence_count_of(register)
         } else {
             self.ranges
                 .virtual_registers
@@ -592,11 +584,7 @@ impl<'ranges> FailedDomain<'ranges> {
     #[inline]
     fn is_zero_relief(&self, register: VirtualRegisterId) -> bool {
         if let Some(index) = self.index {
-            index
-                .zero_relief
-                .get(register.0 as usize)
-                .copied()
-                .unwrap_or(false)
+            index.is_zero_relief(register)
         } else {
             if self
                 .ranges

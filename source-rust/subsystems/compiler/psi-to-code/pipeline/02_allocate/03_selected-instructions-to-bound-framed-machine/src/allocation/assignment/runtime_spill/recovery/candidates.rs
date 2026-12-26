@@ -117,55 +117,71 @@ pub(crate) fn transformations(
     prefix.iter().chain(recorded).cloned().collect()
 }
 
+#[derive(Clone, Copy, Default)]
+struct RegisterIndexEntry {
+    live_points: u64,
+    degree: u32,
+    occurrence_count: u32,
+    neighbor_start: u32,
+    neighbor_end: u32,
+    zero_relief: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RegisterBuildScratch {
+    cursor: u32,
+    row_unsorted: bool,
+    in_edge_transfer: bool,
+}
+
+struct LoopUseSlot {
+    transfer_loop_uses: u64,
+    reg_to_range: u32,
+    cached: std::cell::Cell<u64>,
+}
+
+impl LoopUseSlot {
+    #[inline]
+    fn empty() -> Self {
+        Self {
+            transfer_loop_uses: 0,
+            reg_to_range: u32::MAX,
+            cached: std::cell::Cell::new(LoopUseIndex::UNCOMPUTED),
+        }
+    }
+}
+
 /// Reusable scratch buffers for rebuilding `BatchFunctionIndex` across spill rounds.
 #[derive(Default)]
 pub(super) struct BatchFunctionIndexScratch {
-    degrees: Vec<u32>,
+    registers: Vec<RegisterIndexEntry>,
     indexed_bits: Vec<u64>,
-    neighbor_offsets: Vec<u32>,
-    cursors: Vec<u32>,
+    build_scratch: Vec<RegisterBuildScratch>,
     neighbor_targets: Vec<VirtualRegisterId>,
-    row_unsorted: Vec<bool>,
-    live_points: Vec<u64>,
-    occurrence_counts: Vec<u32>,
-    zero_relief: Vec<bool>,
-    in_edge_transfer: Vec<bool>,
-    reg_to_range: Vec<u32>,
     loop_domains: Vec<(LiveRangePoint, LiveRangePoint, u64)>,
-    transfer_loop_uses: Vec<u64>,
-    loop_use_scores: Vec<std::cell::Cell<u64>>,
+    loop_use_slots: Vec<LoopUseSlot>,
 }
 
 impl BatchFunctionIndexScratch {
     pub(super) fn recycle(&mut self, mut index: BatchFunctionIndex) {
-        self.degrees = index.degrees;
+        self.registers = index.registers;
         if let Some(bits) = index.indexed_bits {
             self.indexed_bits = bits;
         }
-        self.neighbor_offsets = index.neighbor_offsets;
         self.neighbor_targets = index.neighbor_targets;
-        self.live_points = index.live_points;
-        self.occurrence_counts = index.occurrence_counts;
-        self.zero_relief = index.zero_relief;
-        self.reg_to_range = index.loop_use_index.reg_to_range;
         self.loop_domains = index.loop_use_index.loop_domains;
-        self.transfer_loop_uses = index.loop_use_index.transfer_loop_uses;
-        index.loop_use_index.cached.clear();
-        self.loop_use_scores = index.loop_use_index.cached;
+        index.loop_use_index.slots.clear();
+        self.loop_use_slots = index.loop_use_index.slots;
     }
 }
 
 pub(crate) struct BatchFunctionIndex {
     pub(super) components: crate::allocation::assignment::same_home::SameHomeComponents, // Tied-register union-find components for this function.
-    degrees: Vec<u32>, // Interference degree indexed by `VirtualRegisterId`.
-    pub(super) pressure_count: usize, // Failed homes at the start of this placement round.
+    registers: Vec<RegisterIndexEntry>, // Interference degree, CSR neighbor range, live-range span, occurrence count, and zero-relief flag per `VirtualRegisterId`.
+    pub(super) pressure_count: usize,   // Failed homes at the start of this placement round.
     indexed_bits: Option<Vec<u64>>, // Optional focus bitset; `None` means every register has a CSR row.
-    neighbor_offsets: Vec<u32>, // CSR row offsets into `neighbor_targets` (length `max_reg_id + 2`).
     neighbor_targets: Vec<VirtualRegisterId>, // Sorted interference neighbors for indexed registers.
     extra_neighbors: std::cell::RefCell<ExtraNeighborTable>, // Lazy fallback neighbor cache for registers excluded by `indexed_bits`.
-    pub(super) live_points: Vec<u64>, // Total live-range point span per virtual register.
-    pub(super) occurrence_counts: Vec<u32>, // Saturated occurrence count per virtual register.
-    pub(super) zero_relief: Vec<bool>, // True for single-step, single-fragment temps whose spill cannot break interference.
     loop_use_index: LoopUseIndex, // Lazy depth-weighted loop-use scorer queried only on failing neighborhoods.
     pub(super) topology: std::sync::Arc<LoopTopology>, // Natural + SCC loop depths and exit edges shared with `next_use`.
     component_unit_masks: Vec<RegisterMask>, // Per-component-leader physical register unit bitmask from common legality candidate views; empty when legality/model metadata was not supplied.
@@ -180,9 +196,7 @@ struct LoopUseIndex {
     loop_domains: Vec<(LiveRangePoint, LiveRangePoint, u64)>, // `(start, end, weight)` for blocks with `depth > 0` when `domains_sorted` holds.
     domain_min: LiveRangePoint, // Lowest point covered by `block_domains` (fast-path guard).
     domain_max: LiveRangePoint, // Exclusive upper bound of `block_domains`.
-    transfer_loop_uses: Vec<u64>, // Pre-accumulated loop-weighted edge-transfer uses per virtual register.
-    reg_to_range: Vec<u32>, // Dense map `VirtualRegisterId -> index in ranges.virtual_registers` (`u32::MAX` if absent).
-    cached: Vec<std::cell::Cell<u64>>, // Memoized loop-use scores; `UNCOMPUTED` (`u64::MAX`) marks unqueried slots.
+    slots: Vec<LoopUseSlot>, // Per-register edge-transfer loop weight, dense range index (`u32::MAX` if absent), and memoized loop-use score.
 }
 
 impl LoopUseIndex {
@@ -192,8 +206,7 @@ impl LoopUseIndex {
         mut self,
         ranges: &FunctionLiveRanges,
         topology: std::sync::Arc<LoopTopology>,
-        max_reg_id: usize,
-        reg_to_range: Vec<u32>,
+        mut slots: Vec<LoopUseSlot>,
     ) -> Self {
         let depths = &topology.depths;
         if depths.is_empty() {
@@ -202,9 +215,8 @@ impl LoopUseIndex {
             self.loop_domains.clear();
             self.domain_min = LiveRangePoint(0);
             self.domain_max = LiveRangePoint(0);
-            self.transfer_loop_uses.clear();
-            self.reg_to_range = reg_to_range;
-            self.cached.clear();
+            slots.clear();
+            self.slots = slots;
             return self;
         }
         let block_domains = &ranges.block_domains;
@@ -228,35 +240,29 @@ impl LoopUseIndex {
         } else {
             (LiveRangePoint(0), LiveRangePoint(0))
         };
-        let len = max_reg_id + 1;
-        self.transfer_loop_uses.clear();
-        self.transfer_loop_uses.resize(len, 0);
         for transfer in &ranges.edge_transfers {
             let src_depth = depths.get(transfer.source.0 as usize).copied().unwrap_or(0);
             if src_depth > 0
-                && let Some(slot) = self
-                    .transfer_loop_uses
-                    .get_mut(transfer.argument.0 as usize)
+                && let Some(slot) = slots.get_mut(transfer.argument.0 as usize)
             {
-                *slot = slot.saturating_add(loop_depth_weight(src_depth));
+                slot.transfer_loop_uses = slot
+                    .transfer_loop_uses
+                    .saturating_add(loop_depth_weight(src_depth));
             }
             let tgt_depth = depths.get(transfer.target.0 as usize).copied().unwrap_or(0);
             if tgt_depth > 0
-                && let Some(slot) = self
-                    .transfer_loop_uses
-                    .get_mut(transfer.parameter.0 as usize)
+                && let Some(slot) = slots.get_mut(transfer.parameter.0 as usize)
             {
-                *slot = slot.saturating_add(loop_depth_weight(tgt_depth));
+                slot.transfer_loop_uses = slot
+                    .transfer_loop_uses
+                    .saturating_add(loop_depth_weight(tgt_depth));
             }
         }
-        self.cached.clear();
-        self.cached
-            .resize_with(len, || std::cell::Cell::new(Self::UNCOMPUTED));
         self.topology = topology;
         self.domains_sorted = domains_sorted;
         self.domain_min = domain_min;
         self.domain_max = domain_max;
-        self.reg_to_range = reg_to_range;
+        self.slots = slots;
         self
     }
 
@@ -266,16 +272,16 @@ impl LoopUseIndex {
             return 0;
         }
         let reg_idx = register.0 as usize;
-        let Some(cell) = self.cached.get(reg_idx) else {
+        let Some(slot) = self.slots.get(reg_idx) else {
             return 0;
         };
-        let cached = cell.get();
+        let cached = slot.cached.get();
         if cached != Self::UNCOMPUTED {
             return cached;
         }
-        let mut total = self.transfer_loop_uses.get(reg_idx).copied().unwrap_or(0);
-        if let Some(&range_idx) = self.reg_to_range.get(reg_idx)
-            && range_idx != u32::MAX
+        let mut total = slot.transfer_loop_uses;
+        let range_idx = slot.reg_to_range;
+        if range_idx != u32::MAX
             && let Some(range) = ranges.virtual_registers.get(range_idx as usize)
             && !range.occurrences.is_empty()
         {
@@ -377,7 +383,7 @@ impl LoopUseIndex {
             }
         }
         if total != Self::UNCOMPUTED {
-            cell.set(total);
+            slot.cached.set(total);
         }
         total
     }
@@ -395,14 +401,28 @@ fn loop_depth_weight(depth: u32) -> u64 {
     }
 }
 
+#[derive(Clone, Copy)]
+struct TarjanNode {
+    index: u32,
+    lowlink: u32,
+    on_stack: bool,
+    component: usize,
+}
+
+impl TarjanNode {
+    const UNVISITED: Self = Self {
+        index: u32::MAX,
+        lowlink: 0,
+        on_stack: false,
+        component: usize::MAX,
+    };
+}
+
 #[derive(Default)]
 pub(crate) struct LoopTopologyScratch {
     succ_offsets: Vec<usize>,
     succ_targets: Vec<usize>,
-    index_of: Vec<u32>,
-    lowlink: Vec<u32>,
-    on_stack: Vec<bool>,
-    component: Vec<usize>,
+    tarjan_nodes: Vec<TarjanNode>,
     tarjan_stack: Vec<usize>,
     call_stack: Vec<(usize, usize)>,
     scc_scratch: Vec<usize>,
@@ -469,7 +489,7 @@ pub(crate) fn compute_loop_depths_into(
             &pred_offsets,
             &pred_targets,
             dominance.as_ref(),
-            &scratch.component,
+            &scratch.tarjan_nodes,
             &scratch.cyclic_nodes,
             |_src, _tgt| {},
         );
@@ -776,69 +796,86 @@ fn build_pred_csr(
 }
 
 fn find_cyclic_sccs_csr_into(block_count: usize, scratch: &mut LoopTopologyScratch) {
-    scratch.index_of.clear();
-    scratch.index_of.resize(block_count, u32::MAX);
-    scratch.lowlink.clear();
-    scratch.lowlink.resize(block_count, 0);
-    scratch.on_stack.clear();
-    scratch.on_stack.resize(block_count, false);
-    scratch.component.clear();
-    scratch.component.resize(block_count, usize::MAX);
-    scratch.tarjan_stack.clear();
-    scratch.call_stack.clear();
-    scratch.scc_scratch.clear();
-    scratch.cyclic_nodes.clear();
-    let succ_offsets = &scratch.succ_offsets;
-    let succ_targets = &scratch.succ_targets;
+    find_cyclic_sccs_csr_parts(
+        block_count,
+        &scratch.succ_offsets,
+        &scratch.succ_targets,
+        &mut scratch.tarjan_nodes,
+        &mut scratch.tarjan_stack,
+        &mut scratch.call_stack,
+        &mut scratch.scc_scratch,
+        &mut scratch.cyclic_nodes,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn find_cyclic_sccs_csr_parts(
+    block_count: usize,
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+    tarjan_nodes: &mut Vec<TarjanNode>,
+    tarjan_stack: &mut Vec<usize>,
+    call_stack: &mut Vec<(usize, usize)>,
+    scc_scratch: &mut Vec<usize>,
+    cyclic_nodes: &mut Vec<usize>,
+) {
+    tarjan_nodes.clear();
+    tarjan_nodes.resize(block_count, TarjanNode::UNVISITED);
+    tarjan_stack.clear();
+    call_stack.clear();
+    scc_scratch.clear();
+    cyclic_nodes.clear();
     let mut next_idx = 0u32;
 
     for start in 0..block_count {
-        if scratch.index_of[start] != u32::MAX {
+        if tarjan_nodes[start].index != u32::MAX {
             continue;
         }
-        scratch.index_of[start] = next_idx;
-        scratch.lowlink[start] = next_idx;
+        tarjan_nodes[start].index = next_idx;
+        tarjan_nodes[start].lowlink = next_idx;
         next_idx += 1;
-        scratch.tarjan_stack.push(start);
-        scratch.on_stack[start] = true;
-        scratch.call_stack.push((start, succ_offsets[start]));
-        while let Some((node, edge_pos)) = scratch.call_stack.last_mut() {
+        tarjan_stack.push(start);
+        tarjan_nodes[start].on_stack = true;
+        call_stack.push((start, succ_offsets[start]));
+        while let Some((node, edge_pos)) = call_stack.last_mut() {
             let node = *node;
             let edge_end = succ_offsets[node + 1];
             if *edge_pos < edge_end {
                 let neighbor = succ_targets[*edge_pos];
                 *edge_pos += 1;
-                if scratch.index_of[neighbor] == u32::MAX {
-                    scratch.index_of[neighbor] = next_idx;
-                    scratch.lowlink[neighbor] = next_idx;
+                if tarjan_nodes[neighbor].index == u32::MAX {
+                    tarjan_nodes[neighbor].index = next_idx;
+                    tarjan_nodes[neighbor].lowlink = next_idx;
                     next_idx += 1;
-                    scratch.tarjan_stack.push(neighbor);
-                    scratch.on_stack[neighbor] = true;
-                    scratch.call_stack.push((neighbor, succ_offsets[neighbor]));
-                } else if scratch.on_stack[neighbor] {
-                    scratch.lowlink[node] = scratch.lowlink[node].min(scratch.index_of[neighbor]);
+                    tarjan_stack.push(neighbor);
+                    tarjan_nodes[neighbor].on_stack = true;
+                    call_stack.push((neighbor, succ_offsets[neighbor]));
+                } else if tarjan_nodes[neighbor].on_stack {
+                    tarjan_nodes[node].lowlink =
+                        tarjan_nodes[node].lowlink.min(tarjan_nodes[neighbor].index);
                 }
             } else {
-                scratch.call_stack.pop();
-                if let Some(&(parent, _)) = scratch.call_stack.last() {
-                    scratch.lowlink[parent] = scratch.lowlink[parent].min(scratch.lowlink[node]);
+                call_stack.pop();
+                if let Some(&(parent, _)) = call_stack.last() {
+                    tarjan_nodes[parent].lowlink =
+                        tarjan_nodes[parent].lowlink.min(tarjan_nodes[node].lowlink);
                 }
-                if scratch.lowlink[node] == scratch.index_of[node] {
-                    scratch.scc_scratch.clear();
-                    while let Some(member) = scratch.tarjan_stack.pop() {
-                        scratch.on_stack[member] = false;
-                        scratch.component[member] = node;
-                        scratch.scc_scratch.push(member);
+                if tarjan_nodes[node].lowlink == tarjan_nodes[node].index {
+                    scc_scratch.clear();
+                    while let Some(member) = tarjan_stack.pop() {
+                        tarjan_nodes[member].on_stack = false;
+                        tarjan_nodes[member].component = node;
+                        scc_scratch.push(member);
                         if member == node {
                             break;
                         }
                     }
-                    let is_loop = scratch.scc_scratch.len() > 1
-                        || succ_targets[succ_offsets[scratch.scc_scratch[0]]
-                            ..succ_offsets[scratch.scc_scratch[0] + 1]]
-                            .contains(&scratch.scc_scratch[0]);
+                    let is_loop = scc_scratch.len() > 1
+                        || succ_targets
+                            [succ_offsets[scc_scratch[0]]..succ_offsets[scc_scratch[0] + 1]]
+                            .contains(&scc_scratch[0]);
                     if is_loop {
-                        scratch.cyclic_nodes.extend_from_slice(&scratch.scc_scratch);
+                        cyclic_nodes.extend_from_slice(scc_scratch);
                     }
                 }
             }
@@ -850,72 +887,26 @@ fn find_cyclic_sccs_csr(
     block_count: usize,
     succ_offsets: &[usize],
     succ_targets: &[usize],
-) -> (Vec<usize>, Vec<usize>) {
-    let mut index_of = vec![u32::MAX; block_count];
-    let mut lowlink = vec![0u32; block_count];
-    let mut on_stack = vec![false; block_count];
-    let mut component = vec![usize::MAX; block_count];
-    let mut tarjan_stack: Vec<usize> = Vec::with_capacity(block_count);
-    let mut call_stack: Vec<(usize, usize)> = Vec::new();
-    let mut scc_scratch: Vec<usize> = Vec::new();
-    let mut cyclic_nodes: Vec<usize> = Vec::new();
-    let mut next_idx = 0u32;
-
-    for start in 0..block_count {
-        if index_of[start] != u32::MAX {
-            continue;
-        }
-        index_of[start] = next_idx;
-        lowlink[start] = next_idx;
-        next_idx += 1;
-        tarjan_stack.push(start);
-        on_stack[start] = true;
-        call_stack.push((start, succ_offsets[start]));
-        while let Some((node, edge_pos)) = call_stack.last_mut() {
-            let node = *node;
-            let edge_end = succ_offsets[node + 1];
-            if *edge_pos < edge_end {
-                let neighbor = succ_targets[*edge_pos];
-                *edge_pos += 1;
-                if index_of[neighbor] == u32::MAX {
-                    index_of[neighbor] = next_idx;
-                    lowlink[neighbor] = next_idx;
-                    next_idx += 1;
-                    tarjan_stack.push(neighbor);
-                    on_stack[neighbor] = true;
-                    call_stack.push((neighbor, succ_offsets[neighbor]));
-                } else if on_stack[neighbor] {
-                    lowlink[node] = lowlink[node].min(index_of[neighbor]);
-                }
-            } else {
-                call_stack.pop();
-                if let Some(&(parent, _)) = call_stack.last() {
-                    lowlink[parent] = lowlink[parent].min(lowlink[node]);
-                }
-                if lowlink[node] == index_of[node] {
-                    scc_scratch.clear();
-                    while let Some(member) = tarjan_stack.pop() {
-                        on_stack[member] = false;
-                        component[member] = node;
-                        scc_scratch.push(member);
-                        if member == node {
-                            break;
-                        }
-                    }
-                    let is_loop = scc_scratch.len() > 1
-                        || succ_targets
-                            [succ_offsets[scc_scratch[0]]..succ_offsets[scc_scratch[0] + 1]]
-                            .contains(&scc_scratch[0]);
-                    if is_loop {
-                        cyclic_nodes.extend_from_slice(&scc_scratch);
-                    }
-                }
-            }
-        }
-    }
-    (component, cyclic_nodes)
+) -> (Vec<TarjanNode>, Vec<usize>) {
+    let mut tarjan_nodes = Vec::with_capacity(block_count);
+    let mut tarjan_stack = Vec::with_capacity(block_count);
+    let mut call_stack = Vec::new();
+    let mut scc_scratch = Vec::new();
+    let mut cyclic_nodes = Vec::new();
+    find_cyclic_sccs_csr_parts(
+        block_count,
+        succ_offsets,
+        succ_targets,
+        &mut tarjan_nodes,
+        &mut tarjan_stack,
+        &mut call_stack,
+        &mut scc_scratch,
+        &mut cyclic_nodes,
+    );
+    (tarjan_nodes, cyclic_nodes)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn natural_and_scc_loop_depths_csr(
     block_count: usize,
     succ_offsets: &[usize],
@@ -923,7 +914,7 @@ fn natural_and_scc_loop_depths_csr(
     pred_offsets: &[usize],
     pred_targets: &[usize],
     dominance: Option<&crate::allocation::BlockDominance>,
-    component: &[usize],
+    tarjan_nodes: &[TarjanNode],
     cyclic_nodes: &[usize],
     mut record_exit: impl FnMut(usize, usize),
 ) -> Vec<u32> {
@@ -1010,9 +1001,9 @@ fn natural_and_scc_loop_depths_csr(
     // 2. Apply Tarjan SCC floor (depth >= 1) and record exits for irreducible cycles.
     for &node in cyclic_nodes {
         if depths[node] == 0 {
-            let comp = component[node];
+            let comp = tarjan_nodes[node].component;
             for &succ in &succ_targets[succ_offsets[node]..succ_offsets[node + 1]] {
-                if component[succ] != comp {
+                if tarjan_nodes[succ].component != comp {
                     record_exit(node, succ);
                 }
             }
@@ -1044,7 +1035,8 @@ pub(super) fn natural_and_scc_loop_depths(
         pred_targets.extend_from_slice(sources);
     }
     pred_offsets.push(pred_targets.len());
-    let (component, cyclic_nodes) = find_cyclic_sccs_csr(block_count, &succ_offsets, &succ_targets);
+    let (tarjan_nodes, cyclic_nodes) =
+        find_cyclic_sccs_csr(block_count, &succ_offsets, &succ_targets);
     natural_and_scc_loop_depths_csr(
         block_count,
         &succ_offsets,
@@ -1052,7 +1044,7 @@ pub(super) fn natural_and_scc_loop_depths(
         &pred_offsets,
         &pred_targets,
         dominance,
-        &component,
+        &tarjan_nodes,
         &cyclic_nodes,
         record_exit,
     )
@@ -1284,19 +1276,19 @@ impl BatchFunctionIndex {
                 }))
                 .max()
                 .unwrap_or(0);
-        let mut degrees = std::mem::take(&mut scratch.degrees);
-        degrees.clear();
-        degrees.resize(max_reg_id + 1, 0);
+        let mut registers = std::mem::take(&mut scratch.registers);
+        registers.clear();
+        registers.resize(max_reg_id + 1, RegisterIndexEntry::default());
         for pair in &ranges.interference {
             let l_idx = pair.lower.0 as usize;
             let h_idx = pair.higher.0 as usize;
             let needed = l_idx.max(h_idx);
             if needed > max_reg_id {
                 max_reg_id = needed;
-                degrees.resize(max_reg_id + 1, 0);
+                registers.resize(max_reg_id + 1, RegisterIndexEntry::default());
             }
-            degrees[l_idx] += 1;
-            degrees[h_idx] += 1;
+            registers[l_idx].degree += 1;
+            registers[h_idx].degree += 1;
         }
         let indexed_bits = focus.map(|regs| {
             let mut bits = std::mem::take(&mut scratch.indexed_bits);
@@ -1312,94 +1304,92 @@ impl BatchFunctionIndex {
             }
             bits
         });
-        let mut neighbor_offsets = std::mem::take(&mut scratch.neighbor_offsets);
-        neighbor_offsets.clear();
-        neighbor_offsets.resize(max_reg_id + 2, 0);
+        let build_scratch = &mut scratch.build_scratch;
+        build_scratch.clear();
+        build_scratch.resize(max_reg_id + 1, RegisterBuildScratch::default());
+        let mut total_neighbors = 0u32;
         if let Some(bits) = indexed_bits.as_deref() {
-            for register_index in 0..=max_reg_id {
+            for (register_index, entry) in registers.iter_mut().enumerate() {
+                let start = total_neighbors;
                 let add = if (bits[register_index >> 6] & (1u64 << (register_index & 63))) != 0 {
-                    degrees[register_index]
+                    entry.degree
                 } else {
                     0
                 };
-                neighbor_offsets[register_index + 1] = neighbor_offsets[register_index] + add;
+                total_neighbors += add;
+                entry.neighbor_start = start;
+                entry.neighbor_end = total_neighbors;
+                build_scratch[register_index].cursor = start;
             }
         } else {
-            for register_index in 0..=max_reg_id {
-                neighbor_offsets[register_index + 1] =
-                    neighbor_offsets[register_index] + degrees[register_index];
+            for (register_index, entry) in registers.iter_mut().enumerate() {
+                let start = total_neighbors;
+                total_neighbors += entry.degree;
+                entry.neighbor_start = start;
+                entry.neighbor_end = total_neighbors;
+                build_scratch[register_index].cursor = start;
             }
         }
-        let cursors = &mut scratch.cursors;
-        cursors.clear();
-        cursors.extend_from_slice(&neighbor_offsets);
         let mut neighbor_targets = std::mem::take(&mut scratch.neighbor_targets);
         neighbor_targets.clear();
-        neighbor_targets.resize(
-            neighbor_offsets[max_reg_id + 1] as usize,
-            VirtualRegisterId(0),
-        );
-        let row_unsorted = &mut scratch.row_unsorted;
-        row_unsorted.clear();
-        row_unsorted.resize(max_reg_id + 1, false);
+        neighbor_targets.resize(total_neighbors as usize, VirtualRegisterId(0));
         let mut any_row_unsorted = false;
         if let Some(bits) = indexed_bits.as_deref() {
             for pair in &ranges.interference {
                 let l_idx = pair.lower.0 as usize;
                 if (bits[l_idx >> 6] & (1u64 << (l_idx & 63))) != 0 {
-                    let l_pos = cursors[l_idx] as usize;
-                    if l_pos > neighbor_offsets[l_idx] as usize
+                    let l_pos = build_scratch[l_idx].cursor as usize;
+                    if l_pos > registers[l_idx].neighbor_start as usize
                         && neighbor_targets[l_pos - 1] > pair.higher
                     {
-                        row_unsorted[l_idx] = true;
+                        build_scratch[l_idx].row_unsorted = true;
                         any_row_unsorted = true;
                     }
                     neighbor_targets[l_pos] = pair.higher;
-                    cursors[l_idx] = (l_pos + 1) as u32;
+                    build_scratch[l_idx].cursor = (l_pos + 1) as u32;
                 }
                 let h_idx = pair.higher.0 as usize;
                 if (bits[h_idx >> 6] & (1u64 << (h_idx & 63))) != 0 {
-                    let h_pos = cursors[h_idx] as usize;
-                    if h_pos > neighbor_offsets[h_idx] as usize
+                    let h_pos = build_scratch[h_idx].cursor as usize;
+                    if h_pos > registers[h_idx].neighbor_start as usize
                         && neighbor_targets[h_pos - 1] > pair.lower
                     {
-                        row_unsorted[h_idx] = true;
+                        build_scratch[h_idx].row_unsorted = true;
                         any_row_unsorted = true;
                     }
                     neighbor_targets[h_pos] = pair.lower;
-                    cursors[h_idx] = (h_pos + 1) as u32;
+                    build_scratch[h_idx].cursor = (h_pos + 1) as u32;
                 }
             }
         } else {
             for pair in &ranges.interference {
                 let l_idx = pair.lower.0 as usize;
                 let h_idx = pair.higher.0 as usize;
-                let l_pos = cursors[l_idx] as usize;
-                if l_pos > neighbor_offsets[l_idx] as usize
+                let l_pos = build_scratch[l_idx].cursor as usize;
+                if l_pos > registers[l_idx].neighbor_start as usize
                     && neighbor_targets[l_pos - 1] > pair.higher
                 {
-                    row_unsorted[l_idx] = true;
+                    build_scratch[l_idx].row_unsorted = true;
                     any_row_unsorted = true;
                 }
                 neighbor_targets[l_pos] = pair.higher;
-                cursors[l_idx] = (l_pos + 1) as u32;
-                let h_pos = cursors[h_idx] as usize;
-                if h_pos > neighbor_offsets[h_idx] as usize
+                build_scratch[l_idx].cursor = (l_pos + 1) as u32;
+                let h_pos = build_scratch[h_idx].cursor as usize;
+                if h_pos > registers[h_idx].neighbor_start as usize
                     && neighbor_targets[h_pos - 1] > pair.lower
                 {
-                    row_unsorted[h_idx] = true;
+                    build_scratch[h_idx].row_unsorted = true;
                     any_row_unsorted = true;
                 }
                 neighbor_targets[h_pos] = pair.lower;
-                cursors[h_idx] = (h_pos + 1) as u32;
+                build_scratch[h_idx].cursor = (h_pos + 1) as u32;
             }
         }
         if any_row_unsorted {
-            for reg_idx in 0..=max_reg_id {
-                if row_unsorted[reg_idx] {
-                    let start = neighbor_offsets[reg_idx] as usize;
-                    let end = neighbor_offsets[reg_idx + 1] as usize;
-                    neighbor_targets[start..end].sort_unstable();
+            for (reg_idx, entry) in registers.iter().enumerate() {
+                if build_scratch[reg_idx].row_unsorted {
+                    neighbor_targets[entry.neighbor_start as usize..entry.neighbor_end as usize]
+                        .sort_unstable();
                 }
             }
         }
@@ -1407,26 +1397,14 @@ impl BatchFunctionIndex {
             .cloned()
             .unwrap_or_else(|| std::sync::Arc::new(compute_loop_topology(ranges, body)));
         let depths = &topology.depths;
-        let mut live_points = std::mem::take(&mut scratch.live_points);
-        live_points.clear();
-        live_points.resize(max_reg_id + 1, 0);
-        let mut occurrence_counts = std::mem::take(&mut scratch.occurrence_counts);
-        occurrence_counts.clear();
-        occurrence_counts.resize(max_reg_id + 1, 0);
-        let mut zero_relief = std::mem::take(&mut scratch.zero_relief);
-        zero_relief.clear();
-        zero_relief.resize(max_reg_id + 1, false);
-        let in_edge_transfer = &mut scratch.in_edge_transfer;
-        in_edge_transfer.clear();
-        in_edge_transfer.resize(max_reg_id + 1, false);
         for transfer in &ranges.edge_transfers {
-            in_edge_transfer[transfer.argument.0 as usize] = true;
-            in_edge_transfer[transfer.parameter.0 as usize] = true;
+            build_scratch[transfer.argument.0 as usize].in_edge_transfer = true;
+            build_scratch[transfer.parameter.0 as usize].in_edge_transfer = true;
         }
-        let mut reg_to_range = std::mem::take(&mut scratch.reg_to_range);
-        reg_to_range.clear();
+        let mut loop_use_slots = std::mem::take(&mut scratch.loop_use_slots);
+        loop_use_slots.clear();
         if !depths.is_empty() {
-            reg_to_range.resize(max_reg_id + 1, u32::MAX);
+            loop_use_slots.resize_with(max_reg_id + 1, LoopUseSlot::empty);
         }
         for (range_idx, range) in ranges.virtual_registers.iter().enumerate() {
             let reg_idx = range.virtual_register.0 as usize;
@@ -1435,20 +1413,21 @@ impl BatchFunctionIndex {
                 .iter()
                 .map(|fragment| u64::from(fragment.end.0 - fragment.start.0))
                 .sum();
-            live_points[reg_idx] = points;
-            occurrence_counts[reg_idx] = u32::try_from(range.occurrences.len()).unwrap_or(u32::MAX);
+            let entry = &mut registers[reg_idx];
+            entry.live_points = points;
+            entry.occurrence_count = u32::try_from(range.occurrences.len()).unwrap_or(u32::MAX);
             // A single-fragment, single-step live range (`points <= 2`, e.g.,
             // adjacent def -> use with no intervening instructions and no edge
             // transfers/connectors) cannot break any interference edge when
             // spilled; spilling it emits FrameAddress + Store + FrameAddress +
             // Load in place, adding pressure and an immediate STLF stall.
-            zero_relief[reg_idx] = points > 0
+            entry.zero_relief = points > 0
                 && points <= 2
                 && range.fragments.len() == 1
                 && range.edge_connectors.is_empty()
-                && !in_edge_transfer[reg_idx];
-            if !reg_to_range.is_empty() {
-                reg_to_range[reg_idx] = range_idx as u32;
+                && !build_scratch[reg_idx].in_edge_transfer;
+            if !loop_use_slots.is_empty() {
+                loop_use_slots[reg_idx].reg_to_range = range_idx as u32;
             }
         }
         let loop_use_index = LoopUseIndex {
@@ -1457,16 +1436,9 @@ impl BatchFunctionIndex {
             loop_domains: std::mem::take(&mut scratch.loop_domains),
             domain_min: LiveRangePoint(0),
             domain_max: LiveRangePoint(0),
-            transfer_loop_uses: std::mem::take(&mut scratch.transfer_loop_uses),
-            reg_to_range: Vec::new(),
-            cached: std::mem::take(&mut scratch.loop_use_scores),
+            slots: Vec::new(),
         }
-        .rebuild(
-            ranges,
-            std::sync::Arc::clone(&topology),
-            max_reg_id,
-            reg_to_range,
-        );
+        .rebuild(ranges, std::sync::Arc::clone(&topology), loop_use_slots);
         let component_unit_masks = match (legality, physical) {
             (Some(function_legality), Some(physical_model)) => compute_component_unit_masks(
                 function_legality,
@@ -1478,19 +1450,41 @@ impl BatchFunctionIndex {
         };
         Self {
             components,
-            degrees,
+            registers,
             pressure_count: focus.map_or(0, <[_]>::len),
             indexed_bits,
-            neighbor_offsets,
             neighbor_targets,
             extra_neighbors: std::cell::RefCell::new(ExtraNeighborTable::default()),
-            live_points,
-            occurrence_counts,
-            zero_relief,
             loop_use_index,
             topology,
             component_unit_masks,
         }
+    }
+
+    #[inline]
+    pub(super) fn register_slot_count(&self) -> usize {
+        self.registers.len()
+    }
+
+    #[inline]
+    pub(super) fn live_points_of(&self, register: VirtualRegisterId) -> u64 {
+        self.registers
+            .get(register.0 as usize)
+            .map_or(0, |entry| entry.live_points)
+    }
+
+    #[inline]
+    pub(super) fn occurrence_count_of(&self, register: VirtualRegisterId) -> u32 {
+        self.registers
+            .get(register.0 as usize)
+            .map_or(0, |entry| entry.occurrence_count)
+    }
+
+    #[inline]
+    pub(super) fn is_zero_relief(&self, register: VirtualRegisterId) -> bool {
+        self.registers
+            .get(register.0 as usize)
+            .is_some_and(|entry| entry.zero_relief)
     }
 
     #[inline]
@@ -1551,7 +1545,9 @@ impl BatchFunctionIndex {
 
     #[inline]
     pub(super) fn register_degree(&self, register: VirtualRegisterId) -> usize {
-        self.degrees.get(register.0 as usize).copied().unwrap_or(0) as usize
+        self.registers
+            .get(register.0 as usize)
+            .map_or(0, |entry| entry.degree as usize)
     }
 
     #[inline]
@@ -1569,29 +1565,28 @@ impl BatchFunctionIndex {
         ranges: &FunctionLiveRanges,
         register: VirtualRegisterId,
     ) -> std::borrow::Cow<'_, [VirtualRegisterId]> {
-        let register_index = register.0 as usize;
-        if register_index + 1 >= self.neighbor_offsets.len() {
+        let Some(entry) = self.registers.get(register.0 as usize) else {
             return std::borrow::Cow::Borrowed(&[]);
-        }
+        };
         if self.is_indexed(register) {
-            let start = self.neighbor_offsets[register_index] as usize;
-            let end = self.neighbor_offsets[register_index + 1] as usize;
-            return std::borrow::Cow::Borrowed(&self.neighbor_targets[start..end]);
+            return std::borrow::Cow::Borrowed(
+                &self.neighbor_targets[entry.neighbor_start as usize..entry.neighbor_end as usize],
+            );
         }
         let mut neighbor_rows = self.extra_neighbors.borrow_mut();
-        let neighbors = neighbor_rows.get_or_insert_with(register, || {
-            let mut list = Vec::with_capacity(self.register_degree(register));
+        let neighbors = neighbor_rows.get_or_insert_with(register, |out| {
+            out.reserve(entry.degree as usize);
+            let start = out.len();
             for pair in &ranges.interference {
                 if pair.lower == register {
-                    list.push(pair.higher);
+                    out.push(pair.higher);
                 } else if pair.higher == register {
-                    list.push(pair.lower);
+                    out.push(pair.lower);
                 }
             }
-            if !list.is_sorted() {
-                list.sort_unstable();
+            if !out[start..].is_sorted() {
+                out[start..].sort_unstable();
             }
-            list
         });
         std::borrow::Cow::Owned(neighbors.to_vec())
     }
@@ -1740,22 +1735,23 @@ const EXTRA_NEIGHBOR_EMPTY_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct ExtraNeighborTable {
-    entries: Vec<(VirtualRegisterId, Vec<VirtualRegisterId>)>, // Linearly scanned up to `EXTRA_NEIGHBOR_INLINE_LIMIT` (16) entries.
-    slots: Option<Box<[u32]>>, // Open-addressed index into `entries` once above 16 entries; rehashed above 50% load.
+    entries: Vec<(VirtualRegisterId, u32, u32)>, // Linearly scanned up to `EXTRA_NEIGHBOR_INLINE_LIMIT` (16) entries; ranges into `neighbors`.
+    neighbors: Vec<VirtualRegisterId>,           // Flat pool holding cached neighbor slices.
+    slots: Vec<u32>, // Open-addressed index into `entries` once above 16 entries; rehashed above 50% load.
 }
 
 impl ExtraNeighborTable {
     fn find_index(&self, register: VirtualRegisterId) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
+        if self.slots.is_empty() {
             return self
                 .entries
                 .iter()
-                .position(|(existing, _)| *existing == register);
-        };
-        let slot_mask = slots.len() - 1;
+                .position(|&(existing, _, _)| existing == register);
+        }
+        let slot_mask = self.slots.len() - 1;
         let mut slot_position = (hash_virtual_register_id(register) as usize) & slot_mask;
         loop {
-            let slot_value = slots[slot_position];
+            let slot_value = self.slots[slot_position];
             if slot_value == EXTRA_NEIGHBOR_EMPTY_SLOT {
                 return None;
             }
@@ -1770,15 +1766,19 @@ impl ExtraNeighborTable {
     fn get_or_insert_with(
         &mut self,
         register: VirtualRegisterId,
-        build: impl FnOnce() -> Vec<VirtualRegisterId>,
+        build: impl FnOnce(&mut Vec<VirtualRegisterId>),
     ) -> &[VirtualRegisterId] {
         if let Some(entry_index) = self.find_index(register) {
-            return self.entries[entry_index].1.as_slice();
+            let (_, start, end) = self.entries[entry_index];
+            return &self.neighbors[start as usize..end as usize];
         }
         let entry_index = self.entries.len();
-        self.entries.push((register, build()));
-        if self.slots.is_some() {
-            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+        let start = u32::try_from(self.neighbors.len()).expect("extra neighbors pool fits in u32");
+        build(&mut self.neighbors);
+        let end = u32::try_from(self.neighbors.len()).expect("extra neighbors pool fits in u32");
+        self.entries.push((register, start, end));
+        if !self.slots.is_empty() {
+            if self.entries.len() * 2 > self.slots.len() {
                 self.rehash();
             } else {
                 self.place_slot(entry_index);
@@ -1786,40 +1786,39 @@ impl ExtraNeighborTable {
         } else if self.entries.len() > EXTRA_NEIGHBOR_INLINE_LIMIT {
             self.rehash();
         }
-        self.entries[entry_index].1.as_slice()
+        &self.neighbors[start as usize..end as usize]
     }
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EXTRA_NEIGHBOR_EMPTY_SLOT; slot_count].into_boxed_slice();
+        self.slots.clear();
+        self.slots.resize(slot_count, EXTRA_NEIGHBOR_EMPTY_SLOT);
         let slot_mask = slot_count - 1;
-        for (entry_index, (entry_register, _)) in self.entries.iter().enumerate() {
+        for (entry_index, &(entry_register, _, _)) in self.entries.iter().enumerate() {
             let compact_index =
                 u32::try_from(entry_index).expect("extra neighbor count fits in u32");
             debug_assert_ne!(compact_index, EXTRA_NEIGHBOR_EMPTY_SLOT);
-            let mut slot_position =
-                (hash_virtual_register_id(*entry_register) as usize) & slot_mask;
-            while slots[slot_position] != EXTRA_NEIGHBOR_EMPTY_SLOT {
+            let mut slot_position = (hash_virtual_register_id(entry_register) as usize) & slot_mask;
+            while self.slots[slot_position] != EXTRA_NEIGHBOR_EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = compact_index;
+            self.slots[slot_position] = compact_index;
         }
-        self.slots = Some(slots);
     }
 
     fn place_slot(&mut self, entry_index: usize) {
         let register_hash = hash_virtual_register_id(self.entries[entry_index].0);
         let compact_index = u32::try_from(entry_index).expect("extra neighbor count fits in u32");
         debug_assert_ne!(compact_index, EXTRA_NEIGHBOR_EMPTY_SLOT);
-        let Some(slots) = self.slots.as_deref_mut() else {
+        if self.slots.is_empty() {
             return;
-        };
-        let slot_mask = slots.len() - 1;
+        }
+        let slot_mask = self.slots.len() - 1;
         let mut slot_position = (register_hash as usize) & slot_mask;
-        while slots[slot_position] != EXTRA_NEIGHBOR_EMPTY_SLOT {
+        while self.slots[slot_position] != EXTRA_NEIGHBOR_EMPTY_SLOT {
             slot_position = (slot_position + 1) & slot_mask;
         }
-        slots[slot_position] = compact_index;
+        self.slots[slot_position] = compact_index;
     }
 }
 
@@ -1832,16 +1831,16 @@ mod extra_neighbor_table_tests {
         let mut table = ExtraNeighborTable::default();
         for step in (1u32..=36).rev() {
             let reg = VirtualRegisterId(step * 9);
-            let built = table.get_or_insert_with(reg, || vec![VirtualRegisterId(step)]);
+            let built = table.get_or_insert_with(reg, |out| out.push(VirtualRegisterId(step)));
             assert_eq!(built, &[VirtualRegisterId(step)]);
-            let reused = table.get_or_insert_with(reg, || panic!("row must be reused"));
+            let reused = table.get_or_insert_with(reg, |_| panic!("row must be reused"));
             assert_eq!(reused, &[VirtualRegisterId(step)]);
         }
-        assert!(table.slots.is_some());
+        assert!(!table.slots.is_empty());
         assert_eq!(table.entries.len(), 36);
         for step in 1u32..=36 {
             let reg = VirtualRegisterId(step * 9);
-            let reused = table.get_or_insert_with(reg, || panic!("row must remain indexed"));
+            let reused = table.get_or_insert_with(reg, |_| panic!("row must remain indexed"));
             assert_eq!(reused, &[VirtualRegisterId(step)]);
         }
     }
