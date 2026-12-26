@@ -107,7 +107,7 @@ pub(crate) struct TransportFragment {
 }
 
 #[derive(Default)]
-pub(crate) struct Transport {
+pub(crate) struct Transport<'a> {
     // Per-function ABI and place-to-register homes.
     pub(crate) direct_slices: Vec<(PlaceId, [VirtualRegisterId; 2])>,
     pub(crate) parameter_homes: Vec<bool>, // Indexed by parameter; true if spilled to a home slot.
@@ -118,7 +118,8 @@ pub(crate) struct Transport {
     pub(crate) fragments: Vec<TransportFragment>, // Register-held sub-word or vector slices.
     pub(crate) packed_vectors: Vec<vector_ssa::PackedVectorChunk>, // Register-resident 16/32/64-byte SIMD chunks by `(place, byte_offset)`.
     pub(crate) vector_ssa: vector_ssa::VectorSsaPlan,
-    pub(crate) escaped_address_places: Vec<PlaceId>,
+    pub(crate) place_facts: &'a [operation_operands::place_facts::PlaceFact],
+    pub(crate) place_facts_sorted: bool,
     // Frame slots, call contracts, and provenance logs emitted for downstream stages.
     pub slots: Vec<SelectedOutgoingArgumentSlot>,
     pub(crate) slot_index: Vec<u32>, // Open-addressed linear-probing index into `slots` (`u32::MAX` = empty).
@@ -168,7 +169,7 @@ fn hash_outgoing_slot_id(slot: selected_instructions::OutgoingArgumentSlotId) ->
     hash ^ (hash >> 31)
 }
 
-impl Transport {
+impl Transport<'_> {
     pub(crate) fn contains_outgoing_slot(
         &self,
         id: selected_instructions::OutgoingArgumentSlotId,
@@ -353,7 +354,18 @@ impl Transport {
         alignment: u16,
     ) -> selected_instructions::LocalStorageSlotId {
         let id = selected_instructions::LocalStorageSlotId::Structural { operation, place };
-        let reason = if self.escaped_address_places.binary_search(&place).is_ok() {
+        let escapes_address = if self.place_facts_sorted {
+            let start = self.place_facts.partition_point(|fact| fact.place < place);
+            self.place_facts[start..]
+                .iter()
+                .take_while(|fact| fact.place == place)
+                .any(|fact| fact.escapes_address)
+        } else {
+            self.place_facts
+                .iter()
+                .any(|fact| fact.place == place && fact.escapes_address)
+        };
+        let reason = if escapes_address {
             selected_instructions::StackSlotReason::EscapedAddress(place)
         } else {
             selected_instructions::StackSlotReason::NonRegisterAggregate(place)
