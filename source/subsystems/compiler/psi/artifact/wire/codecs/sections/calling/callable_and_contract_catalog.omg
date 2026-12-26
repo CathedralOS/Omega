@@ -1407,12 +1407,15 @@ machine decode_path_qualifications_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     min_element_bytes: u64
-) -> u8
+) -> |wire|::ReadU64Result
     requires min_element_bytes >= 1u64 {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, min_element_bytes);
     match count_result.status != |codec|::CODEC_OK {
-        true -> count_result.status,
-        false -> decode_path_qualifications_loop(reader, bytes, count_result.value)
+        true -> count_result,
+        false -> |wire|::ReadU64Result {
+            status: decode_path_qualifications_loop(reader, bytes, count_result.value),
+            value: count_result.value
+        }
     }
 }
 
@@ -1423,6 +1426,9 @@ public data StructuralParameter [copy] {
     place: u64;
     position: u32;
     storage: u64;
+    multiplicity: u8;
+    access: u8;
+    qualified: bool8;
 }
 
 public machine decode_structural_parameter(
@@ -1441,16 +1447,18 @@ public machine decode_structural_parameter(
                 canonical && (position.value as u64) != index -> StructuralParameter { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, .. },
                 _ -> {
                     let storage: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                    let status: u8 = match storage.status == |codec|::CODEC_OK {
-                        true -> tail(reader, bytes, canonical),
-                        false -> storage.status
-                    };
-                    StructuralParameter {
-                        status: status,
+                    mutable result: StructuralParameter = StructuralParameter {
+                        status: storage.status,
                         place: place.value,
                         position: position.value,
-                        storage: storage.value
-                    }
+                        storage: storage.value,
+                        ..
+                    };
+                    match storage.status == |codec|::CODEC_OK {
+                        true -> tail(reader, bytes, canonical, @mutable result),
+                        false -> {}
+                    };
+                    result
                 }
             }
         }
@@ -1459,25 +1467,30 @@ public machine decode_structural_parameter(
     machine tail(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        canonical: bool8
-    ) -> u8 {
-        let multiplicity: u8 = read_multiplicity_tag(reader, bytes).status;
-        let access: u8 = match multiplicity == |codec|::CODEC_OK {
-            true -> read_access_tag(reader, bytes).status,
-            false -> multiplicity
+        canonical: bool8,
+        result: @mutable StructuralParameter
+    ) {
+        let multiplicity: |wire|::ReadU8Result = read_multiplicity_tag(reader, bytes);
+        let access: |wire|::ReadU8Result = match multiplicity.status == |codec|::CODEC_OK {
+            true -> read_access_tag(reader, bytes),
+            false -> |wire|::ReadU8Result { status: multiplicity.status, .. }
         };
-        let qualifications: u8 = match access == |codec|::CODEC_OK {
-            true -> decode_ids_list(reader, bytes, canonical).status,
-            false -> access
+        let qualifications: |wire|::ReadU64Result = match access.status == |codec|::CODEC_OK {
+            true -> decode_ids_list(reader, bytes, canonical),
+            false -> |wire|::ReadU64Result { status: access.status, .. }
         };
-        let projected: u8 = match qualifications == |codec|::CODEC_OK {
+        let projected: |wire|::ReadU64Result = match qualifications.status == |codec|::CODEC_OK {
             true -> decode_path_qualifications_list(reader, bytes, 8),
-            false -> qualifications
+            false -> |wire|::ReadU64Result { status: qualifications.status, .. }
         };
-        transition projected == |codec|::CODEC_OK {
+        let paths: |wire|::ReadU64Result = match projected.status == |codec|::CODEC_OK {
             true -> decode_path_qualifications_list(reader, bytes, 8),
-            false -> projected
-        }
+            false -> |wire|::ReadU64Result { status: projected.status, .. }
+        };
+        result.status = paths.status;
+        result.multiplicity = multiplicity.value;
+        result.access = access.value;
+        result.qualified = qualifications.value != 0 || projected.value != 0 || paths.value != 0;
     }
 }
 
@@ -1657,7 +1670,7 @@ machine decode_machine_result(
                 false -> |wire|::ReadU64Result { status: multiplicity_result.status, value: 0u64 }
             };
             let projected_status: u8 = match qualifications_result.status == |codec|::CODEC_OK {
-                true -> decode_path_qualifications_list(reader, bytes, 1u64),
+                true -> decode_path_qualifications_list(reader, bytes, 1u64).status,
                 false -> qualifications_result.status
             };
             let sources_status: u8 = match projected_status == |codec|::CODEC_OK {
@@ -1714,7 +1727,7 @@ machine decode_call_result_tag(
                 false -> |wire|::ReadU64Result { status: multiplicity_result.status, value: 0u64 }
             };
             let projected_status: u8 = match qualifications_result.status == |codec|::CODEC_OK {
-                true -> decode_path_qualifications_list(reader, bytes, 1u64),
+                true -> decode_path_qualifications_list(reader, bytes, 1u64).status,
                 false -> qualifications_result.status
             };
             |wire|::ReadU8Result {
