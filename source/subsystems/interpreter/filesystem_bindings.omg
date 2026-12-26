@@ -25,12 +25,16 @@ machine field(bytes: @[u8], span: |fields|::Span) -> @[u8] {
     }
 }
 
-machine select(target: u8, storage: @[u8], source: |native|::Locator) -> |posix|::Selection {
-    let platform: u8 = match {
+public machine linux_platform(target: u8) -> u8 {
+    match {
         target == |profile|::PROFILE_LINUX_X64 -> |fs|::TARGET_LINUX_X64,
         target == |profile|::PROFILE_LINUX_ARM64 -> |fs|::TARGET_LINUX_ARM64,
-        _ -> 0u8
-    };
+        _ -> |fs|::TARGET_OTHER
+    }
+}
+
+machine select(target: u8, storage: @[u8], source: |native|::Locator) -> |posix|::Selection {
+    let platform: u8 = linux_platform(target);
     match source {
         |native|::Locator::ElfVersioned { object, symbol, version } ->
             |posix|::select(|fs|::new_filesystem_context_policy(|fs|::DELEGATION_MAPPED, false),

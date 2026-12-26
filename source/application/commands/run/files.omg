@@ -1,7 +1,7 @@
 // Each guest owns a separate descriptor table. Only the host can translate
 // its slots to native descriptors, and every exit closes outstanding files.
 use commands/run/directories.omg as roots;
-use {platform_custody}/capabilities/live_directory.omg as live;
+use {system}/filesystem/live_directory.omg as live;
 use {interpreter_host_filesystem}/guest_descriptors.omg as fd;
 use {omega_interpreter}/engine/filesystem_io.omg as io;
 use {omega_interpreter}/memory/storage.omg as st;

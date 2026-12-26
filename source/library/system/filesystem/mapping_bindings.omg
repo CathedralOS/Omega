@@ -1,3 +1,5 @@
+use filesystem/live_directory.omg as live;
+use filesystem/platforms/linux/live_directory.omg as linux;
 use filesystem/platforms/linux/mapping_io.omg as linux_mapping_io;
 use filesystem/platforms/darwin/mapping_io.omg as darwin_mapping_io;
 use filesystem/platforms/windows/mapping_io.omg as windows_mapping_io;
@@ -10,6 +12,12 @@ use filesystem/platforms/windows/mapping.omg as windows_map;
 machine configure(
     builder: @mutable BuildPlan
 ) {
+    Build::select_provider::<|live|::DirectoryHost, |linux|::Linux>(builder, linux_x86_64);
+    Build::select_provider::<|live|::DirectoryHost, |linux|::Linux>(builder, linux_arm64);
+    Build::select_provider::<|live|::DirectoryHost, |live|::Unavailable>(builder, macos_x86_64);
+    Build::select_provider::<|live|::DirectoryHost, |live|::Unavailable>(builder, macos_arm64);
+    Build::select_provider::<|live|::DirectoryHost, |live|::Unavailable>(builder, windows_x86_64);
+    Build::select_provider::<|live|::DirectoryHost, |live|::Unavailable>(builder, windows_arm64);
     Build::select_provider::<|mapping|::NativeMapping, |linux_map|::X86Provider>(builder, linux_x86_64);
     Build::bind_native::<|linux_mapping_io|::X86Io::map>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });
     Build::bind_native::<|linux_mapping_io|::WritableX86Io::map_shared>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });

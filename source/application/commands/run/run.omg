@@ -1073,10 +1073,7 @@ machine execute_guest(
                     mutable vm: |storage|::InterpreterState = move live_vm;
                     let enabled: bool8 = product_run.options.run_dir_mapping_count != 0 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64
                         || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64;
-                    let active: |mounts|::Installation = match enabled {
-                        true -> blocks? |mounts|::install(@mutable product_run.directories),
-                        false -> |mounts|::Installation::Absent
-                    };
+                    let active: |mounts|::Installation = blocks? |mounts|::install(@mutable product_run.directories, enabled);
                     transition enabled && active in |mounts|::Installation::Absent {
                         true -> {
                             |mounts|::finish(move active);

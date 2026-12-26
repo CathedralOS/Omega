@@ -1503,7 +1503,8 @@ public machine terminator_callees(
     let status: u8 = match {
         offset >= bytes.length || bytes[offset] != tag -> |codec|::CODEC_ERR_INVALID_TAG,
         sync_has_cleanup_roster(tag) || tag == 19 -> walk_terminator(bytes, offset, tag, @mutable state, @mutable empty[..], callees),
-        _ -> |codec|::CODEC_OK
+        tag == 4 || tag == 17 || tag == 20 -> |codec|::CODEC_OK,
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
     };
     |wire|::ReadU64Result { status: status, value: state.out_pos }
 }

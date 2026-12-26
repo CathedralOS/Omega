@@ -140,13 +140,9 @@ machine system_call(
     number: i64
 ) -> Binding {
     let io: |abi|::DescriptorMatch = |abi|::descriptor_system_call(target, number);
-    let platform: u8 = match {
-        target == |profile|::PROFILE_LINUX_X64 -> |fs|::TARGET_LINUX_X64,
-        target == |profile|::PROFILE_LINUX_ARM64 -> |fs|::TARGET_LINUX_ARM64,
-        _ -> 0u8
-    };
+    let platform: u8 = |file|::linux_platform(target);
     transition {
-        platform == 0 || (io.some && row.parameter_count != 2) -> validate(bytes, types, row, io, platform != 0),
+        platform == |fs|::TARGET_OTHER || (io.some && row.parameter_count != 2) -> validate(bytes, types, row, io, platform != |fs|::TARGET_OTHER),
         io.some && io.operation == |abi|::DESC_OP_READ -> filesystem(bytes, types, row, |bounds|::HOST_BOUNDARY_FS_READ, 2, 64),
         io.some && io.operation == |abi|::DESC_OP_WRITE -> filesystem(bytes, types, row, |bounds|::HOST_BOUNDARY_FS_WRITE, 2, 64),
         _ -> {

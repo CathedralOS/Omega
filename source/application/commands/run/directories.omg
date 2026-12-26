@@ -2,7 +2,7 @@
 // directory is pinned. Never fall back to ambient names on a missing file.
 use arguments/directory_inputs.omg as inputs;
 use {cli_options}/directories.omg as names;
-use {platform_custody}/capabilities/live_directory.omg as live;
+use {system}/filesystem/live_directory.omg as live;
 use {platform_custody}/directories/directory_mappings.omg as mounts;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -19,11 +19,12 @@ public data Installation {
     case Ready(roots: Roots);
 }
 
-public machine install(scope: @mutable |inputs|::Scope) -> Installation
+public machine install(scope: @mutable |inputs|::Scope, enabled: bool8) -> Installation
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |vm|::OsPageMemory
     blocks?
     terminates? {
     transition {
+        !enabled -> Installation::Absent,
         scope.header.count == 0 && !|inputs|::retain(scope, ".::/", true) -> Installation::Absent,
         _ -> {
             let windows: bool8 = scope.windows;

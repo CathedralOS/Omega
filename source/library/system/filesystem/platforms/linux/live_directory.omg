@@ -1,9 +1,9 @@
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {system}/filesystem/filesystem_host.omg as paths;
-use {system}/filesystem/platforms/posix/filesystem_host.omg as posix;
-use {system}/filesystem/platforms/linux/directory_io.omg as linux;
-use capabilities/live_directory.omg as live;
+use filesystem/filesystem_host.omg as paths;
+use filesystem/platforms/posix/filesystem_host.omg as posix;
+use filesystem/platforms/linux/directory_io.omg as linux;
+use filesystem/live_directory.omg as live;
 
 public Linux satisfies |live|::DirectoryHost {
     machine anchor(path: @[u8]) -> i32

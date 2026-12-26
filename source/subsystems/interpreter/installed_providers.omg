@@ -400,7 +400,7 @@ machine follow(
                         catalog_call -> expanded || expand_catalog(semantic, machines, descriptors, vm, 0),
                         site.op.tag == 35u8 || |idx|::direct_operation(site.op.tag) ->
                             follow_call(semantic, machines, rows, vm, site),
-                        _ -> true
+                        _ -> site.op.tag == 122u8 || |idx|::local_operation(site.op.tag)
                     };
                     transition valid {
                         false -> false,
