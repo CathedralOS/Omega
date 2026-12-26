@@ -579,26 +579,32 @@ machine normalize_thin_reference(
     operand: @mutable |text|::Text,
     declared: @mutable |text|::Text
 ) -> bool8 {
-    let prefix: @[u8] = match access {
-        ARRIVAL_ACCESS_SHARED -> "ref(",
-        ARRIVAL_ACCESS_MUTABLE -> "ref-mut(",
-        ARRIVAL_ACCESS_WRITE_ONLY -> "ref-write(",
-        _ -> ""
-    };
-    transition prefix.length == 0 {
-        true -> false,
-        false ->
-            match referee_node {
-                |types|::TypeReferenceNode::Named { name } -> {
-                    |text|::append(operand, prefix);
-                    |text|::append(declared, prefix);
-                    let ok: bool8 = append_nominal_type(source, table, name, operand, declared);
-                    |text|::append(operand, ")");
-                    |text|::append(declared, ")");
-                    ok
-                },
-                _ -> false
-            }
+    match access {
+        ARRIVAL_ACCESS_SHARED -> emit_thin_reference(source, table, referee_node, "ref(", operand, declared),
+        ARRIVAL_ACCESS_MUTABLE -> emit_thin_reference(source, table, referee_node, "ref-mut(", operand, declared),
+        ARRIVAL_ACCESS_WRITE_ONLY -> emit_thin_reference(source, table, referee_node, "ref-write(", operand, declared),
+        _ -> false
+    }
+
+    machine emit_thin_reference(
+        source: @[u8],
+        table: @|types|::TypeReferenceTable,
+        referee_node: |types|::TypeReferenceNode,
+        prefix: @[u8],
+        operand: @mutable |text|::Text,
+        declared: @mutable |text|::Text
+    ) -> bool8 {
+        match referee_node {
+            |types|::TypeReferenceNode::Named { name } -> {
+                |text|::append(operand, prefix);
+                |text|::append(declared, prefix);
+                let ok: bool8 = append_nominal_type(source, table, name, operand, declared);
+                |text|::append(operand, ")");
+                |text|::append(declared, ")");
+                ok
+            },
+            _ -> false
+        }
     }
 }
 

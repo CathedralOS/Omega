@@ -356,22 +356,18 @@ machine encode_with_params_large(
                             let id_starts: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable id_starts_buf);
                             let id_lens: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable id_lens_buf);
                             let id_pool: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable id_pool_buf);
-                            let written: u64 = match id_starts.length == id_lens.length {
-                                true ->
-                                    encode_with_scratch(
-                                        path,
-                                        application,
-                                        calling,
-                                        entries,
-                                        output,
-                                        param_slots,
-                                        physical_param_count,
-                                        id_starts,
-                                        id_lens,
-                                        id_pool
-                                    ),
-                                false -> 0u64
-                            };
+                            let written: u64 = encode_with_scratch(
+                                path,
+                                application,
+                                calling,
+                                entries,
+                                output,
+                                param_slots,
+                                physical_param_count,
+                                id_starts,
+                                id_lens,
+                                id_pool
+                            );
                             |dynamic_buffer|::release::<u8>(move id_pool_buf);
                             |dynamic_buffer|::release::<u64>(move id_lens_buf);
                             |dynamic_buffer|::release::<u64>(move id_starts_buf);
@@ -417,44 +413,6 @@ machine encode_stack_params(
     encode_with_params(path, application, calling, entries, output, @mutable param_slots[..total_params], p0_count)
 }
 
-machine encode_heap_params(
-    path: @[u8],
-    application: @[u8],
-    calling: @|text|::Receiver,
-    entries: @|methods|::Entries,
-    output: @mutable [u8],
-    total_params: u64,
-    p0_count: u64
-) -> u64
-    requires entries.count == 2 && p0_count <= total_params
-    reaches |vm|::OsPageMemory {
-    let initial_cap: u64 = match total_params > 0u64 {
-        true -> total_params,
-        false -> 1u64
-    };
-    transition |dynamic_buffer|::allocate::<u32>(initial_cap) {
-        |dynamic_buffer|::CreateOutcome::Failed -> 0,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-            mutable param_buf: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
-            transition |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable param_buf, total_params) {
-                false -> {
-                    |dynamic_buffer|::release::<u32>(move param_buf);
-                    0
-                },
-                true -> {
-                    let param_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable param_buf);
-                    let written: u64 = match p0_count <= param_slice.length {
-                        true -> encode_with_params(path, application, calling, entries, output, param_slice, p0_count),
-                        false -> 0
-                    };
-                    |dynamic_buffer|::release::<u32>(move param_buf);
-                    written
-                }
-            }
-        }
-    }
-}
-
 public machine encode(
     path: @[u8],
     application: @[u8],
@@ -469,10 +427,7 @@ public machine encode(
         false -> 0,
         true -> {
             let total_params: u64 = p0_count + p1_count;
-            transition total_params <= SURFACE_PARAMS_STACK {
-                true -> encode_stack_params(path, application, calling, entries, output, total_params, p0_count),
-                false -> encode_heap_params(path, application, calling, entries, output, total_params, p0_count)
-            }
+            encode_stack_params(path, application, calling, entries, output, total_params, p0_count)
         }
     }
 }

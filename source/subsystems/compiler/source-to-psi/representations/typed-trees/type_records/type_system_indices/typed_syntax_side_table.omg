@@ -9082,20 +9082,16 @@ public machine find_type(
     data_c: u32
 ) -> u32 {
     let limit: u64 = pool.count as u64;
-    transition limit <= MAX_TYPES {
-        false -> TYPE_NONE,
-        true ->
-            match pool.indexed_count == pool.count && pool.epoch != 0u16 {
-                true -> {
-                    let hash: u32 = hash_type_row(pool, kind, data_a, data_b, data_c);
-                    let probe: TypeProbeResult = probe_type_row(pool, kind, data_a, data_b, data_c, hash, limit);
-                    match probe.found {
-                        true -> probe.type_id,
-                        false -> TYPE_NONE
-                    }
-                },
-                false -> scan(pool, kind, data_a, data_b, data_c, 0u64, limit)
+    transition pool.indexed_count == pool.count && pool.epoch != 0u16 {
+        true -> {
+            let hash: u32 = hash_type_row(pool, kind, data_a, data_b, data_c);
+            let probe: TypeProbeResult = probe_type_row(pool, kind, data_a, data_b, data_c, hash, limit);
+            match probe.found {
+                true -> probe.type_id,
+                false -> TYPE_NONE
             }
+        },
+        false -> scan(pool, kind, data_a, data_b, data_c, 0u64, limit)
     }
 
     machine scan(
@@ -9220,10 +9216,7 @@ public machine find_generic_instance(
         transition steps == buckets.length || bucket >= buckets.length {
             true -> TYPE_NONE,
             false -> {
-                let word: u64 = match bucket < buckets.length {
-                    true -> buckets[bucket],
-                    false -> 0u64
-                };
+                let word: u64 = buckets[bucket];
                 let entry: u32 = match (word >> 32u64) == (epoch as u64) {
                     true -> (word & 4294967295u64) as u32,
                     false -> 0u32

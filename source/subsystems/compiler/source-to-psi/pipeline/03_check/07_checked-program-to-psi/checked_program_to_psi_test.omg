@@ -288,14 +288,7 @@ machine prepare_called_providers(
                     define_provider_symbol(@mutable program.types.publication, service + 1, |declarations|::KIND_CONFORMANCE, @provider_name[..], 0);
                     |declarations|::set_symbol_flag(@mutable program.types.publication, 1 + 2 * group, |declarations|::PUB_FLAG_IS_BOUNDARY_TRAIT, true);
                     require_ok(|declarations|::set_first_member(@mutable program.types.publication, 1 + 2 * group, member));
-                    match group < input.services.length {
-                        true -> {
-                            input.services[group].id = group + 1;
-                        },
-                        false -> {
-                            crash Trap;
-                        }
-                    };
+                    input.services[group].id = group + 1;
                 },
                 false -> require_ok(|declarations|::set_next_member(@mutable program.types.publication, slot - 2, member))
             };

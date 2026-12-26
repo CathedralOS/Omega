@@ -1742,86 +1742,81 @@ machine close_specialized_types(
                             false -> refuse_scratch(typed),
                             true -> {
                                 let bits: @mutable [DependencyWord] = |dyn|::as_mut_slice::<DependencyWord>(bit_buffer);
-                                transition word_limit <= bits.length {
-                                    false -> refuse_scratch(typed),
-                                    true -> {
-                                        let reuse_prev: bool8 = owner != |rside|::SYMBOL_NONE && owner == prev_owner && prev_epoch != 0u32 && prev_base_limit <= base_limit;
-                                        let active_epoch: u32 = match reuse_prev {
-                                            true -> prev_epoch,
-                                            false -> epoch
-                                        };
-                                        let next_epoch: u32 = match reuse_prev {
-                                            true -> epoch,
-                                            false ->
-                                                match epoch == 4294967295u32 {
-                                                    true -> {
-                                                        clear_epochs(bits, 0u64);
-                                                        1u32
-                                                    },
-                                                    false -> epoch + 1u32
-                                                }
-                                        };
-                                        let scan_start: u64 = match reuse_prev {
-                                            true -> prev_base_limit,
-                                            false -> 0u64
-                                        };
-                                        let init_marked: bool8 = match reuse_prev {
-                                            true -> prev_marked,
-                                            false -> false
-                                        };
-                                        let init_composite: bool8 = match reuse_prev {
-                                            true -> prev_has_deps,
-                                            false -> false
-                                        };
-                                        let scan: OwnerDepScan = match owner != |rside|::SYMBOL_NONE {
-                                            true ->
-                                                mark_owner_deps_epoched(
-                                                    resolved,
-                                                    @typed.pool,
-                                                    owner,
-                                                    scan_start,
-                                                    base_limit,
-                                                    bits,
-                                                    active_epoch,
-                                                    init_marked,
-                                                    init_composite
-                                                ),
-                                            false -> OwnerDepScan { any_marked: false, any_composite: false }
-                                        };
-                                        match scan.any_composite {
+                                let reuse_prev: bool8 = owner != |rside|::SYMBOL_NONE && owner == prev_owner && prev_epoch != 0u32 && prev_base_limit <= base_limit;
+                                let active_epoch: u32 = match reuse_prev {
+                                    true -> prev_epoch,
+                                    false -> epoch
+                                };
+                                let next_epoch: u32 = match reuse_prev {
+                                    true -> epoch,
+                                    false ->
+                                        match epoch == 4294967295u32 {
                                             true -> {
-                                                let receiver: u32 = caller_type(resolved, specs, cursor, 0u32, 0u32, typed);
-                                                match receiver != |tside|::TYPE_NONE {
-                                                    true -> instantiate_marked(resolved, typed, receiver, 0u64, word_limit, base_limit, bits, active_epoch),
-                                                    false -> {}
-                                                };
+                                                clear_epochs(bits, 0u64);
+                                                1u32
                                             },
+                                            false -> epoch + 1u32
+                                        }
+                                };
+                                let scan_start: u64 = match reuse_prev {
+                                    true -> prev_base_limit,
+                                    false -> 0u64
+                                };
+                                let init_marked: bool8 = match reuse_prev {
+                                    true -> prev_marked,
+                                    false -> false
+                                };
+                                let init_composite: bool8 = match reuse_prev {
+                                    true -> prev_has_deps,
+                                    false -> false
+                                };
+                                let scan: OwnerDepScan = match owner != |rside|::SYMBOL_NONE {
+                                    true ->
+                                        mark_owner_deps_epoched(
+                                            resolved,
+                                            @typed.pool,
+                                            owner,
+                                            scan_start,
+                                            base_limit,
+                                            bits,
+                                            active_epoch,
+                                            init_marked,
+                                            init_composite
+                                        ),
+                                    false -> OwnerDepScan { any_marked: false, any_composite: false }
+                                };
+                                match scan.any_composite {
+                                    true -> {
+                                        let receiver: u32 = caller_type(resolved, specs, cursor, 0u32, 0u32, typed);
+                                        match receiver != |tside|::TYPE_NONE {
+                                            true -> instantiate_marked(resolved, typed, receiver, 0u64, word_limit, base_limit, bits, active_epoch),
                                             false -> {}
                                         };
-                                        let next_prev_owner: u32 = match owner != |rside|::SYMBOL_NONE && next_epoch != 1u32 {
-                                            true -> owner,
-                                            false -> |rside|::SYMBOL_NONE
-                                        };
-                                        let next_prev_epoch: u32 = match next_prev_owner != |rside|::SYMBOL_NONE {
-                                            true -> active_epoch,
-                                            false -> 0u32
-                                        };
-                                        close_specs(
-                                            resolved,
-                                            typed,
-                                            specs,
-                                            cursor + 1u64,
-                                            limit,
-                                            bit_buffer,
-                                            next_epoch,
-                                            next_prev_owner,
-                                            base_limit,
-                                            scan.any_marked,
-                                            scan.any_composite,
-                                            next_prev_epoch
-                                        )
-                                    }
-                                }
+                                    },
+                                    false -> {}
+                                };
+                                let next_prev_owner: u32 = match owner != |rside|::SYMBOL_NONE && next_epoch != 1u32 {
+                                    true -> owner,
+                                    false -> |rside|::SYMBOL_NONE
+                                };
+                                let next_prev_epoch: u32 = match next_prev_owner != |rside|::SYMBOL_NONE {
+                                    true -> active_epoch,
+                                    false -> 0u32
+                                };
+                                close_specs(
+                                    resolved,
+                                    typed,
+                                    specs,
+                                    cursor + 1u64,
+                                    limit,
+                                    bit_buffer,
+                                    next_epoch,
+                                    next_prev_owner,
+                                    base_limit,
+                                    scan.any_marked,
+                                    scan.any_composite,
+                                    next_prev_epoch
+                                )
                             }
                         }
                     }

@@ -83,29 +83,24 @@ public machine parse(
                         false -> Result::Incomplete,
                         true -> {
                             let frames_view: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(@mutable mitem_stack.frames);
-                            transition frames_view.length > 0u64 {
-                                false -> Result::Incomplete,
-                                true -> {
-                                    frames_view[0] = Frame { item: declaration, parent: 0, site: head };
-                                    parse_children(
-                                        source,
-                                        stream,
-                                        rest,
-                                        generation,
-                                        members,
-                                        next_member,
-                                        clauses,
-                                        parameters,
-                                        tables,
-                                        seq_stack,
-                                        pending,
-                                        mitem_stack,
-                                        0,
-                                        1,
-                                        |tokens|::COMPACT_MAX_TOKENS
-                                    )
-                                }
-                            }
+                            frames_view[0] = Frame { item: declaration, parent: 0, site: head };
+                            parse_children(
+                                source,
+                                stream,
+                                rest,
+                                generation,
+                                members,
+                                next_member,
+                                clauses,
+                                parameters,
+                                tables,
+                                seq_stack,
+                                pending,
+                                mitem_stack,
+                                0,
+                                1,
+                                |tokens|::COMPACT_MAX_TOKENS
+                            )
                         }
                     }
                 }
@@ -405,33 +400,28 @@ machine parse_children(
                                         visible && (declaration.bodyless || assembly_body) -> refuse(stream, cursor, |expected|::MemberError::Export),
                                         _ -> {
                                             let frames_view: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(@mutable stack.frames);
-                                            transition limit < frames_view.length {
-                                                false -> Result::Incomplete,
-                                                true -> {
-                                                    frames_view[limit] = Frame { item: declaration, parent: current, site: cursor };
-                                                    let open: u64 = match declaration.bodyless || assembly_body {
-                                                        true -> current,
-                                                        false -> limit
-                                                    };
-                                                    parse_children(
-                                                        source,
-                                                        stream,
-                                                        rest,
-                                                        generation,
-                                                        members,
-                                                        next_member,
-                                                        clauses,
-                                                        parameters,
-                                                        tables,
-                                                        seq_stack,
-                                                        pending,
-                                                        stack,
-                                                        open,
-                                                        limit + 1,
-                                                        remaining - 1
-                                                    )
-                                                }
-                                            }
+                                            frames_view[limit] = Frame { item: declaration, parent: current, site: cursor };
+                                            let open: u64 = match declaration.bodyless || assembly_body {
+                                                true -> current,
+                                                false -> limit
+                                            };
+                                            parse_children(
+                                                source,
+                                                stream,
+                                                rest,
+                                                generation,
+                                                members,
+                                                next_member,
+                                                clauses,
+                                                parameters,
+                                                tables,
+                                                seq_stack,
+                                                pending,
+                                                stack,
+                                                open,
+                                                limit + 1,
+                                                remaining - 1
+                                            )
                                         }
                                     }
                                 },

@@ -282,14 +282,9 @@ machine set_initial_scope(
         true -> false,
         false -> {
             let scopes_mut: @mutable [|scopes|::CollectedScopeEntry] = |dyn|::as_mut_slice::<|scopes|::CollectedScopeEntry>(@mutable surface.scopes);
-            transition scopes_mut.length < 1u64 {
-                true -> false,
-                false -> {
-                    scopes_mut[0] = local_scope(symbol);
-                    surface.scope_count = 1;
-                    true
-                }
-            }
+            scopes_mut[0] = local_scope(symbol);
+            surface.scope_count = 1;
+            true
         }
     }
 }
@@ -584,15 +579,10 @@ machine type_signatures(
                     );
                     let value: u32 = |typed|::sym_types_get(@surface.types, id - 1);
                     let reqs_mut: @mutable [Requirement] = |dyn|::as_mut_slice::<Requirement>(@mutable surface.requirements);
-                    transition index < reqs_mut.length {
-                        false -> false,
-                        true -> {
-                            reqs_mut[index].machine_type = value;
-                            transition |typed|::is_ok(@surface.types) && |typed|::type_kind(@surface.types.pool, value) == |typed|::TY_KIND_MACHINE {
-                                true -> type_signatures(roots, table, surface, index + 1, requirement_count),
-                                false -> false
-                            }
-                        }
+                    reqs_mut[index].machine_type = value;
+                    transition |typed|::is_ok(@surface.types) && |typed|::type_kind(@surface.types.pool, value) == |typed|::TY_KIND_MACHINE {
+                        true -> type_signatures(roots, table, surface, index + 1, requirement_count),
+                        false -> false
                     }
                 }
             }
