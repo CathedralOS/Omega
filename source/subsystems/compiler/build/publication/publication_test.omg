@@ -1,4 +1,5 @@
 use alpha.omg as alpha_pub;
+use compile_report.omg;
 use components_wasm.omg as cw;
 use macos_bundle.omg as bundle;
 use output.omg as out_mod;
@@ -745,4 +746,168 @@ public machine test_apple_app_bundle_layout_and_info_plist()
         "Contents/MacOS/DemoApp"
     ));
     require_true(!|bundle|::verify_bundle_contract_paths(99u8, "/tmp/out/DemoApp.app", "DemoApp", "Info.plist", "DemoApp"));
+}
+
+public machine test_compile_report_line_formatting_and_refusals()
+    satisfies PublicationTests::run
+    crashes? Trap {
+    mutable buf: [u8; 256] = zero_value::<[u8; 256]>();
+
+    let r_unknown: |compile_report|::ReportWriteResult = |compile_report|::format_process_exit_admission_line(
+        @mutable buf[..],
+        0u64,
+        |compile_report|::EXIT_ADMISSION_UNKNOWN
+    );
+    require_true(r_unknown.status == |compile_report|::REPORT_OK && r_unknown.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_unknown.len],
+        "process-exit-unknown\n"
+    ));
+
+    let r_excluded: |compile_report|::ReportWriteResult = |compile_report|::format_process_exit_admission_line(
+        @mutable buf[..],
+        0u64,
+        |compile_report|::EXIT_ADMISSION_EXCLUDED
+    );
+    require_true(r_excluded.status == |compile_report|::REPORT_OK && r_excluded.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_excluded.len],
+        "process-exit-excluded\n"
+    ));
+
+    let r_possible: |compile_report|::ReportWriteResult = |compile_report|::format_process_exit_admission_line(
+        @mutable buf[..],
+        0u64,
+        |compile_report|::EXIT_ADMISSION_POSSIBLE
+    );
+    require_true(r_possible.status == |compile_report|::REPORT_OK && r_possible.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_possible.len],
+        "process-exit-possible\n"
+    ));
+
+    require_true(|compile_report|::format_process_exit_admission_line(@mutable buf[..], 0u64, 99u8).status == |compile_report|::REPORT_ERR_INVALID_KIND);
+
+    let r_unit: |compile_report|::ReportWriteResult = |compile_report|::format_unit_return_excluded_line(@mutable buf[..], 0u64);
+    require_true(r_unit.status == |compile_report|::REPORT_OK && r_unit.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_unit.len],
+        "unit-return-excluded\n"
+    ));
+
+    let r_zero: |compile_report|::ReportWriteResult = |compile_report|::format_zero_exit_status_excluded_line(@mutable buf[..], 0u64);
+    require_true(r_zero.status == |compile_report|::REPORT_OK && r_zero.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_zero.len],
+        "zero-exit-status-excluded\n"
+    ));
+
+    let r_float: |compile_report|::ReportWriteResult = |compile_report|::format_float_realization_line(
+        @mutable buf[..],
+        0u64,
+        "Float::add(f64)",
+        "catalog-intrinsic (isa: baseline, controls: canonical-controls)"
+    );
+    let exp_float: @[u8] = "float-realization Float::add(f64): catalog-intrinsic (isa: baseline, controls: canonical-controls)\n";
+    require_true(r_float.status == |compile_report|::REPORT_OK && r_float.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_float.len],
+        exp_float
+    ));
+
+    let r_exit_zero: |compile_report|::ReportWriteResult = |compile_report|::format_linux_exit_return_line(@mutable buf[..], 0u64, 0u64);
+    require_true(r_exit_zero.status == |compile_report|::REPORT_OK && r_exit_zero.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_exit_zero.len],
+        "linux-exit-return 0x0\n"
+    ));
+
+    let r_exit_addr: |compile_report|::ReportWriteResult = |compile_report|::format_linux_exit_return_line(@mutable buf[..], 0u64, 0x4012afu64);
+    require_true(r_exit_addr.status == |compile_report|::REPORT_OK && r_exit_addr.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_exit_addr.len],
+        "linux-exit-return 0x4012af\n"
+    ));
+
+    let r_sync: |compile_report|::ReportWriteResult = |compile_report|::format_synchronization_projection_line(@mutable buf[..], 0u64, "sync=ok", "product");
+    require_true(r_sync.status == |compile_report|::REPORT_OK && r_sync.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_sync.len],
+        "sync=ok scope=product\n"
+    ));
+
+    let r_pkg: |compile_report|::ReportWriteResult = |compile_report|::format_validated_package_line(
+        @mutable buf[..],
+        0u64,
+        "system",
+        "Product",
+        "linux_x86_64"
+    );
+    require_true(r_pkg.status == |compile_report|::REPORT_OK && r_pkg.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_pkg.len],
+        "validated package system (Product, linux_x86_64)\n"
+    ));
+
+    let r_pub_mac: |compile_report|::ReportWriteResult = |compile_report|::format_published_artifact_line(
+        @mutable buf[..],
+        0u64,
+        |compile_report|::PUBLISHED_ARTIFACT_MACOS_PACKAGE,
+        "/out/Demo.app"
+    );
+    require_true(r_pub_mac.status == |compile_report|::REPORT_OK && r_pub_mac.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_pub_mac.len],
+        "published macOS package to /out/Demo.app\n"
+    ));
+
+    let r_pub_ios: |compile_report|::ReportWriteResult = |compile_report|::format_published_artifact_line(
+        @mutable buf[..],
+        0u64,
+        |compile_report|::PUBLISHED_ARTIFACT_IOS_PACKAGE,
+        "/out/Demo.app"
+    );
+    require_true(r_pub_ios.status == |compile_report|::REPORT_OK && r_pub_ios.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_pub_ios.len],
+        "published iOS package to /out/Demo.app\n"
+    ));
+
+    let r_pub_alpha: |compile_report|::ReportWriteResult = |compile_report|::format_published_artifact_line(
+        @mutable buf[..],
+        0u64,
+        |compile_report|::PUBLISHED_ARTIFACT_ALPHA_TAPE,
+        "/out/prog.alpha"
+    );
+    require_true(r_pub_alpha.status == |compile_report|::REPORT_OK && r_pub_alpha.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_pub_alpha.len],
+        "published Alpha tape to /out/prog.alpha\n"
+    ));
+
+    let r_pub_out: |compile_report|::ReportWriteResult = |compile_report|::format_published_artifact_line(
+        @mutable buf[..],
+        0u64,
+        |compile_report|::PUBLISHED_ARTIFACT_COMPLETED_OUTPUTS,
+        "/out/outputs"
+    );
+    require_true(r_pub_out.status == |compile_report|::REPORT_OK && r_pub_out.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_pub_out.len],
+        "published completed build outputs to /out/outputs\n"
+    ));
+
+    require_true(|compile_report|::format_published_artifact_line(@mutable buf[..], 0u64, 99u8, "/out/x").status == |compile_report|::REPORT_ERR_INVALID_KIND);
+
+    let r_rollback: |compile_report|::ReportWriteResult = |compile_report|::format_optimizer_rollback_line(@mutable buf[..], 0u64, "pass=cse");
+    require_true(r_rollback.status == |compile_report|::REPORT_OK && r_rollback.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_rollback.len],
+        "optimizer rollback: pass=cse\n"
+    ));
+
+    mutable digest: [u8; 32] = zero_value::<[u8; 32]>();
+    digest[0u64] = 0x0au8;
+    digest[31u64] = 0xffu8;
+    let r_manifest: |compile_report|::ReportWriteResult = |compile_report|::format_psi_manifest_line(@mutable buf[..], 0u64, @digest[..]);
+    let exp_manifest: @[u8] = "Psi manifest 0a000000000000000000000000000000000000000000000000000000000000ff\n";
+    require_true(r_manifest.status == |compile_report|::REPORT_OK && r_manifest.len <= buf.length && |compile_report|::line_matches(
+        @buf[0u64..r_manifest.len],
+        exp_manifest
+    ));
+    require_true(|compile_report|::format_psi_manifest_line(@mutable buf[..], 0u64, @digest[0u64..31u64]).status == |compile_report|::REPORT_ERR_INVALID_KIND);
+
+    // Negative twin: 1-byte-short buffers fail closed with REPORT_ERR_BUFFER_SMALL.
+    require_true(|compile_report|::format_float_realization_line(
+        @mutable buf[0u64..exp_float.length - 1u64],
+        0u64,
+        "Float::add(f64)",
+        "catalog-intrinsic (isa: baseline, controls: canonical-controls)"
+    ).status == |compile_report|::REPORT_ERR_BUFFER_SMALL);
+    require_true(|compile_report|::format_linux_exit_return_line(@mutable buf[0u64..21u64], 0u64, 0u64).status == |compile_report|::REPORT_ERR_BUFFER_SMALL);
 }

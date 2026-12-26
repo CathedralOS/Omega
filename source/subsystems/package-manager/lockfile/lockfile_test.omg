@@ -3519,3 +3519,550 @@ public machine test_project_host_target_providers_and_refusals()
     );
     require_true(dup_role.status == |lf|::HOST_LOCK_PROJ_ERR_DUPLICATE_ROLE);
 }
+
+machine test_slices_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    match index == left.length {
+        true -> true,
+        false ->
+            match left[index] == right[index] {
+                false -> false,
+                true -> test_slices_equal_loop(left, right, index + 1u64)
+            }
+    }
+}
+
+machine test_slices_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    match left.length == right.length {
+        false -> false,
+        true -> test_slices_equal_loop(left, right, 0u64)
+    }
+}
+
+public machine test_derive_package_key_identity_matches_rust_vectors()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap {
+    // Pool layout: "programexamplepkggitgit.exampleorg/pkg"
+    //               0..7   7..14  14..17 17..20 20..31 31..38
+    let pool: @[u8] = "programexamplepkggitgit.exampleorg/pkg";
+    let empty_span: |scw|::WireSpan = |scw|::empty_span();
+    let name_span: |scw|::WireSpan = |scw|::WireSpan { offset: 0u64, length: 7u64 };
+    let zero_digest: [u8; 32] = zero_value::<[u8; 32]>();
+
+    // Vector 1 from `declarations/identity.rs::tests`:
+    // PackageName("program") + https://github.com/example/pkg
+    let github_key: |scw|::WirePackageKey = |scw|::WirePackageKey {
+        name: name_span,
+        lineage: |scw|::WireLineage {
+            kind: |scw|::LINEAGE_GITHUB,
+            digest: zero_digest,
+            field_a: |scw|::WireSpan { offset: 7u64, length: 7u64 },
+            field_b: |scw|::WireSpan { offset: 14u64, length: 3u64 },
+            field_c: empty_span,
+            has_port: false,
+            port: 0u16
+        }
+    };
+    mutable github_digest: [u8; 32] = zero_value::<[u8; 32]>();
+    require_true(|lf|::lockfile_derive_package_key_identity(pool, @github_key, @mutable github_digest));
+    mutable github_hex: [u8; 64] = zero_value::<[u8; 64]>();
+    let github_hex_len: u64 = |hc|::encode_hex(@github_digest[..], @mutable github_hex[..]);
+    require_true(github_hex_len == 64u64 && test_slices_equal(@github_hex[..], "42be2ebbc6b873a7a921b50fb98f11e61a1b876cc1e5dad7437dd3b8871da6f2"));
+
+    // Vector 2 from `declarations/identity.rs::tests`:
+    // PackageName("program") + ssh://git@git.example:2222/org/pkg
+    let ssh_key: |scw|::WirePackageKey = |scw|::WirePackageKey {
+        name: name_span,
+        lineage: |scw|::WireLineage {
+            kind: |scw|::LINEAGE_GIT_SSH,
+            digest: zero_digest,
+            field_a: |scw|::WireSpan { offset: 17u64, length: 3u64 },
+            field_b: |scw|::WireSpan { offset: 20u64, length: 11u64 },
+            field_c: |scw|::WireSpan { offset: 31u64, length: 7u64 },
+            has_port: true,
+            port: 2222u16
+        }
+    };
+    mutable ssh_digest: [u8; 32] = zero_value::<[u8; 32]>();
+    require_true(|lf|::lockfile_derive_package_key_identity(pool, @ssh_key, @mutable ssh_digest));
+    mutable ssh_hex: [u8; 64] = zero_value::<[u8; 64]>();
+    let ssh_hex_len: u64 = |hc|::encode_hex(@ssh_digest[..], @mutable ssh_hex[..]);
+    require_true(ssh_hex_len == 64u64 && test_slices_equal(@ssh_hex[..], "f4bbd55786769fc5cd7dc84ccdf017db1e7ee6ce55348837c1d05e94524192fa"));
+
+    // Remaining lineage variants succeed and produce distinct digests.
+    let gitlab_key: |scw|::WirePackageKey = |scw|::WirePackageKey {
+        name: name_span,
+        lineage: |scw|::WireLineage {
+            kind: |scw|::LINEAGE_GITLAB,
+            digest: zero_digest,
+            field_a: |scw|::WireSpan { offset: 31u64, length: 7u64 },
+            field_b: empty_span,
+            field_c: empty_span,
+            has_port: false,
+            port: 0u16
+        }
+    };
+    let https_key: |scw|::WirePackageKey = |scw|::WirePackageKey {
+        name: name_span,
+        lineage: |scw|::WireLineage {
+            kind: |scw|::LINEAGE_GIT_HTTPS,
+            digest: zero_digest,
+            field_a: empty_span,
+            field_b: |scw|::WireSpan { offset: 20u64, length: 11u64 },
+            field_c: |scw|::WireSpan { offset: 31u64, length: 7u64 },
+            has_port: false,
+            port: 0u16
+        }
+    };
+    let scp_key: |scw|::WirePackageKey = |scw|::WirePackageKey {
+        name: name_span,
+        lineage: |scw|::WireLineage {
+            kind: |scw|::LINEAGE_GIT_SCP,
+            digest: zero_digest,
+            field_a: |scw|::WireSpan { offset: 17u64, length: 3u64 },
+            field_b: |scw|::WireSpan { offset: 20u64, length: 11u64 },
+            field_c: |scw|::WireSpan { offset: 31u64, length: 7u64 },
+            has_port: false,
+            port: 0u16
+        }
+    };
+    mutable sample_tag: [u8; 32] = zero_value::<[u8; 32]>();
+    sample_tag[0u64] = 0x5au8;
+    let bundled_key: |scw|::WirePackageKey = |scw|::WirePackageKey {
+        name: name_span,
+        lineage: |scw|::WireLineage {
+            kind: |scw|::LINEAGE_BUNDLED,
+            digest: sample_tag,
+            field_a: empty_span,
+            field_b: |scw|::WireSpan { offset: 14u64, length: 3u64 },
+            field_c: empty_span,
+            has_port: false,
+            port: 0u16
+        }
+    };
+    let workspace_key: |scw|::WirePackageKey = |scw|::WirePackageKey {
+        name: name_span,
+        lineage: |scw|::WireLineage {
+            kind: |scw|::LINEAGE_WORKSPACE,
+            digest: sample_tag,
+            field_a: empty_span,
+            field_b: |scw|::WireSpan { offset: 14u64, length: 3u64 },
+            field_c: empty_span,
+            has_port: false,
+            port: 0u16
+        }
+    };
+    let external_key: |scw|::WirePackageKey = |scw|::WirePackageKey {
+        name: name_span,
+        lineage: |scw|::WireLineage {
+            kind: |scw|::LINEAGE_EXTERNAL_LOCAL,
+            digest: sample_tag,
+            field_a: empty_span,
+            field_b: |scw|::WireSpan { offset: 14u64, length: 3u64 },
+            field_c: empty_span,
+            has_port: false,
+            port: 0u16
+        }
+    };
+    mutable d_gitlab: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable d_https: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable d_scp: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable d_bundled: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable d_workspace: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable d_external: [u8; 32] = zero_value::<[u8; 32]>();
+    require_true(|lf|::lockfile_derive_package_key_identity(pool, @gitlab_key, @mutable d_gitlab));
+    require_true(|lf|::lockfile_derive_package_key_identity(pool, @https_key, @mutable d_https));
+    require_true(|lf|::lockfile_derive_package_key_identity(pool, @scp_key, @mutable d_scp));
+    require_true(|lf|::lockfile_derive_package_key_identity(pool, @bundled_key, @mutable d_bundled));
+    require_true(|lf|::lockfile_derive_package_key_identity(pool, @workspace_key, @mutable d_workspace));
+    require_true(|lf|::lockfile_derive_package_key_identity(pool, @external_key, @mutable d_external));
+    require_true(!|cw|::digests_equal(@d_bundled, @d_workspace));
+    require_true(!|cw|::digests_equal(@d_workspace, @d_external));
+    require_true(!|cw|::digests_equal(@d_https, @d_scp));
+
+    // Negative twins: unknown lineage kind, SCP with port, out-of-bounds span.
+    mutable bad_out: [u8; 32] = zero_value::<[u8; 32]>();
+    let unknown_lineage: |scw|::WirePackageKey = |scw|::WirePackageKey {
+        name: name_span,
+        lineage: |scw|::WireLineage {
+            kind: 99u64,
+            digest: zero_digest,
+            field_a: empty_span,
+            field_b: empty_span,
+            field_c: empty_span,
+            has_port: false,
+            port: 0u16
+        }
+    };
+    require_true(!|lf|::lockfile_derive_package_key_identity(pool, @unknown_lineage, @mutable bad_out));
+
+    let scp_with_port: |scw|::WirePackageKey = |scw|::WirePackageKey {
+        name: name_span,
+        lineage: |scw|::WireLineage {
+            kind: |scw|::LINEAGE_GIT_SCP,
+            digest: zero_digest,
+            field_a: |scw|::WireSpan { offset: 17u64, length: 3u64 },
+            field_b: |scw|::WireSpan { offset: 20u64, length: 11u64 },
+            field_c: |scw|::WireSpan { offset: 31u64, length: 7u64 },
+            has_port: true,
+            port: 22u16
+        }
+    };
+    require_true(!|lf|::lockfile_derive_package_key_identity(pool, @scp_with_port, @mutable bad_out));
+
+    let oob_name: |scw|::WirePackageKey = |scw|::WirePackageKey {
+        name: |scw|::WireSpan { offset: 30u64, length: 20u64 },
+        lineage: github_key.lineage
+    };
+    require_true(!|lf|::lockfile_derive_package_key_identity(pool, @oob_name, @mutable bad_out));
+}
+
+machine run_derived_provider_fixture(
+    use_derived_owner: bool8
+) -> |lf|::HostLockProviderProjectionResult
+    crashes? Trap {
+    mutable compiler_id: [u8; 32] = zero_value::<[u8; 32]>();
+    compiler_id[0u64] = 0x09u8;
+    mutable src_subject: [u8; 32] = zero_value::<[u8; 32]>();
+    src_subject[0u64] = 0x11u8;
+    mutable cmp_digest: [u8; 32] = zero_value::<[u8; 32]>();
+    cmp_digest[0u64] = 0x33u8;
+    mutable schema_id: [u8; 32] = zero_value::<[u8; 32]>();
+    schema_id[0u64] = 0x44u8;
+    mutable bundled_id: [u8; 32] = zero_value::<[u8; 32]>();
+    bundled_id[0u64] = 0x55u8;
+    mutable foreign_id: [u8; 32] = zero_value::<[u8; 32]>();
+    foreign_id[0u64] = 0x99u8;
+    let zero_digest: [u8; 32] = zero_value::<[u8; 32]>();
+
+    let src_text_pool: @[u8] = "appdep";
+    let app_span: |scw|::WireSpan = |scw|::WireSpan { offset: 0u64, length: 3u64 };
+    let dep_span: |scw|::WireSpan = |scw|::WireSpan { offset: 3u64, length: 3u64 };
+    let empty_span: |scw|::WireSpan = |scw|::empty_span();
+    let app_lineage: |scw|::WireLineage = |scw|::WireLineage {
+        kind: |scw|::LINEAGE_WORKSPACE,
+        digest: src_subject,
+        field_a: empty_span,
+        field_b: empty_span,
+        field_c: empty_span,
+        has_port: false,
+        port: 0u16
+    };
+    let dep_lineage: |scw|::WireLineage = |scw|::WireLineage {
+        kind: |scw|::LINEAGE_BUNDLED,
+        digest: bundled_id,
+        field_a: empty_span,
+        field_b: dep_span,
+        field_c: empty_span,
+        has_port: false,
+        port: 0u16
+    };
+    let app_key: |scw|::WirePackageKey = |scw|::WirePackageKey { name: app_span, lineage: app_lineage };
+    let dep_key: |scw|::WirePackageKey = |scw|::WirePackageKey { name: dep_span, lineage: dep_lineage };
+
+    mutable app_pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable dep_pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
+    require_true(|lf|::lockfile_derive_package_key_identity(src_text_pool, @app_key, @mutable app_pkg_id));
+    require_true(|lf|::lockfile_derive_package_key_identity(src_text_pool, @dep_key, @mutable dep_pkg_id));
+
+    let app_src: |scw|::WireResolvedSource = |scw|::WireResolvedSource {
+        key: app_key,
+        resolution: |scw|::WireResolution {
+            kind: |scw|::RES_WORKSPACE,
+            commit_hex: empty_span,
+            tree_hex: empty_span,
+            content: app_pkg_id
+        }
+    };
+    let dep_src: |scw|::WireResolvedSource = |scw|::WireResolvedSource {
+        key: dep_key,
+        resolution: |scw|::WireResolution {
+            kind: |scw|::RES_BUNDLED,
+            commit_hex: empty_span,
+            tree_hex: empty_span,
+            content: dep_pkg_id
+        }
+    };
+    let scw_pkgs: [|scw|::WirePackageEntry; 2] = [
+        |scw|::WirePackageEntry {
+            source: app_src,
+            nav_kind: |scw|::NAV_ROOT,
+            nav_member: empty_span,
+            product_offset: 0u64,
+            product_count: 0u64,
+            build_offset: 0u64,
+            build_count: 0u64
+        },
+        |scw|::WirePackageEntry {
+            source: dep_src,
+            nav_kind: |scw|::NAV_ROOT,
+            nav_member: empty_span,
+            product_offset: 0u64,
+            product_count: 0u64,
+            build_offset: 0u64,
+            build_count: 0u64
+        }
+    ];
+    let scw_auth: [|scw|::WireAuthoredUse; 0] = [];
+    let scw_svcs: [|scw|::WireSpan; 0] = [];
+    let scw_edges: [|scw|::WireEdgeEntry; 0] = [];
+    let scw_root: |scw|::WireRootSelection = |scw|::WireRootSelection {
+        role: |scw|::ROLE_APPLICATION,
+        request_kind: |scw|::ROOT_REQ_WORKSPACE_MEMBER,
+        field_a: empty_span,
+        field_b: empty_span,
+        selection_kind: |scw|::SEL_ROOT,
+        selection_name: empty_span,
+        workspace_lineage: app_lineage,
+        source_context: cmp_digest,
+        selected: app_src
+    };
+    let scw_hdr: |scw|::WireSubjectHeader = |scw|::WireSubjectHeader {
+        target_id: |scw|::TARGET_LINUX_X86_64,
+        root: scw_root,
+        package_count: 2u64,
+        authored_count: 0u64,
+        service_count: 0u64,
+        edge_count: 0u64
+    };
+    mutable src_buf: [u8; 3072] = zero_value::<[u8; 3072]>();
+    let src_enc: |scw|::SourceClosureEncodeResult = |lf|::lockfile_encode_source_closure_v8(
+        @scw_hdr,
+        @scw_pkgs[..],
+        @scw_auth[..],
+        @scw_svcs[..],
+        @scw_edges[..],
+        src_text_pool,
+        3072u64,
+        @mutable src_buf[..]
+    );
+    require_true(src_enc.status == |scw|::SCW_OK && src_enc.written > 0u64);
+
+    mutable acc_rows_in: [|aw|::CanonicalAcceptanceRow; 1] = zero_value::<[|aw|::CanonicalAcceptanceRow; 1]>();
+    acc_rows_in[0u64] = |aw|::CanonicalAcceptanceRow {
+        kind: |aw|::ROW_KIND_TERMINAL_PERMISSION,
+        key: zero_digest,
+        meaning_offset: 0u64,
+        meaning_length: 2u64
+    };
+    mutable acc_buf: [u8; 512] = zero_value::<[u8; 512]>();
+    let acc_enc: |aw|::AcceptanceEncodeResult = |lf|::lockfile_encode_acceptance_section(
+        @acc_rows_in[..],
+        1u64,
+        "x\n",
+        |aw|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
+        @mutable acc_buf[..]
+    );
+    require_true(acc_enc.status == |lab|::TEXT_OK && acc_enc.written > 0u64);
+
+    let owner_digest: [u8; 32] = match use_derived_owner {
+        true -> dep_pkg_id,
+        false -> foreign_id
+    };
+    let comp_pool: @[u8] = "host::clock\n";
+    mutable root_bindings_in: [|cw|::CanonicalBindingRecord; 1] = zero_value::<[|cw|::CanonicalBindingRecord; 1]>();
+    root_bindings_in[0u64] = |cw|::CanonicalBindingRecord {
+        role_tag: |cw|::ROLE_TIME_HOST_SERVICE,
+        owner: owner_digest,
+        declaration_offset: 0u64,
+        declaration_length: 12u64,
+        schema: schema_id,
+        has_plan: false,
+        plan: zero_digest,
+        perm_offset: 0u64,
+        perm_count: 0u64
+    };
+    let empty_perms: [|cw|::CanonicalPermissionRecord; 0] = [];
+    let empty_bindings: [|cw|::CanonicalBindingRecord; 0] = [];
+    let root_native: [u8; 2] = [0xabu8, 0xcdu8];
+    let dep_native: [u8; 1] = [0xefu8];
+    mutable root_comp_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
+    let root_comp_enc: |cw|::CompilationEncodeResult = |lf|::lockfile_encode_compilation_section(
+        @compiler_id,
+        @app_pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @root_bindings_in[..],
+        1u64,
+        @empty_perms[..],
+        comp_pool,
+        @root_native[..],
+        |cw|::MAXIMUM_POLICY_TEXT_BYTES,
+        @mutable root_comp_buf[..]
+    );
+    require_true(root_comp_enc.status == |ct|::COMP_OK && root_comp_enc.written > 0u64);
+
+    mutable dep_comp_buf: [u8; 512] = zero_value::<[u8; 512]>();
+    let dep_comp_enc: |cw|::CompilationEncodeResult = |lf|::lockfile_encode_compilation_section(
+        @compiler_id,
+        @dep_pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @empty_bindings[..],
+        0u64,
+        @empty_perms[..],
+        "",
+        @dep_native[..],
+        |cw|::MAXIMUM_POLICY_TEXT_BYTES,
+        @mutable dep_comp_buf[..]
+    );
+    require_true(dep_comp_enc.status == |ct|::COMP_OK && dep_comp_enc.written > 0u64);
+
+    mutable dec_rows_in: [|dtc|::CanonicalDecisionRecord; 1] = zero_value::<[|dtc|::CanonicalDecisionRecord; 1]>();
+    dec_rows_in[0u64] = |dtc|::CanonicalDecisionRecord {
+        subject_kind: |hd|::SUBJ_ROOT_ROLE,
+        digest: zero_digest,
+        disposition: |hd|::DISP_ACCEPT
+    };
+    let dec_limits: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 16u64 };
+    mutable dec_buf: [u8; 512] = zero_value::<[u8; 512]>();
+    let dec_enc: |dtc|::DecisionsEncodeResult = |lf|::lockfile_encode_policy_decisions(
+        @src_subject,
+        @src_subject,
+        false,
+        @zero_digest,
+        @cmp_digest,
+        @dec_rows_in[..],
+        1u64,
+        dec_limits,
+        @mutable dec_buf[..]
+    );
+    require_true(dec_enc.status == |hd|::DEC_OK && dec_enc.written > 0u64);
+
+    mutable pool: [u8; 6144] = zero_value::<[u8; 6144]>();
+    let src_off: u64 = 0u64;
+    copy_into_pool_loop(@mutable pool[..], src_off, @src_buf[0u64..src_enc.written], 0u64);
+    let acc_off: u64 = src_off + src_enc.written;
+    copy_into_pool_loop(@mutable pool[..], acc_off, @acc_buf[0u64..acc_enc.written], 0u64);
+    let rcomp_off: u64 = acc_off + acc_enc.written;
+    copy_into_pool_loop(@mutable pool[..], rcomp_off, @root_comp_buf[0u64..root_comp_enc.written], 0u64);
+    let dcomp_off: u64 = rcomp_off + root_comp_enc.written;
+    copy_into_pool_loop(@mutable pool[..], dcomp_off, @dep_comp_buf[0u64..dep_comp_enc.written], 0u64);
+    let dec_off: u64 = dcomp_off + dep_comp_enc.written;
+    copy_into_pool_loop(@mutable pool[..], dec_off, @dec_buf[0u64..dec_enc.written], 0u64);
+
+    let occs_in: [|lfw|::LockOccurrenceWireRecord; 2] = [
+        |lfw|::LockOccurrenceWireRecord {
+            package_index: 0u64,
+            purpose: |lfw|::PURPOSE_PRODUCT,
+            execution_target_id: |lfw|::TARGET_NONE,
+            checked_target_id: |lfw|::TARGET_LINUX_X86_64,
+            acceptance_offset: acc_off,
+            acceptance_length: acc_enc.written,
+            compilation_offset: rcomp_off,
+            compilation_length: root_comp_enc.written
+        },
+        |lfw|::LockOccurrenceWireRecord {
+            package_index: 1u64,
+            purpose: |lfw|::PURPOSE_PRODUCT,
+            execution_target_id: |lfw|::TARGET_NONE,
+            checked_target_id: |lfw|::TARGET_LINUX_X86_64,
+            acceptance_offset: acc_off,
+            acceptance_length: acc_enc.written,
+            compilation_offset: dcomp_off,
+            compilation_length: dep_comp_enc.written
+        }
+    ];
+    let targets_in: [|lfw|::LockTargetWireRecord; 1] = [|lfw|::LockTargetWireRecord { target_id: |lfw|::TARGET_LINUX_X86_64, source_offset: src_off, source_length: src_enc.written, occurrence_offset: 0u64, occurrence_count: 2u64, decisions_offset: dec_off, decisions_length: dec_enc.written }];
+    let wire_limits: |lfw|::LockWireLimits = |lfw|::LockWireLimits {
+        maximum_bytes: 16384u64,
+        maximum_targets: 4u64,
+        maximum_occurrences_per_target: 8u64
+    };
+    mutable lock_buf: [u8; 8192] = zero_value::<[u8; 8192]>();
+    let lock_enc: |lfw|::LockWireEncodeResult = |lf|::lockfile_encode_omega_lock_v4(
+        @targets_in[..],
+        1u64,
+        @occs_in[..],
+        @pool[..],
+        wire_limits,
+        @mutable lock_buf[..]
+    );
+    require_true(lock_enc.status == |lfw|::LOCK_WIRE_OK && lock_enc.written > 0u64);
+
+    mutable rec_targets: [|lfw|::LockTargetWireRecord; 2] = zero_value::<[|lfw|::LockTargetWireRecord; 2]>();
+    mutable rec_occs: [|lfw|::LockOccurrenceWireRecord; 4] = zero_value::<[|lfw|::LockOccurrenceWireRecord; 4]>();
+    let lock_rec: |lfw|::LockWireRecoveryResult = |lf|::lockfile_recover_omega_lock_v4(
+        @lock_buf[0u64..lock_enc.written],
+        wire_limits,
+        @mutable rec_targets[..],
+        @mutable rec_occs[..]
+    );
+    require_true(lock_rec.status == |lfw|::LOCK_WIRE_OK && lock_rec.target_count == 1u64);
+
+    let scw_limits: |scw|::WireLimits = |scw|::WireLimits {
+        maximum_record_bytes: 4096u64,
+        maximum_packages: 16u64,
+        maximum_dependency_requests: 32u64,
+        maximum_identity_bytes: 256u64,
+        maximum_request_bytes: 256u64
+    };
+    mutable digests_scratch: [[u8; 32]; 4] = zero_value::<[[u8; 32]; 4]>();
+    mutable comp_budget: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 16384u64, remaining_elements: 128u64 };
+    mutable out_pkgs: [|scw|::WirePackageEntry; 4] = zero_value::<[|scw|::WirePackageEntry; 4]>();
+    mutable out_auth: [|scw|::WireAuthoredUse; 4] = zero_value::<[|scw|::WireAuthoredUse; 4]>();
+    mutable out_svcs: [|scw|::WireSpan; 4] = zero_value::<[|scw|::WireSpan; 4]>();
+    mutable out_edges: [|scw|::WireEdgeEntry; 4] = zero_value::<[|scw|::WireEdgeEntry; 4]>();
+    mutable out_cats: [|scw|::WireCatalogDependency; 2] = zero_value::<[|scw|::WireCatalogDependency; 2]>();
+    mutable out_pool: [u8; 512] = zero_value::<[u8; 512]>();
+    mutable out_acc: [|aw|::CanonicalAcceptanceRow; 4] = zero_value::<[|aw|::CanonicalAcceptanceRow; 4]>();
+    mutable scratch_bind: [|cw|::CanonicalBindingRecord; 4] = zero_value::<[|cw|::CanonicalBindingRecord; 4]>();
+    mutable root_bind: [|cw|::CanonicalBindingRecord; 4] = zero_value::<[|cw|::CanonicalBindingRecord; 4]>();
+    mutable out_perms: [|cw|::CanonicalPermissionRecord; 4] = zero_value::<[|cw|::CanonicalPermissionRecord; 4]>();
+    mutable out_native: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable out_decs: [|dtc|::CanonicalDecisionRecord; 4] = zero_value::<[|dtc|::CanonicalDecisionRecord; 4]>();
+    mutable product_present: [bool8; 4] = zero_value::<[bool8; 4]>();
+
+    let result: |lf|::HostLockProviderProjectionResult = |lf|::lockfile_project_host_target_providers_derived(
+        @lock_buf[0u64..lock_enc.written],
+        @rec_targets[0u64],
+        @rec_occs[0u64..lock_rec.occurrence_count],
+        scw_limits,
+        @src_subject,
+        @mutable digests_scratch[..],
+        16u64,
+        4096u64,
+        @mutable comp_budget,
+        dec_limits,
+        4096u64,
+        @mutable out_pkgs[..],
+        @mutable out_auth[..],
+        @mutable out_svcs[..],
+        @mutable out_edges[..],
+        @mutable out_cats[..],
+        @mutable out_pool[..],
+        @mutable out_acc[..],
+        @mutable scratch_bind[..],
+        @mutable root_bind[..],
+        @mutable out_perms[..],
+        @mutable out_native[..],
+        @mutable out_decs[..],
+        @mutable product_present[..]
+    );
+    match result.status == |lf|::HOST_LOCK_PROJ_OK {
+        true -> require_true(|cw|::digests_equal(@digests_scratch[0u64], @app_pkg_id) && |cw|::digests_equal(@digests_scratch[1u64], @dep_pkg_id)),
+        false -> {}
+    };
+    result
+}
+
+public machine test_project_host_target_providers_derived_end_to_end()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap {
+    let ok_res: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(true);
+    require_true(ok_res.status == |lf|::HOST_LOCK_PROJ_OK);
+    require_true(ok_res.product_occurrence_count == 2u64 && ok_res.root_binding_count == 1u64 && ok_res.decision_count == 1u64);
+
+    let foreign_res: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(false);
+    require_true(foreign_res.status == |lf|::HOST_LOCK_PROJ_ERR_FOREIGN_GRANT_PACKAGE);
+}
