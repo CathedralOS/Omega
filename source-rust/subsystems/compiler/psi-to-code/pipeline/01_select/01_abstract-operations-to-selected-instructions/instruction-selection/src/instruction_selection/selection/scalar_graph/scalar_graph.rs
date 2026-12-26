@@ -1514,7 +1514,7 @@ pub(crate) fn select_function(
         Vec::new()
     };
     if input.target_scalar_cleanup {
-        crate::instruction_selection::selection::jump_contraction::contract_with_tracking_and_scratch(
+        crate::instruction_selection::selection::jump_contraction::contract_in(
             &mut selected,
             constraints,
             catalog,
@@ -1533,15 +1533,17 @@ pub(crate) fn select_function(
         )?;
     }
     if input.target_scalar_cleanup {
-        crate::instruction_selection::selection::view_descriptor_loads::cleanup_for_target_with_scratch_and_structural(
+        crate::instruction_selection::selection::view_descriptor_loads::cleanup_for_target_in(
             &mut selected,
             environment.target(),
-            &mut fact_tracking.canonical_registers,
-            cleanup_scratch,
-            if defer_contracts.structural {
-                source.structural.as_ref()
-            } else {
-                None
+            crate::instruction_selection::selection::view_descriptor_loads::ViewDescriptorCleanupContext {
+                register_flags: &mut fact_tracking.canonical_registers,
+                scratch: cleanup_scratch,
+                structural_override: if defer_contracts.structural {
+                    source.structural.as_ref()
+                } else {
+                    None
+                },
             },
         );
         crate::instruction_selection::selection::jump_contraction::forward_fixed_views_with_scratch(
