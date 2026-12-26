@@ -394,17 +394,21 @@ pub(super) fn check_ordinary_exit_roster(
                     return Err(InstructionRosterMismatch(instruction.id));
                 }
                 if !exact_control_privileged_exit {
-                    validate_preservation_writes(
-                        actual,
-                        &inputs.exits.unit_pool,
-                        encoding_row,
-                        &callee_saved,
-                        &context.link_units,
-                        &allowed,
-                        link_write,
+                    let write_policy = PreservationWritePolicy {
+                        callee_saved: &callee_saved,
+                        link_units: &context.link_units,
+                        stack_units: None,
+                        allowed_callee_saved: &allowed,
+                        allow_link_write: link_write,
+                        fast_restricted_low: None,
+                    };
+                    write_policy.check_writes(
                         instruction.id,
+                        inputs.exits.units(actual.unit_defs),
+                        inputs.exits.units(actual.unit_clobbers),
+                        encoded.footprint(encoding_row.footprint),
                         &mut modified,
-                        encoded,
+                        &mut [],
                     )?;
                 }
                 if matches!(
