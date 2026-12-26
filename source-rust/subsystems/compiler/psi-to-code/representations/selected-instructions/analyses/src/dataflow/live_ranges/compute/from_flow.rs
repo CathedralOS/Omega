@@ -1109,10 +1109,10 @@ fn architectural_units_from_flow(
                 }
             }
         } else {
-            for &unit in &state.unit_entry {
+            for &unit in flow.block_unit_entry(block_index) {
                 ensure_row(unit, unit_indices, &mut rows, open_unit_end);
             }
-            for &unit in &state.unit_exit {
+            for &unit in flow.block_unit_exit(block_index) {
                 let slot = ensure_row(unit, unit_indices, &mut rows, open_unit_end);
                 let was_closed = open_unit_end[slot] == u32::MAX;
                 open_unit_end[slot] = block_end;
@@ -1419,7 +1419,7 @@ fn architectural_units_from_flow(
                 }
             }
         } else {
-            for &unit in &state.unit_entry {
+            for &unit in flow.block_unit_entry(block_index) {
                 let index = usize::from(unit.0);
                 if index < RegisterMask::CAPACITY {
                     let word = index >> 6;
@@ -1481,7 +1481,7 @@ fn architectural_units_from_flow(
                     edge_events.push((slot as u32, conn));
                 }
             } else {
-                let unit_live = &flow.blocks[target].unit_entry;
+                let unit_live = flow.block_unit_entry(target);
                 if unit_live.is_empty() {
                     continue;
                 }

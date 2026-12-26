@@ -5,12 +5,16 @@ use selected_instructions::{SelectedFunction, SelectedValueTransport, VirtualReg
 
 use super::{LivenessError, control};
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct BlockFlow {
-    pub(crate) virtual_entry: Vec<VirtualRegisterId>, // Empty in compact mode (`virtual_entry_bits` is authoritative).
-    pub(crate) virtual_exit: Vec<VirtualRegisterId>, // Empty in compact mode; computed on demand via `for_each_virtual_exit`.
-    pub(crate) unit_entry: Vec<RegisterUnitId>,
-    pub(crate) unit_exit: Vec<RegisterUnitId>,
+    virtual_entry_start: u32, // Slice range in `FunctionFlow::virtual_pool` (empty in compact mode).
+    virtual_entry_end: u32,
+    virtual_exit_start: u32, // Slice range in `FunctionFlow::virtual_pool` (empty in compact mode).
+    virtual_exit_end: u32,
+    unit_entry_start: u32, // Slice range in `FunctionFlow::unit_pool`.
+    unit_entry_end: u32,
+    unit_exit_start: u32, // Slice range in `FunctionFlow::unit_pool`.
+    unit_exit_end: u32,
     pub(crate) unit_entry_mask: RegisterMask, // Valid when all architectural units in the function have ID < RegisterMask::CAPACITY.
     pub(crate) unit_exit_mask: RegisterMask,
     edge_start: u32, // Start index into `FunctionFlow::edges`.
@@ -30,6 +34,8 @@ pub(crate) struct FunctionFlow {
     pub(crate) can_use_unit_masks: bool,
     compact_virtual: bool, // True when `virtual_entry_bits` + per-block `entry_lo`/`entry_hi` are live.
     pub(crate) blocks: Vec<BlockFlow>,
+    virtual_pool: Vec<VirtualRegisterId>, // Flat materialized per-block virtual entry/exit sets.
+    unit_pool: Vec<RegisterUnitId>, // Flat materialized per-block architectural unit entry/exit sets.
     edges: Vec<EdgeFlow>, // Flat CSR outgoing edges per block (`blocks[b].edge_start..edge_end`).
     edge_subs: Vec<(VirtualRegisterId, VirtualRegisterId)>, // Sorted `(parameter, argument)` pairs per edge.
     valid_register_bits: Vec<u64>, // Bitset of uniquely declared virtual registers (duplicates cleared).
@@ -116,9 +122,14 @@ fn apply_transfer_range(
     }
 }
 
+#[inline]
+fn push_mask_units(mask: RegisterMask, out: &mut Vec<RegisterUnitId>) {
+    out.extend(mask.iter_ones().map(RegisterUnitId));
+}
+
 pub(super) fn mask_to_units(mask: RegisterMask) -> Vec<RegisterUnitId> {
     let mut units = Vec::with_capacity(mask.count_ones() as usize);
-    units.extend(mask.iter_ones().map(RegisterUnitId));
+    push_mask_units(mask, &mut units);
     units
 }
 
@@ -211,19 +222,23 @@ impl FallbackUnitBitsets {
         diff != 0
     }
 
-    fn materialize_entry(&self, block_index: usize) -> Vec<RegisterUnitId> {
+    fn push_entry_into(&self, block_index: usize, out: &mut Vec<RegisterUnitId>) {
         let wc = self.word_count;
         if wc == 0 {
-            return Vec::new();
+            return;
         }
         let b_base = self.block_words * 2 + block_index * wc;
-        bits_to_catalog_units(&self.words[b_base..b_base + wc], &self.catalog)
+        push_bits_catalog_units(&self.words[b_base..b_base + wc], &self.catalog, out);
     }
 
-    fn materialize_exit(&mut self, targets: impl Iterator<Item = u32>) -> Vec<RegisterUnitId> {
+    fn push_exit_into(
+        &mut self,
+        targets: impl Iterator<Item = u32>,
+        out: &mut Vec<RegisterUnitId>,
+    ) {
         let wc = self.word_count;
         if wc == 0 {
-            return Vec::new();
+            return;
         }
         let bw = self.block_words;
         let (use_kill_entry, scratch_exit) = self.words.split_at_mut(bw * 3);
@@ -241,18 +256,17 @@ impl FallbackUnitBitsets {
             }
         }
         if !any {
-            return Vec::new();
+            return;
         }
-        bits_to_catalog_units(scratch_exit, &self.catalog)
+        push_bits_catalog_units(scratch_exit, &self.catalog, out);
     }
 }
 
-fn bits_to_catalog_units(words: &[u64], catalog: &[RegisterUnitId]) -> Vec<RegisterUnitId> {
-    let count: usize = words.iter().map(|word| word.count_ones() as usize).sum();
-    if count == 0 {
-        return Vec::new();
-    }
-    let mut out = Vec::with_capacity(count);
+fn push_bits_catalog_units(
+    words: &[u64],
+    catalog: &[RegisterUnitId],
+    out: &mut Vec<RegisterUnitId>,
+) {
     for (offset, &word) in words.iter().enumerate() {
         let mut bits = word;
         let base = offset << 6;
@@ -262,18 +276,9 @@ fn bits_to_catalog_units(words: &[u64], catalog: &[RegisterUnitId]) -> Vec<Regis
             out.push(catalog[base + bit]);
         }
     }
-    out
 }
 
-fn bits_to_vregs_range(words: &[u64], start_word: usize) -> Vec<VirtualRegisterId> {
-    let mut count = 0usize;
-    for &word in words {
-        count += word.count_ones() as usize;
-    }
-    if count == 0 {
-        return Vec::new();
-    }
-    let mut out = Vec::with_capacity(count);
+fn push_bits_vregs_range(words: &[u64], start_word: usize, out: &mut Vec<VirtualRegisterId>) {
     for (offset, &word) in words.iter().enumerate() {
         let mut bits = word;
         let base = (start_word + offset) * 64;
@@ -283,7 +288,6 @@ fn bits_to_vregs_range(words: &[u64], start_word: usize) -> Vec<VirtualRegisterI
             out.push(VirtualRegisterId((base + bit) as u32));
         }
     }
-    out
 }
 
 /// Caller-owned reusable buffers for `FunctionFlow::compute_compact_into`.
@@ -330,6 +334,8 @@ impl Default for FunctionFlow {
             can_use_unit_masks: true,
             compact_virtual: false,
             blocks: Vec::new(),
+            virtual_pool: Vec::new(),
+            unit_pool: Vec::new(),
             edges: Vec::new(),
             edge_subs: Vec::new(),
             valid_register_bits: Vec::new(),
@@ -531,24 +537,20 @@ impl FunctionFlow {
             }
             let edge_end = edges.len() as u32;
             let state = &mut flow.blocks[block_index];
+            state.virtual_entry_start = 0;
+            state.virtual_entry_end = 0;
+            state.virtual_exit_start = 0;
+            state.virtual_exit_end = 0;
+            state.unit_entry_start = 0;
+            state.unit_entry_end = 0;
+            state.unit_exit_start = 0;
+            state.unit_exit_end = 0;
             state.unit_entry_mask = RegisterMask::EMPTY;
             state.unit_exit_mask = RegisterMask::EMPTY;
             state.edge_start = edge_start;
             state.edge_end = edge_end;
             state.entry_lo = word_count as u32;
             state.entry_hi = 0;
-            if !state.virtual_entry.is_empty() {
-                state.virtual_entry.clear();
-            }
-            if !state.virtual_exit.is_empty() {
-                state.virtual_exit.clear();
-            }
-            if !state.unit_entry.is_empty() {
-                state.unit_entry.clear();
-            }
-            if !state.unit_exit.is_empty() {
-                state.unit_exit.clear();
-            }
             let virtual_uses_words = if include_virtual {
                 function
                     .blocks
@@ -1050,19 +1052,25 @@ impl FunctionFlow {
                 }
             }
         }
+        flow.virtual_pool.clear();
+        flow.unit_pool.clear();
         for block_index in 0..num_blocks {
             let e_start = flow.blocks[block_index].edge_start as usize;
             let e_end = flow.blocks[block_index].edge_end as usize;
             if include_virtual && materialize_virtual {
                 let low = flow.blocks[block_index].entry_lo as usize;
                 let high = flow.blocks[block_index].entry_hi as usize;
-                let virtual_entry = if low < high {
+                let v_entry_start = flow.virtual_pool.len() as u32;
+                if low < high {
                     let b_base = block_index * word_count;
-                    bits_to_vregs_range(&virtual_entry_bits[b_base + low..b_base + high], low)
-                } else {
-                    Vec::new()
-                };
-                let mut virtual_exit = Vec::new();
+                    push_bits_vregs_range(
+                        &virtual_entry_bits[b_base + low..b_base + high],
+                        low,
+                        &mut flow.virtual_pool,
+                    );
+                }
+                let v_entry_end = flow.virtual_pool.len() as u32;
+                let v_exit_start = v_entry_end;
                 if e_end == e_start + 1
                     && flow.edges[e_start].sub_start == flow.edges[e_start].sub_end
                 {
@@ -1071,9 +1079,10 @@ impl FunctionFlow {
                     let t_hi = flow.blocks[target].entry_hi as usize;
                     if t_lo < t_hi {
                         let t_base = target * word_count;
-                        virtual_exit = bits_to_vregs_range(
+                        push_bits_vregs_range(
                             &virtual_entry_bits[t_base + t_lo..t_base + t_hi],
                             t_lo,
+                            &mut flow.virtual_pool,
                         );
                     }
                 } else if e_start < e_end {
@@ -1126,27 +1135,54 @@ impl FunctionFlow {
                         }
                     }
                     if exit_lo < exit_hi {
-                        virtual_exit =
-                            bits_to_vregs_range(&next_exit_bits[exit_lo..exit_hi], exit_lo);
+                        push_bits_vregs_range(
+                            &next_exit_bits[exit_lo..exit_hi],
+                            exit_lo,
+                            &mut flow.virtual_pool,
+                        );
                         next_exit_bits[exit_lo..exit_hi].fill(0);
                     }
                 }
-                flow.blocks[block_index].virtual_entry = virtual_entry;
-                flow.blocks[block_index].virtual_exit = virtual_exit;
+                let v_exit_end = flow.virtual_pool.len() as u32;
+                let state = &mut flow.blocks[block_index];
+                state.virtual_entry_start = v_entry_start;
+                state.virtual_entry_end = v_entry_end;
+                state.virtual_exit_start = v_exit_start;
+                state.virtual_exit_end = v_exit_end;
             }
             if can_use_unit_masks {
                 // Compact virtual-flow mode (`include_virtual && !materialize_virtual`) reads
-                // `unit_entry_mask` and `unit_exit_mask` directly without per-block `Vec`s.
+                // `unit_entry_mask` and `unit_exit_mask` directly without materializing slices.
                 if materialize_virtual || !include_virtual {
+                    let entry_mask = flow.blocks[block_index].unit_entry_mask;
+                    let exit_mask = flow.blocks[block_index].unit_exit_mask;
+                    let u_entry_start = flow.unit_pool.len() as u32;
+                    push_mask_units(entry_mask, &mut flow.unit_pool);
+                    let u_entry_end = flow.unit_pool.len() as u32;
+                    let u_exit_start = u_entry_end;
+                    push_mask_units(exit_mask, &mut flow.unit_pool);
+                    let u_exit_end = flow.unit_pool.len() as u32;
                     let state = &mut flow.blocks[block_index];
-                    state.unit_entry = mask_to_units(state.unit_entry_mask);
-                    state.unit_exit = mask_to_units(state.unit_exit_mask);
+                    state.unit_entry_start = u_entry_start;
+                    state.unit_entry_end = u_entry_end;
+                    state.unit_exit_start = u_exit_start;
+                    state.unit_exit_end = u_exit_end;
                 }
             } else if let Some(units) = fallback_units.as_mut() {
+                let u_entry_start = flow.unit_pool.len() as u32;
+                units.push_entry_into(block_index, &mut flow.unit_pool);
+                let u_entry_end = flow.unit_pool.len() as u32;
+                let u_exit_start = u_entry_end;
+                units.push_exit_into(
+                    flow.edges[e_start..e_end].iter().map(|edge| edge.target),
+                    &mut flow.unit_pool,
+                );
+                let u_exit_end = flow.unit_pool.len() as u32;
                 let state = &mut flow.blocks[block_index];
-                state.unit_entry = units.materialize_entry(block_index);
-                state.unit_exit = units
-                    .materialize_exit(flow.edges[e_start..e_end].iter().map(|edge| edge.target));
+                state.unit_entry_start = u_entry_start;
+                state.unit_entry_end = u_entry_end;
+                state.unit_exit_start = u_exit_start;
+                state.unit_exit_end = u_exit_end;
             }
         }
         if include_virtual && materialize_virtual {
@@ -1170,6 +1206,30 @@ impl FunctionFlow {
     }
 
     #[inline]
+    pub(crate) fn block_virtual_entry(&self, block_index: usize) -> &[VirtualRegisterId] {
+        let block = self.blocks[block_index];
+        &self.virtual_pool[block.virtual_entry_start as usize..block.virtual_entry_end as usize]
+    }
+
+    #[inline]
+    pub(crate) fn block_virtual_exit(&self, block_index: usize) -> &[VirtualRegisterId] {
+        let block = self.blocks[block_index];
+        &self.virtual_pool[block.virtual_exit_start as usize..block.virtual_exit_end as usize]
+    }
+
+    #[inline]
+    pub(crate) fn block_unit_entry(&self, block_index: usize) -> &[RegisterUnitId] {
+        let block = self.blocks[block_index];
+        &self.unit_pool[block.unit_entry_start as usize..block.unit_entry_end as usize]
+    }
+
+    #[inline]
+    pub(crate) fn block_unit_exit(&self, block_index: usize) -> &[RegisterUnitId] {
+        let block = self.blocks[block_index];
+        &self.unit_pool[block.unit_exit_start as usize..block.unit_exit_end as usize]
+    }
+
+    #[inline]
     pub(crate) fn virtual_entry_contains(
         &self,
         block_index: usize,
@@ -1186,7 +1246,9 @@ impl FunctionFlow {
             let base = block_index * self.word_count;
             (self.virtual_entry_bits[base + word_idx] & (1u64 << (register.0 & 63))) != 0
         } else {
-            block.virtual_entry.binary_search(&register).is_ok()
+            self.block_virtual_entry(block_index)
+                .binary_search(&register)
+                .is_ok()
         }
     }
 
@@ -1216,7 +1278,7 @@ impl FunctionFlow {
                 }
             }
         } else {
-            for &reg in &block.virtual_entry {
+            for &reg in self.block_virtual_entry(block_index) {
                 visit(reg);
             }
         }
@@ -1231,7 +1293,7 @@ impl FunctionFlow {
     ) {
         let block = &self.blocks[block_index];
         if !self.compact_virtual {
-            for &reg in &block.virtual_exit {
+            for &reg in self.block_virtual_exit(block_index) {
                 visit(reg);
             }
             return;
@@ -1376,25 +1438,26 @@ mod tests {
                 break;
             }
         }
+        let entry_of = |units: &FallbackUnitBitsets, block: usize| {
+            let mut out = Vec::new();
+            units.push_entry_into(block, &mut out);
+            out
+        };
+        let exit_of = |units: &mut FallbackUnitBitsets, block: usize| {
+            let mut out = Vec::new();
+            units.push_exit_into(targets[block].iter().copied(), &mut out);
+            out
+        };
         // Block 3 uses umax and flows to 1 (which uses u130, kills umax) -> entry[3] = {u130, umax}.
-        assert_eq!(units.materialize_entry(3), vec![u130, umax]);
-        assert_eq!(
-            units.materialize_exit(targets[3].iter().copied()),
-            vec![u130]
-        );
+        assert_eq!(entry_of(&units, 3), vec![u130, umax]);
+        assert_eq!(exit_of(&mut units, 3), vec![u130]);
         // Block 1 kills umax, uses u130, exit={u130, umax} -> entry[1] = {u130}.
-        assert_eq!(units.materialize_entry(1), vec![u130]);
-        assert_eq!(
-            units.materialize_exit(targets[1].iter().copied()),
-            vec![u130, umax]
-        );
+        assert_eq!(entry_of(&units, 1), vec![u130]);
+        assert_eq!(exit_of(&mut units, 1), vec![u130, umax]);
         // Block 2 kills u500, uses u500, exit={u130, umax} -> entry[2] = {u130, u500, umax}.
-        assert_eq!(units.materialize_entry(2), vec![u130, u500, umax]);
+        assert_eq!(entry_of(&units, 2), vec![u130, u500, umax]);
         // Block 0 uses u0, exit = entry[1] U entry[2] = {u130, u500, umax} -> entry[0] = {u0, u130, u500, umax}.
-        assert_eq!(units.materialize_entry(0), vec![u0, u130, u500, umax]);
-        assert_eq!(
-            units.materialize_exit(targets[0].iter().copied()),
-            vec![u130, u500, umax]
-        );
+        assert_eq!(entry_of(&units, 0), vec![u0, u130, u500, umax]);
+        assert_eq!(exit_of(&mut units, 0), vec![u130, u500, umax]);
     }
 }
