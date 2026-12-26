@@ -4,10 +4,12 @@
 use super::geometry::ImageGeometry;
 use super::{field_schema, record_layout, require_runtime_fields, zeroed};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::structural_inputs::byte_arrays::byte_array_length;
 use crate::boundary::values::{
     StructuralRuntimePlace, StructuralScalarRuntimeField, TerminalScalarValue,
 };
 use crate::engine::execution::TerminalExecution;
+use crate::storage::byte_sequences::storage::ByteSequenceStorage;
 use crate::storage::flat_ordered_map::FlatOrderedMap;
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 use crate::storage::record::storage::ConstructorStorage;
@@ -230,13 +232,25 @@ impl ValueImageDecoder<'_, '_, '_> {
                 if expected_count.checked_mul(stride) != Some(bytes.len()) {
                     return Err(malformed());
                 }
-                // An outer resident may itself contain large zero-filled
-                // arrays. Validate a representative element through the same
-                // image decoder, then use the ordinary zeroed-array backing.
-                if expected_count > 1
+                if expected_count != 0
+                    && stride == 1
+                    && byte_array_length(&types, root) == Some(*length)
+                    && types.declaration(element)?.scalar_restriction.is_none()
+                {
+                    // Every bit pattern is valid for unrestricted u8.
+                    if let Some(storage) = &mut self.storage {
+                        storage.stage_byte_array(
+                            self.home.clone(),
+                            root,
+                            ByteSequenceStorage::copy(bytes, self.execution.account.as_ref())?,
+                        )?;
+                    }
+                } else if expected_count > 1
                     && bytes.iter().all(|byte| *byte == 0)
                     && (self.storage.is_none() || self.use_declared_zeroes(root))
                 {
+                    // Validate one identical element before using the ordinary
+                    // lazy zeroed-array backing for a nested resident array.
                     let destination = self.storage.take();
                     let validation = self.structure(*element, &bytes[..stride]);
                     self.storage = destination;
@@ -453,6 +467,35 @@ mod tests {
     use super::*;
     use semantic_vocabulary::{IntegerSign, IntegerType};
 
+    use crate::engine::calls::frames::tests::empty_program;
+    use semantic_vocabulary::{BoundedIntegerType, IntegerValue, StructuralFieldId};
+    use terminal_psi::{
+        ArrayExtent, BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralMultiplicity, StructuralRecordStorage, StructuralTypeDeclaration,
+    };
+
+    fn make_decl(
+        id: StructuralTypeId,
+        shape: StructuralTypeShape,
+        scalar_restriction: Option<StructuralFieldType>,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id,
+            identity: Default::default(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction,
+            requires: Vec::new(),
+        }
+    }
+
     #[test]
     fn resident_payload_uses_the_selected_byte_order() {
         let carrier = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 24).unwrap());
@@ -473,13 +516,6 @@ mod tests {
     #[test]
     fn restore_structure_enforces_scalar_and_field_restrictions_across_scalars_arrays_and_records()
     {
-        use crate::engine::calls::frames::tests::empty_program;
-        use semantic_vocabulary::{BoundedIntegerType, IntegerValue, StructuralFieldId};
-        use terminal_psi::{
-            ArrayExtent, BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
-            StructuralMultiplicity, StructuralRecordStorage, StructuralTypeDeclaration,
-        };
-
         let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
         let bounded = StructuralFieldType::BoundedInteger(Box::new(
             BoundedIntegerType::new(
@@ -492,22 +528,6 @@ mod tests {
         let restricted_scalar_id = StructuralTypeId::new(10).unwrap();
         let restricted_array_id = StructuralTypeId::new(11).unwrap();
         let restricted_record_id = StructuralTypeId::new(12).unwrap();
-
-        let make_decl = |id, shape, scalar_restriction| StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            id,
-            identity: Default::default(),
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: true,
-            descriptor_cleanup: true,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape,
-            scalar_restriction,
-            requires: Vec::new(),
-        };
 
         let mut program = empty_program();
         let module = std::sync::Arc::get_mut(&mut program)
@@ -543,24 +563,7 @@ mod tests {
             None,
         ));
 
-        let record = StructuralTypeId::new(13).unwrap();
-        let array = StructuralTypeId::new(14).unwrap();
-        let mut plain_record = module.types.structural_types.last().unwrap().clone();
-        plain_record.id = record;
-        let StructuralTypeShape::Record { fields, .. } = &mut plain_record.shape else {
-            unreachable!()
-        };
-        fields[0].field_type = StructuralFieldType::Scalar(ScalarType::Integer(u8_type));
-        module.types.structural_types.push(plain_record);
-        module.types.structural_types.push(make_decl(
-            array,
-            StructuralTypeShape::FixedArray {
-                element: record,
-                length: ArrayExtent::Literal(128),
-            },
-            None,
-        ));
-        let mut execution = TerminalExecution::start_with_program(
+        let execution = TerminalExecution::start_with_program(
             program,
             &[],
             crate::TerminalStructuralInputs::default(),
@@ -662,6 +665,86 @@ mod tests {
             restore_structure(&execution, None, restricted_array_id, &[0, 0], home.clone())
                 .is_err()
         );
+        assert!(restore_structure(&execution, None, restricted_record_id, &[0], home).is_err());
+    }
+
+    #[test]
+    fn image_arrays_use_byte_storage_and_lazy_zeroed_records() {
+        let byte = StructuralTypeId::new(10).unwrap();
+        let bytes = StructuralTypeId::new(11).unwrap();
+        let record = StructuralTypeId::new(12).unwrap();
+        let array = StructuralTypeId::new(13).unwrap();
+        let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let carrier = ScalarType::Integer(u8_type);
+        let mut program = empty_program();
+        let types = &mut Arc::get_mut(&mut program)
+            .unwrap()
+            .fixture_module_mut()
+            .types
+            .structural_types;
+        types.push(make_decl(
+            byte,
+            StructuralTypeShape::PrimitiveScalar(carrier),
+            None,
+        ));
+        types.push(make_decl(
+            bytes,
+            StructuralTypeShape::FixedArray {
+                element: byte,
+                length: ArrayExtent::Literal(2),
+            },
+            None,
+        ));
+        types.push(make_decl(
+            record,
+            StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: Default::default(),
+                    field_type: StructuralFieldType::Scalar(carrier),
+                    relevance: BindingRelevance::Relevant,
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+            None,
+        ));
+        types.push(make_decl(
+            array,
+            StructuralTypeShape::FixedArray {
+                element: record,
+                length: ArrayExtent::Literal(128),
+            },
+            None,
+        ));
+        let mut execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let home = StructuralRuntimePlace {
+            opaque_identity: 1,
+            path: Vec::new(),
+        };
+
+        let bytes_home = StructuralRuntimePlace {
+            opaque_identity: 2,
+            path: Vec::new(),
+        };
+        restore_structure(&execution, None, bytes, &[0, 255], bytes_home.clone())
+            .unwrap()
+            .into_detached()
+            .unwrap()
+            .install(&mut execution)
+            .unwrap();
+        let stored = execution.structural_byte_storage.get(&bytes_home).unwrap();
+        assert_eq!(stored.read(0).unwrap(), 0);
+        assert_eq!(stored.read(1).unwrap(), 255);
         let storage = restore_structure(&execution, None, array, &[0; 128], home.clone()).unwrap();
         storage
             .into_detached()
@@ -669,7 +752,7 @@ mod tests {
             .install(&mut execution)
             .unwrap();
         assert!(execution.structural_scalar_fields.is_empty());
-        let mut selected = home.clone();
+        let mut selected = home;
         selected.path.push(StructuralPathSegment::FixedIndex(127));
         let field =
             StructuralScalarRuntimeField::member(selected, StructuralFieldId::new(1).unwrap());
@@ -677,6 +760,5 @@ mod tests {
             execution.scalar_field_contents(&field).unwrap(),
             TerminalScalarValue::zero(ScalarType::Integer(u8_type))
         );
-        assert!(restore_structure(&execution, None, restricted_record_id, &[0], home).is_err());
     }
 }

@@ -847,6 +847,19 @@ impl TerminalExecution<'_> {
                     } else {
                         project_structural_value(&types, &collection, &selected)?
                     };
+                    // The backing supplies identity and storage. A borrow may
+                    // additionally qualify the selected element (including
+                    // AllElements paths) without changing other aliases.
+                    if value.structural_type == element_value.structural_type {
+                        value.absorb_qualifications(&element_value.qualifications);
+                        if !element_value.projected_qualifications.is_empty() {
+                            value
+                                .projected_qualifications
+                                .extend(element_value.projected_qualifications);
+                            value.projected_qualifications.sort_unstable();
+                            value.projected_qualifications.dedup();
+                        }
+                    }
                     collection_home = Some((view, &remaining[boundary..boundary + 1]));
                     byte_region = None;
                     remaining = &remaining[boundary + 1..];
