@@ -1,3 +1,4 @@
+use {compiler_foundation}/semantic-records/source/source_selections.omg as products;
 use boundaries.omg as bounds;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 // Resolve one execution boundary using the callable preserved in its Psi
@@ -51,19 +52,32 @@ public machine bind(
                     let plan: |plans|::Resolution = |plans|::resolve(
                         @semantic[identity.start..identity.end], @semantic[service..service + 32], target, storage, supplies
                     );
-                    match plan {
-                        |plans|::Resolution::Missing -> Binding::Missing,
-                        |plans|::Resolution::Syscall { number, .. } ->
-                            validate(semantic, types, row, |abi|::descriptor_system_call(target, number as i64)),
-                        |plans|::Resolution::Import { locator, .. } -> {
-                            mutable encoder: |digest|::DomainDigestEncoder;
-                            validate(semantic, types, row, |abi|::descriptor_import_by_digest(@mutable encoder, target, locator.identity_digest))
-                        },
-                        _ -> Binding::Refused
-                    }
+                    from_plan(semantic, types, row, target, plan)
                 }
             }
         }
+    }
+}
+
+// Saved programs resolve the callable and service against the approved
+// installation. Source publication already assigned each concrete boundary
+// its own ID. Both must satisfy the very same physical ABI.
+machine from_plan(
+    semantic: @[u8],
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    target: u8,
+    plan: |plans|::Resolution
+) -> Binding {
+    match plan {
+        |plans|::Resolution::Missing -> Binding::Missing,
+        |plans|::Resolution::Syscall { number, .. } ->
+            validate(semantic, types, row, |abi|::descriptor_system_call(target, number as i64)),
+        |plans|::Resolution::Import { locator, .. } -> {
+            mutable encoder: |digest|::DomainDigestEncoder;
+            validate(semantic, types, row, |abi|::descriptor_import_by_digest(@mutable encoder, target, locator.identity_digest))
+        },
+        _ -> Binding::Refused
     }
 }
 
@@ -191,17 +205,96 @@ machine install_rows(
     transition index == rows.length {
         true -> true,
         false -> {
-            let id: u64 = rows[index].boundary_id;
-            let admitted: bool8 = match bind(semantic, names, types, @rows[index], target, storage, supplies) {
-                Binding::Missing -> true,
-                Binding::Refused -> false,
-                Binding::Input -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
-                Binding::Output -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true)
-            };
+            let admitted: bool8 = install_slot(vm, rows[index].boundary_id, bind(semantic, names, types, @rows[index], target, storage, supplies));
             transition admitted {
                 false -> false,
                 true -> install_rows(semantic, names, types, rows, target, storage, supplies, vm, index + 1)
             }
         }
+    }
+}
+
+machine install_slot(
+    vm: @mutable |st|::InterpreterState,
+    id: u64,
+    binding: Binding
+) -> bool8 {
+    match binding {
+        Binding::Missing -> true,
+        Binding::Refused -> false,
+        Binding::Input -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
+        Binding::Output -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true)
+    }
+}
+
+public machine install_published(
+    semantic: @[u8],
+    counts: @|catalog|::ModuleSectionCounts,
+    buffers: @|st|::CatalogBuffers,
+    target: @[u8],
+    storage: @[u8],
+    published: @[|native|::Published],
+    vm: @mutable |st|::InterpreterState
+) -> bool8 {
+    let rows: @[|calling|::BoundaryMachineRow] = |st|::catalog_boundary_machines(buffers);
+    let types: @[|structural|::StructuralRow] = |st|::catalog_structural_types(buffers);
+    transition {
+        published.length == 0 -> true,
+        counts.boundary_machine_count > rows.length || counts.structural_type_count > types.length -> false,
+        _ -> published_rows(
+                semantic, @types[..counts.structural_type_count], @rows[..counts.boundary_machine_count],
+                |profile|::profile_from_target_name(target), |products|::product_target_from_canonical_name(target), storage, published, vm, 0, 0
+            )
+    }
+}
+
+machine published_rows(
+    semantic: @[u8],
+    types: @[|structural|::StructuralRow],
+    rows: @[|calling|::BoundaryMachineRow],
+    target: u8,
+    product: u8,
+    storage: @[u8],
+    published: @[|native|::Published],
+    vm: @mutable |st|::InterpreterState,
+    previous: u64,
+    index: u64
+) -> bool8
+    requires index <= published.length
+    terminates by published.length - index {
+    transition {
+        index == published.length -> true,
+        _ -> {
+            let source: |native|::Published = published[index];
+            let id: u64 = source.boundary_id;
+            let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(rows, id);
+            transition {
+                id <= previous || !found.found || found.index >= rows.length -> false,
+                !install_slot(vm, id, bind_published(semantic, types, @rows[found.index], target, product, storage, source)) -> false,
+                _ -> published_rows(semantic, types, rows, target, product, storage, published, vm, id, index + 1)
+            }
+        }
+    }
+}
+
+machine bind_published(
+    semantic: @[u8],
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    target: u8,
+    product: u8,
+    storage: @[u8],
+    source: |native|::Published
+) -> Binding {
+    match source.provider {
+        |native|::Provider::Intrinsic -> Binding::Missing,
+        |native|::Provider::Native { locator } ->
+            match {
+                product >= |products|::TARGET_COUNT || source.target != product || !|plans|::is_known_target_profile(target) -> Binding::Refused,
+                !row.has_declaration || row.execution.tag != |execution|::PROVIDER -> Binding::Refused,
+                // Descriptor calls carry a scalar fd, one loan and a scalar size.
+                source.parameter_count != 3 || source.parameter_kinds[0] != 1 || source.parameter_kinds[1] != 2 || source.parameter_kinds[2] != 1 -> Binding::Refused,
+                _ -> from_plan(semantic, types, row, target, |plans|::normalize(0, target, storage, locator))
+            }
     }
 }

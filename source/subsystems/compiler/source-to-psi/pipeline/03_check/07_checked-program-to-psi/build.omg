@@ -11,6 +11,7 @@ machine build(
     let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dep, @vm_services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../build/model" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));

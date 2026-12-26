@@ -1,3 +1,4 @@
+use {compiler_build_model}/native_bindings.omg as build_bindings;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
 //
 // Translates an admitted Stage 05/06 `LoweredProgram` + `CheckedProgramVerdict`
@@ -117,26 +118,9 @@ public data CanonicalPsiClosedVerification [copy] {
     closed_module: |closed_module|::ClosedTerminalModuleMeta;
 }
 
-public data PublishedNativeBinding [copy] {
-    boundary_id: u64;
-    binding_kind: u8;
-    import_kind: u8;
-    target: u8;
-    ordinal: u16;
-    syscall_number: u64;
-    object_start: u32;
-    object_len: u32;
-    symbol_start: u32;
-    symbol_len: u32;
-    version_start: u32;
-    version_len: u32;
-    parameter_count: u8;
-    parameter_kinds: [u8; 8];
-}
-
 public data CanonicalPsiPublishWorkspace {
     application_target: u32;
-    published_native_bindings: [PublishedNativeBinding; |lowered_ir|::MAX_NATIVE_BINDINGS];
+    published_native_bindings: [|build_bindings|::Published; |lowered_ir|::MAX_NATIVE_BINDINGS];
     published_native_binding_count: u64;
     published_native_bytes: [u8; |lowered_ir|::MAX_NATIVE_BINDING_BYTES];
     published_native_bytes_used: u64;

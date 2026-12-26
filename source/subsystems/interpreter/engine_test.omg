@@ -1,3 +1,6 @@
+use descriptor_bindings.omg as hosted;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as products;
+use {compiler_build_model}/native_bindings.omg as native;
 // End-to-end positive and negative-twin `PSITERM\0` execution tests for the live
 // `omega_interpreter` engine covering canonical wired sub-packages:
 //   - `interpreter_numeric_imports` (FMA tag 45, float compare tag 65, float policy tag 99,
@@ -1159,7 +1162,10 @@ public machine test_launch_indexes_every_published_structural_type(
         mutable identities: [|prefix|::IdentitySlot; 2048];
         mutable declarations: [u8; 65536];
         mutable metadata: |mi|::EntryMetadataBuffer;
+        let no_bindings: [|native|::Published; 0] = [];
+        let no_args: [|views|::FieldSpan; 0] = [];
         let event: |eng|::RunEvent = |eng|::execute_compilation(
+            false, @no_args[..], "", "", @no_bindings[..],
             @artifact[..result.written],
             result.fingerprint,
             1,
@@ -5724,7 +5730,10 @@ public machine test_standalone_exit_grant_expires_on_rejected_launch(
     );
     require_ok(bufs.vm.external_completion.phase in |st|::CompletionPhase::Completed);
     mutable metadata: |mi|::EntryMetadataBuffer;
+    let no_bindings: [|native|::Published; 0] = [];
+    let no_args: [|views|::FieldSpan; 0] = [];
     let refused: |eng|::RunEvent = |eng|::execute_compilation(
+        false, @no_args[..], "", "", @no_bindings[..],
         "",
         summary.identity.program_fingerprint,
         1u64,
@@ -5752,13 +5761,13 @@ public machine test_linux_cli_refuses_unsupported_target_and_untrusted_artifact(
     let spans: [|views|::FieldSpan; 0] = [];
     bufs.vm.waiting.serial = 41;
     bufs.vm.waiting.call.available = true;
-    let unsupported: |eng|::RunEvent = |eng|::execute_linux_cli_compilation(
+    let no_bindings: [|native|::Published; 0] = [];
+    let unsupported: |eng|::RunEvent = |eng|::execute_compilation(
+        true, @spans[..], "", "", @no_bindings[..],
         "",
         fingerprint,
         1,
         "linux_x86_64_extra",
-        @spans[..],
-        "",
         100,
         @mutable bufs.identities[..],
         @mutable bufs.semantic[..],
@@ -5774,13 +5783,12 @@ public machine test_linux_cli_refuses_unsupported_target_and_untrusted_artifact(
         }
     );
     require_ok(!bufs.vm.waiting.call.available && bufs.vm.waiting.serial == 41);
-    let invalid: |eng|::RunEvent = |eng|::execute_linux_cli_compilation(
+    let invalid: |eng|::RunEvent = |eng|::execute_compilation(
+        true, @spans[..], "", "", @no_bindings[..],
         "",
         fingerprint,
         1,
         "linux_arm64",
-        @spans[..],
-        "",
         100,
         @mutable bufs.identities[..],
         @mutable bufs.semantic[..],
@@ -6820,7 +6828,10 @@ public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
             mutable metadata: |mi|::EntryMetadataBuffer;
             mutable digest: [u8; 32];
             mutable scratch: [u8; 1];
+            let no_bindings: [|native|::Published; 0] = [];
+            let no_args: [|views|::FieldSpan; 0] = [];
             let refused: |eng|::RunEvent = |eng|::execute_compilation(
+                false, @no_args[..], "", "", @no_bindings[..],
                 "",
                 digest,
                 1,
@@ -8473,5 +8484,83 @@ public machine test_selected_argument_memberships(
             true -> { _ = |wire|::write_u8(writer, bytes, index); },
             false -> {}
         }
+    }
+}
+
+public machine test_published_descriptor_uses_its_exact_boundary(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    write_scalar_pair(bufs, @mutable writer, scalar_u8_type(), scalar_u64_type());
+    mutable row: |st|::CatalogBoundaryRow = |st|::CatalogBoundaryRow { .. };
+    row.boundary_id = 37;
+    row.has_declaration = true;
+    row.role = |access_calling|::BOUNDARY_ROLE_CALLABLE;
+    row.requirement_kind = |access_calling|::BOUNDARY_REQUIREMENT_TRAIT;
+    row.execution.tag = |execution|::PROVIDER;
+    row.has_owning_service = true;
+    row.completion = |access_calling|::BOUNDARY_COMPLETION_NORMAL_RETURN;
+    row.parameter_count = 3;
+    row.scalar_parameter_count = 2;
+    row.structural_parameter_count = 1;
+    row.parameter_order_start = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 3);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    row.scalar_parameters_start = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_i32_type());
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u64_type());
+    row.structural_parameters_start = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    write_formal(@mutable writer, @mutable bufs.semantic[..], 8, 34, 0, |tags|::ACCESS_SHARED_BORROW);
+    row.result_start = writer.offset;
+    row.result_tag = |tags|::CALL_RESULT_UNIT;
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], row.result_tag);
+    row.predicates.requires_start = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    row.predicates.ensures_start = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    row.predicates.ensures_end = writer.offset;
+    let boundaries: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    boundaries[0] = row;
+
+    let target: u8 = |products|::product_target_from_canonical_name("linux_x86_64");
+    mutable items: [|native|::Published; 1];
+    items[0] = |native|::Published {
+        boundary_id: 37,
+        target: target,
+        parameter_count: 3,
+        parameter_kinds: [1u8, 2u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8],
+        provider: |native|::Provider::Native { locator: |native|::Locator::Syscall { number: 1 } }
+    };
+    check_install(bufs, @items[..], true);
+    items[0].target = |products|::product_target_from_canonical_name("linux_arm64");
+    check_install(bufs, @items[..], false);
+    items[0].target = target;
+    items[0].boundary_id = 1;
+    check_install(bufs, @items[..], false);
+    items[0].boundary_id = 37;
+    items[0].parameter_kinds[1] = 1;
+    check_install(bufs, @items[..], false);
+    items[0].parameter_kinds[1] = 2;
+    // A read must not write through the declaration's shared loan.
+    items[0].provider = |native|::Provider::Native { locator: |native|::Locator::Syscall { number: 0 } };
+    check_install(bufs, @items[..], false);
+
+    machine check_install(
+        bufs: @mutable EngineTestBufs,
+        items: @[|native|::Published],
+        expected: bool8
+    )
+        crashes? Trap {
+        |st|::clear_host_boundary_slots(@mutable bufs.vm);
+        let counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { structural_type_count: 2, boundary_machine_count: 1, .. };
+        let ok: bool8 = |hosted|::install_published(@bufs.semantic[..], @counts, @bufs.catalog_bufs, "linux_x86_64", "", items, @mutable bufs.vm);
+        require_ok(ok == expected && |st|::find_host_boundary_slot(@bufs.vm, 37).found == expected);
     }
 }
