@@ -1,16 +1,11 @@
 /*
 Package-manager/review/candidate/bundled_review_store.omg:
-1:1 Omega port of custody-verified bundled package review store logic from
+In-memory bundled package review store logic matching
 `source-rust/subsystems/package-manager/review/candidate/bundled_review_store.rs`:
   - `is_eligible_bundled_review_evaluated`
-  - `DomainSha256` key, compilation-inputs, evaluated-build, and payload digests
+  - `DomainSha256` key, compilation-inputs, and evaluated-build digests
   - `compute_review_store_key` (`omega-bundled-package-review-store-v1`)
-  - `format_review_entry_file_name` (`<64-hex>.bin`)
   - `native_operation_authority` static borrow-authority table + verification
-  - `OMGREV01` verified envelope encode/decode (`encode_verified_review_entry`,
-    `decode_verified_review_entry`) verifying magic, key, payload SHA-256,
-    bounded metadata/policy framing, zero trailing bytes, and BLAKE3 policy
-    content commitment (`wire::digest_encoder::content_identity`)
   - `matches_bundled_review_occurrence` (11 fail-closed occurrence invariants)
   - `RetainedReviewSlot` sorted warm cache (`retained_review_lookup_slice`,
     `retained_review_insert_slice`, `retained_review_build_sorted_slice`,
@@ -20,18 +15,11 @@ Zero `terminates?`: every loop carries an explicit proved termination measure.
 */
 
 use {wire}/hashes/sha256.omg as sha;
-use {wire}/hashes/digest_encoder.omg as de;
 
 public const PURPOSE_PRODUCT: u8 = 1u8;
 public const PURPOSE_BUILD: u8 = 2u8;
 
 public const REVIEW_STORE_OK: u8 = 0u8;
-public const REVIEW_STORE_ERR_INVALID_HEADER: u8 = 1u8;
-public const REVIEW_STORE_ERR_KEY_MISMATCH: u8 = 2u8;
-public const REVIEW_STORE_ERR_PAYLOAD_DIGEST: u8 = 3u8;
-public const REVIEW_STORE_ERR_METADATA_BOUNDS: u8 = 4u8;
-public const REVIEW_STORE_ERR_POLICY_BOUNDS: u8 = 5u8;
-public const REVIEW_STORE_ERR_POLICY_COMMITMENT: u8 = 6u8;
 public const REVIEW_STORE_ERR_UNKNOWN_NATIVE_OP: u8 = 7u8;
 public const REVIEW_STORE_ERR_NATIVE_ATOMS_MISMATCH: u8 = 8u8;
 public const REVIEW_STORE_ERR_CAPACITY: u8 = 9u8;
@@ -40,11 +28,6 @@ public const REVIEW_STORE_ERR_CAPACITY: u8 = 9u8;
 public const UNSAFE_ATOM_BORROW_MUTABILITY_UPGRADE: u8 = 1u8;
 public const UNSAFE_ATOM_RAW_MEMORY_READ: u8 = 2u8;
 public const UNSAFE_ATOM_RAW_MEMORY_WRITE: u8 = 4u8;
-
-public const REVIEW_HEADER_LEN: u64 = 72u64; // 8 ("OMGREV01") + 32 (key) + 32 (payload digest)
-public const REVIEW_MIN_ENTRY_BYTES: u64 = 88u64; // 72 + 8 (meta_len) + 8 (policy_len)
-public const MAXIMUM_METADATA_BYTES: u64 = 67108864u64; // 64 MiB
-public const MAXIMUM_POLICY_BYTES: u64 = 67108864u64; // 64 MiB
 
 public data ReviewKeyResult [copy] {
     eligible: bool8;
@@ -71,20 +54,6 @@ public data ReviewKeyInputs [copy] {
 public data NativeAuthorityLookup [copy] {
     found: bool8;
     atom_mask: u8;
-}
-
-public data ReviewEncodeResult [copy] {
-    status: u8;
-    written_len: u64;
-    payload_digest: [u8; 32];
-}
-
-public data ReviewDecodeResult [copy] {
-    status: u8;
-    meta_start: u64;
-    meta_len: u64;
-    policy_start: u64;
-    policy_len: u64;
 }
 
 public data BundledReviewOccurrenceMatchInput [copy] {
@@ -159,44 +128,6 @@ machine put_u64_le(
     width[5u64] = ((value >> 40u8) & 255u64) as u8;
     width[6u64] = ((value >> 48u8) & 255u64) as u8;
     width[7u64] = ((value >> 56u8) & 255u64) as u8;
-}
-
-machine get_u64_le(
-    source: @[u8],
-    offset: u64
-) -> u64
-    requires offset <= source.length && 8u64 <= source.length - offset
-    reaches none {
-    let range_value: @[u8] = @source[offset..offset + 8u64];
-    (range_value[0u64] as u64) | ((range_value[1u64] as u64) << 8u8) | ((range_value[2u64] as u64) << 16u8) | ((range_value[3u64] as u64) << 24u8) | ((range_value[4u64] as u64) << 32u8) | ((range_value[5u64] as u64) << 40u8) | ((range_value[6u64] as u64) << 48u8) | ((range_value[7u64] as u64) << 56u8)
-}
-
-machine copy_bytes_at(
-    destination: @mutable [u8],
-    offset: u64,
-    source: @[u8]
-)
-    requires offset <= destination.length && source.length <= destination.length - offset
-    reaches none {
-    copy_loop(destination, offset, source, 0u64)
-
-    machine copy_loop(
-        depth: @mutable [u8],
-        base: u64,
-        slice: @[u8],
-        index: u64
-    )
-        requires base <= depth.length && slice.length <= depth.length - base && index <= slice.length
-        reaches none
-        terminates by slice.length - index {
-        transition index < slice.length {
-            true -> {
-                depth[base + index] = slice[index];
-                copy_loop(depth, base, slice, index + 1u64)
-            },
-            false -> {}
-        }
-    }
 }
 
 machine bytes_equal(
@@ -332,18 +263,8 @@ public machine review_evaluated_digest(
     |sha|::sha256_finalize(handle)
 }
 
-// Mirrors `bundled_review_store.rs::payload_digest`.
-public machine review_payload_digest(
-    handle: @mutable |sha|::Sha256,
-    payload: @[u8]
-) -> [u8; 32] {
-    domain_sha256_init(handle, "omega-bundled-review-store-payload-v1");
-    domain_sha256_update_bytes(handle, payload);
-    |sha|::sha256_finalize(handle)
-}
-
 // ---------------------------------------------------------------------------
-// 2. Eligibility, key derivation, and `<64-hex>.bin` entry filename
+// 2. Eligibility and key derivation
 // ---------------------------------------------------------------------------
 
 // Mirrors `bundled_review_store.rs::is_eligible_bundled_review_evaluated`.
@@ -402,52 +323,8 @@ public machine compute_review_store_key(
     }
 }
 
-machine hex_nibble(
-    count: u8
-) -> u8
-    requires count < 16u8
-    reaches none {
-    transition count < 10u8 {
-        true -> 48u8 + count,
-        false -> 87u8 + count
-    }
-}
-
-// Mirrors `bundled_review_store.rs::entry_file_name`.
-public machine format_review_entry_file_name(
-    key: @[u8; 32],
-    destination: @mutable [u8; 68]
-)
-    reaches none {
-    encode_hex_loop(key, destination, 0u64);
-    destination[64u64] = 46u8; // '.'
-    destination[65u64] = 98u8; // 'b'
-    destination[66u64] = 105u8; // 'i'
-    destination[67u64] = 110u8; // 'n'
-
-    machine encode_hex_loop(
-        key: @[u8; 32],
-        out: @mutable [u8; 68],
-        index: u64
-    )
-        requires index <= 32u64
-        reaches none
-        terminates by 32u64 - index {
-        transition index < 32u64 {
-            true -> {
-                let byte: u8 = key[index];
-                let position: u64 = index * 2u64;
-                out[position] = hex_nibble((byte >> 4u8) & 15u8);
-                out[position + 1u64] = hex_nibble(byte & 15u8);
-                encode_hex_loop(key, out, index + 1u64)
-            },
-            false -> {}
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
-// 3. Static `native_operation_authority` table (`bundled_review_store.rs:771`)
+// 3. Static `native_operation_authority` table (`bundled_review_store.rs`)
 // ---------------------------------------------------------------------------
 
 public machine lookup_native_operation_authority(
@@ -491,176 +368,7 @@ public machine verify_native_operation_authority(
 }
 
 // ---------------------------------------------------------------------------
-// 4. Verified `OMGREV01` envelope codec (`bundled_review_store.rs:537-735`)
-// ---------------------------------------------------------------------------
-
-public machine encode_verified_review_entry(
-    handle: @mutable |sha|::Sha256,
-    key: @[u8; 32],
-    meta_bytes: @[u8],
-    policy_canonical_bytes: @[u8],
-    recorded_policy_bytes: u64,
-    recorded_policy_commitment: @[u8; 32],
-    out: @mutable [u8]
-) -> ReviewEncodeResult {
-    mutable zero: [u8; 32];
-    match meta_bytes.length > MAXIMUM_METADATA_BYTES {
-        true -> ReviewEncodeResult {
-                status: REVIEW_STORE_ERR_METADATA_BOUNDS,
-                written_len: 0u64,
-                payload_digest: zero
-            },
-        false ->
-            match policy_canonical_bytes.length > MAXIMUM_POLICY_BYTES {
-                true -> ReviewEncodeResult {
-                        status: REVIEW_STORE_ERR_POLICY_BOUNDS,
-                        written_len: 0u64,
-                        payload_digest: zero
-                    },
-                false -> {
-                    let computed_commitment: [u8; 32] = |de|::content_identity(policy_canonical_bytes);
-                    match policy_canonical_bytes.length != recorded_policy_bytes || !digest32_eq(@computed_commitment, recorded_policy_commitment) {
-                        true -> ReviewEncodeResult {
-                                status: REVIEW_STORE_ERR_POLICY_COMMITMENT,
-                                written_len: 0u64,
-                                payload_digest: zero
-                            },
-                        false -> {
-                            let needed_valid: bool8 = REVIEW_MIN_ENTRY_BYTES <= out.length && meta_bytes.length <= out.length - REVIEW_MIN_ENTRY_BYTES
-                                && policy_canonical_bytes.length <= out.length - REVIEW_MIN_ENTRY_BYTES - meta_bytes.length;
-                            match !needed_valid {
-                                true -> ReviewEncodeResult {
-                                        status: REVIEW_STORE_ERR_CAPACITY,
-                                        written_len: 0u64,
-                                        payload_digest: zero
-                                    },
-                                false -> {
-                                    let total_len: u64 = REVIEW_MIN_ENTRY_BYTES + meta_bytes.length + policy_canonical_bytes.length;
-                                    let magic: [u8; 8] = "OMGREV01";
-                                    copy_bytes_at(out, 0u64, @magic[..]);
-                                    copy_bytes_at(out, 8u64, @key[..]);
-                                    put_u64_le(out, REVIEW_HEADER_LEN, meta_bytes.length);
-                                    copy_bytes_at(out, REVIEW_HEADER_LEN + 8u64, meta_bytes);
-                                    let policy_len_offset: u64 = REVIEW_HEADER_LEN + 8u64 + meta_bytes.length;
-                                    put_u64_le(out, policy_len_offset, policy_canonical_bytes.length);
-                                    copy_bytes_at(out, policy_len_offset + 8u64, policy_canonical_bytes);
-                                    let p_digest: [u8; 32] = review_payload_digest(handle, @out[REVIEW_HEADER_LEN..total_len]);
-                                    copy_bytes_at(out, 40u64, @p_digest[..]);
-                                    ReviewEncodeResult {
-                                        status: REVIEW_STORE_OK,
-                                        written_len: total_len,
-                                        payload_digest: p_digest
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-}
-
-public machine decode_verified_review_entry(
-    handle: @mutable |sha|::Sha256,
-    expected_key: @[u8; 32],
-    expected_policy_commitment: @[u8; 32],
-    verify_policy_commitment: bool8,
-    bytes: @[u8]
-) -> ReviewDecodeResult {
-    match bytes.length < REVIEW_MIN_ENTRY_BYTES || !bytes_equal(@bytes[0u64..8u64], "OMGREV01") {
-        true -> ReviewDecodeResult {
-                status: REVIEW_STORE_ERR_INVALID_HEADER,
-                meta_start: 0u64,
-                meta_len: 0u64,
-                policy_start: 0u64,
-                policy_len: 0u64
-            },
-        false ->
-            match !bytes_equal(@bytes[8u64..40u64], @expected_key[..]) {
-                true -> ReviewDecodeResult {
-                        status: REVIEW_STORE_ERR_KEY_MISMATCH,
-                        meta_start: 0u64,
-                        meta_len: 0u64,
-                        policy_start: 0u64,
-                        policy_len: 0u64
-                    },
-                false -> {
-                    let payload: @[u8] = @bytes[REVIEW_HEADER_LEN..bytes.length];
-                    let actual_digest: [u8; 32] = review_payload_digest(handle, payload);
-                    match !bytes_equal(@bytes[40u64..72u64], @actual_digest[..]) {
-                        true ->
-                            ReviewDecodeResult {
-                                status: REVIEW_STORE_ERR_PAYLOAD_DIGEST,
-                                meta_start: 0u64,
-                                meta_len: 0u64,
-                                policy_start: 0u64,
-                                policy_len: 0u64
-                            },
-                        false -> {
-                            let meta_len: u64 = get_u64_le(payload, 0u64);
-                            match meta_len > MAXIMUM_METADATA_BYTES || payload.length < 16u64 || meta_len > payload.length - 16u64 {
-                                true ->
-                                    ReviewDecodeResult {
-                                        status: REVIEW_STORE_ERR_METADATA_BOUNDS,
-                                        meta_start: 0u64,
-                                        meta_len: 0u64,
-                                        policy_start: 0u64,
-                                        policy_len: 0u64
-                                    },
-                                false -> {
-                                    let policy_len_offset: u64 = 8u64 + meta_len;
-                                    let policy_len: u64 = get_u64_le(payload, policy_len_offset);
-                                    let expected_rem: u64 = payload.length - policy_len_offset - 8u64;
-                                    match policy_len > MAXIMUM_POLICY_BYTES || policy_len != expected_rem {
-                                        true ->
-                                            ReviewDecodeResult {
-                                                status: REVIEW_STORE_ERR_POLICY_BOUNDS,
-                                                meta_start: 0u64,
-                                                meta_len: 0u64,
-                                                policy_start: 0u64,
-                                                policy_len: 0u64
-                                            },
-                                        false -> {
-                                            let meta_start: u64 = REVIEW_HEADER_LEN + 8u64;
-                                            let policy_start: u64 = REVIEW_HEADER_LEN + policy_len_offset + 8u64;
-                                            let commit_ok: bool8 = match verify_policy_commitment {
-                                                true -> {
-                                                    let actual_commit: [u8; 32] = |de|::content_identity(@bytes[policy_start..policy_start + policy_len]);
-                                                    digest32_eq(@actual_commit, expected_policy_commitment)
-                                                },
-                                                false -> true
-                                            };
-                                            match !commit_ok {
-                                                true ->
-                                                    ReviewDecodeResult {
-                                                        status: REVIEW_STORE_ERR_POLICY_COMMITMENT,
-                                                        meta_start: 0u64,
-                                                        meta_len: 0u64,
-                                                        policy_start: 0u64,
-                                                        policy_len: 0u64
-                                                    },
-                                                false ->
-                                                    ReviewDecodeResult {
-                                                        status: REVIEW_STORE_OK,
-                                                        meta_start: meta_start,
-                                                        meta_len: meta_len,
-                                                        policy_start: policy_start,
-                                                        policy_len: policy_len
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 5. Occurrence matching invariants (`bundled_review_store.rs:410-460`)
+// 4. Occurrence matching invariants (`bundled_review_store.rs`)
 // ---------------------------------------------------------------------------
 
 public machine matches_bundled_review_occurrence(

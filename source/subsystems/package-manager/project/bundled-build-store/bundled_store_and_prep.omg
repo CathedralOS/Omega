@@ -10,7 +10,6 @@ public const STORE_OK: u8 = 0;
 public const ERR_CAPACITY: u8 = 4;
 public const ERR_INVALID_CAPTURE_NODE: u8 = 8;
 
-public const MAXIMUM_ENTRY_BYTES: u64 = 67108864u64;
 public const CAPTURE_NODE_DIRECTORY: u8 = 0u8;
 public const CAPTURE_NODE_FILE: u8 = 1u8;
 public const CAPTURE_NODE_SYMLINK: u8 = 2u8;
@@ -24,48 +23,6 @@ public const ERR_ALL_TARGETS_REJECTED: u8 = 13;
 public const ERR_CONCURRENT_BUILD_EDIT: u8 = 14;
 public const ERR_CONCURRENT_LOCK_EDIT: u8 = 15;
 public const ERR_MISSING_ROOT_CUSTODY: u8 = 16;
-
-const HEX_LOWER: [u8; 16] = "0123456789abcdef";
-
-machine encode_entry_name_loop(
-    key: @[u8; 32],
-    destination: @mutable [u8; 68],
-    index: u64
-)
-    requires index <= 32u64
-    terminates by 32u64 - index {
-    transition index + 4u64 <= 32u64 {
-        true -> {
-            let b0: u8 = key[index];
-            let b1: u8 = key[index + 1u64];
-            let b2: u8 = key[index + 2u64];
-            let b3: u8 = key[index + 3u64];
-            let out_pos: u64 = index * 2u64;
-            destination[out_pos] = HEX_LOWER[((b0 >> 4u8) & 15u8) as u64];
-            destination[out_pos + 1u64] = HEX_LOWER[(b0 & 15u8) as u64];
-            destination[out_pos + 2u64] = HEX_LOWER[((b1 >> 4u8) & 15u8) as u64];
-            destination[out_pos + 3u64] = HEX_LOWER[(b1 & 15u8) as u64];
-            destination[out_pos + 4u64] = HEX_LOWER[((b2 >> 4u8) & 15u8) as u64];
-            destination[out_pos + 5u64] = HEX_LOWER[(b2 & 15u8) as u64];
-            destination[out_pos + 6u64] = HEX_LOWER[((b3 >> 4u8) & 15u8) as u64];
-            destination[out_pos + 7u64] = HEX_LOWER[(b3 & 15u8) as u64];
-            encode_entry_name_loop(key, destination, index + 4u64)
-        },
-        false -> {}
-    }
-}
-
-// Single-pass 68-byte `<hex>.bin` entry filename matching `bundled_store.rs::entry_file_name`.
-public machine format_entry_file_name(
-    key: @[u8; 32],
-    destination: @mutable [u8; 68]
-) {
-    encode_entry_name_loop(key, destination, 0u64);
-    destination[64] = 46u8; // '.'
-    destination[65] = 98u8; // 'b'
-    destination[66] = 105u8; // 'i'
-    destination[67] = 110u8; // 'n'
-}
 
 // =========================================================================
 // 2. Eligibility and canonical targets (`bundled_store.rs`)
