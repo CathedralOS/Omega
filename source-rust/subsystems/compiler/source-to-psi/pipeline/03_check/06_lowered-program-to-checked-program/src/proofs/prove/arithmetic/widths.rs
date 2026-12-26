@@ -475,11 +475,13 @@ impl Prover<'_> {
                             conclusion,
                             ProofRule::IntegerCastBound {
                                 root_bound: Arc::new(root),
-                                witness: Box::new(proof_admission::IntegerCastChainWitness {
-                                    root: operand.as_ref().clone(),
-                                    target: subject.clone(),
-                                    definition_axioms: vec![axiom],
-                                }),
+                                witness: std::sync::Arc::new(
+                                    proof_admission::IntegerCastChainWitness {
+                                        root: operand.as_ref().clone(),
+                                        target: subject.clone(),
+                                        definition_axioms: vec![axiom],
+                                    },
+                                ),
                             },
                         ));
                     }

@@ -79,7 +79,7 @@ pub(crate) fn derive(
         conclusion: Proposition::IntegerMathLessOrEqual(translated_left, translated_right),
         rule: ProofRule::IntegerMathOrderTranslation {
             relation: std::sync::Arc::new(relation),
-            addend: Box::new(addend),
+            addend: std::sync::Arc::new(addend),
         },
     };
     relation = replace_endpoint(context, relation, goal_left.clone(), 0)?;

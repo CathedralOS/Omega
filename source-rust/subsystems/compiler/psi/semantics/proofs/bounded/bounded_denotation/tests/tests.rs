@@ -1106,7 +1106,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         goal.clone(),
         ProofRule::IntegerCastBound {
             root_bound: std::sync::Arc::new(assume(0, prem.clone())),
-            witness: Box::new(wit),
+            witness: std::sync::Arc::new(wit),
         },
     );
     let d = verify_and_forge(
@@ -1157,7 +1157,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
             g_hi.clone(),
             ProofRule::IntegerCastBound {
                 root_bound: std::sync::Arc::new(assume(0, p_hi.clone())),
-                witness: Box::new(wit_m),
+                witness: std::sync::Arc::new(wit_m),
             },
         ),
     );
@@ -1182,7 +1182,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
             g.clone(),
             ProofRule::IntegerCastBound {
                 root_bound: std::sync::Arc::new(prim(PrimitiveJudgment::Truth, Proposition::Truth)),
-                witness: Box::new(wit_w),
+                witness: std::sync::Arc::new(wit_w),
             },
         );
         verify_and_forge(&ctx_w, &g, &[], std::slice::from_ref(&ax_w), &pr);
@@ -1251,7 +1251,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         goal_t.clone(),
         ProofRule::IntegerMathOrderTranslation {
             relation: std::sync::Arc::new(assume(0, prem_t.clone())),
-            addend: Box::new(mc.clone()),
+            addend: std::sync::Arc::new(mc.clone()),
         },
     );
     let d_tr = verify_and_forge(&ctx_t, &goal_t, std::slice::from_ref(&prem_t), &[], &tr_p);
@@ -1272,7 +1272,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
             closed_g.clone(),
             ProofRule::IntegerMathOrderTranslation {
                 relation: std::sync::Arc::new(assume(0, closed_p.clone())),
-                addend: Box::new(mlit_s(-3)),
+                addend: std::sync::Arc::new(mlit_s(-3)),
             },
         ),
     );
@@ -1289,7 +1289,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
             bad_strict.clone(),
             ProofRule::IntegerMathOrderTranslation {
                 relation: std::sync::Arc::new(assume(0, closed_p.clone())),
-                addend: Box::new(mlit_s(-3)),
+                addend: std::sync::Arc::new(mlit_s(-3)),
             },
         ),
     );
@@ -1306,7 +1306,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
             goal_t.clone(),
             ProofRule::IntegerMathOrderTranslation {
                 relation: std::sync::Arc::new(assume(0, prem_t.clone())),
-                addend: Box::new(deep_add),
+                addend: std::sync::Arc::new(deep_add),
             },
         ),
     );
@@ -1714,7 +1714,7 @@ fn addition_subtraction_and_multiplication_bounds() {
             goal.clone(),
             ProofRule::IntegerAffineBound {
                 root_bound: std::sync::Arc::new(assume(0, prem.clone())),
-                witness: Box::new(wit.clone()),
+                witness: std::sync::Arc::new(wit.clone()),
             },
         ),
     );
@@ -1727,7 +1727,7 @@ fn addition_subtraction_and_multiplication_bounds() {
             goal.clone(),
             ProofRule::IntegerAffineBound {
                 root_bound: std::sync::Arc::new(assume(0, le(x.clone(), y.clone()))),
-                witness: Box::new(wit),
+                witness: std::sync::Arc::new(wit),
             },
         ),
     );
@@ -1759,7 +1759,7 @@ fn addition_subtraction_and_multiplication_bounds() {
             g_add.clone(),
             ProofRule::IntegerAffineBound {
                 root_bound: std::sync::Arc::new(assume(0, p_add.clone())),
-                witness: Box::new(w_add),
+                witness: std::sync::Arc::new(w_add),
             },
         ),
     );
@@ -1788,7 +1788,7 @@ fn addition_subtraction_and_multiplication_bounds() {
             g_sub.clone(),
             ProofRule::IntegerAffineBound {
                 root_bound: std::sync::Arc::new(assume(0, p_sub.clone())),
-                witness: Box::new(w_sub),
+                witness: std::sync::Arc::new(w_sub),
             },
         ),
     );
@@ -1819,7 +1819,7 @@ fn addition_subtraction_and_multiplication_bounds() {
             g_mul.clone(),
             ProofRule::IntegerAffineBound {
                 root_bound: std::sync::Arc::new(assume(0, p_mul.clone())),
-                witness: Box::new(w_mul.clone()),
+                witness: std::sync::Arc::new(w_mul.clone()),
             },
         ),
     );
@@ -1836,7 +1836,7 @@ fn addition_subtraction_and_multiplication_bounds() {
             bad_g_mul.clone(),
             ProofRule::IntegerAffineBound {
                 root_bound: std::sync::Arc::new(assume(0, p_mul.clone())),
-                witness: Box::new(w_mul),
+                witness: std::sync::Arc::new(w_mul),
             },
         ),
     );
@@ -1887,7 +1887,7 @@ fn addition_subtraction_and_multiplication_bounds() {
             g_i2.clone(),
             ProofRule::IntegerAffineBound {
                 root_bound: std::sync::Arc::new(assume(0, p_i2.clone())),
-                witness: Box::new(w_i2),
+                witness: std::sync::Arc::new(w_i2),
             },
         ),
     );
@@ -2057,7 +2057,7 @@ fn correlated_forbidden_roots_positive_negative_out_of_interval_and_mutations() 
         let proof = node(
             goal.clone(),
             ProofRule::IntegerCorrelatedForbiddenRoots {
-                witness: Box::new(witness.clone()),
+                witness: std::sync::Arc::new(witness.clone()),
             },
         );
         let mut d = verify_bounded_proof_evidence_with_machine_parameters(
@@ -2091,7 +2091,7 @@ fn correlated_forbidden_roots_positive_negative_out_of_interval_and_mutations() 
                 &node(
                     bad_goal.clone(),
                     ProofRule::IntegerCorrelatedForbiddenRoots {
-                        witness: Box::new(witness)
+                        witness: std::sync::Arc::new(witness)
                     }
                 ),
                 &mut budget(),

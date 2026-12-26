@@ -180,7 +180,7 @@ pub(crate) mod nodes {
         },
         IntegerMathOrderTranslation {
             relation: std::sync::Arc<ProofNode>,
-            addend: Box<IntegerMathTerm>,
+            addend: std::sync::Arc<IntegerMathTerm>,
         },
         IntegerMultiplyOrder {
             nonnegative: std::sync::Arc<ProofNode>,
@@ -218,7 +218,7 @@ pub(crate) mod nodes {
         },
         IntegerAffineBound {
             root_bound: std::sync::Arc<ProofNode>,
-            witness: Box<IntegerAffineWitness>,
+            witness: std::sync::Arc<IntegerAffineWitness>,
         },
         IntegerExactAddDefinitionBound {
             left_bound: std::sync::Arc<ProofNode>,
@@ -232,10 +232,10 @@ pub(crate) mod nodes {
         },
         IntegerCastBound {
             root_bound: std::sync::Arc<ProofNode>,
-            witness: Box<IntegerCastChainWitness>,
+            witness: std::sync::Arc<IntegerCastChainWitness>,
         },
         IntegerCorrelatedForbiddenRoots {
-            witness: Box<IntegerCorrelatedForbiddenRootWitness>,
+            witness: std::sync::Arc<IntegerCorrelatedForbiddenRootWitness>,
         },
         /// `c <= k |- 2^c <= 2^k` for a nonnegative literal `c`: a
         /// parameter width's range endpoints are powers of two of the

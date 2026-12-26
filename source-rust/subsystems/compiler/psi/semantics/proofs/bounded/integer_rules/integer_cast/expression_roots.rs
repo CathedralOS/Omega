@@ -103,7 +103,7 @@ fn expression_root_transports_only_independently_proved_endpoints() {
             conclusion: conclusion.clone(),
             rule: ProofRule::IntegerCastBound {
                 root_bound: std::sync::Arc::new(assumption_proof(root_bound.clone(), 0)),
-                witness: Box::new(fixture.witness()),
+                witness: std::sync::Arc::new(fixture.witness()),
             },
         };
         let acceptance = accept_proof_evidence(
@@ -319,7 +319,7 @@ fn expression_root_does_not_inherit_source_carrier_truth_bounds() {
             conclusion: unsound_goal.clone(),
             rule: ProofRule::IntegerCastBound {
                 root_bound: std::sync::Arc::clone(&truth),
-                witness: Box::new(witness.clone()),
+                witness: std::sync::Arc::new(witness.clone()),
             },
         };
         assert!(
@@ -343,7 +343,7 @@ fn expression_root_does_not_inherit_source_carrier_truth_bounds() {
         conclusion: sound_goal.clone(),
         rule: ProofRule::IntegerCastBound {
             root_bound: truth,
-            witness: Box::new(witness),
+            witness: std::sync::Arc::new(witness),
         },
     };
     accept_proof_evidence(

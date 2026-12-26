@@ -141,7 +141,7 @@ fn product_term_bound(
                     parts.into_iter().map(std::sync::Arc::new).collect(),
                 ),
             }),
-            witness: Box::new(IntegerAffineWitness {
+            witness: std::sync::Arc::new(IntegerAffineWitness {
                 root: value(integer, LEFT),
                 target: multiply(integer, LEFT, RIGHT),
                 definition_axioms: Vec::new(),

@@ -104,7 +104,7 @@ fn proof_evidence(
         conclusion: goal,
         rule: ProofRule::IntegerAffineBound {
             root_bound: std::sync::Arc::new(root_bound),
-            witness: Box::new(witness),
+            witness: std::sync::Arc::new(witness),
         },
     }
 }

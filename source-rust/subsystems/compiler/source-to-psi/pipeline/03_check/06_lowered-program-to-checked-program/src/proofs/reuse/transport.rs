@@ -792,7 +792,7 @@ where
             ProofRule::IntegerMathOrderTranslation { relation, addend } => {
                 ProofRule::IntegerMathOrderTranslation {
                     relation: self.shared_node(relation, shared)?,
-                    addend: Box::new(self.math(addend).ok_or(None)?),
+                    addend: std::sync::Arc::new(self.math(addend).ok_or(None)?),
                 }
             }
             ProofRule::IntegerMultiplyOrder {
@@ -856,7 +856,7 @@ where
                 witness,
             } => ProofRule::IntegerAffineBound {
                 root_bound: self.shared_node(root_bound, shared)?,
-                witness: Box::new(IntegerAffineWitness {
+                witness: std::sync::Arc::new(IntegerAffineWitness {
                     root: self.term(&witness.root).ok_or(None)?,
                     target: self.term(&witness.target).ok_or(None)?,
                     definition_axioms: witness
