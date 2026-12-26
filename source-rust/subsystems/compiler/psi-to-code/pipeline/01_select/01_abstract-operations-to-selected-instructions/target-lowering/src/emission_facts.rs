@@ -62,14 +62,21 @@ fn function(
                 boundary,
                 psi_operation,
                 ..
-            } => Some((
-                *boundary,
-                semantic_vocabulary::InvocationSite::Operation(*psi_operation),
-            )),
+            } => {
+                let (machine, original) = source
+                    .inlined_origins
+                    .resolve_operation(source.machine, *psi_operation);
+                Some((
+                    *boundary,
+                    machine,
+                    semantic_vocabulary::InvocationSite::Operation(original),
+                ))
+            }
             Operation::ExternalCompletion {
                 boundary, psi_edge, ..
             } => Some((
                 *boundary,
+                source.machine,
                 semantic_vocabulary::InvocationSite::ExternalCompletion(*psi_edge),
             )),
             _ => None,
@@ -77,7 +84,7 @@ fn function(
         facts.source_occurrences.push(
             verified_optimization_input::publication::EmissionOperationProvenance {
                 operation: identity,
-                boundary,
+                admitted_boundary: boundary,
             },
         );
         #[allow(

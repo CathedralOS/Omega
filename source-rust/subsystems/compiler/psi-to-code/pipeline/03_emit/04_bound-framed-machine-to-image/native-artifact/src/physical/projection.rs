@@ -139,7 +139,11 @@ fn derive_optimized_scope_iter(
                     ),
                 ));
             }
-            if let Some((boundary, site)) = operation.boundary {
+            if let Some((boundary, _, original)) = operation.admitted_boundary {
+                // The occurrence and its physical identity belong to this body.
+                let site = operation
+                    .operation
+                    .map_or(original, semantic_vocabulary::InvocationSite::Operation);
                 occurrence_scratch.truncate(authority_len);
                 super::identity_bytes::append_boundary_occurrence_identity(
                     occurrence_scratch,

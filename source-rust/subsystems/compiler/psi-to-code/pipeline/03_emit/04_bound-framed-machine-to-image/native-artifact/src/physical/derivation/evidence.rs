@@ -394,6 +394,11 @@ fn derive_object_physical_evidence(
                     selected_plan,
                     target,
                     fragment_publication,
+                    inline_run
+                        && matches!(
+                            scope,
+                            NativePhysicalEvidenceScope::ValidatedOptimizedProjection(_)
+                        ),
                 )? {
                     children.push(child);
                 } else {

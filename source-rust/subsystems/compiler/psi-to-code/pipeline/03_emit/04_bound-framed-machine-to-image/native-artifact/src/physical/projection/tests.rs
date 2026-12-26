@@ -43,18 +43,19 @@ fn final_plan(terminal: TerminalPsiIdentity) -> EmissionProgramFacts {
             source_occurrences: vec![
                 EmissionOperationProvenance {
                     operation: Some(operation(10)),
-                    boundary: None,
+                    admitted_boundary: None,
                 },
                 EmissionOperationProvenance {
                     operation: Some(operation(11)),
-                    boundary: Some((
+                    admitted_boundary: Some((
                         BoundaryMachineId::new(30).unwrap(),
+                        machine,
                         InvocationSite::Operation(operation(11)),
                     )),
                 },
                 EmissionOperationProvenance {
                     operation: None,
-                    boundary: None,
+                    admitted_boundary: None,
                 },
             ],
             descriptors: Vec::new(),
@@ -228,4 +229,34 @@ fn optimized_projection_rejects_a_detached_final_plan() {
         derive_optimized_scope(authority(psi), &final_plan(terminal(2)), &[], [7; 32]).unwrap_err(),
         "optimized physical scope is detached from its validated Terminal identity",
     );
+}
+
+#[test]
+fn inlined_run_keeps_local_identity_and_rejoins_original_invocation() {
+    use crate::physical::derivation::internal_calls::inline_run_origin;
+    let psi = terminal(1);
+    let mut plan = final_plan(psi);
+    let caller = plan.functions[0].machine;
+    let callee = MachineId::new(7).unwrap();
+    let original = InvocationSite::Operation(operation(3));
+    let boundary = BoundaryMachineId::new(30).unwrap();
+    plan.functions[0].source_occurrences[1].admitted_boundary = Some((boundary, callee, original));
+
+    let scope = derive_optimized_scope(authority(psi), &plan, &[], [7; 32]).unwrap();
+    let occurrence = &scope.projection().boundary_occurrences()[0];
+    assert_eq!(occurrence.machine(), caller);
+    assert_eq!(occurrence.operation(), Some(operation(11)));
+    assert_eq!(
+        inline_run_origin(&plan, occurrence).unwrap(),
+        (callee, original)
+    );
+
+    plan.functions[0].source_occurrences[1].operation = Some(operation(12));
+    assert!(inline_run_origin(&plan, occurrence).is_err());
+    plan.functions[0].source_occurrences[1].operation = Some(operation(11));
+    plan.functions[0].source_occurrences[1].admitted_boundary =
+        Some((BoundaryMachineId::new(31).unwrap(), callee, original));
+    assert!(inline_run_origin(&plan, occurrence).is_err());
+    plan.functions[0].source_occurrences[1].admitted_boundary = None;
+    assert!(inline_run_origin(&plan, occurrence).is_err());
 }

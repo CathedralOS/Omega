@@ -125,6 +125,30 @@ pub(crate) fn boundary_internal_call_exists(
         })
 }
 
+pub(in crate::physical) fn inline_run_origin(
+    program: &target_vocabulary::publication::EmissionProgramFacts,
+    occurrence: &OptimizedBoundaryOccurrence,
+) -> Result<(semantic_vocabulary::MachineId, InvocationSite), &'static str> {
+    let row = program
+        .functions
+        .iter()
+        .find(|function| function.machine == occurrence.machine())
+        .and_then(|function| {
+            function
+                .source_occurrences
+                .get(occurrence.operation_ordinal())
+        })
+        .ok_or("inline run has no emitted source occurrence")?;
+    let Some((boundary, machine, site @ InvocationSite::Operation(_))) = row.admitted_boundary
+    else {
+        return Err("inline run does not originate at a boundary operation");
+    };
+    if row.operation != occurrence.operation() || boundary != occurrence.boundary() {
+        return Err("inline run changed its emitted operation or boundary");
+    }
+    Ok((machine, site))
+}
+
 pub(super) fn derive_boundary_internal_call_child(
     object: &image_emission::ObjectArtifact,
     image: &[u8],
@@ -134,11 +158,20 @@ pub(super) fn derive_boundary_internal_call_child(
     plan: Option<&NativeSelectedProviderPlan>,
     target: NativeTarget,
     fragment_publication: Option<&FragmentPublicationBinding>,
+    optimized_inline_run: bool,
 ) -> Result<Option<NativePhysicalChild>, &'static str> {
     let admission = &object.emission_facts().admission;
     let admitted_calls = admission.calls().ok_or("missing admitted provider calls")?;
+    // A compiler-owned inline run emits no call. Only its original
+    // invocation is admitted. An actual provider call must still rejoin
+    // the emitted site and all of its custody below.
+    let (machine, site) = if optimized_inline_run {
+        inline_run_origin(&object.emission_facts().program, occurrence)?
+    } else {
+        (occurrence.machine(), occurrence.invocation_site())
+    };
     let call = admitted_calls
-        .site(occurrence.machine(), occurrence.invocation_site())
+        .site(machine, site)
         .ok_or("selected boundary has no admitted invocation")?;
     let boundary = &call.boundary;
     let completion_receipts = call.receipts.as_slice();
