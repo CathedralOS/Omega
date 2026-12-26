@@ -122,15 +122,7 @@ fn admitted_subtraction(instruction: &SelectedInstruction) -> bool {
 }
 
 fn plain_edge(edge: &SelectedSuccessor) -> bool {
-    let edge_work_claims_own_edge = edge.work.is_empty()
-        || edge.psi_edge.is_some_and(|psi_edge| {
-            edge.work.iter().all(|settlement| {
-                settlement.units != 0
-                    && settlement.site
-                        == operation_evidence::provenance::PsiProvenance::Edge(psi_edge)
-            })
-        });
-    edge_work_claims_own_edge
+    work_claims_own_edge(edge)
         && edge.structural_bindings.is_empty()
         && edge.structural_case.is_none()
 }

@@ -3,6 +3,17 @@
 
 use super::*;
 
+pub(in crate::auto_vectorize) fn work_claims_own_edge(edge: &SelectedSuccessor) -> bool {
+    edge.work.is_empty()
+        || edge.psi_edge.is_some_and(|psi_edge| {
+            edge.work.iter().all(|settlement| {
+                settlement.units != 0
+                    && settlement.site
+                        == operation_evidence::provenance::PsiProvenance::Edge(psi_edge)
+            })
+        })
+}
+
 /// Normalize the branch to an unsigned index < exclusive limit test. A
 /// greater-than branch reverses the two registers, never an immediate.
 pub(in crate::auto_vectorize) fn match_header_branch(

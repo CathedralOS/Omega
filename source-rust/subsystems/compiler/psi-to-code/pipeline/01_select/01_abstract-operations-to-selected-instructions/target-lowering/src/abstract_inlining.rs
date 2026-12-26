@@ -39,6 +39,10 @@ use verified_optimization_input::AdmittedLoweringFacts;
 const SIMD_LEAF_MAX_OPS: usize = 256;
 const SIMD_LEAF_MAX_BLOCKS: usize = 20;
 const TINY_WRAPPER_MAX_OPS: usize = 16;
+// A guarded accessor can include a length check, an indexed projection
+// and a fallback return after its own wrappers have been inlined.
+const ACCESSOR_MAX_OPS: usize = 32;
+const ACCESSOR_MAX_BLOCKS: usize = 8;
 const LOOP_CALLEE_MAX_OPS: usize = 160;
 const LOOP_CALLEE_MAX_BLOCKS: usize = 24;
 const GENERAL_CALLEE_MAX_OPS: usize = 180;
@@ -161,7 +165,13 @@ impl CalleeInlineFacts {
                     return true;
                 }
                 if caller_ops + ops > CALLER_MAX_OPS {
-                    return false;
+                    // The dispatcher may already be large. Keep the same absolute
+                    // caller ceiling and admit only scalar reads without local storage.
+                    return ops <= ACCESSOR_MAX_OPS
+                        && blocks <= ACCESSOR_MAX_BLOCKS
+                        && self.local_frame_bytes(callee, layouts) == 0
+                        && !self.has_cfg_loop(callee)
+                        && is_read_accessor(callee);
                 }
                 if self.has_cfg_loop(callee) {
                     return ops <= LOOP_CALLEE_MAX_OPS
@@ -825,6 +835,41 @@ fn callee_local_frame_bytes(
         }
     }
     total
+}
+
+fn is_read_accessor(function: &AbstractFunction) -> bool {
+    if !matches!(function.result, AbstractFunctionResult::Scalar(_)) {
+        return false;
+    }
+    let mut reads_storage = false;
+    for operation in function.blocks.iter().flat_map(|block| &block.operations) {
+        if matches!(
+            operation,
+            AbstractOperation::StructuralScalarFieldRead { .. }
+                | AbstractOperation::ElementViewLength { .. }
+                | AbstractOperation::ElementViewRead { .. }
+                | AbstractOperation::ByteSequenceLength { .. }
+                | AbstractOperation::ByteSequenceRead { .. }
+                | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+                | AbstractOperation::StructuralByteSequenceFieldRead { .. }
+        ) {
+            reads_storage = true;
+        } else if !matches!(
+            operation,
+            AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::BooleanConstant { .. }
+                | AbstractOperation::IntegerWiden { .. }
+                | AbstractOperation::IntegerEqual { .. }
+                | AbstractOperation::IntegerLessThan { .. }
+                | AbstractOperation::IntegerLessOrEqual { .. }
+                | AbstractOperation::Conditional { .. }
+                | AbstractOperation::Jump { .. }
+                | AbstractOperation::Return { .. }
+        ) {
+            return false;
+        }
+    }
+    reads_storage
 }
 
 fn is_simd_or_bitop_function(function: &AbstractFunction) -> bool {

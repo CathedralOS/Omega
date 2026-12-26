@@ -292,6 +292,68 @@ fn call_site_rejects_runtime_index_caller_path_and_canonical_view_scalar_read() 
 }
 
 #[test]
+fn large_callers_only_extend_the_leaf_budget_for_storage_free_reads() {
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let scalar_type = ScalarType::Integer(test_support::u64_type());
+    let word = test_support::ty(1);
+    let view = test_support::ty(2);
+    let types = [
+        primitive_decl(&mut names, word, scalar_type),
+        element_view_decl(&mut names, view, word, Some(StructuralAccess::SharedBorrow)),
+    ];
+    let layouts = StructuralLayoutResolver::new(&types).unwrap();
+    let mut parameter = test_support::parameter_at(1, view);
+    parameter.access = StructuralAccess::SharedBorrow;
+    let mut operations = (1..=17)
+        .map(|index| AbstractOperation::ElementViewLength {
+            psi_operation: test_support::op(index),
+            result: AbstractResult {
+                value: test_support::val(index),
+                scalar_type,
+            },
+            source: StructuralArgument {
+                place: parameter.place,
+                path: Vec::new(),
+                access: StructuralAccess::SharedBorrow,
+            },
+        })
+        .collect::<Vec<_>>();
+    let result = test_support::val(18);
+    operations.push(AbstractOperation::Return {
+        psi_edge: test_support::edge(1),
+        result,
+        value: test_support::val(17),
+        scalar_type,
+        cleanup_actions: Vec::new(),
+    });
+    let mut callee =
+        test_support::function_with_body(vec![parameter], vec![test_support::entry(1, operations)]);
+    callee.result = AbstractFunctionResult::Scalar(AbstractResult {
+        value: result,
+        scalar_type,
+    });
+    callee.place_facts = compute_function_place_facts(&callee, &types);
+    let accepts = |callee: &AbstractFunction, caller_ops| {
+        CalleeInlineFacts::default().within_budget(
+            callee,
+            &layouts,
+            2,
+            InlineMode::FullAcyclic,
+            caller_ops,
+            0,
+        )
+    };
+    assert!(accepts(&callee, CALLER_MAX_OPS));
+    assert!(!accepts(&callee, SMALL_LEAF_CALLER_MAX_OPS));
+    callee.blocks[0].operations[0] = AbstractOperation::EstablishZeroedStructural {
+        psi_operation: test_support::op(1),
+        result: test_support::structural_result(test_support::place(2), word),
+    };
+    callee.place_facts = compute_function_place_facts(&callee, &types);
+    assert!(!accepts(&callee, CALLER_MAX_OPS));
+}
+
+#[test]
 fn inline_budget_counts_padded_record_array_locals_but_excludes_parameters() {
     let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
     let record = test_support::ty(1);

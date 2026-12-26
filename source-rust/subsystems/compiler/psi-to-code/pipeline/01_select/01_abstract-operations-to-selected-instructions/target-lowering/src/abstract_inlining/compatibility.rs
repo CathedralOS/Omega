@@ -540,6 +540,19 @@ pub(super) fn find_next_inline_site(
             ) {
                 continue;
             }
+            // An indexed argument can introduce a materialized copy even
+            // for a callee with no local storage. Keep the extended accessor
+            // budget for calls that substitute their borrow directly.
+            let operations = facts.op_count(callee);
+            if caller_ops + operations > CALLER_MAX_OPS
+                && (operations > TINY_WRAPPER_MAX_OPS || callee.blocks.len() > 4)
+                && structural_args
+                    .iter()
+                    .any(|argument| path_has_runtime_index(&argument.path))
+                && !facts.is_simd_or_bitop(callee)
+            {
+                continue;
+            }
             if !facts.is_sound(
                 callee,
                 lowering_facts,

@@ -2,6 +2,8 @@
 // symbolically lifts the body into a pure `VecDagNode` DAG, and verifies
 // Stage-03 disjointness, bounds, and purity before emitting `VectorizableLoop`.
 
+mod slices;
+
 use super::*;
 use selected_instructions::SelectI64Condition;
 
@@ -268,13 +270,28 @@ pub(super) fn analyze_loop_at_header(
     }
     let bases = reduction::ForwardedBases::parse(header).ok_or("invalid_base_reload")?;
     let reloads = bases.instruction_count();
-    let (iv, limit, body_edge) = match_header_branch(header, reloads).ok_or("no_header_branch")?;
+    // Retain the length load before the vector guard and the scalar fallback.
+    let (iv, limit, body_edge, bound_source) =
+        if let Some((index, limit, edge)) = match_header_branch(header, reloads) {
+            (index, limit, edge, None)
+        } else {
+            let (index, limit, edge, descriptor) =
+                slices::header_test(function, header).ok_or("no_header_branch")?;
+            (index, limit, edge, Some(descriptor))
+        };
     if limit == LoopLimit::Register(iv) {
         return Err("iv_eq_limit");
     }
 
-    // `iv` and `limit` must be live-in to `header` (not defined inside `header`).
-    for inst in &header.instructions {
+    let length_reloads = usize::from(
+        bound_source.is_some()
+            && matches!(
+                header.instructions[0].kind,
+                SelectedInstructionKind::Load64 { byte_offset: 8 }
+            ),
+    );
+    // Only the validated length setup may define the comparison bound.
+    for inst in &header.instructions[length_reloads..] {
         if inst
             .vreg_defs()
             .any(|defined| defined == iv || limit == LoopLimit::Register(defined))
@@ -500,7 +517,11 @@ pub(super) fn analyze_loop_at_header(
     if promoted && !has_conversion && !can_narrow && widening.is_none() && !has_select {
         return Err("no_new_conversion");
     }
-    if largest_load == 0 {
+    // A fill has no element loads. Only a stable integer broadcast may
+    // supply its single store. The normal address and induction proofs
+    // still apply, including when the scalar value happens to be zero.
+    let fill = largest_load == 0;
+    if fill && (destination_bytes == 0 || promoted || broadcast_classes.is_none()) {
         return Err("no_load");
     }
     let recurrence = if destination_bytes != 0 {
@@ -568,7 +589,7 @@ pub(super) fn analyze_loop_at_header(
                 // A folded compare/select or rescale must not hide a write
                 // to the scalar induction variable. Only the explicit unit
                 // increment and its checked backedge copy may define it.
-                if (promoted || recurrence.is_some())
+                if (promoted || recurrence.is_some() || fill || bound_source.is_some())
                     && def == iv
                     && !matches!(
                         inst.kind,
@@ -607,6 +628,29 @@ pub(super) fn analyze_loop_at_header(
         }
     }
 
+    if (fill || bound_source.is_some())
+        && (!stable_inputs
+            || !slices::local_edge(body_edge)
+            || loop_blocks.iter().any(|&block_id| {
+                cfg_index.block(function, block_id).is_none_or(|block| {
+                    terminator_successors(&block.terminator)
+                        .into_iter()
+                        .any(|edge| !slices::local_edge(edge))
+                })
+            }))
+    {
+        return Err("unstable_slice_input");
+    }
+    if let Some(source) = bound_source
+        && (source == iv
+            || loop_defs.contains(&source)
+            || !stable_inputs
+            || recurrence.is_some()
+            || promoted
+            || widening.is_some())
+    {
+        return Err("changing_length");
+    }
     if widening.is_some() && !stable_inputs {
         return Err("unstable_widening_input");
     }
@@ -915,6 +959,26 @@ pub(super) fn analyze_loop_at_header(
         !instruction.provenance.has_any_obligations()
             && instruction.provenance.work_settles_only_claimed_sites()
     };
+    let store_value = |register: VirtualRegisterId,
+                       dag: &mut Vec<VecDagNode>,
+                       nodes: &VregTable<usize>,
+                       uniform: &VregTable<UniformScalar>| {
+        if !fill {
+            return nodes.get(&register).copied();
+        }
+        if !dag.is_empty() {
+            return None;
+        }
+        let source = uniform
+            .get(&register)
+            .copied()
+            .or_else(|| invariant(register))?;
+        if matches!(source, UniformScalar::Float32(_)) {
+            return None;
+        }
+        dag.push(VecDagNode::Broadcast(source));
+        Some(0)
+    };
     let body_ok: Option<()> = (|| {
         if let Some((mode, _)) = scale_word.and_then(|scale| scale.when)
             && (mode == iv
@@ -936,6 +1000,9 @@ pub(super) fn analyze_loop_at_header(
             let block = cfg_index.block(function, bid)?;
             let mut instructions = block.instructions.iter();
             while let Some(inst) = instructions.next() {
+                if (fill || bound_source.is_some()) && !slices::preserves_evidence(inst) {
+                    return None;
+                }
                 // The packed addresses all use the iteration's entry index.
                 if iv_updated_in_place && inst.vreg_uses().any(|used| used == iv) {
                     return None;
@@ -1045,6 +1112,23 @@ pub(super) fn analyze_loop_at_header(
                         uniform.insert(destination, UniformScalar::Literal(literal_bits));
                     }
 
+                    SelectedInstructionKind::ExactSubtractI64 { .. } if bound_source.is_some() => {
+                        let LoopLimit::Register(end) = limit else {
+                            return None;
+                        };
+                        if !slices::dead_rank(function, inst, end, iv_incremented_to?) {
+                            return None;
+                        }
+                    }
+                    SelectedInstructionKind::Load64 { byte_offset: 8 } => {
+                        slices::backedge_rank(
+                            function,
+                            inst,
+                            instructions.next()?,
+                            bound_source?,
+                            iv_incremented_to?,
+                        )?;
+                    }
                     // 3. Descriptor base pointer load (`ptr = Load64 { byte_offset: 0 }(desc)`)
                     //    OR reload from a loop-local element-ref slot pointer (`Load64 { 0 }(slot_ptr)`).
                     SelectedInstructionKind::Load64 { byte_offset: 0 } => {
@@ -2151,7 +2235,7 @@ pub(super) fn analyze_loop_at_header(
                             if !check_elem_size(&mut inferred_elem_size, byte_size) {
                                 return None;
                             }
-                            *dag_of.get(&val_reg)?
+                            store_value(val_reg, &mut dag, &dag_of, &uniform)?
                         };
                         store_info = Some((base, place, val_node, byte_size, inst.id));
                     }
@@ -2206,7 +2290,7 @@ pub(super) fn analyze_loop_at_header(
                             return None;
                         }
                         let place = access_place(base, addr_place, inst.id)?;
-                        let val_node = *dag_of.get(&val_reg)?;
+                        let val_node = store_value(val_reg, &mut dag, &dag_of, &uniform)?;
                         store_info = Some((base, place, val_node, byte_size, inst.id));
                     }
                     SelectedInstructionKind::PackedStore32 { byte_offset }
@@ -2297,7 +2381,7 @@ pub(super) fn analyze_loop_at_header(
 
     let candidate = |domain, output, dag, root| VectorizableLoop {
         header_block: header.id,
-        reloads,
+        reloads: reloads + length_reloads,
         latch: loop_blocks[loop_blocks.len() - 1],
         header_src_block,
         owner_op,
@@ -2540,7 +2624,11 @@ pub(super) fn analyze_loop_at_header(
     if promoted && !has_signed_map && !has_select_op && narrow.is_none() && widening.is_none() {
         return Err("no_signed_map");
     }
-    if widening.is_none()
+    if fill {
+        if !matches!(dag.as_slice(), [VecDagNode::Broadcast(_)]) || store_root != 0 {
+            return Err("not_a_uniform_store");
+        }
+    } else if widening.is_none()
         && !has_binary_op
         && !has_signed_map
         && !has_select_op
@@ -2549,12 +2637,35 @@ pub(super) fn analyze_loop_at_header(
         return Err("not_an_identity_copy");
     }
 
+    if let Some(descriptor) = bound_source {
+        let contract = structural.ok_or("missing_slice_contract")?;
+        let extent = slices::descriptor_place(function, contract, place_index, descriptor)
+            .ok_or("unknown_slice_extent")?;
+        let view = |base| slices::data_place(function, contract, place_index, base);
+        if view(dst_base) != Some(dst_place) {
+            return Err("unknown_destination_view");
+        }
+        match dag.as_slice() {
+            [VecDagNode::Broadcast(_)] if extent == dst_place => {}
+            [
+                VecDagNode::Load {
+                    base,
+                    place,
+                    tap_elements: 0,
+                    ..
+                },
+            ] if view(*base) == Some(*place) && extent == *place => {}
+            _ => return Err("unproved_slice_extent"),
+        }
+    }
+
     // Guarantee 1: Stage-03 non-aliasing / disjointness proof.
     if src_places.is_empty() {
-        if !promoted
-            || !dag
-                .iter()
-                .any(|node| matches!(node, VecDagNode::Load { .. }))
+        if !(fill
+            || (promoted
+                && dag
+                    .iter()
+                    .any(|node| matches!(node, VecDagNode::Load { .. }))))
             || !structural.is_some_and(|contract| {
                 contract.parameters.iter().any(|parameter| {
                     parameter.semantic.place == dst_place
