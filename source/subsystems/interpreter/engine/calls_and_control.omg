@@ -227,6 +227,28 @@ machine charge_successor(
     |eng|::charge_result(|meter|::meter_charge_site(@mutable vm.work, |schedule|::site_edge(edge), units))
 }
 
+machine eval_successor_arguments(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    edge_id: u64,
+    total: u64
+) -> bool8 {
+    let count: u64 = summary.counts.qualification_change_count;
+    let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    transition {
+        total == 0 -> true,
+        count > tables.qualification_changes.length || vm.frame_depth == 0 || vm.frame_depth > frames.length -> false,
+        _ -> {
+            let machine_id: u64 = frames[vm.frame_depth - 1u64].machine_id;
+            |paths|::eval_arguments(reader, semantic, stypes, vm, @tables.qualification_changes[..count], machine_id, edge_id, 0, total)
+        }
+    }
+}
+
 machine exec_successor_edge(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -263,12 +285,14 @@ machine exec_successor_edge(
                         true -> |wire|::read_u32(reader, semantic),
                         false -> |wire|::ReadU32Result { status: s2, value: 0u32 }
                     };
-                    let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && |paths|::eval_structural_arguments_loop(
+                    let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && eval_successor_arguments(
                         reader,
                         semantic,
+                        summary,
+                        tables,
                         stypes,
                         vm,
-                        0u64,
+                        edge_id.value,
                         stcnt.value as u64
                     );
                     let clean_cnt: |wire|::ReadU64Result = match st_ok {
@@ -378,12 +402,14 @@ machine finish_structural_case_arm(
                 true -> |wire|::read_u32(reader, semantic),
                 false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
             };
-            let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && |paths|::eval_structural_arguments_loop(
+            let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && eval_successor_arguments(
                 reader,
                 semantic,
+                summary,
+                tables,
                 stypes,
                 vm,
-                0u64,
+                edge_id,
                 stcnt.value as u64
             );
             let clean_cnt: |wire|::ReadU64Result = match st_ok {

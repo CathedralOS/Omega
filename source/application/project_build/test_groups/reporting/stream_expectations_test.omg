@@ -260,7 +260,7 @@ public machine exit_presentation_cannot_prove_a_return()
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
     |messages|::verify(
-        termination_pair(|engine|::RunEvent::ExternalExit { code: -1i32 }, true, |assess|::EXIT_OBS_EXITED, 255i32, "", ""),
+        termination_pair(|engine|::RunEvent::ExternalCompletion { boundary_id: 1u64, kind: 1u8, code: -1i32 }, true, |assess|::EXIT_OBS_EXITED, 255i32, "", ""),
         "failed on the Psi interpreter engine: exited the process with status -1 instead of returning to the runner; failed on the native engine: terminated with status 255 instead of returning normally; native/Psi comparison unavailable because the host cannot distinguish the exact termination"
     );
     |messages|::verify(

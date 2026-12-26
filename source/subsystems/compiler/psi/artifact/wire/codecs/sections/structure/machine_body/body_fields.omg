@@ -1359,6 +1359,7 @@ public machine decode_structural_operation_result(
         true -> |mb_leaf|::read_multiplicity(reader, bytes),
         false -> |wire|::ReadU8Result { status: structural_type.status, .. }
     };
+    let qualification_start: u64 = reader.offset;
     let qualifications_status: u8 = match multiplicity.status == |codec|::CODEC_OK {
         true -> |mb_leaf|::skip_counted_ids(reader, bytes),
         false -> multiplicity.status
@@ -1389,6 +1390,10 @@ public machine decode_structural_operation_result(
                 status: status,
                 place: place.value,
                 structural_type: structural_type.value,
+                qualification_start: match schema_end -| qualification_start > 8u64 {
+                    true -> qualification_start,
+                    false -> 0u64
+                },
                 schema_end: schema_end
             },
         false -> |cat_root|::StructuralResult { status: status, .. }

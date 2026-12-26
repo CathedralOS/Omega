@@ -18,6 +18,7 @@ public data Operation [copy] {
     scalar: |contracts|::ScalarDeclaration;
     place: u64;
     structural_type: u64;
+    qualification_start: u64;
     multiplicity: u8;
     claims: |body|::ClaimBindings;
     crossing: bool8;
@@ -88,6 +89,7 @@ public machine read_operation(
                     let result: |body|::StructuralResult = |body|::read_structural_result(reader, semantic);
                     operation.place = result.place;
                     operation.structural_type = result.structural_type;
+                    operation.qualification_start = result.qualification_start;
                     operation.multiplicity = result.multiplicity;
                     operation.claims = result.claims;
                     result.status

@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Off-stack, zero-heap execution state for the Terminal Psi (`PSITERM\0`)
 // interpreter. Caller allocates `InterpreterState` in OS virtual memory via
@@ -361,8 +362,7 @@ public data FrameDirPair [copy] {
 }
 
 public const FAST_OP_NONE: u8 = 0u8;
-public const FAST_OP_INT_CONST: u8 = 1u8;
-public const FAST_OP_BOOL_CONST: u8 = 2u8;
+public const FAST_OP_SCALAR_CONST: u8 = 1u8;
 public const FAST_OP_BOOL_NOT: u8 = 3u8;
 public const FAST_OP_BIN_SCALAR: u8 = 4u8;
 public const FAST_OP_ESTABLISH_LITERAL: u8 = 5u8;
@@ -429,6 +429,7 @@ public data CallFrame [copy] {
     result_value_id: u64;
     has_struct_result: bool8;
     result_place_id: u64;
+    result_qualification_start: u64;
     // Last allocated root and arena watermarks before binding this activation's arguments.
     root_base: u64;
     cell_base: u64;
@@ -532,14 +533,20 @@ public const EXTERNAL_COMPLETION_PROCESS_EXIT: u8 = 1u8;
 public data ExternalCompletionGrant [copy] {
     active: bool8;
     boundary_id: u64;
-    program_semantic_hash: u64;
+    program_fingerprint: [u8; 32];
     has_process_domain: bool8;
     process_domain_id: u64;
     completion_kind: u8;
 }
 
+public data CompletionPhase [copy] {
+    case Absent;
+    case Forwarding;
+    case Completed;
+}
+
 public data ExternalCompletionRecord [copy] {
-    present: bool8;
+    phase: CompletionPhase;
     machine_id: u64;
     block_id: u64;
     edge_id: u64;
@@ -968,7 +975,7 @@ public data InterpreterState [linear] {
     // Host-supplied `ProcessExit` admission grants and context for `ExternalCompletion` (tag 17).
     external_grant_count: u64;
     external_grants: OptionalBuffer<ExternalCompletionGrant>;
-    program_semantic_hash: u64;
+    program_fingerprint: [u8; 32];
     has_process_domain: bool8;
     process_domain_id: u64;
     external_completion: ExternalCompletionRecord;
@@ -1065,14 +1072,14 @@ public data InterpreterState [linear] {
 
     tmp_scalars: OptionalBuffer<|vals|::ScalarVal>;
     tmp_places: OptionalBuffer<PlaceBinding>;
-    tmp_place_quals: OptionalBuffer<PlaceQualificationSpans>;
+    tmp_place_quals: OptionalBuffer<ArgumentQualifications>;
     tmp_ids: OptionalBuffer<u64>;
 
     // Spilled arguments preserved across suspended InvokeOwned cleanup calls.
     cleanup_scalars: OptionalBuffer<|vals|::ScalarVal>;
     cleanup_scalar_top: u64;
     cleanup_places: OptionalBuffer<PlaceBinding>;
-    cleanup_place_quals: OptionalBuffer<PlaceQualificationSpans>;
+    cleanup_place_quals: OptionalBuffer<ArgumentQualifications>;
     cleanup_place_top: u64;
 
     // Projected ReleaseReference (108) and DecomposeStructuralValue (140) tracking.
@@ -1132,18 +1139,10 @@ public machine create_interpreter_state(
                             host_adapter_count: 0u64,
                             scalar_app_count: 0u64,
                             external_grant_count: 0u64,
-                            program_semantic_hash: 0u64,
+                            program_fingerprint: |loading|::bytes32_zero(),
                             has_process_domain: false,
                             process_domain_id: 0u64,
-                            external_completion: ExternalCompletionRecord {
-                                present: false,
-                                machine_id: 0u64,
-                                block_id: 0u64,
-                                edge_id: 0u64,
-                                boundary_id: 0u64,
-                                completion_kind: 0u8,
-                                return_code: 0i32
-                            },
+                            external_completion: ExternalCompletionRecord { .. },
                             stdin_len: 0u64,
                             stdin_pos: 0u64,
                             owned_provider_candidate_count: 0u64,
@@ -1231,11 +1230,11 @@ public machine create_interpreter_state(
                             backing_roots: opt_empty::<u64>(),
                             tmp_scalars: opt_empty::<|vals|::ScalarVal>(),
                             tmp_places: opt_empty::<PlaceBinding>(),
-                            tmp_place_quals: opt_empty::<PlaceQualificationSpans>(),
+                            tmp_place_quals: opt_empty::<ArgumentQualifications>(),
                             tmp_ids: opt_empty::<u64>(),
                             cleanup_scalars: opt_empty::<|vals|::ScalarVal>(),
                             cleanup_places: opt_empty::<PlaceBinding>(),
-                            cleanup_place_quals: opt_empty::<PlaceQualificationSpans>(),
+                            cleanup_place_quals: opt_empty::<ArgumentQualifications>(),
                             tracked_paths: opt_empty::<TrackedPathEntry>()
                         }
                     }
@@ -1266,7 +1265,7 @@ public machine release_interpreter_state(
         host_adapter_count as _,
         scalar_app_count as _,
         external_grant_count as _,
-        program_semantic_hash as _,
+        program_fingerprint as _,
         has_process_domain as _,
         process_domain_id as _,
         external_completion as _,
@@ -1365,11 +1364,11 @@ public machine release_interpreter_state(
         tracked_paths
     } = move vm;
     opt_release::<TrackedPathEntry>(move tracked_paths);
-    opt_release::<PlaceQualificationSpans>(move cleanup_place_quals);
+    opt_release::<ArgumentQualifications>(move cleanup_place_quals);
     opt_release::<PlaceBinding>(move cleanup_places);
     opt_release::<|vals|::ScalarVal>(move cleanup_scalars);
     opt_release::<u64>(move tmp_ids);
-    opt_release::<PlaceQualificationSpans>(move tmp_place_quals);
+    opt_release::<ArgumentQualifications>(move tmp_place_quals);
     opt_release::<PlaceBinding>(move tmp_places);
     opt_release::<|vals|::ScalarVal>(move tmp_scalars);
     opt_release::<u64>(move backing_roots);
@@ -1589,19 +1588,7 @@ public machine reset_interpreter_state(
     vm.byte_field_compaction_epoch = 0u64;
     vm.host_adapter_count = 0u64;
     vm.scalar_app_count = 0u64;
-    vm.external_grant_count = 0u64;
-    vm.program_semantic_hash = 0u64;
-    vm.has_process_domain = false;
-    vm.process_domain_id = 0u64;
-    vm.external_completion = ExternalCompletionRecord {
-        present: false,
-        machine_id: 0u64,
-        block_id: 0u64,
-        edge_id: 0u64,
-        boundary_id: 0u64,
-        completion_kind: 0u8,
-        return_code: 0i32
-    };
+    retire_process(vm);
     vm.stdin_len = 0u64;
     vm.stdin_pos = 0u64;
     vm.provider_count = 0u64;
@@ -1643,7 +1630,6 @@ public machine reset_interpreter_state(
     opt_clear::<OwnedProviderCandidate>(@mutable vm.owned_provider_candidates);
     opt_clear::<HostAdapterSlot>(@mutable vm.host_adapters);
     opt_clear::<ScalarAppEntry>(@mutable vm.scalar_apps);
-    opt_clear::<ExternalCompletionGrant>(@mutable vm.external_grants);
     opt_clear::<u8>(@mutable vm.stdin_buf);
     reset_run_buffers(vm);
 }
@@ -1701,11 +1687,11 @@ public machine reset_run_buffers(
     opt_clear::<u64>(@mutable vm.backing_roots);
     opt_clear::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
     opt_clear::<PlaceBinding>(@mutable vm.tmp_places);
-    opt_clear::<PlaceQualificationSpans>(@mutable vm.tmp_place_quals);
+    opt_clear::<ArgumentQualifications>(@mutable vm.tmp_place_quals);
     opt_clear::<u64>(@mutable vm.tmp_ids);
     opt_clear::<|vals|::ScalarVal>(@mutable vm.cleanup_scalars);
     opt_clear::<PlaceBinding>(@mutable vm.cleanup_places);
-    opt_clear::<PlaceQualificationSpans>(@mutable vm.cleanup_place_quals);
+    opt_clear::<ArgumentQualifications>(@mutable vm.cleanup_place_quals);
     opt_clear::<TrackedPathEntry>(@mutable vm.tracked_paths);
     vm.tracked_path_count = 0u64;
     vm.released_count = 0u64;
@@ -1823,6 +1809,13 @@ machine hash_slots_ready(
     reaches none {
     let slot_count: u64 = opt_len::<u32>(buffer);
     slot_count >= MIN_HASH_SLOTS && is_power_of_two(slot_count) && entry_count <= slot_count / 2u64
+}
+
+// Evaluated arguments live across successor cleanups. A cast belongs
+// to one transfer only, never to the destination place after binding.
+public data ArgumentQualifications [copy] {
+    carried: PlaceQualificationSpans;
+    cast_destination: u64;
 }
 
 public data PlaceQualificationSpans [copy] {
@@ -8768,14 +8761,40 @@ public machine install_scalar_application(
     }
 }
 
+// A failed launch also ends the last process. Keep the serial local to this
+// interpreter and never reuse a grant across launches.
+public machine retire_process(
+    vm: @mutable InterpreterState
+) {
+    vm.external_grant_count = 0u64;
+    vm.program_fingerprint = |loading|::bytes32_zero();
+    vm.has_process_domain = false;
+    vm.external_completion = ExternalCompletionRecord { .. };
+    opt_clear::<ExternalCompletionGrant>(@mutable vm.external_grants);
+}
+
+public machine same_fingerprint(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    index: u64
+) -> bool8
+    requires index <= 32
+    terminates by 32 - index {
+    transition {
+        index == 32 -> true,
+        left[index] != right[index] -> false,
+        _ -> same_fingerprint(left, right, index + 1)
+    }
+}
+
 public machine set_process_exit_context(
     vm: @mutable InterpreterState,
-    program_semantic_hash: u64,
+    program_fingerprint: [u8; 32],
     has_process_domain: bool8,
     process_domain_id: u64
 )
     reaches none {
-    vm.program_semantic_hash = program_semantic_hash;
+    vm.program_fingerprint = program_fingerprint;
     vm.has_process_domain = has_process_domain;
     vm.process_domain_id = process_domain_id;
 }
@@ -8784,7 +8803,7 @@ machine find_external_grant_loop(
     grants: @[ExternalCompletionGrant],
     boundary_id: u64,
     completion_kind: u8,
-    program_semantic_hash: u64,
+    program_fingerprint: [u8; 32],
     has_process_domain: bool8,
     process_domain_id: u64,
     cursor: u64,
@@ -8796,8 +8815,11 @@ machine find_external_grant_loop(
         true -> false,
         false -> {
             let entry: ExternalCompletionGrant = grants[cursor];
-            let matched: bool8 = entry.active && entry.boundary_id == boundary_id && entry.completion_kind == completion_kind && entry.program_semantic_hash == program_semantic_hash
-                && has_process_domain && entry.has_process_domain && entry.process_domain_id == process_domain_id;
+            let matched: bool8 = entry.active && entry.boundary_id == boundary_id && entry.completion_kind == completion_kind && same_fingerprint(
+                @entry.program_fingerprint,
+                @program_fingerprint,
+                0
+            ) && has_process_domain && entry.has_process_domain && entry.process_domain_id == process_domain_id;
             match matched {
                 true -> true,
                 false ->
@@ -8805,7 +8827,7 @@ machine find_external_grant_loop(
                         grants,
                         boundary_id,
                         completion_kind,
-                        program_semantic_hash,
+                        program_fingerprint,
                         has_process_domain,
                         process_domain_id,
                         cursor + 1u64,
@@ -8844,7 +8866,7 @@ public machine admits_external_completion_vm(
     transition boundary_id == 0u64 || completion_kind != EXTERNAL_COMPLETION_PROCESS_EXIT || count > grants.length {
         true -> false,
         false ->
-            find_external_grant_loop(grants, boundary_id, completion_kind, vm.program_semantic_hash, vm.has_process_domain, vm.process_domain_id, 0u64, count)
+            find_external_grant_loop(grants, boundary_id, completion_kind, vm.program_fingerprint, vm.has_process_domain, vm.process_domain_id, 0u64, count)
     }
 }
 
@@ -8876,25 +8898,30 @@ public machine install_external_completion_grant(
     }
 }
 
-public machine record_external_completion(
+// Keep the public invocation and its operand until the selected provider
+// makes the terminal transfer. A provider cannot substitute another status.
+public machine complete_process_exit(
     vm: @mutable InterpreterState,
-    machine_id: u64,
-    block_id: u64,
-    edge_id: u64,
-    boundary_id: u64,
-    completion_kind: u8,
-    return_code: i32
-)
-    reaches none {
-    vm.external_completion = ExternalCompletionRecord {
-        present: true,
-        machine_id: machine_id,
-        block_id: block_id,
-        edge_id: edge_id,
-        boundary_id: boundary_id,
-        completion_kind: completion_kind,
-        return_code: return_code
-    };
+    request: ExternalCompletionRecord,
+    via_provider: bool8
+) -> bool8 {
+    transition {
+        !admits_external_completion_vm(vm, request.boundary_id, request.completion_kind) -> false,
+        via_provider && !(vm.external_completion.phase in CompletionPhase::Forwarding) -> false,
+        via_provider && (vm.external_completion.boundary_id != request.boundary_id || vm.external_completion.completion_kind != request.completion_kind || vm.external_completion.return_code != request.return_code) ->
+            false,
+        !via_provider && !(vm.external_completion.phase in CompletionPhase::Absent) -> false,
+        _ -> {
+            match via_provider {
+                true -> {},
+                false -> {
+                    vm.external_completion = request;
+                }
+            };
+            vm.external_completion.phase = CompletionPhase::Completed;
+            true
+        }
+    }
 }
 
 public machine install_host_boundary_slot(
@@ -9227,7 +9254,7 @@ public machine ensure_tmp_place_slots(
 ) -> bool8
     reaches |vmem|::OsPageMemory {
     let base_ok: bool8 = opt_ensure_len_zeroed_in_place::<PlaceBinding>(@mutable vm.tmp_places, needed);
-    base_ok && (!vm.has_place_quals || opt_ensure_len_zeroed_in_place::<PlaceQualificationSpans>(@mutable vm.tmp_place_quals, needed))
+    base_ok && (!vm.has_place_quals || opt_ensure_len_zeroed_in_place::<ArgumentQualifications>(@mutable vm.tmp_place_quals, needed))
 }
 
 public machine set_tmp_place_plain(
@@ -9244,7 +9271,7 @@ public machine set_tmp_place_plain(
                 true -> {
                     match vm.has_place_quals {
                         true -> {
-                            _ = opt_set_at::<PlaceQualificationSpans>(@mutable vm.tmp_place_quals, slot, PlaceQualificationSpans { .. });
+                            _ = opt_set_at::<ArgumentQualifications>(@mutable vm.tmp_place_quals, slot, ArgumentQualifications { .. });
                         },
                         false -> {}
                     };

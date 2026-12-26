@@ -71,9 +71,19 @@ machine exec_record_fields_step(
                 true -> false,
                 false -> {
                     let payload: bool8 = case_id != 0 && common_fields == 0;
-                    let ident: u64 = match payload {
-                        true -> resolve_case_field_identity(vm, owner_type, case_id, fid.value),
-                        false -> resolve_case_field_identity(vm, owner_type, 0, fid.value)
+                    let selected: u64 = match payload {
+                        true -> case_id,
+                        false -> 0
+                    };
+                    let field: u64 = |paths|::declared_field_slot(vm, owner_type, selected, fid.value);
+                    let meta: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
+                    let ident: u64 = match field < meta.length {
+                        true -> meta[field].identity as u64,
+                        false -> 4294967296u64
+                    };
+                    let target: u64 = match field < meta.length {
+                        true -> meta[field].target_type,
+                        false -> 0
                     };
                     let fpath: |st|::PathKey = match payload {
                         false -> |st|::single_seg_path(|st|::SEG_KIND_FIELD, ident),
@@ -125,32 +135,21 @@ machine exec_record_fields_step(
                             }
                         },
                         2u8 -> {
-                            let sa: |paths|::StructArgRead = |paths|::eval_constructor_structural_argument(reader, semantic, stypes, vm);
-                            match sa.status != |codec|::CODEC_OK {
-                                true -> false,
-                                false -> {
-                                    let copied: bool8 = |st|::copy_payload(vm, sa.binding.root_id, sa.binding.path, root_id, fpath);
-                                    let stored: bool8 = match copied && (sa.binding.kind == |st|::PLACE_BYTES_SEMANTIC || sa.binding.kind == |st|::PLACE_BYTES_ARENA) {
-                                        true -> |st|::byte_field_set(vm, root_id, fpath, sa.binding),
-                                        false -> copied
-                                    };
-                                    match stored {
-                                        true ->
-                                            exec_record_fields_step(
-                                                reader,
-                                                semantic,
-                                                stypes,
-                                                vm,
-                                                root_id,
-                                                owner_type,
-                                                case_id,
-                                                next_common,
-                                                cell_start,
-                                                remaining - 1u64
-                                            ),
-                                        false -> false
-                                    }
-                                }
+                            match construct_member(reader, semantic, stypes, vm, root_id, fpath, target) {
+                                false -> false,
+                                true ->
+                                    exec_record_fields_step(
+                                        reader,
+                                        semantic,
+                                        stypes,
+                                        vm,
+                                        root_id,
+                                        owner_type,
+                                        case_id,
+                                        next_common,
+                                        cell_start,
+                                        remaining - 1u64
+                                    )
                             }
                         },
                         3u8 -> exec_record_fields_step(reader, semantic, stypes, vm, root_id, owner_type, case_id, next_common, cell_start, remaining - 1u64),
@@ -349,12 +348,47 @@ machine exec_move_struct_field(
     }
 }
 
+// Record fields and array elements have the same storage rule. A reference
+// is a descriptor for a borrowed home. Copying the referent would lose
+// alias identity and give the aggregate ownership of somebody else's data.
+machine construct_member(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    root: u64,
+    path: |st|::PathKey,
+    target: u64
+) -> bool8 {
+    let arg: |paths|::StructArgRead = |paths|::read_argument(reader, semantic, stypes, vm, |paths|::ArgumentPolicy { constructor: true,.. });
+    let value: |st|::PlaceBinding = arg.binding;
+    transition {
+        arg.status != |codec|::CODEC_OK -> false,
+        value.kind == |st|::PLACE_HOME && value.access == |tags|::ACCESS_SHARED_BORROW -> {
+            let referent: u64 = |paths|::shared_referent(stypes, target);
+            transition {
+                value.type_id != target || referent == 0 || value.layout.writable -> false,
+                _ -> {
+                    mutable loan: |st|::PlaceBinding = value;
+                    loan.type_id = referent;
+                    |st|::byte_field_set_ref(vm, root, @path, @loan)
+                }
+            }
+        },
+        value.kind == |st|::PLACE_HOME -> |st|::copy_payload(vm, value.root_id, value.path, root, path),
+        value.kind == |st|::PLACE_BYTES_SEMANTIC || value.kind == |st|::PLACE_BYTES_ARENA ->
+            |st|::copy_payload(vm, value.root_id, value.path, root, path) && |st|::byte_field_set_ref(vm, root, @path, @value),
+        _ -> false
+    }
+}
+
 machine exec_struct_array_elements_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     root_id: u64,
+    element_type: u64,
     element_index: u64,
     total_elements: u64
 ) -> bool8
@@ -363,21 +397,10 @@ machine exec_struct_array_elements_loop(
     transition element_index >= total_elements {
         true -> true,
         false -> {
-            let elem_arg: |paths|::StructArgRead = |paths|::eval_constructor_structural_argument(reader, semantic, stypes, vm);
-            match elem_arg.status != |codec|::CODEC_OK {
-                true -> false,
-                false -> {
-                    let elem_prefix: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, element_index);
-                    let copied: bool8 = |st|::copy_payload(vm, elem_arg.binding.root_id, elem_arg.binding.path, root_id, elem_prefix);
-                    let stored: bool8 = match copied && (elem_arg.binding.kind == |st|::PLACE_BYTES_SEMANTIC || elem_arg.binding.kind == |st|::PLACE_BYTES_ARENA) {
-                        true -> |st|::byte_field_set(vm, root_id, elem_prefix, elem_arg.binding),
-                        false -> copied
-                    };
-                    match stored {
-                        true -> exec_struct_array_elements_loop(reader, semantic, stypes, vm, root_id, element_index + 1u64, total_elements),
-                        false -> false
-                    }
-                }
+            let path: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_INDEX, element_index);
+            match construct_member(reader, semantic, stypes, vm, root_id, path, element_type) {
+                true -> exec_struct_array_elements_loop(reader, semantic, stypes, vm, root_id, element_type, element_index + 1u64, total_elements),
+                false -> false
             }
         }
     }
@@ -398,7 +421,16 @@ machine exec_establish_struct_array(
         true -> {
             let root_id: u64 = |st|::fresh_root_id(vm);
             let total: u64 = elem_count.value as u64;
-            let copied: bool8 = exec_struct_array_elements_loop(reader, semantic, stypes, vm, root_id, 0u64, total);
+            let copied: bool8 = exec_struct_array_elements_loop(
+                reader,
+                semantic,
+                stypes,
+                vm,
+                root_id,
+                |idx|::lookup_elem_target_type(stypes, pres_ty),
+                0u64,
+                total
+            );
             let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
@@ -656,7 +688,7 @@ machine establish_stored_reference(
         !has_result || reader.offset == 0 || |references|::decode_establish_reference(@mutable cursor, semantic, @mutable operation) != |codec|::CODEC_OK ->
             invalid,
         !operation.has_storage -> invalid,
-        !operation.storage_view.has_scalar -> exec_rebind_struct_arg(reader, semantic, stypes, vm, has_result, result),
+        !operation.storage_view.has_scalar -> exec_rebind_struct_arg(reader, semantic, stypes, vm, has_result, result, reference),
         _ -> {
             let source: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
             let offset: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, operation.storage_view.byte_offset);
@@ -723,16 +755,19 @@ machine exec_rebind_struct_arg(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     has_pres: bool8,
-    pres_id: u64
+    pres_id: u64,
+    reference: u64
 ) -> |eng|::OpOutcome {
     let sa: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
     transition sa.status == |codec|::CODEC_OK && has_pres {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 86u8 }),
-        true ->
-            match |st|::frame_set_place(vm, pres_id, sa.binding) {
+        true -> {
+            mutable binding: |st|::PlaceBinding = sa.binding;
+            match |paths|::bind_reference_type(stypes, @mutable binding, reference) && |st|::frame_set_place_ref(vm, pres_id, @binding) {
                 true -> |eng|::cont_op(),
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 87u8 })
             }
+        }
     }
 }
 

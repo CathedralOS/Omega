@@ -18,6 +18,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "omega_interpreter" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/execution/block-bindings" }));
     let memory_services: [BoundaryServiceReference; 1] = [Build::service::<|vmem|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory_services[..]);
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/foundation" }));

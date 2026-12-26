@@ -799,7 +799,7 @@ public machine execution_calls(
     machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64
 ) -> ExecutionCalls {
-    execution_review(semantic, summary, callable_descriptors, machines, expected_calls).dispatch
+    execution_review(semantic, summary, callable_descriptors, machines, expected_calls, false).dispatch
 }
 
 // The same scan that admits ordinary calls sees every block terminator.
@@ -814,9 +814,10 @@ public machine execution_review(
     summary: @|mi|::ModuleSummary,
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow],
-    expected_calls: u64
+    expected_calls: u64,
+    allow_process_exits: bool8
 ) -> ExecutionReview {
-    classify_calls(semantic, summary, callable_descriptors, machines, expected_calls, CallReview::Execution)
+    classify_calls_with_exits(semantic, summary, callable_descriptors, machines, expected_calls, 0u64, allow_process_exits, CallReview::Execution)
 }
 
 public machine matches_execution_calls_with_exits(
@@ -947,10 +948,11 @@ machine classify_calls_with_exits(
             let outstanding: u64 = stats.obligations -| reviewed;
             let dispatch: ExecutionCalls = match {
                 !stats.out_ok || stats.rows == 0 || reviewed > stats.obligations -> ExecutionCalls::Refused,
-                outstanding == expected_calls +| stats.boundary_exits && stats.boundary_calls == expected_calls && stats.boundary_exits >= expected_exits && (stats.boundary_exits == 0 || allow_process_exits) && stats.has_slots == (expected_calls != 0 || stats.boundary_exits != 0) ->
-                    ExecutionCalls::Ready,
-                allow_catalog && expected_calls == 0 && expected_exits == 0 && !allow_process_exits && stats.has_slots && stats.boundary_calls != 0 && outstanding == stats.boundary_calls ->
-                    ExecutionCalls::NeedsProviders,
+                stats.boundary_exits < expected_exits || (stats.boundary_exits != 0 && !allow_process_exits) -> ExecutionCalls::Refused,
+                stats.boundary_exits > outstanding || outstanding - stats.boundary_exits != stats.boundary_calls -> ExecutionCalls::Refused,
+                stats.has_slots != (stats.boundary_calls != 0 || stats.boundary_exits != 0) -> ExecutionCalls::Refused,
+                stats.boundary_calls == expected_calls -> ExecutionCalls::Ready,
+                allow_catalog && expected_calls == 0 && expected_exits == 0 -> ExecutionCalls::NeedsProviders,
                 _ -> ExecutionCalls::Refused
             };
             ExecutionReview { dispatch: dispatch, can_exit: stats.has_external_completion }

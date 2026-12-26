@@ -12,6 +12,7 @@
 //              Console::read_line, and boundary crash-route validation.
 //   - AUD3-14: Formal scalar type/qualification and structural carried qualification checks.
 
+use {wire}/record_views.omg as views;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
@@ -1059,13 +1060,18 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
     mutable scratch: [u8; 16];
     let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
 
-    // Negative 1: execute_trusted_artifact MUST reject empty manifest with ManifestMismatch.
+    let spans: [|views|::FieldSpan; 0] = [];
+    // A trusted request cannot fall back to containment when the pin is missing.
     bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Absent;
-    expect_true(|eng|::execute_trusted_artifact(
+    expect_true(|eng|::execute_artifact(
         "",
         limits,
         "",
+        false,
         "windows_x86_64",
+        "",
+        @spans[..],
+        "",
         100u64,
         @mutable bufs.identities[..],
         @mutable scratch[..],
@@ -1081,7 +1087,11 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         "",
         limits,
         "",
+        true,
         "windows_x86_64",
+        "",
+        @spans[..],
+        "",
         0u64,
         @mutable bufs.identities[..],
         @mutable scratch[..],
@@ -1092,12 +1102,17 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
     ) in |eng|::RunEvent::SynchronizationRefused);
     expect_true(bufs.vm.contained);
 
-    // Negative 3: execute_contained_artifact refuses observed host CPU features with SynchronizationRefused.
+    // Negative 3: Contained execution refuses observed host CPU features with SynchronizationRefused.
     bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Observed { features: |cpu|::CpuFeatureSet { .. } };
-    expect_true(|eng|::execute_contained_artifact(
+    expect_true(|eng|::execute_artifact(
         "",
         limits,
+        "",
+        true,
         "windows_x86_64",
+        "",
+        @spans[..],
+        "",
         100u64,
         @mutable bufs.identities[..],
         @mutable scratch[..],
@@ -1113,7 +1128,11 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         "",
         limits,
         "abcd",
+        false,
         "windows_x86_64",
+        "",
+        @spans[..],
+        "",
         100u64,
         @mutable bufs.identities[..],
         @mutable scratch[..],

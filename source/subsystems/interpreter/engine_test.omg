@@ -12,6 +12,7 @@
 //     ElementViewSubslice tag 114, ElementViewFixedArray tag 144, FixedArrayLength tag 147)
 //   - `interpreter_scalar_array_init_loans` (PackedFloatUnary tag 153 F16<->F32 & Hmin/Hmax)
 
+use record_requests.omg as requests;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
@@ -40,6 +41,8 @@ use {terminal_work}/meter.omg;
 use {wire}/record_views.omg as views;
 use boundaries.omg as bounds;
 use engine.omg as eng;
+use installed_providers.omg as providers;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use engine/indexing.omg as eng_idx;
 use engine/paths_and_views.omg as eng_paths;
 use engine/scalar_and_atomic_ops.omg as eng_scalar;
@@ -619,6 +622,18 @@ machine write_structural_result(
     type_id: u64,
     multiplicity: u8
 ) {
+    write_result_header(writer, buffer, op_id, place_id, type_id, multiplicity, 0u64);
+}
+
+machine write_result_header(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    op_id: u64,
+    place_id: u64,
+    type_id: u64,
+    multiplicity: u8,
+    qualification: u64
+) {
     _ = |wire|::write_id(writer, buffer, op_id);
     _ = |wire|::write_bool(writer, buffer, false);
     _ = |wire|::write_optional_id(writer, buffer, false, 0u64);
@@ -626,7 +641,15 @@ machine write_structural_result(
     _ = |wire|::write_id(writer, buffer, place_id);
     _ = |wire|::write_id(writer, buffer, type_id);
     _ = |wire|::write_u8(writer, buffer, multiplicity);
-    _ = |wire|::write_u32(writer, buffer, 0u32);
+    match qualification == 0 {
+        true -> {
+            _ = |wire|::write_u32(writer, buffer, 0u32);
+        },
+        false -> {
+            _ = |wire|::write_u32(writer, buffer, 1u32);
+            _ = |wire|::write_id(writer, buffer, qualification);
+        }
+    };
     _ = |wire|::write_u32(writer, buffer, 0u32);
     _ = |wire|::write_u32(writer, buffer, 0u32);
     _ = |wire|::write_u32(writer, buffer, 0u32);
@@ -2930,6 +2953,75 @@ machine write_scalar_types(
     _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], length);
 }
 
+// A constructor owns its two reference values. Both must still borrow the
+// same home, with no write access to its contents.
+machine run_reference_array(
+    bufs: @mutable EngineTestBufs,
+    element: u64,
+    requested: u8
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    write_scalar_pair(bufs, @mutable writer, scalar_i64_type(), scalar_u64_type());
+    let types: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    types[2].header.type_id = 36;
+    types[2].header.shape.shape_tag = |stype|::TAG_REFERENCE;
+    types[2].header.shape.offset = writer.offset;
+    types[2].target_type = 34;
+    types[2].target_access = |tags|::ACCESS_SHARED_BORROW;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 34);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW);
+    types[3].header.type_id = 37;
+    types[3].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
+    types[3].header.shape.offset = writer.offset;
+    types[3].target_type = element;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], element);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 2);
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 4);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 1, 1, scalar_i64_type(), 42, 0);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 2, 1, 34);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 117);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable bufs.semantic[..], false, 0);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 3, 2, 36);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 69);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1, |tags|::ACCESS_SHARED_BORROW);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 4, 3, 37);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 107);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2, |tags|::ACCESS_OWNED);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2, requested);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 9);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    run_module_with_types(bufs, writer.offset, 0, 0, 4)
+}
+
+public machine test_array_keeps_shared_reference_identity(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap {
+    require_ok(is_complete_unit(run_reference_array(bufs, 36, |tags|::ACCESS_OWNED)));
+    let home: u64 = vm_place(@bufs.vm, 0).root_id;
+    let container: u64 = vm_place(@bufs.vm, 2).root_id;
+    require_ok(home != 0 && home != container);
+    let first: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, container, |st|::single_seg_path(|st|::SEG_KIND_INDEX, 0));
+    let second: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, container, |st|::single_seg_path(|st|::SEG_KIND_INDEX, 1));
+    require_ok(first.found && second.found && first.binding.root_id == home && second.binding.root_id == home);
+    require_ok(first.binding.access == |tags|::ACCESS_SHARED_BORROW && second.binding.access == |tags|::ACCESS_SHARED_BORROW);
+    require_ok(!first.binding.layout.writable && !second.binding.layout.writable);
+    require_ok(is_malformed(run_reference_array(bufs, 34, |tags|::ACCESS_OWNED)));
+    require_ok(is_malformed(run_reference_array(bufs, 36, |tags|::ACCESS_MUTABLE_BORROW)));
+}
+
 machine run_stored_reference(
     bufs: @mutable EngineTestBufs,
     stored: |places|::ScalarTypeWire,
@@ -5077,6 +5169,39 @@ public machine test_zeroed_record_array_binds_distinct_empty_views(
     require_ok(bufs.vm.byte_field_count == 0);
 }
 
+public machine test_operation_preserves_structural_result_membership(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    write_result_header(@mutable writer, @mutable bufs.semantic[..], 101, 1, 36, |tags|::MULTIPLICITY_UNRESTRICTED, 17);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 94);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    let next: u64 = writer.offset;
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 102, 2, 36);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 94);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    transition writer.offset <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..writer.offset];
+            mutable reader: |wire|::WireReader;
+            let first: |operations|::Operation = |operations|::read_operation(@mutable reader, semantic);
+            require_ok(first.identity == 101 && first.qualification_start != 0 && reader.offset == next);
+            mutable memberships: |wire|::WireReader = |wire|::WireReader { offset: first.qualification_start };
+            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable memberships, semantic);
+            let membership: |wire|::ReadU64Result = |wire|::read_id(@mutable memberships, semantic);
+            require_ok(count.value == 1 && membership.value == 17);
+            let second: |operations|::Operation = |operations|::read_operation(@mutable reader, semantic);
+            require_ok(second.identity == 102 && second.qualification_start == 0 && reader.offset == semantic.length);
+        }
+    }
+}
+
 // The host owns the record after the root frame returns. Both the ordinary
 // nullary launcher and any incompatible loan must refuse this entry.
 public machine test_record_entry_owns_the_returned_storage(
@@ -5259,6 +5384,22 @@ machine write_cli_entry(
     writer.offset
 }
 
+// The saved program can contain both default and CLI entries. Only the
+// selected application supplies the argument list, even with zero arguments.
+machine saved_cli_input(
+) -> |eng|::EntryInput
+    crashes? Trap {
+    let names: [|prefix|::IdentitySlot; 3] = [
+        |prefix|::IdentitySlot { .. },
+        |prefix|::IdentitySlot { start: 0, end: 7 },
+        |prefix|::IdentitySlot { start: 7, end: 10 }
+    ];
+    require_ok(!|eng|::saved_entry_input("defaultcli", @names[..], 1u32, "cli").linux_cli);
+    require_ok(!|eng|::saved_entry_input("defaultcli", @names[..2], 2u32, "cli").linux_cli);
+    require_ok(!|eng|::saved_entry_input("defaultcli", @names[..], 2u32, "").linux_cli);
+    |eng|::saved_entry_input("defaultcli", @names[..], 2u32, "cli")
+}
+
 public machine test_linux_cli_supplies_empty_list(
     bufs: @mutable EngineTestBufs
 )
@@ -5267,7 +5408,7 @@ public machine test_linux_cli_supplies_empty_list(
     crashes? Trap {
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     summary.counts.structural_type_count = 2;
-    mutable input: |eng|::EntryInput = |eng|::EntryInput { linux_cli: true, .. };
+    mutable input: |eng|::EntryInput = saved_cli_input();
     let simple: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_SHARED_BORROW, false);
     transition simple <= bufs.semantic.length {
         false -> {
@@ -5299,7 +5440,7 @@ public machine test_linux_cli_retains_nested_bytes_across_host_reuse(
     ];
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     summary.counts.structural_type_count = 2;
-    mutable input: |eng|::EntryInput = |eng|::EntryInput { linux_cli: true, .. };
+    mutable input: |eng|::EntryInput = saved_cli_input();
     let length: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_SHARED_BORROW, true);
     transition length <= bufs.semantic.length {
         false -> {
@@ -5394,6 +5535,63 @@ public machine test_linux_cli_rejects_wrong_shape_or_entry_obligations(
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
         }
     }
+}
+
+public machine test_standalone_exit_grant_expires_on_rejected_launch(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    |st|::reset_interpreter_state(@mutable bufs.vm);
+    let summary: |mi|::ModuleSummary = make_single_machine_summary(2u64, 0u64);
+    mutable boundaries: [|st|::CatalogBoundaryRow; 2];
+    boundaries[0].boundary_id = 800u64;
+    boundaries[0].external_completion_requirement = 800u64;
+    boundaries[0].requirement_kind = |access_calling|::BOUNDARY_REQUIREMENT_TRAIT;
+    boundaries[0].role = |access_calling|::BOUNDARY_ROLE_CALLABLE;
+    boundaries[0].completion = |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT;
+    boundaries[0].parameter_count = 1u64;
+    boundaries[0].scalar_parameter_count = 1u64;
+    boundaries[1] = boundaries[0];
+    boundaries[1].execution.tag = |execution|::HOSTED_PRIMITIVE;
+    boundaries[1].boundary_id = 801u64;
+    bufs.vm.provider_count = 2u64;
+    require_ok(|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.provider_machines, 2u64));
+    require_ok(!|providers|::install_process_exits(@summary, @boundaries[..], @mutable bufs.vm));
+    require_ok(!bufs.vm.has_process_domain && bufs.vm.external_grant_count == 0u64);
+    require_ok(|st|::opt_set_at::<u64>(@mutable bufs.vm.provider_machines, 0u64, 9u64));
+    boundaries[0].completion = |access_calling|::BOUNDARY_COMPLETION_NORMAL_RETURN;
+    require_ok(!|providers|::install_process_exits(@summary, @boundaries[..], @mutable bufs.vm));
+    require_ok(!bufs.vm.has_process_domain && bufs.vm.external_grant_count == 0u64);
+    boundaries[0].completion = |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT;
+    require_ok(|providers|::install_process_exits(@summary, @boundaries[..], @mutable bufs.vm));
+    require_ok(|st|::admits_external_completion_vm(@bufs.vm, 800u64, |st|::EXTERNAL_COMPLETION_PROCESS_EXIT));
+    require_ok(!|st|::admits_external_completion_vm(@bufs.vm, 801u64, |st|::EXTERNAL_COMPLETION_PROCESS_EXIT));
+    let event: |eng|::RunEvent = run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT, scalar_i32_type(), 19u64, 0u64);
+    require_ok(
+        match event {
+            |eng|::RunEvent::ExternalCompletion { code,.. } -> code == 19i32,
+            _ -> false
+        }
+    );
+    require_ok(bufs.vm.external_completion.phase in |st|::CompletionPhase::Completed);
+    mutable metadata: |mi|::EntryMetadataBuffer;
+    let refused: |eng|::RunEvent = |eng|::execute_compilation(
+        "",
+        summary.identity.program_fingerprint,
+        1u64,
+        "linux_x86_64",
+        100u64,
+        @mutable bufs.identities[..],
+        @mutable bufs.semantic[..],
+        @mutable metadata,
+        @mutable bufs.tables,
+        @mutable bufs.catalog_bufs,
+        @mutable bufs.vm
+    );
+    require_ok(refused in |eng|::RunEvent::InvalidArtifact);
+    require_ok(!bufs.vm.has_process_domain && bufs.vm.external_grant_count == 0u64 && bufs.vm.external_completion.phase in |st|::CompletionPhase::Absent);
 }
 
 public machine test_linux_cli_refuses_unsupported_target_and_untrusted_artifact(
@@ -6299,6 +6497,29 @@ public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
             require_ok(|meter|::meter_replenish(@mutable bufs.vm.work, 1) == |meter|::WORK_OK);
             let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.event in |eng|::RunEvent::CompleteNonUnit && bufs.vm.scalar_top == 0 && bufs.vm.frame_depth == 0);
+            require_ok(
+                match bufs.vm.entry_result {
+                    |st|::EntryResult::Scalar { value } ->
+                        value.tag == |vals|::VAL_BOOL && value.lo == 1 && value.width_bits == |places|::boolean_width(scalar_bool_type()),
+                    _ -> false
+                }
+            );
+            // The indexed loop must return the very same bits as stepping
+            // the checked operation above, including the true constant.
+            let calls: [|requests|::Site; 0] = [];
+            mutable pending: |requests|::Pending;
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 2, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(bufs.vm.all_machines_indexed);
+            let indexed: |eng|::RunEvent = |eng|::step_until_event(
+                semantic,
+                @summary,
+                @bufs.tables,
+                @bufs.catalog_bufs,
+                @mutable bufs.vm,
+                @calls[..],
+                @mutable pending
+            );
+            require_ok(indexed in |eng|::RunEvent::CompleteNonUnit && bufs.vm.work.work_remaining == 0);
             require_ok(
                 match bufs.vm.entry_result {
                     |st|::EntryResult::Scalar { value } ->
@@ -7386,6 +7607,7 @@ machine run_external_completion_fixture(
     register_boundary(bufs, 0u64, 800u64, 0u32);
     let boundaries: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     boundaries[0u64].completion = boundary_completion;
+    boundaries[0u64].external_completion_requirement = 800u64;
     let blocks_offset: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 780u64, 1u64, arg_type, arg_low, arg_high);
@@ -7409,11 +7631,14 @@ public machine test_external_completion_and_eliminate_empty(
     satisfies EngineTests::ops_safety
     terminates?
     crashes? Trap {
+    mutable fingerprint: [u8; 32];
+    mutable different: [u8; 32];
+    different[31] = 1u8;
     // Missing grant -> SynchronizationRefused and external_completion stays absent.
     |st|::reset_interpreter_state(@mutable bufs.vm);
-    |st|::set_process_exit_context(@mutable bufs.vm, 0x1234u64, true, 7u64);
+    |st|::set_process_exit_context(@mutable bufs.vm, fingerprint, true, 7u64);
     require_ok(is_sync_refused(run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT, scalar_i32_type(), 5u64, 0u64)));
-    require_ok(!bufs.vm.external_completion.present);
+    require_ok(bufs.vm.external_completion.phase in |st|::CompletionPhase::Absent);
 
     // Admitted grant with negative i32 code (-7) -> ExternalCompletion and recorded metadata.
     require_ok(|st|::install_external_completion_grant(
@@ -7422,7 +7647,7 @@ public machine test_external_completion_and_eliminate_empty(
             active: true,
             boundary_id: 800u64,
             completion_kind: |st|::EXTERNAL_COMPLETION_PROCESS_EXIT,
-            program_semantic_hash: 0x1234u64,
+            program_fingerprint: fingerprint,
             has_process_domain: true,
             process_domain_id: 7u64
         }
@@ -7442,23 +7667,32 @@ public machine test_external_completion_and_eliminate_empty(
             crash Trap;
         }
     };
-    require_ok(bufs.vm.external_completion.present && bufs.vm.external_completion.edge_id == 930u64 && bufs.vm.external_completion.boundary_id == 800u64
+    require_ok(bufs.vm.external_completion.phase in |st|::CompletionPhase::Completed && bufs.vm.external_completion.edge_id == 930u64 && bufs.vm.external_completion.boundary_id == 800u64
         && bufs.vm.external_completion.return_code == -7i32);
 
+    mutable forwarded: |st|::ExternalCompletionRecord = bufs.vm.external_completion;
+    bufs.vm.external_completion.phase = |st|::CompletionPhase::Forwarding;
+    forwarded.return_code = 0i32;
+    require_ok(!|st|::complete_process_exit(@mutable bufs.vm, forwarded, true));
+    forwarded.return_code = -7i32;
+    require_ok(|st|::complete_process_exit(@mutable bufs.vm, forwarded, true));
+    require_ok(!|st|::complete_process_exit(@mutable bufs.vm, forwarded, true));
+    bufs.vm.external_completion = |st|::ExternalCompletionRecord { .. };
+
     // Wrong process_domain_id, wrong semantic hash, missing process domain -> SynchronizationRefused.
-    |st|::set_process_exit_context(@mutable bufs.vm, 0x1234u64, true, 8u64);
+    |st|::set_process_exit_context(@mutable bufs.vm, fingerprint, true, 8u64);
     require_ok(is_sync_refused(run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT, scalar_i32_type(), 0u64, 0u64)));
-    |st|::set_process_exit_context(@mutable bufs.vm, 0x9999u64, true, 7u64);
+    |st|::set_process_exit_context(@mutable bufs.vm, different, true, 7u64);
     require_ok(is_sync_refused(run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT, scalar_i32_type(), 0u64, 0u64)));
-    |st|::set_process_exit_context(@mutable bufs.vm, 0x1234u64, false, 7u64);
+    |st|::set_process_exit_context(@mutable bufs.vm, fingerprint, false, 7u64);
     require_ok(is_sync_refused(run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT, scalar_i32_type(), 0u64, 0u64)));
 
     // Wrong boundary completion kind and wrong scalar arg type (u64 vs i32) -> Malformed.
-    |st|::set_process_exit_context(@mutable bufs.vm, 0x1234u64, true, 7u64);
+    |st|::set_process_exit_context(@mutable bufs.vm, fingerprint, true, 7u64);
     require_ok(is_malformed(run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_NORMAL_RETURN, scalar_i32_type(), 0u64, 0u64)));
     require_ok(is_malformed(run_external_completion_fixture(bufs, |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT, scalar_u64_type(), 0u64, 0u64)));
 
-    // Provider-bound ProcessExit boundary fails closed as Unavailable until completion calls are wired.
+    // A selected provider whose machine is missing must not fall through to a host exit.
     mutable prov_writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_identity_string(@mutable prov_writer, @mutable bufs.semantic[..], @mutable bufs.identities[..], 0u64, "process_exit");
     let prov_empty: u64 = prov_writer.offset;

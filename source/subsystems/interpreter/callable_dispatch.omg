@@ -1,6 +1,7 @@
 // CallMachine carries a scalar SSA operand and a callable contract. Only
 // the active descriptor table can turn that operand into a local machine.
-// Structural calls, opened packages and contract widening need more facts.
+// The descriptor, declared contract and selected machine must agree on the
+// arguments already decoded by the ordinary call frame binder.
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body;
@@ -11,8 +12,8 @@ use instructions/values.omg as vals;
 use memory/storage.omg as st;
 
 // Receipt checks the obligation count against the callable contract. Those
-// proof IDs have no runtime operands. Keep the scalar-only execution limits
-// on erased arguments, structural arguments, claim transfers and crash routes.
+// proof IDs have no runtime operands. Structural arguments use the same
+// wire format as direct calls. Refuse erased terms, claims and crash routes.
 machine scalar_payload(
     bytes: @[u8],
     start: u64,
@@ -26,7 +27,8 @@ machine scalar_payload(
             let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, payload);
             let contract: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, payload);
             value.status == |codec|::CODEC_OK && contract.status == |codec|::CODEC_OK && |body|::skip_counted_ids(@mutable reader, payload) == |codec|::CODEC_OK
-                && empty_lists(@mutable reader, payload, end, 4) && |body|::skip_counted_ids(@mutable reader, payload) == |codec|::CODEC_OK && empty_lists(
+                && empty_lists(@mutable reader, payload, end, 2) && |body|::skip_structural_arguments_pub(@mutable reader, payload) == |codec|::CODEC_OK
+                && empty_lists(@mutable reader, payload, end, 1) && |body|::skip_counted_ids(@mutable reader, payload) == |codec|::CODEC_OK && empty_lists(
                 @mutable reader,
                 payload,
                 end,
@@ -73,11 +75,16 @@ machine selected(
     }
 }
 
+data CallShape [copy] {
+    scalars: u64;
+    structural: u64;
+    scalar_result: bool8;
+}
+
 machine accepts(
     rows: @[|callable|::CallableContractRow],
     contract: u64,
-    count: u64,
-    scalar: bool8,
+    shape: CallShape,
     index: u64,
     found: bool8
 ) -> bool8
@@ -85,16 +92,17 @@ machine accepts(
     terminates by rows.length - index {
     transition {
         index == rows.length -> found,
-        rows[index].contract_id != contract -> accepts(rows, contract, count, scalar, index + 1, found),
+        rows[index].contract_id != contract -> accepts(rows, contract, shape, index + 1, found),
         _ -> {
             let row: |callable|::CallableContractRow = rows[index];
             transition {
                 found || row.has_requirement || row.envelope.suspends || row.envelope.blocks -> false,
-                row.scalar_parameter_count != count || row.parameter_order_count != count || row.structural_parameter_count != 0 -> false,
+                row.scalar_parameter_count != shape.scalars || row.structural_parameter_count != shape.structural || row.parameter_order_count != shape.scalars +| shape.structural ->
+                    false,
                 row.entry_claim_path_count != 0 || row.result_claim_path_count != 0 || row.result_reference_region_count != 0 -> false,
-                scalar && row.result_tag != |tags|::CALL_RESULT_SCALAR -> false,
-                !scalar && row.result_tag != |tags|::CALL_RESULT_UNIT -> false,
-                _ -> accepts(rows, contract, count, scalar, index + 1, true)
+                shape.scalar_result && row.result_tag != |tags|::CALL_RESULT_SCALAR -> false,
+                !shape.scalar_result && row.result_tag != |tags|::CALL_RESULT_UNIT -> false,
+                _ -> accepts(rows, contract, shape, index + 1, true)
             }
         }
     }
@@ -103,8 +111,7 @@ machine accepts(
 machine resolve(
     value: |vals|::ScalarVal,
     contract: u64,
-    count: u64,
-    scalar: bool8,
+    shape: CallShape,
     counts: @|catalog|::ModuleSectionCounts,
     catalog_bufs: @|st|::CatalogBuffers
 ) -> u64 {
@@ -117,7 +124,7 @@ machine resolve(
     transition {
         value.tag != |vals|::VAL_CALLABLE || value.lo == 0 || contract == 0 || value.hi != contract -> 0,
         descriptors > cd_rows.length || contracts > cc_rows.length || machines > m_rows.length -> 0,
-        !accepts(@cc_rows[..contracts], contract, count, scalar, 0, false) -> 0,
+        !accepts(@cc_rows[..contracts], contract, shape, 0, false) -> 0,
         _ -> {
             let id: u64 = selected(@cd_rows[..descriptors], value, 0, 0);
             let target: |st|::IndexLookupResult = |st|::find_machine_index(@m_rows[..machines], id);
@@ -126,40 +133,14 @@ machine resolve(
                 _ -> {
                     let signature: |callable|::MachineContractSummary = m_rows[target.index].contract;
                     transition {
-                        signature.scalar_parameter_count != count || signature.structural_parameter_count != 0 || signature.parameter_order_count != count -> 0,
+                        signature.scalar_parameter_count != shape.scalars || signature.structural_parameter_count != shape.structural || signature.parameter_order_count != shape.scalars +| shape.structural ->
+                            0,
                         signature.entry_claim_count != 0 || signature.content_entry_claim_count != 0 -> 0,
-                        scalar && signature.result_tag != |callable|::MACHINE_RESULT_SCALAR -> 0,
-                        !scalar && signature.result_tag != |callable|::MACHINE_RESULT_UNIT -> 0,
+                        shape.scalar_result && signature.result_tag != |callable|::MACHINE_RESULT_SCALAR -> 0,
+                        !shape.scalar_result && signature.result_tag != |callable|::MACHINE_RESULT_UNIT -> 0,
                         _ -> id
                     }
                 }
-            }
-        }
-    }
-}
-
-// Leave the reader on the argument count for the direct-call frame binder.
-machine target(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    counts: @|catalog|::ModuleSectionCounts,
-    catalog_bufs: @|st|::CatalogBuffers,
-    vm: @|st|::InterpreterState,
-    scalar: bool8
-) -> |wire|::ReadU64Result {
-    let operand: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let contract: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    mutable peek: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
-    let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable peek, bytes);
-    let invalid: |wire|::ReadU64Result = |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0 };
-    transition {
-        operand.status != |codec|::CODEC_OK || contract.status != |codec|::CODEC_OK || count.status != |codec|::CODEC_OK -> invalid,
-        _ -> {
-            let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, operand.value);
-            let id: u64 = resolve(got.val, contract.value, count.value as u64, scalar, counts, catalog_bufs);
-            transition {
-                !got.found || id == 0 -> invalid,
-                _ -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: id }
             }
         }
     }

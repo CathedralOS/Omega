@@ -610,6 +610,7 @@ machine push_fast_callee_frame(
                                     frames_mut[fidx].result_value_id = fast.b;
                                     frames_mut[fidx].has_struct_result = fast.c != 0u64;
                                     frames_mut[fidx].result_place_id = fast.c;
+                                    frames_mut[fidx].result_qualification_start = 0u64;
                                     frames_mut[next_fidx].machine_idx = fast.a;
                                     frames_mut[next_fidx].machine_id = callee_id;
                                     frames_mut[next_fidx].blocks_start = callee_bstart;
@@ -1083,6 +1084,7 @@ machine exec_fast_terminator(
 }
 
 machine exec_fast_rebind_simple(
+    stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     fast: @|st|::FastOp
 ) -> u8
@@ -1102,7 +1104,7 @@ machine exec_fast_rebind_simple(
                     b.access = fast.aux_a;
                     b.layout.writable = b.layout.writable && fast.aux_a != |tags|::ACCESS_SHARED_BORROW;
                     commit_unit_charge(vm);
-                    match |st|::frame_set_place_ref(vm, fast.a, @b) {
+                    match |paths|::bind_reference_type(stypes, @mutable b, fast.c) && |st|::frame_set_place_ref(vm, fast.a, @b) {
                         true -> 0u8,
                         false -> 2u8
                     }
@@ -1131,22 +1133,7 @@ machine exec_one_fast_op(
         false -> 2u8,
         true ->
             match fast.kind {
-                |st|::FAST_OP_INT_CONST -> {
-                    commit_unit_charge(vm);
-                    let val: |vals|::ScalarVal = |vals|::ScalarVal {
-                        tag: fast.aux_c,
-                        sign: fast.aux_d,
-                        width_bits: fast.aux_u16,
-                        lo: fast.e,
-                        hi: fast.f,
-                        qualifications: fast.d
-                    };
-                    match |st|::frame_set_scalar(vm, fast.a, val) {
-                        true -> 0u8,
-                        false -> 2u8
-                    }
-                },
-                |st|::FAST_OP_BOOL_CONST -> {
+                |st|::FAST_OP_SCALAR_CONST -> {
                     commit_unit_charge(vm);
                     let val: |vals|::ScalarVal = |vals|::ScalarVal {
                         tag: fast.aux_c,
@@ -1362,7 +1349,7 @@ machine exec_one_fast_op(
                     };
                     2u8
                 },
-                |st|::FAST_OP_REBIND_SIMPLE -> exec_fast_rebind_simple(vm, fast),
+                |st|::FAST_OP_REBIND_SIMPLE -> exec_fast_rebind_simple(stypes, vm, fast),
                 |st|::FAST_OP_RELEASE_ROOT -> {
                     let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.a);
                     transition slot.found {
@@ -2266,6 +2253,7 @@ machine hot_save_caller_frame(
     cf.result_value_id = fast.b;
     cf.has_struct_result = fast.c != 0u64;
     cf.result_place_id = fast.c;
+    cf.result_qualification_start = 0u64;
 }
 
 machine hot_init_callee_frame(
@@ -2986,6 +2974,7 @@ machine hot_exec_direct_call(
 }
 
 machine hot_exec_field_and_place_op(
+    stypes: @[|structural|::StructuralRow],
     scalars_mut: @mutable [|st|::ScalarSlot],
     places_mut: @mutable [|st|::PlaceSlot],
     dir_mut: @mutable [|st|::FrameDirPair],
@@ -2996,13 +2985,7 @@ machine hot_exec_field_and_place_op(
 ) -> bool8
     terminates? {
     match fast.kind {
-        |st|::FAST_OP_BOOL_CONST -> {
-            match cur.dir_epoch != 0u32 && cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.work_left >= 1u64 {
-                false -> false,
-                true -> hot_store_bool_scalar(scalars_mut, dir_mut, cur, fast.a, fast.aux_u16, fast.b, 1u64, 1u8) == 1u8
-            }
-        },
-        |st|::FAST_OP_INT_CONST -> {
+        |st|::FAST_OP_SCALAR_CONST -> {
             match cur.dir_epoch != 0u32 && cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.work_left >= 1u64 {
                 false -> false,
                 true ->
@@ -3204,21 +3187,26 @@ machine hot_exec_field_and_place_op(
                         false -> false,
                         true -> {
                             let end: u64 = cur.p_base + cur.p_count;
-                            cur.work_left = cur.work_left -| 1u64;
                             places_mut[end].id = fast.a;
                             places_mut[end].binding = places_mut[slot.index].binding;
                             places_mut[end].binding.access = fast.aux_a;
                             places_mut[end].binding.layout.writable = places_mut[end].binding.layout.writable && fast.aux_a != |tags|::ACCESS_SHARED_BORROW;
-                            cur.p_count = cur.p_count + 1u64;
-                            match fast.a > cur.p_max {
+                            match |paths|::bind_reference_type(stypes, @mutable places_mut[end].binding, fast.c) {
+                                false -> false,
                                 true -> {
-                                    cur.p_max = fast.a;
-                                },
-                                false -> {}
-                            };
-                            dir_mut[ddi].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
-                            cur.place_top = end + 1u64;
-                            true
+                                    cur.work_left = cur.work_left -| 1u64;
+                                    cur.p_count = cur.p_count + 1u64;
+                                    match fast.a > cur.p_max {
+                                        true -> {
+                                            cur.p_max = fast.a;
+                                        },
+                                        false -> {}
+                                    };
+                                    dir_mut[ddi].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+                                    cur.place_top = end + 1u64;
+                                    true
+                                }
+                            }
                         }
                     }
                 }
@@ -4727,7 +4715,7 @@ machine hot_loop(
                         },
                         |st|::FAST_OP_NONE -> 255u8,
                         _ ->
-                            match hot_exec_field_and_place_op(scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur, @($fast)) {
+                            match hot_exec_field_and_place_op(stypes, scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur, @($fast)) {
                                 true -> 1u8,
                                 false -> 255u8
                             }
@@ -5285,7 +5273,7 @@ machine hot_loop(
                             }
                         },
                         _ ->
-                            match hot_exec_field_and_place_op(scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur, @($fast)) {
+                            match hot_exec_field_and_place_op(stypes, scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur, @($fast)) {
                                 true -> 1u8,
                                 false -> 255u8
                             }

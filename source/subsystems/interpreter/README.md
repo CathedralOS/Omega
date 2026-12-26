@@ -3,7 +3,27 @@
 The [run command](../../application/commands/run/run.omg) chooses between
 source and saved Psi. Start in [engine.omg](engine.omg) at
 `execute_compilation` for source or `execute_artifact` for a saved program.
-For a trusted manifest, follow `verify_trusted_manifest` before execution.
+The run command captures guest arguments once for a Linux CLI entry.
+Source compilation selects the entry during publication. For saved Psi,
+`execute_artifact` checks the requested trust policy and selects the target
+contract. Its schema application determines whether to supply the shared
+argument list, including when the list is empty. Both routes use the same
+entry initialization and validate the same parameter shape.
+
+For a standalone process exit, [provider installation](installed_providers.omg)
+joins the selected target to the checked provider body. The interpreter calls
+that body with the original signed status. Its hosted primitive completes the
+public requirement in this guest's process domain. The [interpreter state](memory/storage.omg)
+keeps the public call site and status through the transfer, rejects a changed
+status or a second completion, and retires the grants on the next launch.
+Record calls and test callbacks receive no implicit exit authority.
+
+[Block bindings](instructions/execution/block-bindings/arrival_memberships.omg)
+look up qualification changes in the admitted catalog by machine, edge, and
+argument position. The interpreter checks the source while evaluating the
+argument and the destination when entering the block. That distinction matters
+when an edge has cleanup calls. A returned record uses the memberships on
+the caller's result declaration, including after cleanup.
 
 The engine lends a buffer to the [artifact inspector](../compiler/psi/artifact/codec/inspection/module_inspection.omg).
 The [run command](../../application/commands/run/run.omg) and
