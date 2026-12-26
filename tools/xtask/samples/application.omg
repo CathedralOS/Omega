@@ -10149,7 +10149,7 @@ machine compare_native_and_psi(
         observer_bin: @[u8],
         library_root: @[u8],
         worker_threads: u64,
-        repo_root: @[u8],
+        _repo_root: @[u8],
         sample_directory: @[u8],
         product_entry_name: @[u8],
         has_fixture: bool8,
@@ -10205,11 +10205,11 @@ machine compare_native_and_psi(
                     },
                     SampleOutcome::Failed { message as rust_message } -> {
                         let hosted_outcome: SampleOutcome = blocks? run_and_compare_hosted_program(
+                            omega_bin,
                             peer_bin,
                             observer_bin,
                             library_root,
                             worker_threads,
-                            repo_root,
                             sample_directory,
                             product_entry_name,
                             has_fixture,
@@ -10231,11 +10231,11 @@ machine compare_native_and_psi(
                     },
                     SampleOutcome::Ready { state as rust_state } -> {
                         let hosted_outcome: SampleOutcome = blocks? run_and_compare_hosted_program(
+                            omega_bin,
                             peer_bin,
                             observer_bin,
                             library_root,
                             worker_threads,
-                            repo_root,
                             sample_directory,
                             product_entry_name,
                             has_fixture,
@@ -13662,7 +13662,7 @@ machine compare_native_and_psi(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let rust_trusted_outcome: ParsedObservationOutcome = blocks? execute_psi_run(
+            let producer_trusted_outcome: ParsedObservationOutcome = blocks? execute_psi_run(
                 omega_bin,
                 library_root,
                 worker_threads,
@@ -13679,12 +13679,12 @@ machine compare_native_and_psi(
                 manifest,
                 stdin_bytes
             );
-            let after_rust_trusted: FailureLogOutcome = blocks? handle_replay_outcome(
+            let after_producer_trusted: FailureLogOutcome = blocks? handle_replay_outcome(
                 sample_directory,
                 evidence_directory,
                 manifest,
                 source_psi,
-                move rust_trusted_outcome,
+                move producer_trusted_outcome,
                 "trusted-psi",
                 "trusted-psi-cwd",
                 "trusted-psi-outputs/files",
@@ -13716,7 +13716,7 @@ machine compare_native_and_psi(
                 "cross-psi",
                 "cross-psi-cwd",
                 "cross-psi-outputs/files",
-                move after_rust_trusted
+                move after_producer_trusted
             );
             let trusted_outcome: ParsedObservationOutcome = blocks? execute_psi_run(
                 peer_bin,
@@ -14013,11 +14013,11 @@ machine compare_native_and_psi(
     }
 
     machine run_and_compare_hosted_program(
+        rust_bin: @[u8],
         peer_bin: @[u8],
         observer_bin: @[u8],
         library_root: @[u8],
         worker_threads: u64,
-        repo_root: @[u8],
         sample_directory: @[u8],
         entry_relative: @[u8],
         has_fixture: bool8,
@@ -14039,7 +14039,6 @@ machine compare_native_and_psi(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let _unused_repository_root: @[u8] = repo_root;
         transition hosted_fixture_refusal(has_fixture, move rust_outcome, move rust_psi) {
             HostedFixtureGateOutcome::Refused { outcome } -> move outcome,
             HostedFixtureGateOutcome::Allowed { rust_outcome as kept_rust_outcome, rust_psi as kept_rust_psi } ->
@@ -14061,7 +14060,7 @@ machine compare_native_and_psi(
                             false -> {
                                 let peer_run: ProgramRunResult = blocks? run_single_program_verification(
                                     peer_bin,
-                                    "",
+                                    rust_bin,
                                     observer_bin,
                                     library_root,
                                     worker_threads,
