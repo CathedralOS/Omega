@@ -1,5 +1,5 @@
 // Machine body preparation, deferred open calls, and application/machine/callback closing.
-
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -368,7 +368,7 @@ public machine close_applications(
         terminates by |pside|::MAX_SPECS - cursor {
         transition {
             !|pside|::is_ok(prepared) || cursor >= (prepared.specs.count as u64) -> {},
-            cursor >= |pside|::MAX_SPECS -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0),
+            cursor >= prepared.specs.arg_count.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
             _ -> {
                 match |pside|::spec_arg_count_get(@prepared.specs, cursor) > 0 {
                     true -> sites(resolved, typed, cursor, 0, prepared),
@@ -389,7 +389,7 @@ public machine close_applications(
         requires cursor < |pside|::MAX_SPECS && index <= |pside|::MAX_SPEC_ARGS {
         let caller: u32 = |pside|::spec_template_sym_get(@prepared.specs, cursor);
         match index == 0 && caller > 0u32 && (caller as u64) <= |pside|::MAX_PREPARED_SYMS && |pside|::open_call_index_ready(prepared) {
-            true -> sites_chain(resolved, typed, cursor, |pside|::first_open_call_for_caller(prepared, caller), |pside|::MAX_SPEC_ARGS, prepared),
+            true -> sites_chain(resolved, typed, cursor, |pside|::first_open_call_for_caller(prepared, caller), prepared.open_count as u64, prepared),
             false -> sites_scan(resolved, typed, cursor, index, prepared)
         }
     }
@@ -408,7 +408,7 @@ public machine close_applications(
             true -> {},
             false -> {
                 let slot: u64 = (entry_id - 1u32) as u64;
-                transition slot < (prepared.open_count as u64) && slot < |pside|::MAX_SPEC_ARGS {
+                transition slot < (prepared.open_count as u64) && slot < prepared.open_calls.length {
                     false -> {},
                     true -> {
                         let next_id: u32 = |pside|::next_open_call_for_caller(prepared, entry_id);
@@ -435,7 +435,7 @@ public machine close_applications(
         terminates by |pside|::MAX_SPEC_ARGS - index {
         transition {
             !|pside|::is_ok(prepared) || index >= (prepared.open_count as u64) -> {},
-            index >= |pside|::MAX_SPEC_ARGS -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0),
+            index >= prepared.open_calls.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
             _ -> {
                 let row: |pside|::OpenCall = |pside|::open_calls_get(prepared, index);
                 match row.caller == |pside|::spec_template_sym_get(@prepared.specs, cursor) {
@@ -456,38 +456,32 @@ machine close_one(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
     requires cursor < |pside|::MAX_SPECS {
-    let output: u64 = prepared.closed_count as u64;
-    transition output >= 65535u64 {
-        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, row.caller),
-        false -> {
-            let target: |pside|::CallTarget = match row.target {
-                |pside|::OpenTarget::Machine { symbol, provider, first, count } ->
-                    close_machine(resolved, typed, cursor, row.caller, symbol, provider, first, count as u64, prepared),
-                |pside|::OpenTarget::Requirement { symbol, receiver, first, count, arity } -> {
-                    let selected: u32 = select_method(resolved, @prepared.specs, cursor, row.caller, symbol, receiver);
-                    let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, selected);
-                    match {
-                        selected == 0 || |pside|::has_sym_flag_bits(prepared, selected, |pside|::SYM_FLAG_BODYLESS) || !|pside|::has_sym_flag_bits(prepared, selected, |pside|::SYM_FLAG_PARAM_COUNT_KNOWN) || |pside|::get_sym_param_count(prepared, selected) != arity || |pside|::get_sym_generic_param_count(prepared, selected) != count ->
-                            |pside|::CallTarget::Missing,
-                        count == 0 && spec != |pside|::SPEC_NONE -> |pside|::CallTarget::Machine { spec: spec },
-                        count > 0 && |pside|::has_sym_flag_bits(prepared, selected, |pside|::SYM_FLAG_COPYABLE) ->
-                            close_machine(resolved, typed, cursor, row.caller, selected, 0, first, count as u64, prepared),
-                        _ -> |pside|::CallTarget::Missing
-                    }
-                },
-                |pside|::OpenTarget::BoundaryContract { symbol, signature, first, count } ->
-                    |ps_bc|::close_contract(resolved, typed, cursor, row.caller, symbol, signature, first, count, prepared),
-                |pside|::OpenTarget::Boundary { application } -> close_boundary(resolved, typed, @prepared.specs, cursor, application as u64)
-            };
-            transition target in |pside|::CallTarget::Missing {
-                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, row.caller),
-                false -> {
-                    match |pside|::append_closed_call(prepared, (cursor + 1) as u32, row.site, target) {
-                        true -> {},
-                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, row.caller)
-                    };
-                }
+    let target: |pside|::CallTarget = match row.target {
+        |pside|::OpenTarget::Machine { symbol, provider, first, count } ->
+            close_machine(resolved, typed, cursor, row.caller, symbol, provider, first, count as u64, prepared),
+        |pside|::OpenTarget::Requirement { symbol, receiver, first, count, arity } -> {
+            let selected: u32 = select_method(resolved, @prepared.specs, cursor, row.caller, symbol, receiver);
+            let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, selected);
+            match {
+                selected == 0 || |pside|::has_sym_flag_bits(prepared, selected, |pside|::SYM_FLAG_BODYLESS) || !|pside|::has_sym_flag_bits(prepared, selected, |pside|::SYM_FLAG_PARAM_COUNT_KNOWN) || |pside|::get_sym_param_count(prepared, selected) != arity || |pside|::get_sym_generic_param_count(prepared, selected) != count ->
+                    |pside|::CallTarget::Missing,
+                count == 0 && spec != |pside|::SPEC_NONE -> |pside|::CallTarget::Machine { spec: spec },
+                count > 0 && |pside|::has_sym_flag_bits(prepared, selected, |pside|::SYM_FLAG_COPYABLE) ->
+                    close_machine(resolved, typed, cursor, row.caller, selected, 0, first, count as u64, prepared),
+                _ -> |pside|::CallTarget::Missing
             }
+        },
+        |pside|::OpenTarget::BoundaryContract { symbol, signature, first, count } ->
+            |ps_bc|::close_contract(resolved, typed, cursor, row.caller, symbol, signature, first, count, prepared),
+        |pside|::OpenTarget::Boundary { application } -> close_boundary(resolved, typed, @prepared.specs, cursor, application as u64)
+    };
+    transition target in |pside|::CallTarget::Missing {
+        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, row.caller),
+        false -> {
+            match |pside|::append_closed_call(prepared, (cursor + 1) as u32, row.site, target) {
+                true -> {},
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, row.caller)
+            };
         }
     }
 }
@@ -1301,8 +1295,10 @@ public machine expand_call_expr(
 // closed specializations (e.g., transitive calls `allocate<T> -> allocate_zeroed<T>`
 // whose intermediate generic types like `ZeroedAllocation<Pair>` or `PageBuffer<Pair>`
 // were never written in the root caller page).
-const TYPE_BITSET_WORDS: u64 = 1024u64;
-
+data DependencyWord [copy] {
+    mask: u64;
+    epoch: u32;
+}
 data OwnerDepScan [copy] {
     any_marked: bool8;
     any_composite: bool8;
@@ -1313,10 +1309,7 @@ machine close_specialized_types(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     specs: @|pside|::SpecializationTable
 ) {
-    let spec_limit: u64 = match (specs.count as u64) <= |pside|::MAX_SPECS {
-        true -> specs.count as u64,
-        false -> |pside|::MAX_SPECS
-    };
+    let spec_limit: u64 = specs.count as u64;
     match spec_limit > 0u64 {
         true -> run_close_specs(resolved, typed, specs, spec_limit),
         false -> {}
@@ -1325,10 +1318,12 @@ machine close_specialized_types(
         true -> run_close_data_fields(resolved, typed),
         false -> {}
     };
-    match (typed.pool.count as u64) >= |tside|::MAX_TYPES || (typed.pool.args_count as u64) >= |tside|::MAX_TYPE_ARGS {
-        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, typed.pool.count, typed.pool.args_count),
-        false -> {}
-    };
+
+    machine refuse_scratch(
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, typed.pool.count, typed.pool.args_count)
+    }
 
     machine run_close_specs(
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1337,32 +1332,43 @@ machine close_specialized_types(
         spec_limit: u64
     )
         requires spec_limit <= |pside|::MAX_SPECS {
-        mutable spec_bits: [u64; TYPE_BITSET_WORDS];
-        mutable spec_epochs: [u32; TYPE_BITSET_WORDS];
-        close_specs(resolved, typed, specs, 0u64, spec_limit, @mutable spec_bits, @mutable spec_epochs, 1u32, |rside|::SYMBOL_NONE, 0u64, false, false, 0u32);
+        transition |dyn|::allocate::<DependencyWord>(0u64) {
+            |dyn|::CreateOutcome::Failed -> refuse_scratch(typed),
+            |dyn|::CreateOutcome::Ok { buffer } -> {
+                mutable spec_bits: |dyn|::DynamicBuffer<DependencyWord> = move buffer;
+                close_specs(resolved, typed, specs, 0u64, spec_limit, @mutable spec_bits, 1u32, |rside|::SYMBOL_NONE, 0u64, false, false, 0u32);
+                |dyn|::release::<DependencyWord>(move spec_bits);
+            }
+        }
     }
 
     machine run_close_data_fields(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) {
-        mutable open_bits: [u64; TYPE_BITSET_WORDS];
-        close_data_fields(resolved, typed, 0u64, @mutable open_bits, false);
+        transition |dyn|::allocate::<u64>(0u64) {
+            |dyn|::CreateOutcome::Failed -> refuse_scratch(typed),
+            |dyn|::CreateOutcome::Ok { buffer } -> {
+                mutable open_bits: |dyn|::DynamicBuffer<u64> = move buffer;
+                close_data_fields(resolved, typed, 0u64, @mutable open_bits, false);
+                |dyn|::release::<u64>(move open_bits);
+            }
+        }
     }
 
     machine has_bit(
-        bits: @[u64; TYPE_BITSET_WORDS],
+        bits: @[u64],
         slot: u64
     ) -> bool8
         requires slot < |tside|::MAX_TYPES {
-        (bits[slot / 64u64] & (1u64 << (slot % 64u64))) != 0u64
+        slot / 64u64 < bits.length && (bits[slot / 64u64] & (1u64 << (slot % 64u64))) != 0u64
     }
 
     machine set_bit(
-        bits: @mutable [u64; TYPE_BITSET_WORDS],
+        bits: @mutable [u64],
         slot: u64
     )
-        requires slot < |tside|::MAX_TYPES {
+        requires slot / 64u64 < bits.length {
         bits[slot / 64u64] = bits[slot / 64u64] | (1u64 << (slot % 64u64));
     }
 
@@ -1382,7 +1388,7 @@ machine close_specialized_types(
 
     machine args_depend(
         pool: @|tside|::TypePool,
-        bits: @[u64; TYPE_BITSET_WORDS],
+        bits: @[u64],
         parent_slot: u64,
         base: u64,
         remaining: u64
@@ -1404,47 +1410,45 @@ machine close_specialized_types(
     }
 
     machine has_bit_epoched(
-        bits: @[u64; TYPE_BITSET_WORDS],
-        epochs: @[u32; TYPE_BITSET_WORDS],
+        bits: @[DependencyWord],
         epoch: u32,
         slot: u64
     ) -> bool8
         requires slot < |tside|::MAX_TYPES {
         let word_index: u64 = slot / 64u64;
-        epochs[word_index] == epoch && (bits[word_index] & (1u64 << (slot % 64u64))) != 0u64
+        word_index < bits.length && bits[word_index].epoch == epoch && (bits[word_index].mask & (1u64 << (slot % 64u64))) != 0u64
     }
 
     machine set_bit_epoched(
-        bits: @mutable [u64; TYPE_BITSET_WORDS],
-        epochs: @mutable [u32; TYPE_BITSET_WORDS],
+        bits: @mutable [DependencyWord],
         epoch: u32,
         slot: u64
     )
-        requires slot < |tside|::MAX_TYPES {
+        requires slot / 64u64 < bits.length {
         let word_index: u64 = slot / 64u64;
         let mask: u64 = 1u64 << (slot % 64u64);
-        match epochs[word_index] == epoch {
+        match bits[word_index].epoch == epoch {
             true -> {
-                bits[word_index] = bits[word_index] | mask;
+                bits[word_index].mask = bits[word_index].mask | mask;
             },
             false -> {
-                bits[word_index] = mask;
-                epochs[word_index] = epoch;
+                bits[word_index].mask = mask;
+                bits[word_index].epoch = epoch;
             }
         }
     }
 
     machine clear_epochs(
-        epochs: @mutable [u32; TYPE_BITSET_WORDS],
+        bits: @mutable [DependencyWord],
         word_index: u64
     )
-        requires word_index <= TYPE_BITSET_WORDS
-        terminates by TYPE_BITSET_WORDS - word_index {
-        transition word_index == TYPE_BITSET_WORDS {
+        requires word_index <= bits.length
+        terminates by bits.length - word_index {
+        transition word_index == bits.length {
             true -> {},
             false -> {
-                epochs[word_index] = 0u32;
-                clear_epochs(epochs, word_index + 1u64)
+                bits[word_index].epoch = 0u32;
+                clear_epochs(bits, word_index + 1u64)
             }
         }
     }
@@ -1452,8 +1456,7 @@ machine close_specialized_types(
     machine args_depend_epoched(
         args: @[u32],
         args_limit: u64,
-        bits: @[u64; TYPE_BITSET_WORDS],
-        epochs: @[u32; TYPE_BITSET_WORDS],
+        bits: @[DependencyWord],
         epoch: u32,
         parent_slot: u64,
         base: u64,
@@ -1467,13 +1470,12 @@ machine close_specialized_types(
                 let arg: u32 = args[base];
                 let hit: bool8 = arg > 0u32 && (arg as u64) <= parent_slot && (arg as u64) - 1u64 < |tside|::MAX_TYPES && has_bit_epoched(
                     bits,
-                    epochs,
                     epoch,
                     (arg as u64) - 1u64
                 );
                 transition hit {
                     true -> true,
-                    false -> args_depend_epoched(args, args_limit, bits, epochs, epoch, parent_slot, base + 1u64, remaining - 1u64)
+                    false -> args_depend_epoched(args, args_limit, bits, epoch, parent_slot, base + 1u64, remaining - 1u64)
                 }
             }
         }
@@ -1485,8 +1487,7 @@ machine close_specialized_types(
         owner: u32,
         start_slot: u64,
         limit: u64,
-        bits: @mutable [u64; TYPE_BITSET_WORDS],
-        epochs: @mutable [u32; TYPE_BITSET_WORDS],
+        bits: @mutable [DependencyWord],
         epoch: u32,
         initial_marked: bool8,
         initial_composite: bool8
@@ -1535,7 +1536,6 @@ machine close_specialized_types(
                     start_slot,
                     scan_limit,
                     bits,
-                    epochs,
                     epoch,
                     initial_marked,
                     initial_composite
@@ -1556,8 +1556,7 @@ machine close_specialized_types(
         owner: u32,
         slot: u64,
         limit: u64,
-        bits: @mutable [u64; TYPE_BITSET_WORDS],
-        epochs: @mutable [u32; TYPE_BITSET_WORDS],
+        bits: @mutable [DependencyWord],
         epoch: u32,
         any_marked: bool8,
         any_composite: bool8
@@ -1579,25 +1578,19 @@ machine close_specialized_types(
                     kind == |tside|::TY_KIND_GENERIC_PARAM -> left > 0u32 && (left as u64) - 1u64 < parents.length && parents[(left as u64) - 1u64] == owner,
                     !any_marked && kind != |tside|::TY_KIND_ARRAY -> false,
                     kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ATOMIC ->
-                        left > 0u32 && (left as u64) <= slot && (left as u64) - 1u64 < |tside|::MAX_TYPES && has_bit_epoched(
-                            bits,
-                            epochs,
-                            epoch,
-                            (left as u64) - 1u64
-                        ),
+                        left > 0u32 && (left as u64) <= slot && (left as u64) - 1u64 < |tside|::MAX_TYPES && has_bit_epoched(bits, epoch, (left as u64) - 1u64),
                     kind == |tside|::TY_KIND_ARRAY ->
                         (any_marked && left > 0u32 && (left as u64) <= slot && (left as u64) - 1u64 < |tside|::MAX_TYPES && has_bit_epoched(
                             bits,
-                            epochs,
                             epoch,
                             (left as u64) - 1u64
                         )) || array_len_owned(resolved, pool, slot, owner),
                     kind == |tside|::TY_KIND_GENERIC_INSTANCE ->
-                        args_depend_epoched(args, args_limit, bits, epochs, epoch, slot, data_b[slot] as u64, data_c[slot] as u64),
+                        args_depend_epoched(args, args_limit, bits, epoch, slot, data_b[slot] as u64, data_c[slot] as u64),
                     _ -> false
                 };
-                match hit {
-                    true -> set_bit_epoched(bits, epochs, epoch, slot),
+                match hit && slot / 64u64 < bits.length {
+                    true -> set_bit_epoched(bits, epoch, slot),
                     false -> {}
                 };
                 let next_marked: bool8 = any_marked || hit;
@@ -1616,7 +1609,6 @@ machine close_specialized_types(
                     slot + 1u64,
                     limit,
                     bits,
-                    epochs,
                     epoch,
                     next_marked,
                     next_any
@@ -1661,7 +1653,7 @@ machine close_specialized_types(
                                     resolved,
                                     |tside|::pool_data_a_get(@typed.pool, slot)
                                 ));
-                                match want {
+                                match want && slot < 4294967295u64 {
                                     true -> {
                                         _ = |substitution|::instantiate(resolved, receiver, (slot + 1u64) as u32, typed);
                                     },
@@ -1684,20 +1676,19 @@ machine close_specialized_types(
         word_index: u64,
         word_limit: u64,
         slot_limit: u64,
-        bits: @[u64; TYPE_BITSET_WORDS],
-        epochs: @[u32; TYPE_BITSET_WORDS],
+        bits: @[DependencyWord],
         epoch: u32
     )
-        requires word_index <= word_limit && word_limit <= TYPE_BITSET_WORDS && slot_limit <= |tside|::MAX_TYPES
+        requires word_index <= word_limit && word_limit <= bits.length && slot_limit <= |tside|::MAX_TYPES
         terminates by word_limit - word_index {
         transition word_index == word_limit {
             true -> {},
             false -> {
-                match epochs[word_index] == epoch && bits[word_index] != 0u64 {
-                    true -> instantiate_marked_word(resolved, typed, receiver, word_index * 64u64, bits[word_index], 0u64, slot_limit),
+                match word_index <= |tside|::MAX_TYPES / 64u64 && bits[word_index].epoch == epoch && bits[word_index].mask != 0u64 {
+                    true -> instantiate_marked_word(resolved, typed, receiver, word_index * 64u64, bits[word_index].mask, 0u64, slot_limit),
                     false -> {}
                 };
-                instantiate_marked(resolved, typed, receiver, word_index + 1u64, word_limit, slot_limit, bits, epochs, epoch)
+                instantiate_marked(resolved, typed, receiver, word_index + 1u64, word_limit, slot_limit, bits, epoch)
             }
         }
     }
@@ -1708,8 +1699,7 @@ machine close_specialized_types(
         specs: @|pside|::SpecializationTable,
         cursor: u64,
         limit: u64,
-        bits: @mutable [u64; TYPE_BITSET_WORDS],
-        epochs: @mutable [u32; TYPE_BITSET_WORDS],
+        bit_buffer: @mutable |dyn|::DynamicBuffer<DependencyWord>,
         epoch: u32,
         prev_owner: u32,
         prev_base_limit: u64,
@@ -1730,8 +1720,7 @@ machine close_specialized_types(
                             specs,
                             cursor + 1u64,
                             limit,
-                            bits,
-                            epochs,
+                            bit_buffer,
                             epoch,
                             prev_owner,
                             prev_base_limit,
@@ -1746,88 +1735,95 @@ machine close_specialized_types(
                             true -> generic_owner,
                             false -> spec_template
                         };
-                        let base_limit: u64 = match (typed.pool.count as u64) <= |tside|::MAX_TYPES {
-                            true -> typed.pool.count as u64,
-                            false -> |tside|::MAX_TYPES
-                        };
-                        let reuse_prev: bool8 = owner != |rside|::SYMBOL_NONE && owner == prev_owner && prev_epoch != 0u32 && prev_base_limit <= base_limit;
-                        let active_epoch: u32 = match reuse_prev {
-                            true -> prev_epoch,
-                            false -> epoch
-                        };
-                        let next_epoch: u32 = match reuse_prev {
-                            true -> epoch,
-                            false ->
-                                match epoch == 4294967295u32 {
-                                    true -> {
-                                        clear_epochs(epochs, 0u64);
-                                        1u32
-                                    },
-                                    false -> epoch + 1u32
-                                }
-                        };
-                        let scan_start: u64 = match reuse_prev {
-                            true -> prev_base_limit,
-                            false -> 0u64
-                        };
-                        let init_marked: bool8 = match reuse_prev {
-                            true -> prev_marked,
-                            false -> false
-                        };
-                        let init_composite: bool8 = match reuse_prev {
-                            true -> prev_has_deps,
-                            false -> false
-                        };
-                        let scan: OwnerDepScan = match owner != |rside|::SYMBOL_NONE {
-                            true ->
-                                mark_owner_deps_epoched(
-                                    resolved,
-                                    @typed.pool,
-                                    owner,
-                                    scan_start,
-                                    base_limit,
-                                    bits,
-                                    epochs,
-                                    active_epoch,
-                                    init_marked,
-                                    init_composite
-                                ),
-                            false -> OwnerDepScan { any_marked: false, any_composite: false }
-                        };
+                        // Earlier specializations can append new types. Grow before borrowing either view.
+                        let base_limit: u64 = typed.pool.count as u64;
                         let word_limit: u64 = (base_limit + 63u64) / 64u64;
-                        match scan.any_composite {
+                        transition |dyn|::ensure_len_zeroed_in_place::<DependencyWord>(bit_buffer, word_limit) {
+                            false -> refuse_scratch(typed),
                             true -> {
-                                let receiver: u32 = caller_type(resolved, specs, cursor, 0u32, 0u32, typed);
-                                match receiver != |tside|::TYPE_NONE {
-                                    true -> instantiate_marked(resolved, typed, receiver, 0u64, word_limit, base_limit, bits, epochs, active_epoch),
-                                    false -> {}
-                                };
-                            },
-                            false -> {}
-                        };
-                        let next_prev_owner: u32 = match owner != |rside|::SYMBOL_NONE && next_epoch != 1u32 {
-                            true -> owner,
-                            false -> |rside|::SYMBOL_NONE
-                        };
-                        let next_prev_epoch: u32 = match next_prev_owner != |rside|::SYMBOL_NONE {
-                            true -> active_epoch,
-                            false -> 0u32
-                        };
-                        close_specs(
-                            resolved,
-                            typed,
-                            specs,
-                            cursor + 1u64,
-                            limit,
-                            bits,
-                            epochs,
-                            next_epoch,
-                            next_prev_owner,
-                            base_limit,
-                            scan.any_marked,
-                            scan.any_composite,
-                            next_prev_epoch
-                        )
+                                let bits: @mutable [DependencyWord] = |dyn|::as_mut_slice::<DependencyWord>(bit_buffer);
+                                transition word_limit <= bits.length {
+                                    false -> refuse_scratch(typed),
+                                    true -> {
+                                        let reuse_prev: bool8 = owner != |rside|::SYMBOL_NONE && owner == prev_owner && prev_epoch != 0u32 && prev_base_limit <= base_limit;
+                                        let active_epoch: u32 = match reuse_prev {
+                                            true -> prev_epoch,
+                                            false -> epoch
+                                        };
+                                        let next_epoch: u32 = match reuse_prev {
+                                            true -> epoch,
+                                            false ->
+                                                match epoch == 4294967295u32 {
+                                                    true -> {
+                                                        clear_epochs(bits, 0u64);
+                                                        1u32
+                                                    },
+                                                    false -> epoch + 1u32
+                                                }
+                                        };
+                                        let scan_start: u64 = match reuse_prev {
+                                            true -> prev_base_limit,
+                                            false -> 0u64
+                                        };
+                                        let init_marked: bool8 = match reuse_prev {
+                                            true -> prev_marked,
+                                            false -> false
+                                        };
+                                        let init_composite: bool8 = match reuse_prev {
+                                            true -> prev_has_deps,
+                                            false -> false
+                                        };
+                                        let scan: OwnerDepScan = match owner != |rside|::SYMBOL_NONE {
+                                            true ->
+                                                mark_owner_deps_epoched(
+                                                    resolved,
+                                                    @typed.pool,
+                                                    owner,
+                                                    scan_start,
+                                                    base_limit,
+                                                    bits,
+                                                    active_epoch,
+                                                    init_marked,
+                                                    init_composite
+                                                ),
+                                            false -> OwnerDepScan { any_marked: false, any_composite: false }
+                                        };
+                                        match scan.any_composite {
+                                            true -> {
+                                                let receiver: u32 = caller_type(resolved, specs, cursor, 0u32, 0u32, typed);
+                                                match receiver != |tside|::TYPE_NONE {
+                                                    true -> instantiate_marked(resolved, typed, receiver, 0u64, word_limit, base_limit, bits, active_epoch),
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                        let next_prev_owner: u32 = match owner != |rside|::SYMBOL_NONE && next_epoch != 1u32 {
+                                            true -> owner,
+                                            false -> |rside|::SYMBOL_NONE
+                                        };
+                                        let next_prev_epoch: u32 = match next_prev_owner != |rside|::SYMBOL_NONE {
+                                            true -> active_epoch,
+                                            false -> 0u32
+                                        };
+                                        close_specs(
+                                            resolved,
+                                            typed,
+                                            specs,
+                                            cursor + 1u64,
+                                            limit,
+                                            bit_buffer,
+                                            next_epoch,
+                                            next_prev_owner,
+                                            base_limit,
+                                            scan.any_marked,
+                                            scan.any_composite,
+                                            next_prev_epoch
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1939,64 +1935,69 @@ machine close_specialized_types(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         slot: u64,
-        open_bits: @mutable [u64; TYPE_BITSET_WORDS],
+        open_buffer: @mutable |dyn|::DynamicBuffer<u64>,
         any_open: bool8
     )
         requires slot <= |tside|::MAX_TYPES
         terminates by |tside|::MAX_TYPES - slot {
-        let limit: u64 = match (typed.pool.count as u64) <= |tside|::MAX_TYPES {
-            true -> typed.pool.count as u64,
-            false -> |tside|::MAX_TYPES
-        };
-        transition slot >= limit {
-            true -> {},
-            false -> {
-                let kind: u8 = |tside|::pool_kind_get(@typed.pool, slot);
-                let is_open: bool8 = match {
-                    kind == |tside|::TY_KIND_GENERIC_PARAM -> true,
-                    !any_open && kind != |tside|::TY_KIND_ARRAY -> false,
-                    kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ATOMIC -> {
-                        let left: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
-                        left > 0u32 && (left as u64) <= slot && has_bit(open_bits, (left as u64) - 1u64)
-                    },
-                    kind == |tside|::TY_KIND_ARRAY -> {
-                        let left: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
-                        (any_open && left > 0u32 && (left as u64) <= slot && has_bit(open_bits, (left as u64) - 1u64)) || (|tside|::array_length(
-                            @typed.pool,
-                            (slot + 1u64) as u32
-                        ) in |tside|::FixedArrayLength::ConstParameter)
-                    },
-                    kind == |tside|::TY_KIND_GENERIC_INSTANCE ->
-                        args_depend(
-                            @typed.pool,
-                            open_bits,
-                            slot,
-                            |tside|::pool_data_b_get(@typed.pool, slot) as u64,
-                            |tside|::pool_data_c_get(@typed.pool, slot) as u64
-                        ),
-                    _ -> false
-                };
-                match is_open {
-                    true -> set_bit(open_bits, slot),
-                    false -> {
-                        let receiver: u32 = (slot + 1u64) as u32;
-                        match kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::valid_data_application(typed, receiver) {
-                            true -> {
-                                let owner: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
-                                let sym_limit: u64 = match (resolved.symbol_count as u64) <= |rside|::MAX_SYMBOLS {
-                                    true -> resolved.symbol_count as u64,
-                                    false -> |rside|::MAX_SYMBOLS
-                                };
-                                match |rside|::child_list_ready(resolved) {
-                                    true -> retain_owner_fields_chain(resolved, typed, receiver, |rside|::first_child_symbol(resolved, owner), sym_limit),
-                                    false -> retain_owner_fields_scan(resolved, typed, receiver, owner, 0u64, sym_limit)
-                                };
+        let limit: u64 = typed.pool.count as u64;
+        transition {
+            slot >= limit -> {},
+            !|dyn|::ensure_len_zeroed_in_place::<u64>(open_buffer, slot / 64u64 + 1u64) -> refuse_scratch(typed),
+            _ -> {
+                let open_bits: @mutable [u64] = |dyn|::as_mut_slice::<u64>(open_buffer);
+                transition slot / 64u64 < open_bits.length {
+                    false -> refuse_scratch(typed),
+                    true -> {
+                        let kind: u8 = |tside|::pool_kind_get(@typed.pool, slot);
+                        let is_open: bool8 = match {
+                            kind == |tside|::TY_KIND_GENERIC_PARAM -> true,
+                            !any_open && kind != |tside|::TY_KIND_ARRAY -> false,
+                            kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ATOMIC -> {
+                                let left: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
+                                left > 0u32 && (left as u64) <= slot && has_bit(open_bits, (left as u64) - 1u64)
                             },
-                            false -> {}
+                            kind == |tside|::TY_KIND_ARRAY -> {
+                                let left: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
+                                (any_open && left > 0u32 && (left as u64) <= slot && has_bit(open_bits, (left as u64) - 1u64)) || (|tside|::array_length(
+                                    @typed.pool,
+                                    (slot + 1u64) as u32
+                                ) in |tside|::FixedArrayLength::ConstParameter)
+                            },
+                            kind == |tside|::TY_KIND_GENERIC_INSTANCE ->
+                                args_depend(
+                                    @typed.pool,
+                                    open_bits,
+                                    slot,
+                                    |tside|::pool_data_b_get(@typed.pool, slot) as u64,
+                                    |tside|::pool_data_c_get(@typed.pool, slot) as u64
+                                ),
+                            _ -> false
                         };
+                        match is_open {
+                            true -> set_bit(open_bits, slot),
+                            false -> {
+                                let receiver: u32 = (slot + 1u64) as u32;
+                                match kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::valid_data_application(typed, receiver) {
+                                    true -> {
+                                        let owner: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
+                                        let sym_limit: u64 = match (resolved.symbol_count as u64) <= |rside|::MAX_SYMBOLS {
+                                            true -> resolved.symbol_count as u64,
+                                            false -> |rside|::MAX_SYMBOLS
+                                        };
+                                        match |rside|::child_list_ready(resolved) {
+                                            true ->
+                                                retain_owner_fields_chain(resolved, typed, receiver, |rside|::first_child_symbol(resolved, owner), sym_limit),
+                                            false -> retain_owner_fields_scan(resolved, typed, receiver, owner, 0u64, sym_limit)
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            }
+                        };
+                        close_data_fields(resolved, typed, slot + 1u64, open_buffer, any_open || is_open)
                     }
-                };
-                close_data_fields(resolved, typed, slot + 1u64, open_bits, any_open || is_open)
+                }
             }
         }
     }

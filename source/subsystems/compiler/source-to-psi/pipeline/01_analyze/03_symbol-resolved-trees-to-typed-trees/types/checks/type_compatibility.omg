@@ -120,12 +120,8 @@ machine compatible_application(
         }
     }
 
-    // Start over with a larger table. No application can hold more arguments
-    // than the pool itself, so the last one cannot fill.
-    //
-    // That table takes 1 MiB of this machine's frame, which is probed on every
-    // activation. A machine that repeats itself is never inlined, so ordinary
-    // comparisons do not carry the frame.
+    // Keep the small comparisons local. Size the last worklist to the
+    // argument pool shared by both applications.
     machine compare_widening(
         pool: @|tside|::TypePool,
         infer: bool8,
@@ -146,12 +142,12 @@ machine compatible_application(
                 }
             },
             false -> {
-                transition |dyn|::allocate_zeroed::<ArgumentPair>(|tside|::MAX_TYPE_ARGS) {
+                transition |dyn|::allocate_zeroed::<ArgumentPair>(pool.args_count as u64) {
                     |dyn|::CreateOutcome::Failed -> false,
                     |dyn|::CreateOutcome::Ok { buffer as pending_init } -> {
                         mutable pending: |dyn|::DynamicBuffer<ArgumentPair> = move pending_init;
                         let view: @mutable [ArgumentPair] = |dyn|::as_mut_slice::<ArgumentPair>(@mutable pending);
-                        let res: bool8 = walk_seeded(pool, infer, view, expected, actual);
+                        let res: bool8 = view.length > 0 && view.length <= |tside|::MAX_TYPE_ARGS && walk_seeded(pool, infer, view, expected, actual);
                         |dyn|::release::<ArgumentPair>(move pending);
                         res
                     }

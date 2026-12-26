@@ -6,9 +6,6 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-const SMALL_LIMIT: u64 = 256u64;
-const SMALL_INSTS: u64 = 4096u64;
-
 public machine needed(
     meta: @[|ir|::MachineContractRow],
     n: u64
@@ -31,50 +28,7 @@ public machine settle(
     transition {
         n > 4294967294u64 || offsets.length != n + 1 || targets.length > 4294967294u64 -> false,
         offsets[0] != 0 || (offsets[n] as u64) != targets.length -> false,
-        n <= SMALL_LIMIT && targets.length <= SMALL_INSTS -> settle_small(meta, offsets, targets, n),
         _ -> settle_dynamic(meta, offsets, targets, n)
-    }
-}
-
-machine settle_small(
-    meta: @mutable [|ir|::MachineContractRow],
-    offsets: @[u32],
-    targets: @[u32],
-    n: u64
-) -> bool8
-    requires n <= SMALL_LIMIT && n == meta.length && offsets.length == n + 1 && targets.length <= SMALL_INSTS {
-    mutable ranks: [|graph|::RankInput; SMALL_LIMIT];
-    transition !prepare(meta, offsets, @mutable ranks[..n], n) {
-        true -> false,
-        false -> {
-            mutable reverse: [u32; SMALL_LIMIT + 1];
-            mutable sites: [|graph|::ReverseCallSite; SMALL_INSTS];
-            mutable owners: [u32; SMALL_LIMIT];
-            mutable components: [|graph|::ComponentMeta; SMALL_LIMIT];
-            mutable members: [u32; SMALL_LIMIT];
-            mutable visited: [bool8; SMALL_LIMIT];
-            mutable finished: [u32; SMALL_LIMIT];
-            mutable stack: [|graph|::DfsFrame; SMALL_LIMIT];
-            mutable work: [u32; SMALL_LIMIT];
-            mutable slots: [u32; SMALL_LIMIT];
-            settle_with_buffers(
-                meta,
-                offsets,
-                targets,
-                n,
-                @ranks[..n],
-                @mutable reverse[..],
-                @mutable sites[..],
-                @mutable owners[..],
-                @mutable components[..],
-                @mutable members[..],
-                @mutable visited[..],
-                @mutable finished[..],
-                @mutable stack[..],
-                @mutable work[..],
-                @mutable slots[..]
-            )
-        }
     }
 }
 
@@ -112,7 +66,7 @@ machine settle_part_a_step2(
     n: u64
 ) -> SettleDynamicPartACreate
     reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u32>(n) {
+    transition |dyn|::allocate_zeroed::<u32>(n) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|graph|::ReverseCallSite>(move sites);
             |dyn|::release::<u32>(move reverse);
@@ -120,7 +74,7 @@ machine settle_part_a_step2(
             SettleDynamicPartACreate::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as owners } ->
-            match |dyn|::allocate::<|graph|::ComponentMeta>(n) {
+            match |dyn|::allocate_zeroed::<|graph|::ComponentMeta>(n) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move owners);
                     |dyn|::release::<|graph|::ReverseCallSite>(move sites);
@@ -148,16 +102,16 @@ machine settle_part_a_create(
 ) -> SettleDynamicPartACreate
     reaches |vm|::OsPageMemory
     requires n <= 4294967294u64 {
-    transition |dyn|::allocate::<|graph|::RankInput>(n) {
+    transition |dyn|::allocate_zeroed::<|graph|::RankInput>(n) {
         |dyn|::CreateOutcome::Failed -> SettleDynamicPartACreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as ranks } ->
-            match |dyn|::allocate::<u32>(n + 1u64) {
+            match |dyn|::allocate_zeroed::<u32>(n + 1u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|graph|::RankInput>(move ranks);
                     SettleDynamicPartACreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as reverse } ->
-                    match |dyn|::allocate::<|graph|::ReverseCallSite>(edge_count) {
+                    match |dyn|::allocate_zeroed::<|graph|::ReverseCallSite>(edge_count) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move reverse);
                             |dyn|::release::<|graph|::RankInput>(move ranks);
@@ -188,7 +142,7 @@ machine settle_part_b_step2(
     n: u64
 ) -> SettleDynamicPartBCreate
     reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|graph|::DfsFrame>(n) {
+    transition |dyn|::allocate_zeroed::<|graph|::DfsFrame>(n) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move finished);
             |dyn|::release::<bool8>(move visited);
@@ -196,7 +150,7 @@ machine settle_part_b_step2(
             SettleDynamicPartBCreate::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as stack } ->
-            match |dyn|::allocate::<u32>(n) {
+            match |dyn|::allocate_zeroed::<u32>(n) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|graph|::DfsFrame>(move stack);
                     |dyn|::release::<u32>(move finished);
@@ -205,7 +159,7 @@ machine settle_part_b_step2(
                     SettleDynamicPartBCreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as work } ->
-                    match |dyn|::allocate::<u32>(n) {
+                    match |dyn|::allocate_zeroed::<u32>(n) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move work);
                             |dyn|::release::<|graph|::DfsFrame>(move stack);
@@ -234,16 +188,16 @@ machine settle_part_b_create(
     n: u64
 ) -> SettleDynamicPartBCreate
     reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u32>(n) {
+    transition |dyn|::allocate_zeroed::<u32>(n) {
         |dyn|::CreateOutcome::Failed -> SettleDynamicPartBCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as members } ->
-            match |dyn|::allocate::<bool8>(n) {
+            match |dyn|::allocate_zeroed::<bool8>(n) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move members);
                     SettleDynamicPartBCreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as visited } ->
-                    match |dyn|::allocate::<u32>(n) {
+                    match |dyn|::allocate_zeroed::<u32>(n) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<bool8>(move visited);
                             |dyn|::release::<u32>(move members);

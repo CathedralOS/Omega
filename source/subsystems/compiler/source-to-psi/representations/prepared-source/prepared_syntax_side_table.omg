@@ -15,8 +15,9 @@ use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 // Keep symbol and expression IDs aligned through resolution, typing and preparation.
 public const MAX_PREPARED_SYMS: u64 = |symbols|::MAX_SYMBOLS;
 public const MAX_PREPARED_EXPRS: u64 = |symbols|::MAX_EXPR_SYMS;
-public const MAX_SPECS: u64 = 65535u64;
-public const MAX_SPEC_ARGS: u64 = 65535u64;
+// One-based specialization IDs and argument spans have u32 carriers.
+public const MAX_SPECS: u64 = 4294967295u64;
+public const MAX_SPEC_ARGS: u64 = 4294967295u64;
 const INITIAL_HASH_BUCKETS: u64 = 1024u64;
 
 public const SPEC_NONE: u32 = 0u32;
@@ -182,11 +183,11 @@ public data SpecializationTable [linear] {
     has_const_value: |dyn|::DynamicBuffer<bool8>;
     const_values: |dyn|::DynamicBuffer<u64>;
     type_args_count: u32;
-    // Epoch-stamped open-addressed indices: upper 16 bits hold index_epoch,
-    // lower 16 bits hold 1-based spec_id. Stale epochs read empty in O(1).
+    // Epoch in the high word, one-based specialization ID in the low word.
+    // Stale epochs read empty in O(1).
     // Bucket buffer length is always 0 or a power of two.
-    mono_buckets: |dyn|::DynamicBuffer<u32>;
-    app_buckets: |dyn|::DynamicBuffer<u32>;
+    mono_buckets: |dyn|::DynamicBuffer<u64>;
+    app_buckets: |dyn|::DynamicBuffer<u64>;
     index_epoch: u16;
     indexed_count: u32;
 }
@@ -382,11 +383,11 @@ public data PreparedSyntaxSideTable [linear] {
     record_plans: |record_layouts|::Plans;
     bodies: |dyn|::DynamicBuffer<BodyDemand>;
     open_calls: |dyn|::DynamicBuffer<OpenCall>;
-    open_call_first: |dyn|::DynamicBuffer<u32>;
-    open_call_last: |dyn|::DynamicBuffer<u32>;
+    open_call_first: |dyn|::DynamicBuffer<u64>;
+    open_call_last: |dyn|::DynamicBuffer<u64>;
     open_call_next: |dyn|::DynamicBuffer<u32>;
     open_arguments: |dyn|::DynamicBuffer<OpenArgument>;
-    closed_call_buckets: |dyn|::DynamicBuffer<u32>;
+    closed_call_buckets: |dyn|::DynamicBuffer<u64>;
     sym_const: |dyn|::DynamicBuffer<ConstValue>;
     aggregate_operands: |dyn|::DynamicBuffer<AggregateOperand>;
     sym_field_offset: |dyn|::DynamicBuffer<u32>;
@@ -518,8 +519,8 @@ data SpecArgsGroup [linear] {
     structured_types: |dyn|::DynamicBuffer<u32>;
     has_const_value: |dyn|::DynamicBuffer<bool8>;
     const_values: |dyn|::DynamicBuffer<u64>;
-    mono_buckets: |dyn|::DynamicBuffer<u32>;
-    app_buckets: |dyn|::DynamicBuffer<u32>;
+    mono_buckets: |dyn|::DynamicBuffer<u64>;
+    app_buckets: |dyn|::DynamicBuffer<u64>;
 }
 
 data SpecArgsOutcome {
@@ -554,7 +555,7 @@ machine spec_args_create(
                                     SpecArgsOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as const_values } -> {
-                                    transition |dyn|::allocate::<u32>(0u64) {
+                                    transition |dyn|::allocate::<u64>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<u64>(move const_values);
                                             |dyn|::release::<bool8>(move has_const_value);
@@ -563,9 +564,9 @@ machine spec_args_create(
                                             SpecArgsOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as mono_buckets } -> {
-                                            transition |dyn|::allocate::<u32>(0u64) {
+                                            transition |dyn|::allocate::<u64>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<u32>(move mono_buckets);
+                                                    |dyn|::release::<u64>(move mono_buckets);
                                                     |dyn|::release::<u64>(move const_values);
                                                     |dyn|::release::<bool8>(move has_const_value);
                                                     |dyn|::release::<u32>(move structured_types);
@@ -677,8 +678,8 @@ machine specialization_table_release(
         index_epoch as _,
         indexed_count as _
     } = move specs;
-    |dyn|::release::<u32>(move app_buckets);
-    |dyn|::release::<u32>(move mono_buckets);
+    |dyn|::release::<u64>(move app_buckets);
+    |dyn|::release::<u64>(move mono_buckets);
     |dyn|::release::<u64>(move const_values);
     |dyn|::release::<bool8>(move has_const_value);
     |dyn|::release::<u32>(move structured_types);
@@ -697,7 +698,7 @@ data ExprGroup [linear] {
     calls: |dyn|::DynamicBuffer<PreparedCall>;
     prep_work_items: |dyn|::DynamicBuffer<PreparedWorkItem>;
     machine_work_items: |dyn|::DynamicBuffer<MachineWorkItem>;
-    closed_call_buckets: |dyn|::DynamicBuffer<u32>;
+    closed_call_buckets: |dyn|::DynamicBuffer<u64>;
 }
 
 data ExprGroupOutcome {
@@ -741,7 +742,7 @@ machine expr_group_create(
                                             ExprGroupOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as machine_work_items } -> {
-                                            transition |dyn|::allocate::<u32>(0u64) {
+                                            transition |dyn|::allocate::<u64>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<MachineWorkItem>(move machine_work_items);
                                                     |dyn|::release::<PreparedWorkItem>(move prep_work_items);
@@ -786,7 +787,7 @@ machine expr_group_release(
         machine_work_items,
         closed_call_buckets
     } = move group;
-    |dyn|::release::<u32>(move closed_call_buckets);
+    |dyn|::release::<u64>(move closed_call_buckets);
     |dyn|::release::<MachineWorkItem>(move machine_work_items);
     |dyn|::release::<PreparedWorkItem>(move prep_work_items);
     |dyn|::release::<PreparedCall>(move calls);
@@ -796,8 +797,8 @@ machine expr_group_release(
 
 data OpenGroup [linear] {
     open_calls: |dyn|::DynamicBuffer<OpenCall>;
-    open_call_first: |dyn|::DynamicBuffer<u32>;
-    open_call_last: |dyn|::DynamicBuffer<u32>;
+    open_call_first: |dyn|::DynamicBuffer<u64>;
+    open_call_last: |dyn|::DynamicBuffer<u64>;
     open_call_next: |dyn|::DynamicBuffer<u32>;
     open_arguments: |dyn|::DynamicBuffer<OpenArgument>;
 }
@@ -813,23 +814,23 @@ machine open_group_create(
     transition |dyn|::allocate::<OpenCall>(0u64) {
         |dyn|::CreateOutcome::Failed -> OpenGroupOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as open_calls } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            transition |dyn|::allocate::<u64>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<OpenCall>(move open_calls);
                     OpenGroupOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as open_call_first } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    transition |dyn|::allocate::<u64>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u32>(move open_call_first);
+                            |dyn|::release::<u64>(move open_call_first);
                             |dyn|::release::<OpenCall>(move open_calls);
                             OpenGroupOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as open_call_last } -> {
                             transition |dyn|::allocate::<u32>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<u32>(move open_call_last);
-                                    |dyn|::release::<u32>(move open_call_first);
+                                    |dyn|::release::<u64>(move open_call_last);
+                                    |dyn|::release::<u64>(move open_call_first);
                                     |dyn|::release::<OpenCall>(move open_calls);
                                     OpenGroupOutcome::Failed
                                 },
@@ -837,8 +838,8 @@ machine open_group_create(
                                     transition |dyn|::allocate::<OpenArgument>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<u32>(move open_call_next);
-                                            |dyn|::release::<u32>(move open_call_last);
-                                            |dyn|::release::<u32>(move open_call_first);
+                                            |dyn|::release::<u64>(move open_call_last);
+                                            |dyn|::release::<u64>(move open_call_first);
                                             |dyn|::release::<OpenCall>(move open_calls);
                                             OpenGroupOutcome::Failed
                                         },
@@ -876,8 +877,8 @@ machine open_group_release(
     } = move group;
     |dyn|::release::<OpenArgument>(move open_arguments);
     |dyn|::release::<u32>(move open_call_next);
-    |dyn|::release::<u32>(move open_call_last);
-    |dyn|::release::<u32>(move open_call_first);
+    |dyn|::release::<u64>(move open_call_last);
+    |dyn|::release::<u64>(move open_call_first);
     |dyn|::release::<OpenCall>(move open_calls);
 }
 
@@ -1357,11 +1358,11 @@ public machine prepared_syntax_side_table_release(
     |dyn|::release::<u32>(move sym_field_offset);
     |dyn|::release::<AggregateOperand>(move aggregate_operands);
     |dyn|::release::<ConstValue>(move sym_const);
-    |dyn|::release::<u32>(move closed_call_buckets);
+    |dyn|::release::<u64>(move closed_call_buckets);
     |dyn|::release::<OpenArgument>(move open_arguments);
     |dyn|::release::<u32>(move open_call_next);
-    |dyn|::release::<u32>(move open_call_last);
-    |dyn|::release::<u32>(move open_call_first);
+    |dyn|::release::<u64>(move open_call_last);
+    |dyn|::release::<u64>(move open_call_first);
     |dyn|::release::<OpenCall>(move open_calls);
     |dyn|::release::<BodyDemand>(move bodies);
     |dyn|::release::<MachineWorkItem>(move machine_work_items);
@@ -1566,31 +1567,30 @@ machine is_pow2_u64(
     value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
-machine clear_u32_buffer(
-    buf: @mutable |dyn|::DynamicBuffer<u32>
+machine clear_u64_buffer(
+    buf: @mutable |dyn|::DynamicBuffer<u64>
 ) {
-    let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(buf);
-    |symbols|::clear_u32_rows(rows, rows.length);
+    let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(buf);
+    |symbols|::clear_u64_rows(rows, rows.length);
 }
 
-machine ensure_pow2_u32_buckets(
-    buf: @mutable |dyn|::DynamicBuffer<u32>,
+machine ensure_pow2_u64_buckets(
+    buf: @mutable |dyn|::DynamicBuffer<u64>,
     needed_entries: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    let min_buckets: u64 = match needed_entries > 9223372036854775807u64 {
-        true -> INITIAL_HASH_BUCKETS,
-        false -> next_pow2_at_least(needed_entries + needed_entries, INITIAL_HASH_BUCKETS)
-    };
-    let current_len: u64 = |dyn|::len::<u32>(buf);
-    transition current_len >= min_buckets && is_pow2_u64(current_len) {
-        true -> true,
-        false -> {
-            let target: u64 = match current_len > 0u64 {
-                true -> next_pow2_at_least(min_buckets, next_pow2_at_least(current_len, INITIAL_HASH_BUCKETS)),
-                false -> min_buckets
-            };
-            |dyn|::ensure_len_zeroed_in_place::<u32>(buf, target)
+    transition needed_entries <= 4294967295u64 {
+        false -> false,
+        true -> {
+            let needed: u64 = needed_entries * 2u64;
+            let current: u64 = buf.length;
+            transition current >= needed && is_pow2_u64(current) {
+                true -> true,
+                false -> {
+                    let target: u64 = next_pow2_at_least(needed, INITIAL_HASH_BUCKETS);
+                    target >= current && |dyn|::ensure_len_zeroed_in_place::<u64>(buf, target)
+                }
+            }
         }
     }
 }
@@ -2188,15 +2188,15 @@ machine spec_index_fresh(
 }
 
 machine spec_bucket_entry(
-    buckets: @[u32],
+    buckets: @[u64],
     epoch: u16,
     bucket: u64
-) -> u16
+) -> u32
     requires bucket < buckets.length {
-    let word: u32 = buckets[bucket];
-    transition (word >> 16u32) == (epoch as u32) {
-        true -> (word & 65535u32) as u16,
-        false -> 0u16
+    let word: u64 = buckets[bucket];
+    transition (word >> 32u64) == (epoch as u64) {
+        true -> (word & 4294967295u64) as u32,
+        false -> 0u32
     }
 }
 
@@ -2208,15 +2208,15 @@ machine bump_spec_epoch(
             specs.index_epoch = specs.index_epoch + 1u16;
         },
         false -> {
-            clear_u32_buffer(@mutable specs.mono_buckets);
-            clear_u32_buffer(@mutable specs.app_buckets);
+            clear_u64_buffer(@mutable specs.mono_buckets);
+            clear_u64_buffer(@mutable specs.app_buckets);
             specs.index_epoch = 1u16;
         }
     };
 }
 
 machine insert_spec_bucket(
-    buckets: @mutable [u32],
+    buckets: @mutable [u64],
     epoch: u16,
     start_bucket: u64,
     spec_id: u32
@@ -2226,7 +2226,7 @@ machine insert_spec_bucket(
     place(buckets, epoch, spec_id, mask, start_bucket, 0u64)
 
     machine place(
-        buckets: @mutable [u32],
+        buckets: @mutable [u64],
         epoch: u16,
         spec_id: u32,
         mask: u64,
@@ -2238,11 +2238,11 @@ machine insert_spec_bucket(
         transition steps == buckets.length {
             true -> {},
             false -> {
-                let word: u32 = buckets[bucket];
-                let occupied: bool8 = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
+                let word: u64 = buckets[bucket];
+                let occupied: bool8 = (word >> 32u64) == (epoch as u64) && ((word & 4294967295u64) as u32) != 0u32;
                 transition occupied {
                     false -> {
-                        buckets[bucket] = ((epoch as u32) << 16u32) | (spec_id & 65535u32);
+                        buckets[bucket] = ((epoch as u64) << 32u64) | (spec_id as u64);
                     },
                     true -> {
                         let next_bucket: u64 = (bucket + 1u64) & mask;
@@ -2262,12 +2262,11 @@ public machine rebuild_spec_index(
 )
     reaches |vm|::OsPageMemory {
     bump_spec_epoch(@mutable prepared.specs);
-    let raw_count: u64 = prepared.specs.count as u64;
-    let limit: u64 = clamp_prepared_u64(raw_count, MAX_SPECS);
-    let ok_mono: bool8 = ensure_pow2_u32_buckets(@mutable prepared.specs.mono_buckets, limit);
-    let ok_app: bool8 = ensure_pow2_u32_buckets(@mutable prepared.specs.app_buckets, limit);
+    let limit: u64 = prepared.specs.count as u64;
+    let ok_mono: bool8 = ensure_pow2_u64_buckets(@mutable prepared.specs.mono_buckets, limit);
+    let ok_app: bool8 = ensure_pow2_u64_buckets(@mutable prepared.specs.app_buckets, limit);
     transition ok_mono && ok_app {
-        false -> {},
+        false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
         true -> {
             reindex(prepared, 0u64, limit);
             prepared.specs.indexed_count = limit as u32;
@@ -2299,14 +2298,14 @@ public machine rebuild_spec_index(
                         let spec_id: u32 = (slot + 1u64) as u32;
                         match is_mono {
                             true -> {
-                                let mono: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable prepared.specs.mono_buckets);
+                                let mono: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable prepared.specs.mono_buckets);
                                 match mono.length > 0u64 {
                                     true -> insert_spec_bucket(mono, epoch, mono_spec_bucket(template_sym, mono.length), spec_id),
                                     false -> {}
                                 };
                             },
                             false -> {
-                                let app: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable prepared.specs.app_buckets);
+                                let app: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable prepared.specs.app_buckets);
                                 match app.length > 0u64 {
                                     true -> insert_spec_bucket(app, epoch, app_spec_bucket(template_sym, key_hash, app.length), spec_id),
                                     false -> {}
@@ -2331,8 +2330,8 @@ machine index_registered_spec(
     is_mono: bool8
 )
     reaches |vm|::OsPageMemory {
-    let mono_len: u64 = |dyn|::len::<u32>(@prepared.specs.mono_buckets);
-    let app_len: u64 = |dyn|::len::<u32>(@prepared.specs.app_buckets);
+    let mono_len: u64 = |dyn|::len::<u64>(@prepared.specs.mono_buckets);
+    let app_len: u64 = |dyn|::len::<u64>(@prepared.specs.app_buckets);
     let needs_grow: bool8 = mono_len == 0u64 || app_len == 0u64 || slot +| slot >= mono_len || slot +| slot >= app_len;
     transition {
         needs_grow -> rebuild_spec_index(prepared),
@@ -2359,14 +2358,14 @@ machine index_registered_spec(
     ) {
         transition is_mono {
             true -> {
-                let mono: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable prepared.specs.mono_buckets);
+                let mono: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable prepared.specs.mono_buckets);
                 transition mono.length > 0u64 {
                     true -> insert_spec_bucket(mono, epoch, mono_spec_bucket(template_sym, mono.length), spec_id),
                     false -> {}
                 }
             },
             false -> {
-                let app: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable prepared.specs.app_buckets);
+                let app: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable prepared.specs.app_buckets);
                 transition app.length > 0u64 {
                     true -> insert_spec_bucket(app, epoch, app_spec_bucket(template_sym, key_hash, app.length), spec_id),
                     false -> {}
@@ -2399,7 +2398,7 @@ public machine find_monomorphic_spec(
     template_sym: u32
 ) -> u32 {
     let limit: u64 = specs.count as u64;
-    let mono: @[u32] = |dyn|::as_slice::<u32>(@specs.mono_buckets);
+    let mono: @[u64] = |dyn|::as_slice::<u64>(@specs.mono_buckets);
     let tsyms: @[u32] = |dyn|::as_slice::<u32>(@specs.template_sym);
     let providers: @[u32] = |dyn|::as_slice::<u32>(@specs.provider);
     let acounts: @[u32] = |dyn|::as_slice::<u32>(@specs.arg_count);
@@ -2411,7 +2410,7 @@ public machine find_monomorphic_spec(
     }
 
     machine probe(
-        buckets: @[u32],
+        buckets: @[u64],
         tsyms: @[u32],
         providers: @[u32],
         acounts: @[u32],
@@ -2426,8 +2425,8 @@ public machine find_monomorphic_spec(
         transition steps == buckets.length {
             true -> SPEC_NONE,
             false -> {
-                let entry: u16 = spec_bucket_entry(buckets, epoch, bucket);
-                transition entry == 0u16 {
+                let entry: u32 = spec_bucket_entry(buckets, epoch, bucket);
+                transition entry == 0u32 {
                     true -> SPEC_NONE,
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
@@ -2502,7 +2501,10 @@ public machine register_monomorphic_spec(
                             write_mono_row(prepared, slot, template_sym, decl_index, is_nested);
                             prepared.specs.count = spec_id;
                             index_registered_spec(prepared, slot, spec_id, template_sym, 0u64, true);
-                            spec_id
+                            match spec_index_fresh(@prepared.specs) {
+                                true -> spec_id,
+                                false -> SPEC_NONE
+                            }
                         }
                     }
                 }
@@ -2691,8 +2693,8 @@ machine find_application(
     const_vals: @[u64]
 ) -> u32 {
     let limit: u64 = specs.count as u64;
-    let mono: @[u32] = |dyn|::as_slice::<u32>(@specs.mono_buckets);
-    let app: @[u32] = |dyn|::as_slice::<u32>(@specs.app_buckets);
+    let mono: @[u64] = |dyn|::as_slice::<u64>(@specs.mono_buckets);
+    let app: @[u64] = |dyn|::as_slice::<u64>(@specs.app_buckets);
     transition {
         limit > MAX_SPECS || limit > spec_hashes.length || template.symbol == 0u32 -> SPEC_NONE,
         spec_index_fresh(specs) && type_args.length == 0u64 && mono.length > 0u64 ->
@@ -2760,7 +2762,7 @@ machine find_application(
     }
 
     machine probe(
-        buckets: @[u32],
+        buckets: @[u64],
         specs: @SpecializationTable,
         spec_hashes: @[u64],
         template: MachineTemplate,
@@ -2778,8 +2780,8 @@ machine find_application(
         transition steps == buckets.length {
             true -> SPEC_NONE,
             false -> {
-                let entry: u16 = spec_bucket_entry(buckets, specs.index_epoch, bucket);
-                transition entry == 0u16 {
+                let entry: u32 = spec_bucket_entry(buckets, specs.index_epoch, bucket);
+                transition entry == 0u32 {
                     true -> SPEC_NONE,
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
@@ -2947,7 +2949,10 @@ public machine register_specialization(
                             prepared.specs.type_args_count = (arg_base + type_args.length) as u32;
                             prepared.specs.count = spec_id;
                             index_registered_spec(prepared, slot, spec_id, template_sym, key_hash, type_args.length == 0u64);
-                            spec_id
+                            match spec_index_fresh(@prepared.specs) {
+                                true -> spec_id,
+                                false -> SPEC_NONE
+                            }
                         }
                     }
                 }
@@ -3370,7 +3375,7 @@ public machine set_spec_hash(
         true -> {},
         false -> {
             let slot: u64 = (spec_id - 1u32) as u64;
-            transition slot < MAX_SPECS {
+            transition slot < prepared.specs.count as u64 {
                 true -> {
                     let ok_h: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable prepared.spec_hashes, slot + 1u64);
                     transition ok_h {
@@ -3476,15 +3481,15 @@ machine closed_call_index_fresh(
 }
 
 machine closed_call_bucket_entry(
-    buckets: @[u32],
+    buckets: @[u64],
     epoch: u16,
     bucket: u64
-) -> u16
+) -> u32
     requires bucket < buckets.length {
-    let word: u32 = buckets[bucket];
-    transition (word >> 16u32) == (epoch as u32) {
-        true -> (word & 65535u32) as u16,
-        false -> 0u16
+    let word: u64 = buckets[bucket];
+    transition (word >> 32u64) == (epoch as u64) {
+        true -> (word & 4294967295u64) as u32,
+        false -> 0u32
     }
 }
 
@@ -3496,14 +3501,14 @@ machine bump_closed_call_epoch(
             prepared.closed_call_epoch = prepared.closed_call_epoch + 1u16;
         },
         false -> {
-            clear_u32_buffer(@mutable prepared.closed_call_buckets);
+            clear_u64_buffer(@mutable prepared.closed_call_buckets);
             prepared.closed_call_epoch = 1u16;
         }
     };
 }
 
 machine insert_closed_call_bucket(
-    buckets: @mutable [u32],
+    buckets: @mutable [u64],
     epoch: u16,
     start_bucket: u64,
     entry_id: u32
@@ -3513,7 +3518,7 @@ machine insert_closed_call_bucket(
     place(buckets, epoch, entry_id, mask, start_bucket, 0u64)
 
     machine place(
-        buckets: @mutable [u32],
+        buckets: @mutable [u64],
         epoch: u16,
         entry_id: u32,
         mask: u64,
@@ -3525,11 +3530,11 @@ machine insert_closed_call_bucket(
         transition steps == buckets.length {
             true -> {},
             false -> {
-                let word: u32 = buckets[bucket];
-                let occupied: bool8 = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
+                let word: u64 = buckets[bucket];
+                let occupied: bool8 = (word >> 32u64) == (epoch as u64) && ((word & 4294967295u64) as u32) != 0u32;
                 transition occupied {
                     false -> {
-                        buckets[bucket] = ((epoch as u32) << 16u32) | (entry_id & 65535u32);
+                        buckets[bucket] = ((epoch as u64) << 32u64) | (entry_id as u64);
                     },
                     true -> {
                         let next_bucket: u64 = (bucket + 1u64) & mask;
@@ -3549,10 +3554,9 @@ public machine rebuild_closed_call_index(
 )
     reaches |vm|::OsPageMemory {
     bump_closed_call_epoch(prepared);
-    let raw_count: u64 = prepared.closed_count as u64;
-    let limit: u64 = clamp_prepared_u64(raw_count, 65535u64);
-    transition ensure_pow2_u32_buckets(@mutable prepared.closed_call_buckets, limit) {
-        false -> {},
+    let limit: u64 = prepared.closed_count as u64;
+    transition ensure_pow2_u64_buckets(@mutable prepared.closed_call_buckets, limit) {
+        false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
         true -> {
             reindex(prepared, 0u64, limit);
             prepared.closed_call_indexed_count = limit as u32;
@@ -3564,7 +3568,7 @@ public machine rebuild_closed_call_index(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= 65535u64
+        requires slot <= limit && limit <= MAX_SPECS
         terminates by limit - slot {
         transition slot < limit {
             false -> {},
@@ -3574,7 +3578,7 @@ public machine rebuild_closed_call_index(
                     true -> {
                         let row: ClosedCall = calls[slot];
                         let epoch: u16 = prepared.closed_call_epoch;
-                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable prepared.closed_call_buckets);
+                        let buckets: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable prepared.closed_call_buckets);
                         match buckets.length > 0u64 {
                             true ->
                                 insert_closed_call_bucket(buckets, epoch, closed_call_bucket(row.caller_spec, row.site, buckets.length), (slot + 1u64) as u32),
@@ -3597,13 +3601,13 @@ machine index_appended_closed_call(
     site: u32
 )
     reaches |vm|::OsPageMemory {
-    let bucket_len: u64 = |dyn|::len::<u32>(@prepared.closed_call_buckets);
+    let bucket_len: u64 = |dyn|::len::<u64>(@prepared.closed_call_buckets);
     let needs_grow: bool8 = bucket_len == 0u64 || slot +| slot >= bucket_len;
     transition {
         needs_grow -> rebuild_closed_call_index(prepared),
         prepared.closed_call_epoch == 0u16 && slot == 0u64 -> {
             prepared.closed_call_epoch = 1u16;
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable prepared.closed_call_buckets);
+            let buckets: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable prepared.closed_call_buckets);
             transition buckets.length > 0u64 {
                 true -> {
                     insert_closed_call_bucket(buckets, 1u16, closed_call_bucket(caller_spec, site, buckets.length), entry_id);
@@ -3614,7 +3618,7 @@ machine index_appended_closed_call(
         },
         prepared.closed_call_epoch != 0u16 && (prepared.closed_call_indexed_count as u64) == slot -> {
             let epoch: u16 = prepared.closed_call_epoch;
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable prepared.closed_call_buckets);
+            let buckets: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable prepared.closed_call_buckets);
             transition buckets.length > 0u64 {
                 true -> {
                     insert_closed_call_bucket(buckets, epoch, closed_call_bucket(caller_spec, site, buckets.length), entry_id);
@@ -3635,7 +3639,7 @@ public machine append_closed_call(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     let slot: u64 = prepared.closed_count as u64;
-    transition slot < 65535u64 {
+    transition slot < MAX_SPECS {
         false -> false,
         true -> {
             transition |dyn|::ensure_len_zeroed_in_place::<ClosedCall>(@mutable prepared.closed_calls, slot + 1u64) {
@@ -3646,7 +3650,7 @@ public machine append_closed_call(
                     let entry_id: u32 = (slot + 1u64) as u32;
                     prepared.closed_count = entry_id;
                     index_appended_closed_call(prepared, slot, entry_id, caller_spec, site);
-                    true
+                    closed_call_index_fresh(prepared)
                 }
             }
         }
@@ -3659,7 +3663,7 @@ public machine closed_call_target(
     expr_slot: u64
 ) -> CallTarget {
     let limit: u64 = prepared.closed_count as u64;
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@prepared.closed_call_buckets);
+    let buckets: @[u64] = |dyn|::as_slice::<u64>(@prepared.closed_call_buckets);
     let rows: @[ClosedCall] = |dyn|::as_slice::<ClosedCall>(@prepared.closed_calls);
     transition {
         expr_slot >= MAX_PREPARED_EXPRS -> CallTarget::Missing,
@@ -3679,7 +3683,7 @@ public machine closed_call_target(
     }
 
     machine probe(
-        buckets: @[u32],
+        buckets: @[u64],
         rows: @[ClosedCall],
         epoch: u16,
         caller: u32,
@@ -3693,8 +3697,8 @@ public machine closed_call_target(
         transition steps == buckets.length {
             true -> CallTarget::Missing,
             false -> {
-                let entry: u16 = closed_call_bucket_entry(buckets, epoch, bucket);
-                transition entry == 0u16 {
+                let entry: u32 = closed_call_bucket_entry(buckets, epoch, bucket);
+                transition entry == 0u32 {
                     true -> CallTarget::Missing,
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
@@ -3751,34 +3755,34 @@ public machine closed_call_target(
 machine open_call_first_entry(
     prepared: @PreparedSyntaxSideTable,
     caller_slot: u64
-) -> u16 {
-    let rows: @[u32] = |dyn|::as_slice::<u32>(@prepared.open_call_first);
+) -> u32 {
+    let rows: @[u64] = |dyn|::as_slice::<u64>(@prepared.open_call_first);
     transition caller_slot < rows.length {
         true -> {
-            let word: u32 = rows[caller_slot];
-            transition (word >> 16u32) == (prepared.open_call_epoch as u32) {
-                true -> (word & 65535u32) as u16,
-                false -> 0u16
+            let word: u64 = rows[caller_slot];
+            transition (word >> 32u64) == (prepared.open_call_epoch as u64) {
+                true -> (word & 4294967295u64) as u32,
+                false -> 0u32
             }
         },
-        false -> 0u16
+        false -> 0u32
     }
 }
 
 machine open_call_last_entry(
     prepared: @PreparedSyntaxSideTable,
     caller_slot: u64
-) -> u16 {
-    let rows: @[u32] = |dyn|::as_slice::<u32>(@prepared.open_call_last);
+) -> u32 {
+    let rows: @[u64] = |dyn|::as_slice::<u64>(@prepared.open_call_last);
     transition caller_slot < rows.length {
         true -> {
-            let word: u32 = rows[caller_slot];
-            transition (word >> 16u32) == (prepared.open_call_epoch as u32) {
-                true -> (word & 65535u32) as u16,
-                false -> 0u16
+            let word: u64 = rows[caller_slot];
+            transition (word >> 32u64) == (prepared.open_call_epoch as u64) {
+                true -> (word & 4294967295u64) as u32,
+                false -> 0u32
             }
         },
-        false -> 0u16
+        false -> 0u32
     }
 }
 
@@ -3790,8 +3794,8 @@ machine bump_open_call_epoch(
             prepared.open_call_epoch = prepared.open_call_epoch + 1u16;
         },
         false -> {
-            clear_u32_buffer(@mutable prepared.open_call_first);
-            clear_u32_buffer(@mutable prepared.open_call_last);
+            clear_u64_buffer(@mutable prepared.open_call_first);
+            clear_u64_buffer(@mutable prepared.open_call_last);
             prepared.open_call_epoch = 1u16;
         }
     };
@@ -3804,10 +3808,10 @@ machine link_open_call_entry(
     caller: u32
 )
     reaches |vm|::OsPageMemory
-    requires entry_id > 0u32 && entry_id <= 65535u32 {
+    requires entry_id > 0u32 {
     let ok_next: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.open_call_next, slot +| 1u64);
     transition ok_next {
-        false -> {},
+        false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, caller),
         true -> {
             set_next_entry(@mutable prepared.open_call_next, slot, 0u32);
             let caller_u64: u64 = caller as u64;
@@ -3815,22 +3819,22 @@ machine link_open_call_entry(
                 false -> {},
                 true -> {
                     let caller_slot: u64 = caller_u64 - 1u64;
-                    let ok_f: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.open_call_first, caller_slot + 1u64);
-                    let ok_l: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.open_call_last, caller_slot + 1u64);
+                    let ok_f: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable prepared.open_call_first, caller_slot + 1u64);
+                    let ok_l: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable prepared.open_call_last, caller_slot + 1u64);
                     transition ok_f && ok_l {
-                        false -> {},
+                        false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, caller),
                         true -> {
-                            let stamped: u32 = ((prepared.open_call_epoch as u32) << 16u32) | entry_id;
-                            let tail: u16 = open_call_last_entry(prepared, caller_slot);
-                            transition tail == 0u16 {
+                            let stamped: u64 = ((prepared.open_call_epoch as u64) << 32u64) | (entry_id as u64);
+                            let tail: u32 = open_call_last_entry(prepared, caller_slot);
+                            transition tail == 0u32 {
                                 true -> {
-                                    set_next_entry(@mutable prepared.open_call_first, caller_slot, stamped);
-                                    set_next_entry(@mutable prepared.open_call_last, caller_slot, stamped);
+                                    open_call_first_set(prepared, caller_slot, stamped);
+                                    open_call_last_set(prepared, caller_slot, stamped);
                                 },
                                 false -> {
                                     let tail_slot: u64 = (tail as u64) - 1u64;
                                     set_next_entry(@mutable prepared.open_call_next, tail_slot, entry_id);
-                                    set_next_entry(@mutable prepared.open_call_last, caller_slot, stamped);
+                                    open_call_last_set(prepared, caller_slot, stamped);
                                 }
                             }
                         }
@@ -3860,8 +3864,7 @@ public machine rebuild_open_call_index(
 )
     reaches |vm|::OsPageMemory {
     bump_open_call_epoch(prepared);
-    let raw_count: u64 = prepared.open_count as u64;
-    let limit: u64 = clamp_prepared_u64(raw_count, MAX_SPEC_ARGS);
+    let limit: u64 = prepared.open_count as u64;
     insert_all(prepared, 0u64, limit);
     prepared.open_call_indexed_count = limit as u32;
 
@@ -3926,7 +3929,7 @@ public machine append_open_call(
                         },
                         false -> rebuild_open_call_index(prepared)
                     };
-                    true
+                    is_ok(prepared) && open_call_index_ready(prepared)
                 }
             }
         }
@@ -4457,36 +4460,36 @@ public machine spec_const_values_set(
 
 public machine spec_mono_buckets_slice(
     specs: @SpecializationTable
-) -> @[u32]
+) -> @[u64]
     ensures result.length == specs.mono_buckets.length {
-    |dyn|::as_slice::<u32>(@specs.mono_buckets)
+    |dyn|::as_slice::<u64>(@specs.mono_buckets)
 }
 
 public machine spec_mono_buckets_mut_slice(
     specs: @mutable SpecializationTable
-) -> @mutable [u32]
+) -> @mutable [u64]
     ensures result.length == specs.mono_buckets.length {
-    |dyn|::as_mut_slice::<u32>(@mutable specs.mono_buckets)
+    |dyn|::as_mut_slice::<u64>(@mutable specs.mono_buckets)
 }
 
 public machine spec_mono_buckets_get(
     specs: @SpecializationTable,
     slot: u64
-) -> u32 {
-    let rows: @[u32] = |dyn|::as_slice::<u32>(@specs.mono_buckets);
+) -> u64 {
+    let rows: @[u64] = |dyn|::as_slice::<u64>(@specs.mono_buckets);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> 0u32
+        false -> 0u64
     }
 }
 
 public machine spec_mono_buckets_set(
     specs: @mutable SpecializationTable,
     slot: u64,
-    value: u32
+    value: u64
 )
     ensures specs.mono_buckets.length == old(specs.mono_buckets.length) {
-    let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable specs.mono_buckets);
+    let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable specs.mono_buckets);
     transition slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -4497,36 +4500,36 @@ public machine spec_mono_buckets_set(
 
 public machine spec_app_buckets_slice(
     specs: @SpecializationTable
-) -> @[u32]
+) -> @[u64]
     ensures result.length == specs.app_buckets.length {
-    |dyn|::as_slice::<u32>(@specs.app_buckets)
+    |dyn|::as_slice::<u64>(@specs.app_buckets)
 }
 
 public machine spec_app_buckets_mut_slice(
     specs: @mutable SpecializationTable
-) -> @mutable [u32]
+) -> @mutable [u64]
     ensures result.length == specs.app_buckets.length {
-    |dyn|::as_mut_slice::<u32>(@mutable specs.app_buckets)
+    |dyn|::as_mut_slice::<u64>(@mutable specs.app_buckets)
 }
 
 public machine spec_app_buckets_get(
     specs: @SpecializationTable,
     slot: u64
-) -> u32 {
-    let rows: @[u32] = |dyn|::as_slice::<u32>(@specs.app_buckets);
+) -> u64 {
+    let rows: @[u64] = |dyn|::as_slice::<u64>(@specs.app_buckets);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> 0u32
+        false -> 0u64
     }
 }
 
 public machine spec_app_buckets_set(
     specs: @mutable SpecializationTable,
     slot: u64,
-    value: u32
+    value: u64
 )
     ensures specs.app_buckets.length == old(specs.app_buckets.length) {
-    let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable specs.app_buckets);
+    let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable specs.app_buckets);
     transition slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -4818,36 +4821,36 @@ public machine open_calls_set(
 
 public machine open_call_first_slice(
     prepared: @PreparedSyntaxSideTable
-) -> @[u32]
+) -> @[u64]
     ensures result.length == prepared.open_call_first.length {
-    |dyn|::as_slice::<u32>(@prepared.open_call_first)
+    |dyn|::as_slice::<u64>(@prepared.open_call_first)
 }
 
 public machine open_call_first_mut_slice(
     prepared: @mutable PreparedSyntaxSideTable
-) -> @mutable [u32]
+) -> @mutable [u64]
     ensures result.length == prepared.open_call_first.length {
-    |dyn|::as_mut_slice::<u32>(@mutable prepared.open_call_first)
+    |dyn|::as_mut_slice::<u64>(@mutable prepared.open_call_first)
 }
 
 public machine open_call_first_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
-) -> u32 {
-    let rows: @[u32] = |dyn|::as_slice::<u32>(@prepared.open_call_first);
+) -> u64 {
+    let rows: @[u64] = |dyn|::as_slice::<u64>(@prepared.open_call_first);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> 0u32
+        false -> 0u64
     }
 }
 
 public machine open_call_first_set(
     prepared: @mutable PreparedSyntaxSideTable,
     slot: u64,
-    value: u32
+    value: u64
 )
     ensures prepared.open_call_first.length == old(prepared.open_call_first.length) {
-    let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable prepared.open_call_first);
+    let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable prepared.open_call_first);
     transition slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -4858,36 +4861,36 @@ public machine open_call_first_set(
 
 public machine open_call_last_slice(
     prepared: @PreparedSyntaxSideTable
-) -> @[u32]
+) -> @[u64]
     ensures result.length == prepared.open_call_last.length {
-    |dyn|::as_slice::<u32>(@prepared.open_call_last)
+    |dyn|::as_slice::<u64>(@prepared.open_call_last)
 }
 
 public machine open_call_last_mut_slice(
     prepared: @mutable PreparedSyntaxSideTable
-) -> @mutable [u32]
+) -> @mutable [u64]
     ensures result.length == prepared.open_call_last.length {
-    |dyn|::as_mut_slice::<u32>(@mutable prepared.open_call_last)
+    |dyn|::as_mut_slice::<u64>(@mutable prepared.open_call_last)
 }
 
 public machine open_call_last_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
-) -> u32 {
-    let rows: @[u32] = |dyn|::as_slice::<u32>(@prepared.open_call_last);
+) -> u64 {
+    let rows: @[u64] = |dyn|::as_slice::<u64>(@prepared.open_call_last);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> 0u32
+        false -> 0u64
     }
 }
 
 public machine open_call_last_set(
     prepared: @mutable PreparedSyntaxSideTable,
     slot: u64,
-    value: u32
+    value: u64
 )
     ensures prepared.open_call_last.length == old(prepared.open_call_last.length) {
-    let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable prepared.open_call_last);
+    let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable prepared.open_call_last);
     transition slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -4978,36 +4981,36 @@ public machine open_arguments_set(
 
 public machine closed_call_buckets_slice(
     prepared: @PreparedSyntaxSideTable
-) -> @[u32]
+) -> @[u64]
     ensures result.length == prepared.closed_call_buckets.length {
-    |dyn|::as_slice::<u32>(@prepared.closed_call_buckets)
+    |dyn|::as_slice::<u64>(@prepared.closed_call_buckets)
 }
 
 public machine closed_call_buckets_mut_slice(
     prepared: @mutable PreparedSyntaxSideTable
-) -> @mutable [u32]
+) -> @mutable [u64]
     ensures result.length == prepared.closed_call_buckets.length {
-    |dyn|::as_mut_slice::<u32>(@mutable prepared.closed_call_buckets)
+    |dyn|::as_mut_slice::<u64>(@mutable prepared.closed_call_buckets)
 }
 
 public machine closed_call_buckets_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
-) -> u32 {
-    let rows: @[u32] = |dyn|::as_slice::<u32>(@prepared.closed_call_buckets);
+) -> u64 {
+    let rows: @[u64] = |dyn|::as_slice::<u64>(@prepared.closed_call_buckets);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> 0u32
+        false -> 0u64
     }
 }
 
 public machine closed_call_buckets_set(
     prepared: @mutable PreparedSyntaxSideTable,
     slot: u64,
-    value: u32
+    value: u64
 )
     ensures prepared.closed_call_buckets.length == old(prepared.closed_call_buckets.length) {
-    let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable prepared.closed_call_buckets);
+    let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable prepared.closed_call_buckets);
     transition slot < rows.length {
         true -> {
             rows[slot] = value;

@@ -1,6 +1,6 @@
 // Source computation inputs and streaming constant-declaration resolution.
-// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/values.rs`
-// in the self-host Omega subset with zero heap allocations.
+// Each value borrows a span in the shared extra-constant column. Validate
+// the full span before inserting any of its keys into the sorted set.
 
 public const PREP_OK: u8 = 0u8;
 public const PREP_ERR_FOREIGN_VALUE_INPUTS: u8 = 1u8;
@@ -14,8 +14,6 @@ public const VAL_STATIC_ARGUMENT: u8 = 1u8;
 
 public const TARGET_NONE: u8 = 0u8;
 public const TARGET_DEFERRED: u8 = 1u8;
-
-public const MAX_INPUT_CONSTANTS: u64 = 16u64;
 
 public data SymbolKey [copy] {
     arena_index: u32;
@@ -32,7 +30,7 @@ public data ValueInputs [copy] {
     carrier: u32;
     targets: u8;
     extra_const_count: u64;
-    extra_consts: [SymbolKey; 16];
+    extra_const_start: u64;
 }
 
 // Descriptor of a constant declaration in `program.roots.const_declarations`.
@@ -259,6 +257,7 @@ machine min_u64(
 public machine resolve_constant_inputs_into(
     view: @ProgramValidationView,
     values: @[ValueInputs],
+    extra_consts: @[SymbolKey],
     const_decls: @[ConstDeclEntry],
     wanted_scratch: @mutable [SymbolKey],
     found_scratch: @mutable [bool8],
@@ -273,7 +272,7 @@ public machine resolve_constant_inputs_into(
         },
         _ -> {
             let capacity: u64 = min_u64(wanted_scratch.length, min_u64(found_scratch.length, out_handles.length));
-            let collect_st: CollectRes = collect_wanted(view, values, 0u64, @mutable wanted_scratch[0u64..capacity], 0u64);
+            let collect_st: CollectRes = collect_wanted(view, values, extra_consts, 0u64, @mutable wanted_scratch[0u64..capacity], 0u64);
             match collect_st.status != PREP_OK {
                 true -> {
                     out_summary.status = collect_st.status;
@@ -292,20 +291,20 @@ public machine resolve_constant_inputs_into(
     }
 
     machine collect_extras(
-        row: @ValueInputs,
+        extras: @[SymbolKey],
         extra_index: u64,
         extra_count: u64,
         wanted: @mutable [SymbolKey],
         count: u64
     ) -> CollectRes
-        requires extra_count <= MAX_INPUT_CONSTANTS && extra_index <= extra_count && count <= wanted.length
+        requires extra_count <= extras.length && extra_index <= extra_count && count <= wanted.length
         ensures result.count <= wanted.length
         terminates by extra_count - extra_index {
         transition extra_index < extra_count {
             true -> {
-                let inserted: WantedInsertOutcome = insert_wanted_sorted_into(wanted, count, row.extra_consts[extra_index]);
+                let inserted: WantedInsertOutcome = insert_wanted_sorted_into(wanted, count, extras[extra_index]);
                 match inserted.ok {
-                    true -> collect_extras(row, extra_index + 1u64, extra_count, wanted, inserted.count),
+                    true -> collect_extras(extras, extra_index + 1u64, extra_count, wanted, inserted.count),
                     false -> CollectRes { status: PREP_ERR_CAPACITY_EXCEEDED, count: count }
                 }
             },
@@ -316,6 +315,7 @@ public machine resolve_constant_inputs_into(
     machine collect_wanted(
         view: @ProgramValidationView,
         values: @[ValueInputs],
+        extra_consts: @[SymbolKey],
         value_index: u64,
         wanted: @mutable [SymbolKey],
         count: u64
@@ -326,55 +326,32 @@ public machine resolve_constant_inputs_into(
         transition value_index < values.length {
             true -> {
                 let row: @ValueInputs = @values[value_index];
-                match row.source_identity != view.source_identity {
-                    true -> CollectRes { status: PREP_ERR_FOREIGN_VALUE_INPUTS, count: count },
-                    _ ->
-                        match row.value_kind {
-                            0u8 -> {
-                                let inserted: WantedInsertOutcome = insert_wanted_sorted_into(wanted, count, row.constant_symbol);
-                                match inserted.ok && row.extra_const_count <= MAX_INPUT_CONSTANTS {
-                                    true -> {
-                                        let extras_result: CollectRes = collect_extras(row, 0u64, row.extra_const_count, wanted, inserted.count);
-                                        match extras_result.status == PREP_OK {
-                                            true -> collect_wanted(view, values, value_index + 1u64, wanted, extras_result.count),
-                                            false -> extras_result
-                                        }
-                                    },
-                                    false -> CollectRes { status: PREP_ERR_CAPACITY_EXCEEDED, count: count }
-                                }
-                            },
-                            _ -> {
-                                let valid_static: bool8 = symbol_key_valid(row.owner) && row.owner.arena_index < view.max_symbol_index && row.site != 0u32
-                                    && row.site <= view.max_type_ref && row.expression != 0u32 && row.expression <= view.max_expression && row.carrier != 0u32
-                                    && row.carrier <= view.max_type_ref;
-                                match !valid_static {
-                                    true -> CollectRes { status: PREP_ERR_INVALID_STATIC_ARG, count: count },
-                                    _ -> {
-                                        let deferred_ok: bool8 = row.targets != TARGET_DEFERRED || find_deferred_recipe(
-                                            view,
-                                            row.site,
-                                            row.owner,
-                                            row.carrier,
-                                            row.expression
-                                        );
-                                        match !deferred_ok {
-                                            true -> CollectRes { status: PREP_ERR_DEFERRED_CONTEXT_LOST, count: count },
-                                            _ ->
-                                                match row.extra_const_count <= MAX_INPUT_CONSTANTS {
-                                                    true -> {
-                                                        let extras_result: CollectRes = collect_extras(row, 0u64, row.extra_const_count, wanted, count);
-                                                        match extras_result.status == PREP_OK {
-                                                            true -> collect_wanted(view, values, value_index + 1u64, wanted, extras_result.count),
-                                                            false -> extras_result
-                                                        }
-                                                    },
-                                                    false -> CollectRes { status: PREP_ERR_CAPACITY_EXCEEDED, count: count }
-                                                }
-                                        }
-                                    }
+                let start: u64 = row.extra_const_start;
+                let length: u64 = row.extra_const_count;
+                transition {
+                    row.source_identity != view.source_identity -> CollectRes { status: PREP_ERR_FOREIGN_VALUE_INPUTS, count: count },
+                    start > extra_consts.length || length > extra_consts.length - start -> CollectRes { status: PREP_ERR_CAPACITY_EXCEEDED, count: count },
+                    row.value_kind != VAL_CONSTANT && row.value_kind != VAL_STATIC_ARGUMENT -> CollectRes { status: PREP_ERR_INVALID_STATIC_ARG, count: count },
+                    row.value_kind == VAL_STATIC_ARGUMENT && (!symbol_key_valid(row.owner) || row.owner.arena_index >= view.max_symbol_index || row.site == 0u32 || row.site > view.max_type_ref || row.expression == 0u32 || row.expression > view.max_expression || row.carrier == 0u32 || row.carrier > view.max_type_ref) ->
+                        CollectRes { status: PREP_ERR_INVALID_STATIC_ARG, count: count },
+                    row.value_kind == VAL_STATIC_ARGUMENT && row.targets == TARGET_DEFERRED && !find_deferred_recipe(view, row.site, row.owner, row.carrier, row.expression) ->
+                        CollectRes { status: PREP_ERR_DEFERRED_CONTEXT_LOST, count: count },
+                    _ -> {
+                        let inserted: WantedInsertOutcome = match row.value_kind == VAL_CONSTANT {
+                            true -> insert_wanted_sorted_into(wanted, count, row.constant_symbol),
+                            false -> WantedInsertOutcome { ok: true, count: count }
+                        };
+                        transition inserted.ok && inserted.count <= wanted.length {
+                            false -> CollectRes { status: PREP_ERR_CAPACITY_EXCEEDED, count: count },
+                            true -> {
+                                let result: CollectRes = collect_extras(@extra_consts[start..], 0u64, length, wanted, inserted.count);
+                                transition result.status == PREP_OK {
+                                    true -> collect_wanted(view, values, extra_consts, value_index + 1u64, wanted, result.count),
+                                    false -> result
                                 }
                             }
                         }
+                    }
                 }
             },
             _ -> CollectRes { status: PREP_OK, count: count }
