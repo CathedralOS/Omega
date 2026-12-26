@@ -540,6 +540,8 @@ struct SlotInfo {
     structural_type: StructuralTypeId,
     access: StructuralAccess,
     kind: SlotKind,
+    incoming_start: u32,
+    incoming_end: u32,
     unwritten: bool, // True when no store writes the slot or (for owned values) its place.
     has_case_dispatch: bool, // True when any successor dispatches a structural case directly from this slot.
     address_promotable: bool, // True only when entry has no predecessors, no boundary settlements interfere, and the entry reload is SSA.
@@ -559,7 +561,6 @@ struct SlotAnalysis {
     entry_idx: usize,
     entry_has_preds: bool,
     slots: Vec<SlotInfo>,
-    incoming_offsets: Vec<u32>,
     incoming_edges: Vec<EdgeSource>,
 }
 
@@ -569,15 +570,13 @@ impl SlotAnalysis {
             entry_idx: 0,
             entry_has_preds: false,
             slots: Vec::new(),
-            incoming_offsets: Vec::new(),
             incoming_edges: Vec::new(),
         }
     }
 
     fn incoming(&self, slot_idx: usize) -> &[EdgeSource] {
-        let start = self.incoming_offsets[slot_idx] as usize;
-        let end = self.incoming_offsets[slot_idx + 1] as usize;
-        &self.incoming_edges[start..end]
+        let slot = &self.slots[slot_idx];
+        &self.incoming_edges[slot.incoming_start as usize..slot.incoming_end as usize]
     }
 }
 
@@ -585,15 +584,19 @@ const REG_FLAG_DEF_IN_ENTRY: u8 = 1 << 0;
 const REG_FLAG_FIXED_DEF: u8 = 1 << 1;
 const REG_FLAG_USE_DEF: u8 = 1 << 2;
 
+#[derive(Clone, Copy, Default)]
+struct RegisterUsageStat {
+    defs: u32,
+    uses: u32,
+    flags: u8,
+}
+
 struct RegisterUsageStats {
-    defs: Vec<u32>,
-    uses: Vec<u32>,
-    flags: Vec<u8>,
+    regs: Vec<RegisterUsageStat>,
 }
 
 struct Dominators {
-    dom_tin: Vec<u32>, // Euler-tour entry timestamps on the dominator tree; 0 marks unreachable blocks.
-    dom_tout: Vec<u32>, // Euler-tour exit timestamps; `a` dominates `b` iff `tin[a] <= tin[b]` and `tout[b] <= tout[a]`.
+    euler: Vec<(u32, u32)>, // `(tin, tout)` Euler-tour timestamps on the dominator tree; `tin == 0` marks unreachable blocks.
 }
 
 const SHARED_PARAMETER_LOOKUP_INLINE_THRESHOLD: usize = 16;

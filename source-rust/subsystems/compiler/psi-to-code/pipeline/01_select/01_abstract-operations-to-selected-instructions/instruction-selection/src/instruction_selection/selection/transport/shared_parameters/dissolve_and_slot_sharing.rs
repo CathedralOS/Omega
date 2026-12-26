@@ -9,16 +9,15 @@ impl RegisterUsageStats {
         operand: &selected_instructions::SelectedOperand,
         in_entry: bool,
     ) {
-        let reg_index = operand.virtual_register.0 as usize;
-        if reg_index >= self.defs.len() {
+        let Some(slot) = self.regs.get_mut(operand.virtual_register.0 as usize) else {
             return;
-        }
+        };
         match operand.access {
             RegisterOperandAccess::Use => {
-                self.uses[reg_index] = self.uses[reg_index].saturating_add(1);
+                slot.uses = slot.uses.saturating_add(1);
             }
             RegisterOperandAccess::Def => {
-                self.defs[reg_index] = self.defs[reg_index].saturating_add(1);
+                slot.defs = slot.defs.saturating_add(1);
                 let mut mask = 0u8;
                 if in_entry {
                     mask |= REG_FLAG_DEF_IN_ENTRY;
@@ -26,16 +25,16 @@ impl RegisterUsageStats {
                 if operand.fixed_view.is_some() {
                     mask |= REG_FLAG_FIXED_DEF;
                 }
-                self.flags[reg_index] |= mask;
+                slot.flags |= mask;
             }
             RegisterOperandAccess::UseDef => {
-                self.defs[reg_index] = self.defs[reg_index].saturating_add(1);
-                self.uses[reg_index] = self.uses[reg_index].saturating_add(1);
+                slot.defs = slot.defs.saturating_add(1);
+                slot.uses = slot.uses.saturating_add(1);
                 let mut mask = REG_FLAG_USE_DEF;
                 if operand.fixed_view.is_some() {
                     mask |= REG_FLAG_FIXED_DEF;
                 }
-                self.flags[reg_index] |= mask;
+                slot.flags |= mask;
             }
         }
     }
@@ -43,9 +42,7 @@ impl RegisterUsageStats {
     pub(super) fn new(function: &SelectedFunction, entry_idx: usize) -> Self {
         let register_count = function.virtual_registers.len();
         let mut stats = Self {
-            defs: vec![0u32; register_count],
-            uses: vec![0u32; register_count],
-            flags: vec![0u8; register_count],
+            regs: vec![RegisterUsageStat::default(); register_count],
         };
 
         for (b_idx, block) in function.blocks.iter().enumerate() {
@@ -65,23 +62,20 @@ impl RegisterUsageStats {
                         parameter,
                     } = binding.transport
                     {
-                        if (argument.0 as usize) < register_count {
-                            stats.uses[argument.0 as usize] =
-                                stats.uses[argument.0 as usize].saturating_add(1);
+                        if let Some(slot) = stats.regs.get_mut(argument.0 as usize) {
+                            slot.uses = slot.uses.saturating_add(1);
                         }
-                        if (parameter.0 as usize) < register_count {
-                            stats.defs[parameter.0 as usize] =
-                                stats.defs[parameter.0 as usize].saturating_add(1);
+                        if let Some(slot) = stats.regs.get_mut(parameter.0 as usize) {
+                            slot.defs = slot.defs.saturating_add(1);
                         }
                     }
                 }
                 for binding in &succ.structural_bindings {
                     match binding.transport {
-                        SelectedStructuralTransport::WholeValue { argument, .. }
-                            if (argument.0 as usize) < register_count =>
-                        {
-                            stats.uses[argument.0 as usize] =
-                                stats.uses[argument.0 as usize].saturating_add(1);
+                        SelectedStructuralTransport::WholeValue { argument, .. } => {
+                            if let Some(slot) = stats.regs.get_mut(argument.0 as usize) {
+                                slot.uses = slot.uses.saturating_add(1);
+                            }
                         }
                         SelectedStructuralTransport::Address {
                             base: SelectedAddressBase::Register(reg),
@@ -90,22 +84,21 @@ impl RegisterUsageStats {
                         | SelectedStructuralTransport::ScalarReference {
                             base: SelectedAddressBase::Register(reg),
                             ..
-                        } if (reg.0 as usize) < register_count => {
-                            stats.uses[reg.0 as usize] =
-                                stats.uses[reg.0 as usize].saturating_add(1);
+                        } => {
+                            if let Some(slot) = stats.regs.get_mut(reg.0 as usize) {
+                                slot.uses = slot.uses.saturating_add(1);
+                            }
                         }
                         SelectedStructuralTransport::Unused
                         | SelectedStructuralTransport::ScalarReference { .. }
-                        | SelectedStructuralTransport::WholeValue { .. }
                         | SelectedStructuralTransport::Address { .. } => {}
                     }
                 }
                 if let Some(case) = &succ.structural_case {
                     if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source
-                        && (pointer.0 as usize) < register_count
+                        && let Some(slot) = stats.regs.get_mut(pointer.0 as usize)
                     {
-                        stats.uses[pointer.0 as usize] =
-                            stats.uses[pointer.0 as usize].saturating_add(1);
+                        slot.uses = slot.uses.saturating_add(1);
                     }
                     for payload in &case.payloads {
                         match payload.transport {
@@ -113,19 +106,16 @@ impl RegisterUsageStats {
                                 argument,
                                 parameter,
                             } => {
-                                if (argument.0 as usize) < register_count {
-                                    stats.uses[argument.0 as usize] =
-                                        stats.uses[argument.0 as usize].saturating_add(1);
+                                if let Some(slot) = stats.regs.get_mut(argument.0 as usize) {
+                                    slot.uses = slot.uses.saturating_add(1);
                                 }
-                                if (parameter.0 as usize) < register_count {
-                                    stats.defs[parameter.0 as usize] =
-                                        stats.defs[parameter.0 as usize].saturating_add(1);
+                                if let Some(slot) = stats.regs.get_mut(parameter.0 as usize) {
+                                    slot.defs = slot.defs.saturating_add(1);
                                 }
                             }
                             SelectedCasePayloadTransport::Unmaterialized { parameter } => {
-                                if (parameter.0 as usize) < register_count {
-                                    stats.defs[parameter.0 as usize] =
-                                        stats.defs[parameter.0 as usize].saturating_add(1);
+                                if let Some(slot) = stats.regs.get_mut(parameter.0 as usize) {
+                                    slot.defs = slot.defs.saturating_add(1);
                                 }
                             }
                             SelectedCasePayloadTransport::Unused => {}
@@ -139,17 +129,17 @@ impl RegisterUsageStats {
     }
 
     pub(super) fn def_count(&self, reg: VirtualRegisterId) -> u32 {
-        self.defs.get(reg.0 as usize).copied().unwrap_or(0)
+        self.regs.get(reg.0 as usize).map_or(0, |slot| slot.defs)
     }
 
     pub(super) fn total_uses(&self, reg: VirtualRegisterId) -> u32 {
-        self.uses.get(reg.0 as usize).copied().unwrap_or(0)
+        self.regs.get(reg.0 as usize).map_or(0, |slot| slot.uses)
     }
 
     pub(super) fn is_used_as_use_def(&self, reg: VirtualRegisterId) -> bool {
-        self.flags
+        self.regs
             .get(reg.0 as usize)
-            .is_none_or(|&flags| (flags & REG_FLAG_USE_DEF) != 0)
+            .is_none_or(|slot| (slot.flags & REG_FLAG_USE_DEF) != 0)
     }
 
     pub(super) fn is_entry_invariant(
@@ -161,16 +151,16 @@ impl RegisterUsageStats {
         let Some(vreg) = function.virtual_registers.get(reg_index) else {
             return false;
         };
-        if self.defs[reg_index] == 0 {
+        let slot = self.regs[reg_index];
+        if slot.defs == 0 {
             return matches!(
                 vreg.origin,
                 VirtualRegisterOrigin::StructuralParameter { .. }
                     | VirtualRegisterOrigin::EntryParameter { .. }
             );
         }
-        self.defs[reg_index] == 1
-            && (self.flags[reg_index]
-                & (REG_FLAG_DEF_IN_ENTRY | REG_FLAG_FIXED_DEF | REG_FLAG_USE_DEF))
+        slot.defs == 1
+            && (slot.flags & (REG_FLAG_DEF_IN_ENTRY | REG_FLAG_FIXED_DEF | REG_FLAG_USE_DEF))
                 == REG_FLAG_DEF_IN_ENTRY
     }
 }
@@ -278,15 +268,12 @@ pub(super) fn is_whole_value_invariant_source(
 
 impl Dominators {
     pub(super) fn dominates(&self, dominator: usize, node: usize) -> bool {
-        if dominator >= self.dom_tin.len() || node >= self.dom_tin.len() {
+        let (Some(&(dom_in, dom_out)), Some(&(node_in, node_out))) =
+            (self.euler.get(dominator), self.euler.get(node))
+        else {
             return false;
-        }
-        let dom_in = self.dom_tin[dominator];
-        let node_in = self.dom_tin[node];
-        dom_in != 0
-            && node_in != 0
-            && dom_in <= node_in
-            && self.dom_tout[node] <= self.dom_tout[dominator]
+        };
+        dom_in != 0 && node_in != 0 && dom_in <= node_in && node_out <= dom_out
     }
 }
 
@@ -301,8 +288,7 @@ pub(super) fn compute_dominators_from_csr(
     const NONE_BLOCK: u32 = u32::MAX;
     if block_count == 0 || entry_idx >= block_count || block_count >= NONE_BLOCK as usize {
         return Dominators {
-            dom_tin: vec![0u32; block_count],
-            dom_tout: vec![0u32; block_count],
+            euler: vec![(0u32, 0u32); block_count],
         };
     }
 
@@ -332,11 +318,9 @@ pub(super) fn compute_dominators_from_csr(
     postorder.reverse();
     let rpo = postorder;
     if rpo.len() <= 1 {
-        let mut dom_tin = vec![0u32; block_count];
-        let mut dom_tout = vec![0u32; block_count];
-        dom_tin[entry_idx] = 1;
-        dom_tout[entry_idx] = 1;
-        return Dominators { dom_tin, dom_tout };
+        let mut euler = vec![(0u32, 0u32); block_count];
+        euler[entry_idx] = (1, 1);
+        return Dominators { euler };
     }
 
     let mut rpo_num = vec![NONE_BLOCK; block_count];
@@ -404,8 +388,7 @@ pub(super) fn compute_dominators_from_csr(
         }
     }
 
-    let mut dom_tin = vec![0u32; block_count];
-    let mut dom_tout = vec![0u32; block_count];
+    let mut euler = vec![(0u32, 0u32); block_count];
     let mut timer = 0u32;
     dfs_stack.clear();
     dfs_stack.push((entry_idx as u32, 0));
@@ -413,7 +396,7 @@ pub(super) fn compute_dominators_from_csr(
         let node = node_u32 as usize;
         if next_child == 0 {
             timer += 1;
-            dom_tin[node] = timer;
+            euler[node].0 = timer;
         }
         let child_start = child_offsets[node];
         let child_end = child_offsets[node + 1];
@@ -422,21 +405,18 @@ pub(super) fn compute_dominators_from_csr(
             dfs_stack.push((node_u32, next_child + 1));
             dfs_stack.push((child_targets[child_pos as usize], 0));
         } else {
-            dom_tout[node] = timer;
+            euler[node].1 = timer;
         }
     }
 
-    Dominators { dom_tin, dom_tout }
+    Dominators { euler }
 }
 
 pub(super) fn compute_dominators(function: &SelectedFunction) -> Dominators {
     const NONE_BLOCK: u32 = u32::MAX;
     let block_count = function.blocks.len();
     if block_count == 0 || block_count >= NONE_BLOCK as usize {
-        return Dominators {
-            dom_tin: Vec::new(),
-            dom_tout: Vec::new(),
-        };
+        return Dominators { euler: Vec::new() };
     }
     let max_id = function
         .blocks
@@ -464,10 +444,7 @@ pub(super) fn compute_dominators(function: &SelectedFunction) -> Dominators {
     let mut pred_counts = vec![0u32; block_count];
     for block in &function.blocks {
         let Ok(offset) = u32::try_from(succ_targets.len()) else {
-            return Dominators {
-                dom_tin: Vec::new(),
-                dom_tout: Vec::new(),
-            };
+            return Dominators { euler: Vec::new() };
         };
         succ_offsets.push(offset);
         for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
@@ -482,10 +459,7 @@ pub(super) fn compute_dominators(function: &SelectedFunction) -> Dominators {
         }
     }
     let Ok(total_edges) = u32::try_from(succ_targets.len()) else {
-        return Dominators {
-            dom_tin: Vec::new(),
-            dom_tout: Vec::new(),
-        };
+        return Dominators { euler: Vec::new() };
     };
     succ_offsets.push(total_edges);
 

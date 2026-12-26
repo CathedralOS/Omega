@@ -1746,22 +1746,24 @@ pub(crate) fn push_scratch(
 // pointer offsets). Cleared automatically on block change (`sync_block`) and
 // on any call or atomic fence in `Builder::emit` so temporary address
 // registers never leak across blocks or extend live ranges across calls.
+#[derive(Clone, Copy)]
+enum BlockAddressEntry {
+    ScaledIndex(VirtualRegisterId, u64, VirtualRegisterId),
+    IndexedAddress(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId),
+    ScaledAddress(VirtualRegisterId, VirtualRegisterId, u64, VirtualRegisterId),
+    OffsetAddress(VirtualRegisterId, u32, VirtualRegisterId),
+}
+
 #[derive(Default)]
 pub(crate) struct BlockAddressTable {
     block: Option<SelectedBlockId>, // Active block; mismatch triggers `clear()`.
-    scaled_indices: Vec<(VirtualRegisterId, u64, VirtualRegisterId)>,
-    indexed_addresses: Vec<(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId)>,
-    scaled_addresses: Vec<(VirtualRegisterId, VirtualRegisterId, u64, VirtualRegisterId)>,
-    offset_addresses: Vec<(VirtualRegisterId, u32, VirtualRegisterId)>,
+    entries: Vec<BlockAddressEntry>,
 }
 
 impl BlockAddressTable {
     pub(crate) fn clear(&mut self) {
         self.block = None;
-        self.scaled_indices.clear();
-        self.indexed_addresses.clear();
-        self.scaled_addresses.clear();
-        self.offset_addresses.clear();
+        self.entries.clear();
     }
 
     fn sync_block(&mut self, block: Option<SelectedBlockId>) {
@@ -2330,12 +2332,19 @@ impl Builder<'_> {
         let block = self.open_block.map(|block| block.id);
         self.available_addresses.sync_block(block);
         self.available_addresses
-            .scaled_indices
+            .entries
             .iter()
-            .find(|(existing_index, existing_stride, _)| {
-                *existing_index == index && *existing_stride == stride
+            .find_map(|entry| match *entry {
+                BlockAddressEntry::ScaledIndex(existing_index, existing_stride, scaled)
+                    if existing_index == index && existing_stride == stride =>
+                {
+                    Some(scaled)
+                }
+                BlockAddressEntry::ScaledIndex(..)
+                | BlockAddressEntry::IndexedAddress(..)
+                | BlockAddressEntry::ScaledAddress(..)
+                | BlockAddressEntry::OffsetAddress(..) => None,
             })
-            .map(|(_, _, scaled)| *scaled)
     }
 
     pub(crate) fn record_scaled_index(
@@ -2348,8 +2357,8 @@ impl Builder<'_> {
         if block.is_some() {
             self.available_addresses.sync_block(block);
             self.available_addresses
-                .scaled_indices
-                .push((index, stride, scaled));
+                .entries
+                .push(BlockAddressEntry::ScaledIndex(index, stride, scaled));
         }
     }
 
@@ -2361,12 +2370,19 @@ impl Builder<'_> {
         let block = self.open_block.map(|block| block.id);
         self.available_addresses.sync_block(block);
         self.available_addresses
-            .indexed_addresses
+            .entries
             .iter()
-            .find(|(existing_base, existing_scaled, _)| {
-                *existing_base == base && *existing_scaled == scaled
+            .find_map(|entry| match *entry {
+                BlockAddressEntry::IndexedAddress(existing_base, existing_scaled, joined)
+                    if existing_base == base && existing_scaled == scaled =>
+                {
+                    Some(joined)
+                }
+                BlockAddressEntry::ScaledIndex(..)
+                | BlockAddressEntry::IndexedAddress(..)
+                | BlockAddressEntry::ScaledAddress(..)
+                | BlockAddressEntry::OffsetAddress(..) => None,
             })
-            .map(|(_, _, joined)| *joined)
     }
 
     pub(crate) fn record_indexed_address(
@@ -2379,8 +2395,8 @@ impl Builder<'_> {
         if block.is_some() {
             self.available_addresses.sync_block(block);
             self.available_addresses
-                .indexed_addresses
-                .push((base, scaled, joined));
+                .entries
+                .push(BlockAddressEntry::IndexedAddress(base, scaled, joined));
         }
     }
 
@@ -2393,12 +2409,25 @@ impl Builder<'_> {
         let block = self.open_block.map(|block| block.id);
         self.available_addresses.sync_block(block);
         self.available_addresses
-            .scaled_addresses
+            .entries
             .iter()
-            .find(|(existing_base, existing_index, existing_stride, _)| {
-                *existing_base == base && *existing_index == index && *existing_stride == stride
+            .find_map(|entry| match *entry {
+                BlockAddressEntry::ScaledAddress(
+                    existing_base,
+                    existing_index,
+                    existing_stride,
+                    joined,
+                ) if existing_base == base
+                    && existing_index == index
+                    && existing_stride == stride =>
+                {
+                    Some(joined)
+                }
+                BlockAddressEntry::ScaledIndex(..)
+                | BlockAddressEntry::IndexedAddress(..)
+                | BlockAddressEntry::ScaledAddress(..)
+                | BlockAddressEntry::OffsetAddress(..) => None,
             })
-            .map(|(_, _, _, joined)| *joined)
     }
 
     pub(crate) fn record_scaled_address(
@@ -2412,8 +2441,10 @@ impl Builder<'_> {
         if block.is_some() {
             self.available_addresses.sync_block(block);
             self.available_addresses
-                .scaled_addresses
-                .push((base, index, stride, joined));
+                .entries
+                .push(BlockAddressEntry::ScaledAddress(
+                    base, index, stride, joined,
+                ));
         }
     }
 
@@ -2425,12 +2456,19 @@ impl Builder<'_> {
         let block = self.open_block.map(|block| block.id);
         self.available_addresses.sync_block(block);
         self.available_addresses
-            .offset_addresses
+            .entries
             .iter()
-            .find(|(existing_base, existing_offset, _)| {
-                *existing_base == base && *existing_offset == byte_offset
+            .find_map(|entry| match *entry {
+                BlockAddressEntry::OffsetAddress(existing_base, existing_offset, address)
+                    if existing_base == base && existing_offset == byte_offset =>
+                {
+                    Some(address)
+                }
+                BlockAddressEntry::ScaledIndex(..)
+                | BlockAddressEntry::IndexedAddress(..)
+                | BlockAddressEntry::ScaledAddress(..)
+                | BlockAddressEntry::OffsetAddress(..) => None,
             })
-            .map(|(_, _, address)| *address)
     }
 
     pub(crate) fn record_offset_address(
@@ -2443,8 +2481,8 @@ impl Builder<'_> {
         if block.is_some() {
             self.available_addresses.sync_block(block);
             self.available_addresses
-                .offset_addresses
-                .push((base, byte_offset, address));
+                .entries
+                .push(BlockAddressEntry::OffsetAddress(base, byte_offset, address));
         }
     }
 
