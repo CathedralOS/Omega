@@ -3218,7 +3218,7 @@ public machine test_mutable_view_moves_into_one_member(
     let arg: |eng_paths|::StructArgRead = |eng_paths|::eval_structural_argument(@mutable reader, @bufs.semantic[..], @types[..], @bufs.vm);
     require_ok(arg.status == |codec|::CODEC_OK && arg.binding.kind == |st|::PLACE_HOME);
     require_ok(arg.binding.root_id == backing && arg.binding.type_id == 34 && arg.binding.access == |tags|::ACCESS_MUTABLE_BORROW);
-    require_ok(arg.binding.path.len == 1 && |st|::starts_with_index(arg.binding.path) && arg.binding.path.id0 == 5);
+    require_ok(arg.binding.path.len == 1 && |st|::starts_with_index(arg.binding.path) && arg.binding.path.ids[0] == 5);
     require_ok(|st|::frame_set_scalar(@mutable bufs.vm, 1, |vals|::u64_val(4)));
     reader.offset = 0;
     require_ok(|eng_paths|::eval_structural_argument(@mutable reader, @bufs.semantic[..], @types[..], @bufs.vm).status != |codec|::CODEC_OK);
@@ -4549,9 +4549,11 @@ machine check_view_call(
                     match project {
                         true -> {
                             require_ok(arg.binding.kind == |st|::PLACE_HOME && arg.binding.path.len == 1);
-                            require_ok(|st|::starts_with_index(arg.binding.path) && arg.binding.path.id0 == segment.u64_a);
+                            require_ok(|st|::starts_with_index(arg.binding.path) && arg.binding.path.ids[0] == segment.u64_a);
                         },
-                        false -> { require_ok(arg.binding.kind == |st|::PLACE_ELEM_VIEW && arg.binding.len == 2); }
+                        false -> {
+                            require_ok(arg.binding.kind == |st|::PLACE_ELEM_VIEW && arg.binding.len == 2);
+                        }
                     };
                 }
             }
@@ -8433,17 +8435,36 @@ public machine test_path_key_overflow_and_rejected_segments(
     satisfies EngineTests::ops_safety
     terminates?
     crashes? Trap {
-    let depth8: |st|::PathKey = append_field_chain(|st|::empty_path(), 8u64, 1u64);
-    require_ok(|st|::path_is_valid(@depth8) && depth8.len == 8u8);
-    let overflowed: |st|::PathKey = |st|::path_append(depth8, |st|::SEG_KIND_FIELD, 9u64);
+    let first: |st|::PathKey = append_field_chain(|st|::empty_path(), 8, 1);
+    let tail: |st|::PathKey = append_field_chain(|st|::empty_path(), 7, 9);
+    let parent: |st|::PathKey = |st|::path_concat_loop(first, tail, 0);
+    let leaf: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_INDEX, |st|::MAX_U64);
+    let sibling: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_INDEX, 4294967295);
+    let other: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_CASE, |st|::MAX_U64);
+    require_ok(|st|::path_is_valid(@leaf) && leaf.len as u64 == |st|::MAX_PATH_DEPTH);
+    require_ok(!|st|::path_equal_ref(@leaf, @sibling) && !|st|::path_equal_ref(@leaf, @other));
+    require_ok(|st|::has_prefix_ref(@leaf, @parent) && !|st|::has_prefix_ref(@parent, @leaf));
+    |st|::reset_interpreter_state(@mutable bufs.vm);
+    require_ok(|st|::cell_set(@mutable bufs.vm, 1, leaf, |vals|::u64_val(77)));
+    require_ok(|st|::cell_set(@mutable bufs.vm, 1, sibling, |vals|::u64_val(33)));
+    require_ok(|st|::cell_get(@bufs.vm, 1, leaf).val.lo == 77);
+    require_ok(|st|::cell_get(@bufs.vm, 1, sibling).val.lo == 33);
+    require_ok(!|st|::cell_get(@bufs.vm, 1, other).found);
+    let from: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_FIELD, 1);
+    let to: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_FIELD, 42);
+    let rebased: |st|::PathKey = |st|::path_concat_loop(to, leaf, 1);
+    require_ok(|st|::copy_subtree_cells(@mutable bufs.vm, 1, from, 2, to));
+    require_ok(|st|::cell_get(@bufs.vm, 2, rebased).val.lo == 77);
+    require_ok(!|st|::cell_get(@bufs.vm, 2, leaf).found);
+    require_ok(!|st|::copy_subtree_cells(@mutable bufs.vm, 1, from, 3, first));
+    require_ok(!|st|::cell_get(@bufs.vm, 3, first).found);
+    let overflowed: |st|::PathKey = |st|::path_append(leaf, |st|::SEG_KIND_FIELD, 17);
     require_ok(!|st|::path_is_valid(@overflowed) && overflowed.len == |st|::PATH_OVERFLOW_LEN);
     require_ok(!|st|::path_equal_ref(@overflowed, @overflowed));
-    let depth5: |st|::PathKey = append_field_chain(|st|::empty_path(), 5u64, 1u64);
-    let depth4: |st|::PathKey = append_field_chain(|st|::empty_path(), 4u64, 10u64);
-    let concat_overflow: |st|::PathKey = |st|::path_concat_loop(depth5, depth4, 0u64);
+    let concat_overflow: |st|::PathKey = |st|::path_concat_loop(parent, tail, 0);
     require_ok(!|st|::path_is_valid(@concat_overflow));
-    require_ok(!|st|::path_has_prefix_ref_loop(@overflowed, @depth4, 0u64));
-    require_ok(!|st|::path_has_prefix_ref_loop(@depth8, @overflowed, 0u64));
+    require_ok(!|st|::has_prefix_ref(@overflowed, @first));
+    require_ok(!|st|::has_prefix_ref(@leaf, @overflowed));
 
     // Storage accessors fail closed on invalid paths.
     |st|::reset_interpreter_state(@mutable bufs.vm);
@@ -8456,7 +8477,7 @@ public machine test_path_key_overflow_and_rejected_segments(
     require_ok(!|st|::mark_projected_released(@mutable bufs.vm, 1u64, overflowed));
     require_ok(!|st|::mark_decomposed(@mutable bufs.vm, 1u64, overflowed));
 
-    // eval_structural_path rejects FixedByteRange (4), RepresentationView (8), AllElements (10), and depth > 8.
+    // eval_structural_path rejects FixedByteRange (4), RepresentationView (8), AllElements (10), and paths beyond the structural segment window.
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
     _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 4u8, u64_a: 0u64, u64_b: 4u64,.. });
@@ -8503,8 +8524,8 @@ public machine test_path_key_overflow_and_rejected_segments(
     require_ok(all_elems_res.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && !|st|::path_is_valid(@all_elems_res.path));
 
     writer.offset = 0u64;
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 9u32);
-    write_nine_field_segs(@mutable writer, @mutable bufs.semantic[..], 9u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 17u32);
+    write_field_segs(@mutable writer, @mutable bufs.semantic[..], 17u64);
     let deep_end: u64 = writer.offset;
     require_ok(deep_end <= 4096u64);
     seg_reader.offset = 0u64;
@@ -8517,7 +8538,7 @@ public machine test_path_key_overflow_and_rejected_segments(
     );
     require_ok(deep_res.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && !|st|::path_is_valid(@deep_res.path));
 
-    machine write_nine_field_segs(
+    machine write_field_segs(
         out: @mutable |wire|::WireWriter,
         buffer: @mutable [u8],
         remaining: u64
@@ -8527,7 +8548,7 @@ public machine test_path_key_overflow_and_rejected_segments(
             true -> {},
             false -> {
                 _ = |places|::encode_path_segment(out, buffer, |places|::StructuralPathSeg { tag: 1u8, u64_a: remaining,.. });
-                write_nine_field_segs(out, buffer, remaining - 1u64)
+                write_field_segs(out, buffer, remaining - 1u64)
             }
         }
     }

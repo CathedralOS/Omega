@@ -48,7 +48,10 @@ public const MAX_STDIN_BUF: u64 = 4096u64;
 public const MAX_HOST_ADAPTERS: u64 = 64u64;
 public const MAX_CLEANUP_SPILL: u64 = 128u64;
 public const MAX_TRACKED_PATHS: u64 = 256u64;
-public const MAX_PATH_DEPTH: u64 = 8u64;
+// Match the canonical structural segment window in operation_encoding.omg.
+// Four bits per kind fit the entire window in one word. Keep identities
+// full width, including runtime indices and case identities.
+public const MAX_PATH_DEPTH: u64 = 16u64;
 public const PATH_OVERFLOW_LEN: u8 = 255u8;
 
 public const CLEANUP_NONE: u8 = 0u8;
@@ -89,17 +92,8 @@ public const SEG_KIND_CASE_FIELD: u8 = 4u8;
 
 public data PathKey [copy] {
     len: u8;
-    // One byte per segment; `PATH_OVERFLOW_LEN` (255) marks an overflowed/invalid
-    // path so depth > MAX_PATH_DEPTH fails closed instead of aliasing an ancestor.
     tags: u64;
-    id0: u64;
-    id1: u64;
-    id2: u64;
-    id3: u64;
-    id4: u64;
-    id5: u64;
-    id6: u64;
-    id7: u64;
+    ids: [u64; 16];
 }
 
 public data ArrayShape [copy] {
@@ -1943,78 +1937,35 @@ machine path_tag(
     index: u64
 ) -> u8
     requires index < MAX_PATH_DEPTH {
-    (|vals|::wshr64(tags, ((index * 8u64) & 63u64) as u8) & 255u64) as u8
+    (|vals|::wshr64(tags, (index * 4) as u8) & 15u64) as u8
 }
 
 machine path_id_at(
     path: @PathKey,
     index: u64
 ) -> u64 {
-    match index {
-        0u64 -> path.id0,
-        1u64 -> path.id1,
-        2u64 -> path.id2,
-        3u64 -> path.id3,
-        4u64 -> path.id4,
-        5u64 -> path.id5,
-        6u64 -> path.id6,
-        7u64 -> path.id7,
-        _ -> 0u64
+    match index < path.ids.length {
+        true -> path.ids[index],
+        false -> 0u64
     }
 }
 
-machine path_set_id(
-    path: @mutable PathKey,
-    index: u64,
-    seg_id: u64
+machine push_segment(
+    out: @mutable PathKey,
+    tag: u8,
+    id: u64
 ) {
-    match index < 4u64 {
-        true ->
-            match index < 2u64 {
-                true ->
-                    match index == 0u64 {
-                        true -> {
-                            path.id0 = seg_id;
-                        },
-                        false -> {
-                            path.id1 = seg_id;
-                        }
-                    },
-                false ->
-                    match index == 2u64 {
-                        true -> {
-                            path.id2 = seg_id;
-                        },
-                        false -> {
-                            path.id3 = seg_id;
-                        }
-                    }
-            },
-        false ->
-            match index < 6u64 {
-                true ->
-                    match index == 4u64 {
-                        true -> {
-                            path.id4 = seg_id;
-                        },
-                        false -> {
-                            path.id5 = seg_id;
-                        }
-                    },
-                false ->
-                    match index == 6u64 {
-                        true -> {
-                            path.id6 = seg_id;
-                        },
-                        false ->
-                            match index == 7u64 {
-                                true -> {
-                                    path.id7 = seg_id;
-                                },
-                                false -> {}
-                            }
-                    }
-            }
+    let index: u64 = out.len as u64;
+    transition index < MAX_PATH_DEPTH && index < out.ids.length && tag >= SEG_KIND_FIELD && tag <= SEG_KIND_CASE_FIELD {
+        false -> {
+            out.len = PATH_OVERFLOW_LEN;
+        },
+        true -> {
+            let shift: u8 = (index * 4) as u8;
+            out.tags = (out.tags & ~|vals|::wshl64(15u64, shift)) | |vals|::wshl64(tag as u64, shift);
+            out.ids[index] = id;
+            out.len = (index + 1) as u8;
+        }
     }
 }
 
@@ -2028,7 +1979,7 @@ public machine single_seg_path(
     seg_tag: u8,
     seg_id: u64
 ) -> PathKey {
-    PathKey { len: 1u8, tags: seg_tag as u64, id0: seg_id, .. }
+    path_append(empty_path(), seg_tag, seg_id)
 }
 
 public machine invalid_path(
@@ -2047,18 +1998,9 @@ public machine path_append(
     seg_tag: u8,
     seg_id: u64
 ) -> PathKey {
-    let index: u64 = base.len as u64;
-    transition index < MAX_PATH_DEPTH {
-        false -> invalid_path(),
-        true -> {
-            mutable out: PathKey = base;
-            let shift: u8 = ((index * 8u64) & 63u64) as u8;
-            out.tags = (base.tags & ~|vals|::wshl64(255u64, shift)) | |vals|::wshl64(seg_tag as u64, shift);
-            path_set_id(@mutable out, index, seg_id);
-            out.len = base.len + 1u8;
-            out
-        }
-    }
+    mutable out: PathKey = base;
+    push_segment(@mutable out, seg_tag, seg_id);
+    out
 }
 
 public machine path_concat_loop(
@@ -2066,40 +2008,14 @@ public machine path_concat_loop(
     right: PathKey,
     index: u64
 ) -> PathKey
-    requires index <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - index {
+    requires index <= MAX_PATH_DEPTH {
     transition {
         !path_is_valid(@left) || !path_is_valid(@right) -> invalid_path(),
-        index >= (right.len as u64) || index >= MAX_PATH_DEPTH -> left,
-        index == 0u64 && left.len == 0u8 -> right,
+        index == 0 && left.len == 0 -> right,
         _ -> {
-            let appended: PathKey = path_append(left, path_tag(right.tags, index), path_id_at(@right, index));
-            match path_is_valid(@appended) {
-                false -> invalid_path(),
-                true -> path_concat_loop(appended, right, index + 1u64)
-            }
-        }
-    }
-}
-
-public machine path_equal_loop(
-    left: PathKey,
-    right: PathKey,
-    index: u64
-) -> bool8
-    requires index <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - index {
-    transition !path_is_valid(@left) || !path_is_valid(@right) || left.len != right.len {
-        true -> false,
-        false -> {
-            transition index >= (left.len as u64) || index >= MAX_PATH_DEPTH {
-                true -> true,
-                false ->
-                    match path_tag(left.tags, index) == path_tag(right.tags, index) && path_id_at(@left, index) == path_id_at(@right, index) {
-                        false -> false,
-                        true -> path_equal_loop(left, right, index + 1u64)
-                    }
-            }
+            mutable out: PathKey = left;
+            path_append_suffix_in_place(@mutable out, @right, index);
+            out
         }
     }
 }
@@ -2107,16 +2023,37 @@ public machine path_equal_loop(
 machine path_tag_mask(
     len: u8
 ) -> u64 {
-    match len {
-        0u8 -> 0u64,
-        1u8 -> 255u64,
-        2u8 -> 65535u64,
-        3u8 -> 16777215u64,
-        4u8 -> 4294967295u64,
-        5u8 -> 1099511627775u64,
-        6u8 -> 281474976710655u64,
-        7u8 -> 72057594037927935u64,
-        _ -> MAX_U64
+    match (len as u64) < MAX_PATH_DEPTH {
+        true -> |vals|::wshl64(1u64, ((len as u64) * 4) as u8) -| 1u64,
+        false -> MAX_U64
+    }
+}
+
+machine same_ids(
+    full: @PathKey,
+    prefix: @PathKey,
+    index: u64
+) -> bool8
+    requires index <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - index {
+    transition {
+        index >= (prefix.len as u64) -> true,
+        index >= MAX_PATH_DEPTH || index >= full.ids.length || index >= prefix.ids.length -> false,
+        full.ids[index] != prefix.ids[index] -> false,
+        _ -> same_ids(full, prefix, index + 1)
+    }
+}
+
+machine has_prefix_ref(
+    path: @PathKey,
+    prefix: @PathKey
+) -> bool8 {
+    transition {
+        !path_is_valid(path) || path.len < prefix.len -> false,
+        prefix.len == 0 -> true,
+        ((path.tags ^ prefix.tags) & path_tag_mask(prefix.len)) != 0 || path.ids[0] != prefix.ids[0] -> false,
+        prefix.len == 1 -> true,
+        _ -> same_ids(path, prefix, 1)
     }
 }
 
@@ -2124,33 +2061,7 @@ public machine path_equal_ref(
     left: @PathKey,
     right: @PathKey
 ) -> bool8 {
-    transition path_is_valid(left) && path_is_valid(right) && left.len == right.len {
-        false -> false,
-        true -> {
-            let mask: u64 = path_tag_mask(left.len);
-            transition (left.tags & mask) == (right.tags & mask) {
-                false -> false,
-                true ->
-                    match left.len {
-                        0u8 -> true,
-                        1u8 -> left.id0 == right.id0,
-                        2u8 -> left.id0 == right.id0 && left.id1 == right.id1,
-                        3u8 -> left.id0 == right.id0 && left.id1 == right.id1 && left.id2 == right.id2,
-                        4u8 -> left.id0 == right.id0 && left.id1 == right.id1 && left.id2 == right.id2 && left.id3 == right.id3,
-                        5u8 -> left.id0 == right.id0 && left.id1 == right.id1 && left.id2 == right.id2 && left.id3 == right.id3 && left.id4 == right.id4,
-                        6u8 ->
-                            left.id0 == right.id0 && left.id1 == right.id1 && left.id2 == right.id2 && left.id3 == right.id3 && left.id4 == right.id4
-                                && left.id5 == right.id5,
-                        7u8 ->
-                            left.id0 == right.id0 && left.id1 == right.id1 && left.id2 == right.id2 && left.id3 == right.id3 && left.id4 == right.id4
-                                && left.id5 == right.id5 && left.id6 == right.id6,
-                        _ ->
-                            left.id0 == right.id0 && left.id1 == right.id1 && left.id2 == right.id2 && left.id3 == right.id3 && left.id4 == right.id4
-                                && left.id5 == right.id5 && left.id6 == right.id6 && left.id7 == right.id7
-                    }
-            }
-        }
-    }
+    left.len == right.len && has_prefix_ref(left, right)
 }
 
 public machine path_equal(
@@ -2987,44 +2898,27 @@ machine hash_root_path(
     mask: u64
 ) -> u64
     ensures result <= mask {
-    let limit: u64 = match (path.len as u64) <= MAX_PATH_DEPTH {
-        true -> path.len as u64,
-        false -> MAX_PATH_DEPTH
-    };
-    let h0: u64 = mix_u64_limbs(mix_u64_limbs(0u64, root_id), path.tags ^ (limit << 8u64));
-    let h: u64 = match limit {
-        0u64 -> h0,
-        1u64 -> mix_u64_limbs(h0, path.id0),
-        2u64 -> mix_u64_limbs(mix_u64_limbs(h0, path.id0), path.id1),
-        3u64 -> mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(h0, path.id0), path.id1), path.id2),
-        4u64 -> mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(h0, path.id0), path.id1), path.id2), path.id3),
-        5u64 -> mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(h0, path.id0), path.id1), path.id2), path.id3), path.id4),
-        6u64 ->
-            mix_u64_limbs(
-                mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(h0, path.id0), path.id1), path.id2), path.id3), path.id4),
-                path.id5
-            ),
-        7u64 ->
-            mix_u64_limbs(
-                mix_u64_limbs(
-                    mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(h0, path.id0), path.id1), path.id2), path.id3), path.id4),
-                    path.id5
-                ),
-                path.id6
-            ),
-        _ ->
-            mix_u64_limbs(
-                mix_u64_limbs(
-                    mix_u64_limbs(
-                        mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(mix_u64_limbs(h0, path.id0), path.id1), path.id2), path.id3), path.id4),
-                        path.id5
-                    ),
-                    path.id6
-                ),
-                path.id7
-            )
+    let tags: u64 = path.tags & path_tag_mask(path.len);
+    let seed: u64 = mix_u64_limbs(mix_u64_limbs(0u64, root_id), tags ^ ((path.len as u64) << 8u64));
+    let h: u64 = match path.len {
+        0 -> seed,
+        1 -> mix_u64_limbs(seed, path.ids[0]),
+        _ -> hash_ids(path, seed, 0)
     };
     h & mask
+
+    machine hash_ids(
+        path: @PathKey,
+        seed: u64,
+        index: u64
+    ) -> u64
+        requires index <= path.ids.length
+        terminates by path.ids.length - index {
+        transition index < (path.len as u64) && index < path.ids.length {
+            false -> seed,
+            true -> hash_ids(path, mix_u64_limbs(seed, path.ids[index]), index + 1)
+        }
+    }
 }
 
 machine cell_slot_place_loop(
@@ -4202,73 +4096,6 @@ public machine copy_arena_to_out(
     }
 }
 
-machine path_has_prefix_ref_loop(
-    full: @PathKey,
-    prefix: @PathKey,
-    index: u64
-) -> bool8
-    requires index <= MAX_PATH_DEPTH {
-    let plen: u8 = prefix.len;
-    let mask: u64 = path_tag_mask(plen);
-    transition !path_is_valid(full) || !path_is_valid(prefix) {
-        true -> false,
-        false -> {
-            transition index == 0u64 {
-                true ->
-                    match (full.tags & mask) == (prefix.tags & mask) {
-                        false -> false,
-                        true ->
-                            match plen {
-                                0u8 -> true,
-                                1u8 -> full.id0 == prefix.id0,
-                                2u8 -> full.id0 == prefix.id0 && full.id1 == prefix.id1,
-                                3u8 -> full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2,
-                                4u8 -> full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3,
-                                5u8 ->
-                                    full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3 && full.id4 == prefix.id4,
-                                6u8 ->
-                                    full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3 && full.id4 == prefix.id4
-                                        && full.id5 == prefix.id5,
-                                7u8 ->
-                                    full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3 && full.id4 == prefix.id4
-                                        && full.id5 == prefix.id5 && full.id6 == prefix.id6,
-                                _ ->
-                                    full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3 && full.id4 == prefix.id4
-                                        && full.id5 == prefix.id5 && full.id6 == prefix.id6 && full.id7 == prefix.id7
-                            }
-                    },
-                false -> path_has_prefix_tail(full, prefix, index)
-            }
-        }
-    }
-
-    machine path_has_prefix_tail(
-        full: @PathKey,
-        prefix: @PathKey,
-        cursor: u64
-    ) -> bool8
-        requires cursor <= MAX_PATH_DEPTH
-        terminates by MAX_PATH_DEPTH - cursor {
-        transition cursor >= (prefix.len as u64) || cursor >= MAX_PATH_DEPTH {
-            true -> true,
-            false ->
-                match path_tag(full.tags, cursor) == path_tag(prefix.tags, cursor) && path_id_at(full, cursor) == path_id_at(prefix, cursor) {
-                    false -> false,
-                    true -> path_has_prefix_tail(full, prefix, cursor + 1u64)
-                }
-        }
-    }
-}
-
-machine path_has_prefix_loop(
-    full: PathKey,
-    prefix: PathKey,
-    index: u64
-) -> bool8
-    requires index <= MAX_PATH_DEPTH {
-    path_has_prefix_ref_loop(@full, @prefix, index)
-}
-
 // path_append stops at the last representable segment. A copy must
 // never collapse two distinct leaves onto that truncated prefix.
 machine fits_at_destination_ref(
@@ -4286,30 +4113,14 @@ machine path_append_suffix_in_place(
 )
     requires index <= MAX_PATH_DEPTH
     terminates by MAX_PATH_DEPTH - index {
-    transition dst.len > MAX_PATH_DEPTH || !path_is_valid(full) {
-        true -> {
+    transition {
+        !path_is_valid(dst) || !path_is_valid(full) -> {
             dst.len = PATH_OVERFLOW_LEN;
         },
-        false -> {
-            transition index >= (full.len as u64) || index >= MAX_PATH_DEPTH {
-                true -> {},
-                false -> {
-                    let dst_index: u64 = dst.len as u64;
-                    match dst_index < MAX_PATH_DEPTH {
-                        true -> {
-                            let seg_tag: u8 = path_tag(full.tags, index);
-                            let shift: u8 = ((dst_index * 8u64) & 63u64) as u8;
-                            dst.tags = (dst.tags & ~|vals|::wshl64(255u64, shift)) | |vals|::wshl64(seg_tag as u64, shift);
-                            path_set_id(dst, dst_index, path_id_at(full, index));
-                            dst.len = (dst_index + 1u64) as u8;
-                            path_append_suffix_in_place(dst, full, index + 1u64)
-                        },
-                        false -> {
-                            dst.len = PATH_OVERFLOW_LEN;
-                        }
-                    }
-                }
-            }
+        index >= (full.len as u64) || index >= MAX_PATH_DEPTH -> {},
+        _ -> {
+            push_segment(dst, path_tag(full.tags, index), path_id_at(full, index));
+            path_append_suffix_in_place(dst, full, index + 1)
         }
     }
 }
@@ -4327,7 +4138,7 @@ machine find_next_root_cell(
     transition index >= end {
         true -> end,
         false ->
-            match cells[index].root_id == src_root && cells[index].path.len >= src_prefix.len && path_has_prefix_ref_loop(@cells[index].path, src_prefix, 0u64) {
+            match cells[index].root_id == src_root && has_prefix_ref(@cells[index].path, src_prefix) {
                 true -> index,
                 false -> find_next_root_cell(cells, src_root, src_prefix, index + 1u64, end)
             }
@@ -4417,7 +4228,7 @@ machine has_prefix(
     path: PathKey,
     prefix: PathKey
 ) -> bool8 {
-    path.len >= prefix.len && path_has_prefix_loop(path, prefix, 0)
+    has_prefix_ref(@path, @prefix)
 }
 
 // The callee can append cells to an older root through a mutable
@@ -4439,13 +4250,6 @@ machine contains_root(
         roots[index] == root -> true,
         _ -> contains_root(roots, root, index + 1)
     }
-}
-
-machine has_prefix_ref(
-    path: @PathKey,
-    prefix: @PathKey
-) -> bool8 {
-    path.len >= prefix.len && path_has_prefix_ref_loop(path, prefix, 0u64)
 }
 
 machine retires_ref(
@@ -5397,7 +5201,7 @@ machine find_next_root_case(
     transition idx >= end {
         true -> end,
         false ->
-            match cases[idx].root_id == src_root && cases[idx].path.len >= src_prefix.len && path_has_prefix_ref_loop(@cases[idx].path, src_prefix, 0u64) {
+            match cases[idx].root_id == src_root && has_prefix_ref(@cases[idx].path, src_prefix) {
                 true -> idx,
                 false -> find_next_root_case(cases, src_root, src_prefix, idx + 1u64, end)
             }
@@ -7743,7 +7547,7 @@ public machine copy_projected_element(
     destination: u64
 ) -> bool8
     reaches |vmem|::OsPageMemory {
-    let index: u64 = path.id0;
+    let index: u64 = path.ids[0];
     transition {
         source.kind != PLACE_ELEM_VIEW || path.len != 1u8 || !starts_with_index(path) -> false,
         index >= source.len || source.offset > |bs_store|::U64_MAX_VALUE - index || vm.next_root_id == |bs_store|::U64_MAX_VALUE -> false,
@@ -8426,11 +8230,7 @@ machine find_next_root_view(
     transition cursor >= end {
         true -> end,
         false ->
-            match views[cursor].root_id == src_root && views[cursor].path.len >= src_prefix.len && path_has_prefix_ref_loop(
-                    @views[cursor].path,
-                    src_prefix,
-                    0u64
-                ) {
+            match views[cursor].root_id == src_root && has_prefix_ref(@views[cursor].path, src_prefix) {
                 true -> cursor,
                 false -> find_next_root_view(views, src_root, src_prefix, cursor + 1u64, end)
             }
@@ -9717,7 +9517,7 @@ machine try_update_single_byte_field_from_slot(
     let views_mut: @mutable [ByteFieldCell] = |dyn|::as_mut_slice::<ByteFieldCell>(@mutable vm.byte_fields);
     let places_ro: @[PlaceSlot] = opt_as_slice::<PlaceSlot>(@vm.places);
     transition count == 1u64 && count <= views_mut.length && src_place_slot < places_ro.length && views_mut[0u64].root_id == root_id && views_mut[0u64].path.len == 1u8
-            && (views_mut[0u64].path.tags & 255u64) == (SEG_KIND_FIELD as u64) && views_mut[0u64].path.id0 == field_ident {
+            && (views_mut[0u64].path.tags & 15u64) == (SEG_KIND_FIELD as u64) && views_mut[0u64].path.ids[0] == field_ident {
         true -> {
             views_mut[0u64].binding = places_ro[src_place_slot].binding;
             vm.byte_field_mutation_epoch = vm.byte_field_mutation_epoch +% 1u64;
@@ -9765,8 +9565,8 @@ machine cell_find_single_field_loop(
     transition index >= end {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match cells[index].root_id == root_id && cells[index].path.len == 1u8 && (cells[index].path.tags & 255u64) == (SEG_KIND_FIELD as u64)
-                    && cells[index].path.id0 == field_ident {
+            match cells[index].root_id == root_id && cells[index].path.len == 1u8 && (cells[index].path.tags & 15u64) == (SEG_KIND_FIELD as u64)
+                    && cells[index].path.ids[0] == field_ident {
                 true -> IndexLookupResult { found: true, index: index },
                 false -> cell_find_single_field_loop(cells, root_id, field_ident, index + 1u64, end)
             }
@@ -9792,8 +9592,8 @@ machine cell_probe_single_field_loop(
                 false -> IndexLookupResult { found: false, index: 0u64 },
                 true -> {
                     let candidate: u64 = encoded - 1u64;
-                    match candidate < count && cells[candidate].root_id == root_id && cells[candidate].path.len == 1u8 && (cells[candidate].path.tags & 255u64) == (SEG_KIND_FIELD as u64)
-                            && cells[candidate].path.id0 == field_ident {
+                    match candidate < count && cells[candidate].root_id == root_id && cells[candidate].path.len == 1u8 && (cells[candidate].path.tags & 15u64) == (SEG_KIND_FIELD as u64)
+                            && cells[candidate].path.ids[0] == field_ident {
                         true -> IndexLookupResult { found: true, index: candidate },
                         false -> {
                             let next_pos: u64 = (slot_pos + 1u64) & (slots.length - 1u64);
@@ -9915,8 +9715,8 @@ machine byte_field_find_single_field_loop(
     transition index >= end {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match views[index].root_id == root_id && views[index].path.len == 1u8 && (views[index].path.tags & 255u64) == (SEG_KIND_FIELD as u64)
-                    && views[index].path.id0 == field_ident {
+            match views[index].root_id == root_id && views[index].path.len == 1u8 && (views[index].path.tags & 15u64) == (SEG_KIND_FIELD as u64)
+                    && views[index].path.ids[0] == field_ident {
                 true -> IndexLookupResult { found: true, index: index },
                 false -> byte_field_find_single_field_loop(views, root_id, field_ident, index + 1u64, end)
             }
@@ -9942,8 +9742,8 @@ machine byte_field_probe_single_field_loop(
                 false -> IndexLookupResult { found: false, index: 0u64 },
                 true -> {
                     let candidate: u64 = encoded - 1u64;
-                    match candidate < count && views[candidate].root_id == root_id && views[candidate].path.len == 1u8 && (views[candidate].path.tags & 255u64) == (SEG_KIND_FIELD as u64)
-                            && views[candidate].path.id0 == field_ident {
+                    match candidate < count && views[candidate].root_id == root_id && views[candidate].path.len == 1u8 && (views[candidate].path.tags & 15u64) == (SEG_KIND_FIELD as u64)
+                            && views[candidate].path.ids[0] == field_ident {
                         true -> IndexLookupResult { found: true, index: candidate },
                         false -> {
                             let next_pos: u64 = (slot_pos + 1u64) & (slots.length - 1u64);
