@@ -15,6 +15,7 @@ use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::element_views::ElementView;
 use crate::storage::element_views::representation::RepresentationView;
+use crate::storage::flat_ordered_map::FlatOrderedMap;
 use crate::storage::primitive_storage::{
     PrimitiveLoan, PrimitiveStorage, PrimitiveStorageEndpoint, RepresentationByte,
 };
@@ -48,11 +49,6 @@ pub(crate) enum CoreResidentPayload {
     },
 }
 
-pub(crate) struct CoreResidentCell {
-    pub(crate) address: u64,
-    pub(crate) payload: CoreResidentPayload,
-}
-
 pub(crate) struct CoreBackingRegion {
     pub(crate) base: u64,
     pub(crate) byte_length: u64,
@@ -63,7 +59,7 @@ pub(crate) struct CoreBackingRegion {
 pub(crate) struct CoreResidentStorage {
     next_stack_base: u64,
     regions: Vec<CoreBackingRegion>,
-    cells: Vec<CoreResidentCell>,
+    cells: FlatOrderedMap<u64, CoreResidentPayload>,
 }
 
 impl Default for CoreResidentStorage {
@@ -71,7 +67,7 @@ impl Default for CoreResidentStorage {
         Self {
             next_stack_base: STACK_REGION_BASE_START,
             regions: Vec::new(),
-            cells: Vec::new(),
+            cells: FlatOrderedMap::new(),
         }
     }
 }
@@ -81,8 +77,8 @@ impl CoreResidentStorage {
         &self,
         retained: &mut crate::storage::structural_storage::RetainedStorage,
     ) {
-        for cell in &self.cells {
-            match &cell.payload {
+        for (_, cell) in self.cells.iter() {
+            match cell {
                 CoreResidentPayload::Structural { value, .. } => retained.value(value),
                 CoreResidentPayload::Scalar { home, .. } => retained.place_ref(home),
             }
@@ -118,22 +114,43 @@ impl CoreResidentStorage {
         address: u64,
         payload: CoreResidentPayload,
     ) -> Result<(), TerminalInterpretError> {
-        if self.cells.iter().any(|cell| cell.address == address) {
-            return Err(TerminalInterpretError::ContentTransformationMismatch(
-                "core resident address is already occupied",
-            ));
-        }
-        self.cells.push(CoreResidentCell { address, payload });
+        self.cells.insert_vacant(
+            address,
+            payload,
+            || {
+                TerminalInterpretError::ContentTransformationMismatch(
+                    "core resident address is already occupied",
+                )
+            },
+            || Ok(()),
+        )?;
         Ok(())
     }
 
-    fn get_cell(&self, address: u64) -> Option<&CoreResidentCell> {
-        self.cells.iter().find(|cell| cell.address == address)
+    fn get_cell(&self, address: u64) -> Option<&CoreResidentPayload> {
+        self.cells.get(&address)
     }
 
-    fn take_cell(&mut self, address: u64) -> Option<CoreResidentCell> {
-        let index = self.cells.iter().position(|cell| cell.address == address)?;
-        Some(self.cells.swap_remove(index))
+    fn take_cell(&mut self, address: u64) -> Option<CoreResidentPayload> {
+        self.cells.remove(&address)
+    }
+
+    fn occupied(&self, base: u64, end: u64) -> bool {
+        self.cells.range(base..end).next().is_some()
+    }
+
+    // The caller has checked both endpoints and disjointness before copying bytes.
+    fn rebase_cells(&mut self, base: u64, end: u64, destination: u64) {
+        let addresses: Vec<_> = self
+            .cells
+            .range(base..end)
+            .map(|(&address, _)| address)
+            .collect();
+        for address in addresses {
+            if let Some(payload) = self.cells.remove(&address) {
+                self.cells.insert(destination + (address - base), payload);
+            }
+        }
     }
 
     pub(crate) fn clear_cells_in_range(
@@ -142,8 +159,7 @@ impl CoreResidentStorage {
         byte_length: u64,
     ) -> Result<(), TerminalInterpretError> {
         let end = base.checked_add(byte_length).ok_or(malformed())?;
-        self.cells
-            .retain(|cell| cell.address < base || cell.address >= end);
+        self.cells.remove_matching_in_range(base..end, |_, _| true);
         Ok(())
     }
 }
@@ -441,7 +457,7 @@ impl TerminalExecution<'_> {
                 value: resident_value,
                 structural_type: value_type,
                 ..
-            } = &cell.payload
+            } = cell
             else {
                 return Err(malformed());
             };
@@ -796,7 +812,7 @@ impl TerminalExecution<'_> {
 
         let mut storage = ConstructorStorage::new(self.account.as_ref());
         if let Some(cell) = self.core_residents.take_cell(addr) {
-            match cell.payload {
+            match cell {
                 CoreResidentPayload::Scalar { home, .. } => {
                     let scalar_val = self.primitive_cell(&home)?.ok_or(malformed())?.read()?;
                     let field_endpoint = PrimitiveStorageEndpoint::ScalarField(
@@ -1035,7 +1051,7 @@ impl TerminalExecution<'_> {
         owner_place: PlaceId,
     ) -> Result<ReferenceReferent, TerminalInterpretError> {
         if let Some(cell) = self.core_residents.get_cell(addr) {
-            return match &cell.payload {
+            return match cell {
                 CoreResidentPayload::Structural { value, .. } => {
                     Ok(ReferenceReferent::from_view(value.clone()))
                 }
@@ -1301,12 +1317,7 @@ impl TerminalExecution<'_> {
             ));
         };
         let end = base.checked_add(byte_length).ok_or(malformed())?;
-        if self
-            .core_residents
-            .cells
-            .iter()
-            .any(|cell| cell.address >= base && cell.address < end)
-        {
+        if self.core_residents.occupied(base, end) {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
                 "stack_backing_close refused because a live Resident still occupies the stack buffer",
             ));
@@ -1506,7 +1517,7 @@ impl TerminalExecution<'_> {
                             let CoreResidentPayload::Structural {
                                 value,
                                 structural_type,
-                            } = &cell.payload
+                            } = cell
                             else {
                                 return Err(TerminalInterpretError::ContentTransformationMismatch(
                                     "core resident borrow_slice expected structural cell payload",
@@ -1749,6 +1760,14 @@ impl TerminalExecution<'_> {
                     "core resident relocate source and destination regions overlap",
                 ));
             }
+            if self
+                .core_residents
+                .occupied(destination_address, destination_end)
+            {
+                return Err(TerminalInterpretError::ContentTransformationMismatch(
+                    "core resident relocate destination already contains a live Resident",
+                ));
+            }
             let len_usize = usize::try_from(byte_length).map_err(|_| malformed())?;
             let (src_alloc, src_offset) =
                 self.ensure_core_backing_region(source_address, byte_length)?;
@@ -1802,22 +1821,8 @@ impl TerminalExecution<'_> {
                     .ok_or(malformed())?;
                 target.copy_from_slice(&copied);
             }
-            // Shift any non-byte-representable cells residing in `[src, src_end)`.
-            if self
-                .core_residents
-                .cells
-                .iter()
-                .any(|cell| cell.address >= destination_address && cell.address < destination_end)
-            {
-                return Err(TerminalInterpretError::ContentTransformationMismatch(
-                    "core resident relocate destination already contains a live Resident",
-                ));
-            }
-            for cell in &mut self.core_residents.cells {
-                if cell.address >= source_address && cell.address < source_end {
-                    cell.address = destination_address + (cell.address - source_address);
-                }
-            }
+            self.core_residents
+                .rebase_cells(source_address, source_end, destination_address);
         }
         self.complete_zero_byte_core_resident_result(
             operation,
@@ -1864,5 +1869,41 @@ impl TerminalExecution<'_> {
         self.local_structural_identities
             .commit_cursor(identity_cursor);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scalar(id: u64) -> CoreResidentPayload {
+        CoreResidentPayload::Scalar {
+            home: StructuralRuntimePlace {
+                opaque_identity: id,
+                path: Vec::new(),
+            },
+            scalar_type: ScalarType::Boolean,
+        }
+    }
+
+    #[test]
+    fn resident_ranges_preserve_identities_and_exclusive_endpoints() {
+        let mut slots = CoreResidentStorage::default();
+        for i in (0..257).rev() {
+            slots.insert_cell(i * 8, scalar(i)).unwrap();
+        }
+        assert!(slots.insert_cell(512, scalar(777)).is_err());
+        slots.rebase_cells(512, 1536, 4096);
+        assert!(!slots.occupied(512, 1536));
+        assert!(slots.occupied(504, 513));
+        assert!(slots.occupied(1536, 1537));
+        assert!(
+            matches!(slots.take_cell(4096), Some(CoreResidentPayload::Scalar { home, .. }) if home.opaque_identity == 64)
+        );
+        assert!(!slots.occupied(4096, 4104));
+        slots.clear_cells_in_range(4104, 1008).unwrap();
+        assert!(!slots.occupied(4096, 5112));
+        assert!(slots.get_cell(5112).is_some());
+        assert!(slots.clear_cells_in_range(u64::MAX, 1).is_err());
     }
 }
