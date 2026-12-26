@@ -46,7 +46,9 @@ public machine resolve_static_argument(
                     };
                     let end: u64 = start + (path.count as u64);
                     let arguments: |rel|::PageHandleSpan = application.arguments;
-                    let current: bool8 = path.start.generation == handle.generation && (arguments.count == 0 || arguments.start.generation == handle.generation);
+                    let member: |rel|::PageHandle = application.member;
+                    let current: bool8 = path.start.generation == handle.generation && (arguments.count == 0 || arguments.start.generation == handle.generation)
+                        && (member.arena_index == 0u32 || member.generation == handle.generation);
                     transition current && first > 0 && start < end && end <= (tables.expressions.path_count as u64) && end <= tables.expressions.path_members.length {
                         false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                         true -> {
@@ -65,6 +67,12 @@ public machine resolve_static_argument(
                                     },
                                 false -> {}
                             };
+                            // Queue nested member arguments before outer arguments so the LIFO worklist visits outer arguments first.
+                            let max_member_depth: u64 = match (tables.expressions.static_count as u64) < MAX_STATIC_MEMBER_CHAIN_DEPTH {
+                                true -> tables.expressions.static_count as u64,
+                                false -> MAX_STATIC_MEMBER_CHAIN_DEPTH
+                            };
+                            enqueue_static_member_arguments(tables, member, handle.generation, owner, max_member_depth, stack, resolved);
                             |enqueue|::enqueue_rows(stack, arguments, tables.expressions.static_count, |primitives|::WORK_STATIC_ARGUMENT, owner, resolved);
                         }
                     }
@@ -76,6 +84,62 @@ public machine resolve_static_argument(
                     },
                 |exprs|::StaticMachineArgument::ConstLiteral -> {}
             }
+    }
+}
+
+const MAX_STATIC_MEMBER_CHAIN_DEPTH: u64 = 64u64;
+
+// Mirrors `#28559` `bodies/type_references.rs::resolve_static_machine_argument`:
+// walk chained `application.member` entries (e.g. `Packet<'a, u32>::Payload<Item>`)
+// and enqueue each member's static arguments without resolving the member name
+// itself against the caller's lexical scope. Fail closed on stale generations,
+// out-of-range handles, non-Name entries, or excessive/cyclic chains.
+machine enqueue_static_member_arguments(
+    tables: @|trees|::SyntaxTreeTables,
+    member: |rel|::PageHandle,
+    generation: u32,
+    owner: u32,
+    remaining_depth: u64,
+    stack: @mutable |primitives|::WorkStack,
+    resolved: @mutable |primitives|::ResolvedSyntaxSideTable
+)
+    terminates by remaining_depth {
+    transition {
+        member.arena_index == 0u32 || !|primitives|::is_ok(resolved) -> {},
+        remaining_depth == 0u64 -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+        _ -> {
+            let member_index: u64 = member.arena_index as u64;
+            transition member_index <= (tables.expressions.static_count as u64) && member_index <= tables.expressions.static_arguments.length
+                    && member.generation == generation {
+                false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                true ->
+                    match |exprs|::expr_static_arguments_get(@tables.expressions, member_index - 1u64) {
+                        |exprs|::StaticMachineArgument::Name { application as member_app,.. } -> {
+                            let sub_args: |rel|::PageHandleSpan = member_app.arguments;
+                            transition sub_args.count == 0u32 || sub_args.start.generation == generation {
+                                false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                                true -> {
+                                    |enqueue|::enqueue_rows(
+                                        stack,
+                                        sub_args,
+                                        tables.expressions.static_count,
+                                        |primitives|::WORK_STATIC_ARGUMENT,
+                                        owner,
+                                        resolved
+                                    );
+                                    enqueue_static_member_arguments(tables, member_app.member, generation, owner, remaining_depth - 1u64, stack, resolved)
+                                }
+                            }
+                        },
+                        |exprs|::StaticMachineArgument::EvidenceProjection { .. } ->
+                            |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                        |exprs|::StaticMachineArgument::TypeReference { .. } ->
+                            |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                        |exprs|::StaticMachineArgument::ConstLiteral ->
+                            |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
+                    }
+            }
+        }
     }
 }
 

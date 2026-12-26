@@ -7203,3 +7203,255 @@ public machine test_requirement_binding_and_undetermined_nan_resolution_twins()
         }
     }
 }
+
+public machine test_static_argument_walks_nested_member_chain_twins()
+    satisfies NestedGenericStateResolveTests::run
+    crashes? Trap {
+    // "apply Packet u8 Payload Item Leaf Tag"
+    //  0..5  6..12  13..15 16..23 24..28 29..33 34..37
+    let source: @[u8] = "apply Packet u8 Payload Item Leaf Tag";
+    mutable tables: |trees|::SyntaxTreeTables = match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> move tables_init
+    };
+    |trees|::clear(@mutable tables);
+    shrink_test_tables(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable = match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> move resolved_init
+    };
+    |rside|::init_side_table(@mutable resolved);
+    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
+
+    let apply_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
+    let step_name: u32 = |rside|::intern_name(@mutable resolved.names, "Step");
+    let packet_name: u32 = |rside|::intern_name(@mutable resolved.names, "Packet");
+    let u8_name: u32 = |rside|::intern_name(@mutable resolved.names, "u8");
+    let payload_name: u32 = |rside|::intern_name(@mutable resolved.names, "Payload");
+    let item_name: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
+    let leaf_name: u32 = |rside|::intern_name(@mutable resolved.names, "Leaf");
+    let tag_name: u32 = |rside|::intern_name(@mutable resolved.names, "Tag");
+
+    let apply_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, apply_name, true, 0u32, 0u64, 5u64);
+    let step_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, apply_sym, step_name, false, 0u32, 0u64, 0u64);
+    let packet_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, packet_name, true, 1u32, 6u64, 12u64);
+    let u8_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_BUILTIN_TYPE, |rside|::ROOT_SYMBOL, u8_name, true, 2u32, 13u64, 15u64);
+    let payload_decoy: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, payload_name, true, 3u32, 16u64, 23u64);
+    let item_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, item_name, true, 4u32, 24u64, 28u64);
+    let leaf_decoy: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, leaf_name, true, 5u32, 29u64, 33u64);
+    let tag_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, tag_name, true, 6u32, 34u64, 37u64);
+    require_ok(apply_sym > 0u32 && step_sym > 0u32 && packet_sym > 0u32 && u8_sym > 0u32);
+    require_ok(payload_decoy > 0u32 && item_sym > 0u32 && leaf_decoy > 0u32 && tag_sym > 0u32);
+    match apply_sym > 0u32 && (apply_sym as u64) <= |rside|::MAX_SYMBOLS {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            |rside|::type_parameters_set(@mutable resolved, (apply_sym - 1u32) as u64, make_span(0u64, 1u64));
+            |rside|::generic_binders_set(@mutable resolved, (apply_sym - 1u32) as u64, |rside|::GenericBinders { plain_types: false, bounded: false,.. });
+        }
+    };
+
+    |exprs|::expr_path_members_set(@mutable tables.expressions, 0, make_ident(6u64, 12u64));
+    |exprs|::expr_path_members_set(@mutable tables.expressions, 1, make_ident(13u64, 15u64));
+    |exprs|::expr_path_members_set(@mutable tables.expressions, 2, make_ident(16u64, 23u64));
+    |exprs|::expr_path_members_set(@mutable tables.expressions, 3, make_ident(24u64, 28u64));
+    |exprs|::expr_path_members_set(@mutable tables.expressions, 4, make_ident(29u64, 33u64));
+    |exprs|::expr_path_members_set(@mutable tables.expressions, 5, make_ident(34u64, 37u64));
+    tables.expressions.path_count = 6u32;
+
+    // Packet<u8>::Payload<Item>::Leaf<Tag>
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0,
+        |exprs|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |exprs|::StaticSymbolApplication {
+                member: make_handle(2u64),
+                arguments: make_span(1u64, 1u64),
+                ..
+            }
+        }
+    );
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        1,
+        |exprs|::StaticMachineArgument::Name {
+            path: make_span(1u64, 1u64),
+            application: |exprs|::StaticSymbolApplication { .. }
+        }
+    );
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        2,
+        |exprs|::StaticMachineArgument::Name {
+            path: make_span(2u64, 1u64),
+            application: |exprs|::StaticSymbolApplication {
+                member: make_handle(4u64),
+                arguments: make_span(3u64, 1u64),
+                ..
+            }
+        }
+    );
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        3,
+        |exprs|::StaticMachineArgument::Name {
+            path: make_span(3u64, 1u64),
+            application: |exprs|::StaticSymbolApplication { .. }
+        }
+    );
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        4,
+        |exprs|::StaticMachineArgument::Name {
+            path: make_span(4u64, 1u64),
+            application: |exprs|::StaticSymbolApplication { arguments: make_span(5u64, 1u64), .. }
+        }
+    );
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        5,
+        |exprs|::StaticMachineArgument::Name {
+            path: make_span(5u64, 1u64),
+            application: |exprs|::StaticSymbolApplication { .. }
+        }
+    );
+    |exprs|::expr_static_arguments_set(@mutable tables.expressions, 6, |exprs|::StaticMachineArgument::TypeReference { type_reference: make_handle(0u64) });
+    tables.expressions.static_count = 7u32;
+
+    |exprs|::expr_nodes_set(
+        @mutable tables.expressions,
+        0,
+        |exprs|::ExpressionNode::Name {
+            members: |rel|::PageHandleSpan { .. },
+            extra: |exprs|::store_name_extra(
+                @mutable tables.expressions,
+                make_ident(0u64, 5u64),
+                |rel|::PageHandleSpan { .. },
+                |exprs|::StaticSymbolApplication { .. }
+            )
+        }
+    );
+    |exprs|::expr_nodes_set(
+        @mutable tables.expressions,
+        1,
+        |exprs|::ExpressionNode::Call {
+            slot: |exprs|::store_call(
+                @mutable tables.expressions,
+                |exprs|::TableCallExpression {
+                    callee: make_handle(0u64),
+                    machine_arguments: make_span(0u64, 1u64),
+                    ..
+                }
+            )
+        }
+    );
+    tables.expressions.count = 2u64;
+
+    mutable signatures: |machines|::MachinePage = match |machines|::machine_page_create() {
+        |machines|::MachinePageCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |machines|::MachinePageCreateOutcome::Ok { value as signatures_init } -> move signatures_init
+    };
+    signatures.used = 0;
+    mutable parameters: |machines|::ParameterPage = match |machines|::parameter_page_create() {
+        |machines|::ParameterPageCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> move parameters_init
+    };
+    shrink_test_parameters(@mutable parameters);
+    parameters.used = 0;
+
+    // Positive twin: outer arg `u8`, 1st member arg `Item`, and 2nd member arg `Tag`
+    // all resolve while decoy caller-scope `Payload` and `Leaf` stay SYMBOL_NONE.
+    _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1u64), |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && |rside|::expr_syms_get(@resolved, 0u64) == apply_sym);
+    require_ok(|rside|::static_syms_get(@resolved, 0u64) == packet_sym && |rside|::static_syms_get(@resolved, 1u64) == u8_sym);
+    require_ok(|rside|::static_syms_get(@resolved, 2u64) == |rside|::SYMBOL_NONE && |rside|::static_syms_get(@resolved, 3u64) == item_sym);
+    require_ok(|rside|::static_syms_get(@resolved, 4u64) == |rside|::SYMBOL_NONE && |rside|::static_syms_get(@resolved, 5u64) == tag_sym);
+
+    // Negative twin 1: cyclic member chain refuses with REFUSAL_INVALID_HANDLE.
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        4,
+        |exprs|::StaticMachineArgument::Name {
+            path: make_span(4u64, 1u64),
+            application: |exprs|::StaticSymbolApplication {
+                member: make_handle(4u64),
+                arguments: make_span(5u64, 1u64),
+                ..
+            }
+        }
+    );
+    _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1u64), |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
+
+    // Negative twin 2: stale generation on 2nd-hop member refuses with REFUSAL_INVALID_HANDLE.
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        2,
+        |exprs|::StaticMachineArgument::Name {
+            path: make_span(2u64, 1u64),
+            application: |exprs|::StaticSymbolApplication {
+                member: |rel|::PageHandle { arena_index: 5u32, generation: 2u32 },
+                arguments: make_span(3u64, 1u64),
+                ..
+            }
+        }
+    );
+    _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1u64), |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
+
+    // Negative twin 3: out-of-bounds member handle refuses with REFUSAL_INVALID_HANDLE.
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        2,
+        |exprs|::StaticMachineArgument::Name {
+            path: make_span(2u64, 1u64),
+            application: |exprs|::StaticSymbolApplication {
+                member: make_handle(20u64),
+                arguments: make_span(3u64, 1u64),
+                ..
+            }
+        }
+    );
+    _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1u64), |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
+
+    // Negative twin 4: non-Name member variant refuses with REFUSAL_INVALID_HANDLE.
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        2,
+        |exprs|::StaticMachineArgument::Name {
+            path: make_span(2u64, 1u64),
+            application: |exprs|::StaticSymbolApplication {
+                member: make_handle(6u64),
+                arguments: make_span(3u64, 1u64),
+                ..
+            }
+        }
+    );
+    _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1u64), |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
+
+    |rside|::resolved_syntax_side_table_release(move resolved);
+    |machines|::parameter_page_release(move parameters);
+    |machines|::machine_page_release(move signatures);
+    |trees|::syntax_tree_tables_release(move tables);
+}
