@@ -196,7 +196,7 @@ machine verify_entries(
 public machine test_u64_growth_clear_and_zero_resize()
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable buffer: |db|::DynamicBuffer<u64> = match |db|::allocate::<u64>(0u64) {
+    mutable buffer: |db|::DynamicBuffer<u64> = match |db|::allocate::<u64>(1u64) {
         |db|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -331,7 +331,7 @@ public machine test_u64_growth_clear_and_zero_resize()
 public machine test_u8_word_copy_growth()
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable buffer: |db|::DynamicBuffer<u8> = match |db|::allocate::<u8>(0u64) {
+    mutable buffer: |db|::DynamicBuffer<u8> = match |db|::allocate::<u8>(1u64) {
         |db|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -520,7 +520,22 @@ machine test_empty_growth()
             require(view[0] == 42u32);
             |db|::release::<u32>(move pushed);
         }
-    }
+    };
+
+    mutable lazy: |db|::DynamicBuffer<u32> = match |db|::allocate::<u32>(0u64) {
+        |db|::CreateOutcome::Ok { buffer as created } -> move created,
+        |db|::CreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    require(|db|::len::<u32>(@lazy) == 0u64);
+    require(|db|::capacity::<u32>(@lazy) == 0u64);
+    require(|db|::ensure_capacity_in_place::<u32>(@mutable lazy, 1u64));
+    require(|db|::capacity::<u32>(@lazy) >= 1u64);
+    require(|db|::push_in_place::<u32>(@mutable lazy, 99u32));
+    let lazy_view: @[u32] = |db|::as_slice::<u32>(@lazy);
+    require(lazy_view.length == 1u64 && lazy_view[0] == 99u32);
+    |db|::release::<u32>(move lazy);
 }
 
 machine test_allocate_zeroed()
