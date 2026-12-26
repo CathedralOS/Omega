@@ -35,7 +35,6 @@ pub(in super::super) fn ceiling_applications(
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in super::super) struct TargetDependencyReachOutcome {
     pub closed: psi_provider_selections::logical_reach::ClosedLogicalProviderReach,
     pub admitted_paths: Arc<[psi_provider_selections::dependency_reach::AdmittedUnsafeCall]>,
@@ -46,19 +45,34 @@ pub(in super::super) struct TargetDependencyReachOutcome {
     pub analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
 }
 
+#[derive(Clone, Copy)]
+pub(in super::super) struct TargetDependencyReachInputs<'a> {
+    pub exports: &'a [LoweredExport],
+    pub side_table_explicit_providers: &'a [SideTableProviderSelection],
+    pub lowered_requirements: &'a [LoweredRequirement],
+    pub numeric_supports: &'a [language_core::float_operations::NumericTargetCapabilities],
+    pub reach_policy: &'a semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
+    pub unsafe_services: &'a semantic_vocabulary::dependency_reach::UnsafeServices,
+    pub summary: &'a checked_program_to_psi::AcceptedTerminalSummary,
+    pub audit: bool,
+}
+
 pub(in super::super) fn close_and_check_target_dependency_reach(
     module: &terminal_psi::TerminalModule,
     identity: terminal_psi::TerminalPsiIdentity,
     target: &str,
-    exports: &[LoweredExport],
-    side_table_explicit_providers: &[SideTableProviderSelection],
-    lowered_requirements: &[LoweredRequirement],
-    numeric_supports: &[language_core::float_operations::NumericTargetCapabilities],
-    reach_policy: &semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
-    unsafe_services: &semantic_vocabulary::dependency_reach::UnsafeServices,
-    summary: &checked_program_to_psi::AcceptedTerminalSummary,
-    audit: bool,
+    inputs: TargetDependencyReachInputs<'_>,
 ) -> Result<TargetDependencyReachOutcome, Vec<Diagnostic>> {
+    let TargetDependencyReachInputs {
+        exports,
+        side_table_explicit_providers,
+        lowered_requirements,
+        numeric_supports,
+        reach_policy,
+        unsafe_services,
+        summary,
+        audit,
+    } = inputs;
     let provider_reach =
         psi_provider_selections::logical_reach::ProviderReach::with_identity(module, identity);
     let entry = if !module.interfaces.program_entry_contracts.is_empty() {

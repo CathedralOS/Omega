@@ -227,13 +227,8 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
 /// Captures a [`SideTableProviderSelection`] (and optional static operand
 /// application graphs) into a [`RetainedProviderSelection`] over frozen
 /// `SyntaxTrees`, `ResolvedSideTable`, and `SourceMap`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn capture_provider_selection_from_side_tables(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
-    scope: source_provenance::DependencyScope,
+    scope_ctx: super::SideTableProviderScope<'_>,
     selection: &SideTableProviderSelection,
     subject_application: Option<(
         crate::declaration_selection::product_operands::ProductStaticOperandGraph,
@@ -246,39 +241,23 @@ pub(crate) fn capture_provider_selection_from_side_tables(
     composition_mode: super::CompositionMode,
     origin: crate::declaration_selection::BuildSelectionOrigin,
 ) -> Result<RetainedProviderSelection, String> {
-    let scope_index =
-        super::record::ScopeItemIndex::build(syntax, dense_index, resolved, sources, scope);
-    capture_provider_selection_from_side_tables_indexed(
+    let super::SideTableProviderScope {
         syntax,
+        dense_index,
+        resolved,
         sources,
         scope,
-        &scope_index,
-        selection,
-        subject_application,
-        provider_application,
-        composition_mode,
-        origin,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn capture_provider_selection_from_side_tables_indexed(
-    syntax: &SyntaxTrees,
-    sources: &crate::source_inputs::SourceMap,
-    scope: source_provenance::DependencyScope,
-    scope_index: &super::record::ScopeItemIndex<'_>,
-    selection: &SideTableProviderSelection,
-    subject_application: Option<(
-        crate::declaration_selection::product_operands::ProductStaticOperandGraph,
-        String,
-    )>,
-    provider_application: Option<(
-        crate::declaration_selection::product_operands::ProductStaticOperandGraph,
-        String,
-    )>,
-    composition_mode: super::CompositionMode,
-    origin: crate::declaration_selection::BuildSelectionOrigin,
-) -> Result<RetainedProviderSelection, String> {
+        scope_index,
+    } = scope_ctx;
+    let built_index;
+    let scope_index = match scope_index {
+        Some(index) => index,
+        None => {
+            built_index =
+                super::record::ScopeItemIndex::build(syntax, dense_index, resolved, sources, scope);
+            &built_index
+        }
+    };
     let anchor = |symbol: symbol_resolved_trees::side_table::SymbolId,
                   label: &str|
      -> Result<RetainedDeclaration, String> {

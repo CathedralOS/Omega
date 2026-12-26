@@ -352,12 +352,15 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
             );
             continue;
         };
+        let callback_ctx = CallbackSlotContext {
+            syntax,
+            dense_index,
+            resolved,
+            items_by_symbol: &traits_by_symbol,
+        };
         let (required_trait_symbol, required_method_name, requirement_identity) =
             match resolve_private_callback_slot_requirement(
-                syntax,
-                dense_index,
-                resolved,
-                &traits_by_symbol,
+                callback_ctx,
                 slot_symbol,
                 slot_conformance,
                 slot_path,
@@ -400,15 +403,15 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
             continue;
         };
         if let Err(diagnostic) = validate_private_callback_implementation(
-            syntax,
-            resolved,
-            &traits_by_symbol,
+            callback_ctx,
             slot_path,
             implementation_path,
             implementation_machine,
-            required_trait_symbol,
-            &required_method_name,
-            &requirement_identity,
+            CallbackRequirement {
+                trait_symbol: required_trait_symbol,
+                method_name: &required_method_name,
+                identity: &requirement_identity,
+            },
             request.source_span,
         ) {
             diagnostics.push(diagnostic);
@@ -463,17 +466,34 @@ fn find_trait_by_symbol<'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct CallbackSlotContext<'a> {
+    syntax: &'a SyntaxTrees,
+    dense_index: &'a DenseSyntaxIndex,
+    resolved: &'a ResolvedSideTable,
+    items_by_symbol: &'a arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
+}
+
+#[derive(Clone, Copy)]
+struct CallbackRequirement<'a> {
+    trait_symbol: SymbolId,
+    method_name: &'a str,
+    identity: &'a str,
+}
+
 fn resolve_private_callback_slot_requirement(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    items_by_symbol: &arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
+    ctx: CallbackSlotContext<'_>,
     slot_symbol: SymbolId,
     conformance: &syntax_trees::item::ConformanceItem,
     slot_path: &str,
     source_span: SourceSpan,
 ) -> Result<(SymbolId, String, String), Diagnostic> {
+    let CallbackSlotContext {
+        syntax,
+        dense_index,
+        resolved,
+        items_by_symbol,
+    } = ctx;
     let invalid_slot = |message: String| {
         Diagnostic::error(message)
             .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid)
@@ -563,19 +583,25 @@ fn resolve_private_callback_slot_requirement(
     Ok((req_trait_symbol, method_name, requirement_identity))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_private_callback_implementation(
-    syntax: &SyntaxTrees,
-    resolved: &ResolvedSideTable,
-    items_by_symbol: &arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
+    ctx: CallbackSlotContext<'_>,
     slot_path: &str,
     implementation_path: &str,
     machine: &syntax_trees::item::Machine,
-    required_trait_symbol: SymbolId,
-    required_method_name: &str,
-    requirement_identity: &str,
+    required: CallbackRequirement<'_>,
     source_span: SourceSpan,
 ) -> Result<(), Diagnostic> {
+    let CallbackSlotContext {
+        syntax,
+        resolved,
+        items_by_symbol,
+        ..
+    } = ctx;
+    let CallbackRequirement {
+        trait_symbol: required_trait_symbol,
+        method_name: required_method_name,
+        identity: requirement_identity,
+    } = required;
     if !syntax
         .tables
         .items
@@ -745,19 +771,22 @@ pub fn materialize_exported_data_objects_from_side_tables(
         let byte_size = usize::try_from(layout_entry.byte_size).unwrap_or(0);
         let mut bytes = vec![0u8; byte_size];
         let mut relocations = Vec::new();
-        if let Err(reason) = encode_laid_out_value(
+        let encode_ctx = ExportEncodingContext {
             typed,
             prepared,
-            &root_index,
+            root_index: &root_index,
+            callback_bindings,
+            providers,
+            resolve_machine: &resolve_machine,
+            export_path: &export.declaration_path,
+        };
+        if let Err(reason) = encode_laid_out_value(
+            encode_ctx,
             layout_entry,
             &evaluated,
             0,
             &mut bytes,
             &mut relocations,
-            callback_bindings,
-            providers,
-            &resolve_machine,
-            &export.declaration_path,
         ) {
             diagnostics.push(
                 Diagnostic::error(reason)
@@ -803,10 +832,12 @@ fn resolve_private_slot_from_provider(
     };
     let (required_trait_symbol, required_method_name, _) =
         resolve_private_callback_slot_requirement(
-            syntax,
-            dense_index,
-            resolved,
-            &root_index.items_by_symbol,
+            CallbackSlotContext {
+                syntax,
+                dense_index,
+                resolved,
+                items_by_symbol: &root_index.items_by_symbol,
+            },
             slot_sym,
             slot_conformance,
             export_path,
@@ -852,23 +883,52 @@ fn resolve_private_slot_from_provider(
     )))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn encode_laid_out_value(
-    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
-    prepared: &prepared_source::side_table::PreparedSideTable,
-    root_index: &ExportDataRootIndex,
+struct ExportEncodingContext<'a, F> {
+    typed: &'a symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    prepared: &'a prepared_source::side_table::PreparedSideTable,
+    root_index: &'a ExportDataRootIndex,
+    callback_bindings: &'a [SideTablePrivateCallbackSlotBinding],
+    providers: &'a [super::super::providers::provider_declarations::SideTableProviderSelection],
+    resolve_machine: &'a F,
+    export_path: &'a str,
+}
+
+impl<F> Clone for ExportEncodingContext<'_, F> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<F> Copy for ExportEncodingContext<'_, F> {}
+
+#[derive(Clone, Copy)]
+struct FieldWriteTarget<'a> {
+    target_name: &'a str,
+    little_endian: bool,
+    field_type_raw: u32,
+    offset: u64,
+    byte_size: u64,
+}
+
+fn encode_laid_out_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>>(
+    ctx: ExportEncodingContext<'_, F>,
     layout: &prepared_source::side_table::PreparedFixedLayoutEntry,
     value: &crate::compile_time_invocations::BuildTimeValue,
     base_offset: u64,
     bytes: &mut [u8],
     relocations: &mut Vec<checked_program_to_psi::ExportedDataRelocation>,
-    callback_bindings: &[SideTablePrivateCallbackSlotBinding],
-    providers: &[super::super::providers::provider_declarations::SideTableProviderSelection],
-    resolve_machine: &impl Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>,
-    export_path: &str,
 ) -> Result<(), String> {
     use crate::compile_time_invocations::BuildTimeValue;
     use semantic_vocabulary::AuthoredFieldStorage;
+    let ExportEncodingContext {
+        typed,
+        root_index,
+        callback_bindings,
+        providers,
+        resolve_machine,
+        export_path,
+        ..
+    } = ctx;
 
     for private_field in &layout.private_fields {
         let (impl_symbol, impl_label) = if let Some(binding) = callback_bindings
@@ -928,21 +988,17 @@ fn encode_laid_out_value(
             | AuthoredFieldStorage::Direct { byte_offset } => {
                 let offset = base_offset + *byte_offset;
                 encode_field_value(
-                    typed,
-                    prepared,
-                    root_index,
-                    &layout.target_name,
-                    layout.little_endian,
-                    field_type_raw,
+                    ctx,
+                    FieldWriteTarget {
+                        target_name: &layout.target_name,
+                        little_endian: layout.little_endian,
+                        field_type_raw,
+                        offset,
+                        byte_size: schema_field.byte_size,
+                    },
                     field_value,
-                    offset,
-                    schema_field.byte_size,
                     bytes,
                     relocations,
-                    callback_bindings,
-                    providers,
-                    resolve_machine,
-                    export_path,
                 )?;
             }
             AuthoredFieldStorage::Repeated {
@@ -958,21 +1014,17 @@ fn encode_laid_out_value(
                     let elem_offset =
                         base_offset + *byte_offset + (index as u64) * (*element_stride);
                     encode_field_value(
-                        typed,
-                        prepared,
-                        root_index,
-                        &layout.target_name,
-                        layout.little_endian,
-                        0,
+                        ctx,
+                        FieldWriteTarget {
+                            target_name: &layout.target_name,
+                            little_endian: layout.little_endian,
+                            field_type_raw: 0,
+                            offset: elem_offset,
+                            byte_size: *element_stride,
+                        },
                         element,
-                        elem_offset,
-                        *element_stride,
                         bytes,
                         relocations,
-                        callback_bindings,
-                        providers,
-                        resolve_machine,
-                        export_path,
                     )?;
                 }
             }
@@ -1010,25 +1062,26 @@ fn collect_data_field_types(
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn encode_field_value(
-    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
-    prepared: &prepared_source::side_table::PreparedSideTable,
-    root_index: &ExportDataRootIndex,
-    target_name: &str,
-    little_endian: bool,
-    field_type_raw: u32,
+fn encode_field_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>>(
+    ctx: ExportEncodingContext<'_, F>,
+    target: FieldWriteTarget<'_>,
     value: &crate::compile_time_invocations::BuildTimeValue,
-    offset: u64,
-    byte_size: u64,
     bytes: &mut [u8],
     relocations: &mut Vec<checked_program_to_psi::ExportedDataRelocation>,
-    callback_bindings: &[SideTablePrivateCallbackSlotBinding],
-    providers: &[super::super::providers::provider_declarations::SideTableProviderSelection],
-    resolve_machine: &impl Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>,
-    export_path: &str,
 ) -> Result<(), String> {
     use crate::compile_time_invocations::BuildTimeValue;
+    let ExportEncodingContext {
+        prepared,
+        export_path,
+        ..
+    } = ctx;
+    let FieldWriteTarget {
+        target_name,
+        little_endian,
+        field_type_raw,
+        offset,
+        byte_size,
+    } = target;
     let start = usize::try_from(offset).map_err(|_| "export offset overflow".to_owned())?;
     let len = usize::try_from(byte_size).map_err(|_| "export size overflow".to_owned())?;
     let end = start
@@ -1095,21 +1148,17 @@ fn encode_field_value(
             let stride = byte_size / (elements.len() as u64);
             for (index, element) in elements.iter().enumerate() {
                 encode_field_value(
-                    typed,
-                    prepared,
-                    root_index,
-                    target_name,
-                    little_endian,
-                    0,
+                    ctx,
+                    FieldWriteTarget {
+                        target_name,
+                        little_endian,
+                        field_type_raw: 0,
+                        offset: offset + (index as u64) * stride,
+                        byte_size: stride,
+                    },
                     element,
-                    offset + (index as u64) * stride,
-                    stride,
                     bytes,
                     relocations,
-                    callback_bindings,
-                    providers,
-                    resolve_machine,
-                    export_path,
                 )?;
             }
             Ok(())
@@ -1125,20 +1174,7 @@ fn encode_field_value(
                     "exported data `{export_path}` nested struct field has no settled fixed layout for target `{target_name}`"
                 ));
             };
-            encode_laid_out_value(
-                typed,
-                prepared,
-                root_index,
-                nested,
-                value,
-                offset,
-                bytes,
-                relocations,
-                callback_bindings,
-                providers,
-                resolve_machine,
-                export_path,
-            )
+            encode_laid_out_value(ctx, nested, value, offset, bytes, relocations)
         }
         BuildTimeValue::Unit => Ok(()),
         other => Err(format!(
