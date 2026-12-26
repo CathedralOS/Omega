@@ -1748,17 +1748,28 @@ machine lower_type_worklist(
     siblings: @[SiblingValueField],
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    match |dyn|::allocate_zeroed::<TypeWorkItem>(64u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    let needed_refs: u64 = match tables.type_references.count <= |tside|::MAX_TYPE_REF_TYPES {
+        true -> tables.type_references.count,
+        false -> |tside|::MAX_TYPE_REF_TYPES
+    };
+    transition |tside|::ensure_type_ref_len(typed, needed_refs) {
+        false -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
             |tside|::TYPE_NONE
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw } -> {
-            mutable stack: TypeWorkStack = TypeWorkStack { items: move raw, len: 0u64 };
-            let result: u32 = run_worklist(tables, resolved, handle, owner, arguments, siblings, @mutable stack, typed);
-            |dyn|::release::<TypeWorkItem>(move stack.items);
-            result
-        }
+        true ->
+            match |dyn|::allocate_zeroed::<TypeWorkItem>(64u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
+                    |tside|::TYPE_NONE
+                },
+                |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                    mutable stack: TypeWorkStack = TypeWorkStack { items: move raw, len: 0u64 };
+                    let result: u32 = run_worklist(tables, resolved, handle, owner, arguments, siblings, @mutable stack, typed);
+                    |dyn|::release::<TypeWorkItem>(move stack.items);
+                    result
+                }
+            }
     }
 
     machine run_worklist(

@@ -1492,6 +1492,47 @@ machine prepare_policy_in(
     }
 }
 
+public machine prepare_policy(
+    records_page: @RecordPage,
+    source: @[u8],
+    helper_source: @[u8],
+    vocabulary: @|parser|::ParsedRootItems,
+    source_id: u64,
+    generation: u32,
+    plan: Plan,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    workspace: @mutable |candidates|::Workspace,
+    helpers: @mutable Shapes
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<EntryPlanScratch>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> false,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable scratch_buf: |vm_pages|::PageBuffer<EntryPlanScratch> = move owned;
+            let slots: @mutable [EntryPlanScratch] = |vm_pages|::as_mut_slice::<EntryPlanScratch>(@mutable scratch_buf);
+            let ready: bool8 = match slots.length > 0u64 {
+                true ->
+                    prepare_policy_in(
+                        records_page,
+                        source,
+                        helper_source,
+                        vocabulary,
+                        source_id,
+                        generation,
+                        plan,
+                        typed,
+                        workspace,
+                        helpers,
+                        @mutable slots[0u64]
+                    ),
+                false -> false
+            };
+            |vm_pages|::release_plain::<EntryPlanScratch>(move scratch_buf);
+            ready
+        }
+    }
+}
+
 // read/invocations/calling.rs retains the implementation of the selected
 // policy, independently of the application entry. Follow the lowered
 // return value to its callee in this provider's own specialization table.

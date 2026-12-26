@@ -35,10 +35,18 @@ use {compiler_source_to_psi}/driver/source_batch/entry/entry_candidates.omg as f
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
 use {wire}/hashes/blake3.omg;
 use {wire}/codec_bytes.omg as bytes;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolved_pages;
+use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typed_pages;
 
-public data Storage {
+public data SeedStorage {
     bytes: [u8; 204800];
     sources: |seed|::EntryContractSeeds;
+}
+
+public data Storage [linear] {
     workspace: |frontend|::Workspace;
     calling_page: |syntax|::ParsedText;
     shapes: |plans|::Shapes;
@@ -48,27 +56,113 @@ public data Storage {
 
 public trait EntryCandidateTests {
     machine run(
-        storage: @mutable Storage
+        seeds: @mutable SeedStorage,
+        storage: @mutable Storage,
+        surface: @mutable |projection|::LocalSurface
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data TestFn = machine(storage: @mutable Storage) crashes? Trap;
+public data TestFn = machine(seeds: @mutable SeedStorage, storage: @mutable Storage, surface: @mutable |projection|::LocalSurface) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_workspace<const Test: TestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable storage: Storage;
-    mutable selected: |selection|::EntryContractSelection;
-    mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
-    let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
-    require_true(|selection|::select_entry_slot(@mutable selected, slot, false) == |selection|::SEED_OK);
-    require_true(|seed|::seed_entry_contracts(@selected, @suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources) == |selection|::SEED_OK);
-    Test(@mutable storage)
+    transition |frontend|::workspace_create() {
+        |frontend|::WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |frontend|::WorkspaceCreateOutcome::Ok { workspace as ws } ->
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |frontend|::workspace_release(move ws);
+                    crash Trap;
+                },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as calling_page } ->
+                    match |plans|::shapes_create() {
+                        |plans|::ShapesCreateOutcome::Failed -> {
+                            |syntax|::parsed_text_release(move calling_page);
+                            |frontend|::workspace_release(move ws);
+                            crash Trap;
+                        },
+                        |plans|::ShapesCreateOutcome::Ok { shapes } ->
+                            match |storage_parent|::page_create() {
+                                |storage_parent|::PageCreateOutcome::Failed -> {
+                                    |plans|::shapes_release(move shapes);
+                                    |syntax|::parsed_text_release(move calling_page);
+                                    |frontend|::workspace_release(move ws);
+                                    crash Trap;
+                                },
+                                |storage_parent|::PageCreateOutcome::Ok { page as storage_page } ->
+                                    match |identity|::names_create() {
+                                        |identity|::NamesCreateOutcome::Failed -> {
+                                            |storage_parent|::page_release(move storage_page);
+                                            |plans|::shapes_release(move shapes);
+                                            |syntax|::parsed_text_release(move calling_page);
+                                            |frontend|::workspace_release(move ws);
+                                            crash Trap;
+                                        },
+                                        |identity|::NamesCreateOutcome::Ok { names } ->
+                                            match |projection|::local_surface_create() {
+                                                |projection|::LocalSurfaceCreateOutcome::Failed -> {
+                                                    |identity|::names_release(move names);
+                                                    |storage_parent|::page_release(move storage_page);
+                                                    |plans|::shapes_release(move shapes);
+                                                    |syntax|::parsed_text_release(move calling_page);
+                                                    |frontend|::workspace_release(move ws);
+                                                    crash Trap;
+                                                },
+                                                |projection|::LocalSurfaceCreateOutcome::Ok { surface as surf } -> {
+                                                    mutable seeds: SeedStorage;
+                                                    mutable storage: Storage = Storage {
+                                                        workspace: move ws,
+                                                        calling_page: move calling_page,
+                                                        shapes: move shapes,
+                                                        storage_page: move storage_page,
+                                                        names: move names
+                                                    };
+                                                    mutable surface: |projection|::LocalSurface = move surf;
+                                                    mutable selected: |selection|::EntryContractSelection;
+                                                    mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
+                                                    let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
+                                                    require_true(|selection|::select_entry_slot(@mutable selected, slot, false) == |selection|::SEED_OK);
+                                                    require_true(|seed|::seed_entry_contracts(
+                                                        @selected,
+                                                        @suppliers[..],
+                                                        91,
+                                                        37,
+                                                        @mutable seeds.bytes[..],
+                                                        1,
+                                                        @mutable seeds.sources
+                                                    ) == |selection|::SEED_OK);
+                                                    Test(@mutable seeds, @mutable storage, @mutable surface);
+                                                    |projection|::local_surface_release(move surface);
+                                                    let {
+                                                        workspace as done_ws,
+                                                        calling_page as done_calling,
+                                                        shapes as done_shapes,
+                                                        storage_page as done_storage,
+                                                        names as done_names
+                                                    } = move storage;
+                                                    |identity|::names_release(move done_names);
+                                                    |storage_parent|::page_release(move done_storage);
+                                                    |plans|::shapes_release(move done_shapes);
+                                                    |syntax|::parsed_text_release(move done_calling);
+                                                    |frontend|::workspace_release(move done_ws);
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
 }
 
 machine require_true(
     condition: bool8
 )
+    ensures condition
     crashes? Trap {
     match condition {
         true -> {},
@@ -79,19 +173,21 @@ machine require_true(
 }
 
 public machine physical_slot_and_storage_parent(
-    storage: @mutable Storage
+    seeds: @mutable SeedStorage,
+    storage: @mutable Storage,
+    surface: @mutable |projection|::LocalSurface
 )
     satisfies EntryCandidateTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
-    mutable surface: |projection|::LocalSurface;
     require_true(|installed|::project_installed_entry(
         primary,
-        @storage.sources,
-        @storage.bytes[..],
+        @seeds.sources,
+        @seeds.bytes[..],
         6,
         @mutable storage.workspace,
-        @mutable surface,
+        surface,
         @mutable storage.calling_page,
         @mutable storage.shapes,
         @mutable storage.storage_page,
@@ -100,7 +196,7 @@ public machine physical_slot_and_storage_parent(
     require_true(surface.import_count == 0 && storage.storage_page.source_id == 39 && storage.storage_page.generation == 6);
     x64_policy(@storage.names.calling);
     verify_x64(storage);
-    check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
+    check_plan(seeds, storage, @surface.types, "linux_x86_64_entry_plan");
     checked_helper(storage, @surface.types);
     // The shapes page has its own call numbers. It cannot supply the
     // provider declaration or lend its generation to a stale call.
@@ -115,104 +211,112 @@ public machine physical_slot_and_storage_parent(
         }
     };
     let helpers: @[u8] = |embedded|::installed_source((|selection|::CONTRACT_COUNT as u64) + 1);
-    let source_start: u64 = storage.sources.files[0].source.offset;
-    let size: u64 = storage.sources.files[0].source.length;
-    match source_start <= storage.bytes.length && size <= storage.bytes.length - source_start {
+    let source_start: u64 = seeds.sources.files[0].source.offset;
+    let size: u64 = seeds.sources.files[0].source.length;
+    match source_start <= seeds.bytes.length && size <= seeds.bytes.length - source_start {
         true -> {
-            let source: @[u8] = @storage.bytes[source_start..source_start + size];
+            let source: @[u8] = @seeds.bytes[source_start..source_start + size];
             // The same leaf in another directory is not the installed vocabulary.
             require_true(|import_path|::imports_file(source, @storage.workspace.page.roots, 0, "calling/calling.omg") == true);
             require_true(!|import_path|::imports_file(source, @storage.workspace.page.roots, 0, "calling.omg"));
             require_true(!|import_path|::imports_file(source, @storage.workspace.page.roots, 0, "other/calling.omg"));
             require_true(|import_path|::imports_file(source, @storage.workspace.page.roots, 1, "entry/entry_shapes.omg") == true);
-            require_true(!|plans|::prepare_policy(
-                @storage.names.records_page,
-                source,
-                helpers,
-                @storage.calling_page.roots,
-                storage.names.source_id,
-                6,
-                wrong,
-                @mutable surface.types,
-                @mutable storage.workspace,
-                @mutable storage.shapes
-            ));
-            require_true(!|plans|::prepare_policy(
-                @storage.names.records_page,
-                source,
-                helpers,
-                @storage.calling_page.roots,
-                storage.names.source_id,
-                7,
-                storage.names.plan,
-                @mutable surface.types,
-                @mutable storage.workspace,
-                @mutable storage.shapes
-            ));
-            // The projected machine is required even though the enclosing
-            // conformance has no root binding on this page.
-            wrong.root_syms[root] = |symbols|::SYMBOL_NONE;
-            require_true(!|plans|::prepare_policy(
-                @storage.names.records_page,
-                source,
-                helpers,
-                @storage.calling_page.roots,
-                storage.names.source_id,
-                6,
-                wrong,
-                @mutable surface.types,
-                @mutable storage.workspace,
-                @mutable storage.shapes
-            ));
-            wrong = storage.names.plan;
-            wrong.vocabulary_id = 99;
-            require_true(!|plans|::prepare_policy(
-                @storage.names.records_page,
-                source,
-                helpers,
-                @storage.calling_page.roots,
-                storage.names.source_id,
-                6,
-                wrong,
-                @mutable surface.types,
-                @mutable storage.workspace,
-                @mutable storage.shapes
-            ));
-            require_true(!|plans|::prepare_policy(
-                @storage.names.records_page,
-                source,
-                "",
-                @storage.calling_page.roots,
-                storage.names.source_id,
-                6,
-                storage.names.plan,
-                @mutable surface.types,
-                @mutable storage.workspace,
-                @mutable storage.shapes
-            ));
-            require_true(storage.shapes.policy.lowered.program.machine_count == 0);
-            require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, storage.names.plan.helper, storage.names.source_id));
-            require_true(storage.shapes.policy.lowered.program.field_bound_count == 0);
-            require_true(storage.shapes.policy.entry_id == 0 && !storage.shapes.policy.verdict.admitted);
-            require_true(|plans|::prepare_policy(
-                @storage.names.records_page,
-                source,
-                helpers,
-                @storage.calling_page.roots,
-                storage.names.source_id,
-                6,
-                storage.names.plan,
-                @mutable surface.types,
-                @mutable storage.workspace,
-                @mutable storage.shapes
-            ) == true);
+            let records_slice: @[|plans|::RecordPage] = |vm_pages|::as_slice::<|plans|::RecordPage>(@storage.names.records_page);
+            match records_slice.length > 0u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    require_true(!|plans|::prepare_policy(
+                        @records_slice[0u64],
+                        source,
+                        helpers,
+                        @storage.calling_page.roots,
+                        storage.names.source_id,
+                        6,
+                        wrong,
+                        @mutable surface.types,
+                        @mutable storage.workspace,
+                        @mutable storage.shapes
+                    ));
+                    require_true(!|plans|::prepare_policy(
+                        @records_slice[0u64],
+                        source,
+                        helpers,
+                        @storage.calling_page.roots,
+                        storage.names.source_id,
+                        7,
+                        storage.names.plan,
+                        @mutable surface.types,
+                        @mutable storage.workspace,
+                        @mutable storage.shapes
+                    ));
+                    // The projected machine is required even though the enclosing
+                    // conformance has no root binding on this page.
+                    wrong.root_syms[root] = |symbols|::SYMBOL_NONE;
+                    require_true(!|plans|::prepare_policy(
+                        @records_slice[0u64],
+                        source,
+                        helpers,
+                        @storage.calling_page.roots,
+                        storage.names.source_id,
+                        6,
+                        wrong,
+                        @mutable surface.types,
+                        @mutable storage.workspace,
+                        @mutable storage.shapes
+                    ));
+                    wrong = storage.names.plan;
+                    wrong.vocabulary_id = 99;
+                    require_true(!|plans|::prepare_policy(
+                        @records_slice[0u64],
+                        source,
+                        helpers,
+                        @storage.calling_page.roots,
+                        storage.names.source_id,
+                        6,
+                        wrong,
+                        @mutable surface.types,
+                        @mutable storage.workspace,
+                        @mutable storage.shapes
+                    ));
+                    require_true(!|plans|::prepare_policy(
+                        @records_slice[0u64],
+                        source,
+                        "",
+                        @storage.calling_page.roots,
+                        storage.names.source_id,
+                        6,
+                        storage.names.plan,
+                        @mutable surface.types,
+                        @mutable storage.workspace,
+                        @mutable storage.shapes
+                    ));
+                    require_true(storage.shapes.policy.lowered.program.machine_count == 0);
+                    require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, storage.names.plan.helper, storage.names.source_id));
+                    require_true(storage.shapes.policy.lowered.program.field_bound_count == 0);
+                    require_true(storage.shapes.policy.entry_id == 0 && !storage.shapes.policy.verdict.admitted);
+                    require_true(|plans|::prepare_policy(
+                        @records_slice[0u64],
+                        source,
+                        helpers,
+                        @storage.calling_page.roots,
+                        storage.names.source_id,
+                        6,
+                        storage.names.plan,
+                        @mutable surface.types,
+                        @mutable storage.workspace,
+                        @mutable storage.shapes
+                    ) == true);
+                }
+            };
             check_realization(storage);
         },
         false -> {
             crash Trap;
         }
     };
-    check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
+    check_plan(seeds, storage, @surface.types, "linux_x86_64_entry_plan");
     check_surface(@storage.names.service, 4128, "5856d58890a2ea1985042bfc8bfc49281ad706d87a7b47a90c940267f5146e5b");
     require_true(storage.names.methods.count == 2);
     method(
@@ -309,34 +413,36 @@ public machine physical_slot_and_storage_parent(
         @mutable storage.storage_page
     ));
     require_true(storage.storage_page.generation == 0);
-    let last: |driver|::EntryContractSourceFile = storage.sources.files[2];
-    storage.sources.files[2].source_id = 40;
-    refused(storage, @mutable surface, primary);
-    storage.sources.files[2] = last;
+    let last: |driver|::EntryContractSourceFile = seeds.sources.files[2];
+    seeds.sources.files[2].source_id = 40;
+    refused(seeds, storage, surface, primary);
+    seeds.sources.files[2] = last;
 }
 
 // Project the second slot in a fresh test budget. Select both roots on
 // this workspace to keep the generation and root-index checks together.
 public machine cli_slot_and_selected_roots(
-    storage: @mutable Storage
+    seeds: @mutable SeedStorage,
+    storage: @mutable Storage,
+    surface: @mutable |projection|::LocalSurface
 )
     satisfies EntryCandidateTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_X64);
-    mutable surface: |projection|::LocalSurface;
-    let first: u64 = selected(storage, primary, 7);
-    let second: u64 = selected(storage, alternate, 8);
+    let first: u64 = selected(seeds, storage, primary, 7);
+    let second: u64 = selected(seeds, storage, alternate, 8);
     require_true(first == 6 && second == 7);
     mutable profile: |driver|::SourceTargetProfile;
-    require_true(|seed|::project_installed_contract(@storage.sources, primary.owner, @mutable profile));
+    require_true(|seed|::project_installed_contract(@seeds.sources, primary.owner, @mutable profile));
     require_true(|installed|::project_installed_entry(
         alternate,
-        @storage.sources,
-        @storage.bytes[..],
+        @seeds.sources,
+        @seeds.bytes[..],
         8,
         @mutable storage.workspace,
-        @mutable surface,
+        surface,
         @mutable storage.calling_page,
         @mutable storage.shapes,
         @mutable storage.storage_page,
@@ -344,7 +450,7 @@ public machine cli_slot_and_selected_roots(
     ) in |vocabulary|::Binding::Bound);
     x64_policy(@storage.names.calling);
     verify_x64(storage);
-    check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
+    check_plan(seeds, storage, @surface.types, "linux_x86_64_entry_plan");
     check_surface(@storage.names.service, 4369, "f2e0f82760b1191af306372c96949c6903ecfb133ec624b5f76e78a2667e65c4");
     require_true(storage.names.methods.count == 2);
     method(
@@ -370,8 +476,8 @@ public machine cli_slot_and_selected_roots(
     let wrong: |frontend|::Selection = |frontend|::select_owned_entry(
         profile,
         "targets::linux_arm64::LinuxX86_64Application",
-        @storage.bytes[..],
-        @storage.sources.files[..3],
+        @seeds.bytes[..],
+        @seeds.sources.files[..3],
         9,
         @mutable storage.workspace
     );
@@ -379,12 +485,14 @@ public machine cli_slot_and_selected_roots(
 }
 
 machine selected(
+    seeds: @SeedStorage,
     storage: @mutable Storage,
     slot: |targets|::EntrySlotInfo,
     generation: u32
 ) -> u64
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |installed|::select_installed_entry(slot, @storage.sources, @storage.bytes[..], generation, @mutable storage.workspace) {
+    transition |installed|::select_installed_entry(slot, @seeds.sources, @seeds.bytes[..], generation, @mutable storage.workspace) {
         |frontend|::Selection::Selected { source_id, symbol, root_index, physical_source_digest } -> {
             // Rust --emit-psi physical source commitment for linux_x86_64.
             let expected: |blake3|::Hash = |blake3|::Hash {
@@ -402,50 +510,55 @@ machine selected(
 }
 
 public machine require_owned_contract(
-    storage: @mutable Storage
+    seeds: @mutable SeedStorage,
+    storage: @mutable Storage,
+    surface: @mutable |projection|::LocalSurface
 )
     satisfies EntryCandidateTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
-    storage.sources.files[1].source_id = storage.sources.files[0].source_id;
-    require_true(|installed|::select_installed_entry(primary, @storage.sources, @storage.bytes[..], 1, @mutable storage.workspace) in |frontend|::Selection::InvalidSource);
-    storage.sources.files[1] = storage.sources.files[0];
-    require_true(|installed|::select_installed_entry(primary, @storage.sources, @storage.bytes[..], 1, @mutable storage.workspace) in |frontend|::Selection::InvalidSource);
-    storage.sources.files[1].is_selected = false;
-    storage.sources.files[0].package_root_id = 92;
-    require_true(|installed|::select_installed_entry(primary, @storage.sources, @storage.bytes[..], 1, @mutable storage.workspace) in |frontend|::Selection::InvalidSource);
-    storage.sources.files[0].package_root_id = 91;
-    let start: u64 = storage.sources.files[0].source.offset;
-    match start < storage.bytes.length {
+    seeds.sources.files[1].source_id = seeds.sources.files[0].source_id;
+    require_true(|installed|::select_installed_entry(primary, @seeds.sources, @seeds.bytes[..], 1, @mutable storage.workspace) in |frontend|::Selection::InvalidSource);
+    seeds.sources.files[1] = seeds.sources.files[0];
+    require_true(|installed|::select_installed_entry(primary, @seeds.sources, @seeds.bytes[..], 1, @mutable storage.workspace) in |frontend|::Selection::InvalidSource);
+    seeds.sources.files[1].is_selected = false;
+    seeds.sources.files[0].package_root_id = 92;
+    require_true(|installed|::select_installed_entry(primary, @seeds.sources, @seeds.bytes[..], 1, @mutable storage.workspace) in |frontend|::Selection::InvalidSource);
+    seeds.sources.files[0].package_root_id = 91;
+    let start: u64 = seeds.sources.files[0].source.offset;
+    match start < seeds.bytes.length {
         true -> {
-            storage.bytes[start] = 0;
+            seeds.bytes[start] = 0;
         },
         false -> {
             crash Trap;
         }
     };
-    require_true(|installed|::select_installed_entry(primary, @storage.sources, @storage.bytes[..], 1, @mutable storage.workspace) in |frontend|::Selection::InvalidSource)
+    require_true(|installed|::select_installed_entry(primary, @seeds.sources, @seeds.bytes[..], 1, @mutable storage.workspace) in |frontend|::Selection::InvalidSource)
 }
 
 public machine typed_parent_requirements(
-    storage: @mutable Storage
+    seeds: @mutable SeedStorage,
+    storage: @mutable Storage,
+    surface: @mutable |projection|::LocalSurface
 )
     satisfies EntryCandidateTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_ARM64);
     let cli: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_ARM64);
     require_true(|selection|::select_entry_slot(@mutable selected, primary, false) == |selection|::SEED_OK);
-    require_true(|seed|::seed_entry_contracts(@selected, @suppliers[..], 91, 81, @mutable storage.bytes[..], 1, @mutable storage.sources) == |selection|::SEED_OK);
-    mutable surface: |projection|::LocalSurface;
+    require_true(|seed|::seed_entry_contracts(@selected, @suppliers[..], 91, 81, @mutable seeds.bytes[..], 1, @mutable seeds.sources) == |selection|::SEED_OK);
     let physical_binding: |vocabulary|::Binding = |installed|::project_installed_entry(
         primary,
-        @storage.sources,
-        @storage.bytes[..],
+        @seeds.sources,
+        @seeds.bytes[..],
         2,
         @mutable storage.workspace,
-        @mutable surface,
+        surface,
         @mutable storage.calling_page,
         @mutable storage.shapes,
         @mutable storage.storage_page,
@@ -453,15 +566,15 @@ public machine typed_parent_requirements(
     );
     arm_policy(@storage.names.calling);
     verify_arm(storage);
-    check_plan(storage, @surface.types, "linux_arm64_entry_plan");
+    check_plan(seeds, storage, @surface.types, "linux_arm64_entry_plan");
     // This sibling follows the plan in the same file. The physical
     // helper needs its signature before typing the stack argument.
     let table: @|symbols|::ResolvedSyntaxSideTable = @storage.workspace.symbols;
     let key: u32 = |symbols|::lookup_name_id(@table.names, "linux_arm64_entry_stack_word");
     let word: u64 = |symbols|::lookup_lexical(table, |symbols|::ROOT_SYMBOL, key, |symbols|::NS_VALUE) as u64;
-    match word > 0 && word <= surface.types.sym_types.length {
+    match word > 0 && word <= |typed|::sym_types_slice(@surface.types).length {
         true -> {
-            let signature: u32 = surface.types.sym_types[word - 1];
+            let signature: u32 = |typed|::sym_types_get(@surface.types, word - 1);
             let placement: u32 = |typed|::type_data_c(@surface.types.pool, signature);
             require_true(placement != |typed|::TYPE_NONE && parameter(@surface.types.pool, signature, placement) == |typed|::TYPE_U64);
         },
@@ -497,15 +610,17 @@ public machine typed_parent_requirements(
     check_storage(@storage.storage_page);
     check_policy(surface.policy, 2);
     require_true(surface.requirement_count == 1);
-    require_true(parameter(@surface.types.pool, surface.requirements[0].machine_type, |typed|::TYPE_I32) == |typed|::TYPE_U64);
+    let phys_reqs: @[|projection|::Requirement] = |projection|::requirements_slice(surface);
+    require_true(phys_reqs.length >= 1u64);
+    require_true(parameter(@surface.types.pool, phys_reqs[0u64].machine_type, |typed|::TYPE_I32) == |typed|::TYPE_U64);
 
     let cli_binding: |vocabulary|::Binding = |installed|::project_installed_entry(
         cli,
-        @storage.sources,
-        @storage.bytes[..],
+        @seeds.sources,
+        @seeds.bytes[..],
         3,
         @mutable storage.workspace,
-        @mutable surface,
+        surface,
         @mutable storage.calling_page,
         @mutable storage.shapes,
         @mutable storage.storage_page,
@@ -513,7 +628,7 @@ public machine typed_parent_requirements(
     );
     arm_policy(@storage.names.calling);
     verify_arm(storage);
-    check_plan(storage, @surface.types, "linux_arm64_entry_plan");
+    check_plan(seeds, storage, @surface.types, "linux_arm64_entry_plan");
     check_surface(@storage.names.service, 4333, "1103c26b782cb1039c25c148048ccc9254f49c48174e8d2aaea29a8658ab06e4");
     require_true(storage.names.methods.count == 2);
     method(
@@ -541,8 +656,10 @@ public machine typed_parent_requirements(
     require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
     check_policy(surface.policy, 3);
     require_true(surface.requirement_count == 2);
-    let physical: |projection|::Requirement = surface.requirements[0];
-    let arguments: |projection|::Requirement = surface.requirements[1];
+    let cli_reqs: @[|projection|::Requirement] = |projection|::requirements_slice(surface);
+    require_true(cli_reqs.length >= 2u64);
+    let physical: |projection|::Requirement = copy_requirement(@cli_reqs[0u64]);
+    let arguments: |projection|::Requirement = copy_requirement(@cli_reqs[1u64]);
     require_true(physical.declaring_trait != arguments.declaring_trait && physical.symbol != arguments.symbol);
     require_true(physical.signature_index == 0 && arguments.signature_index == 1);
     require_true(parameter(@surface.types.pool, physical.machine_type, |typed|::TYPE_I32) == |typed|::TYPE_U64);
@@ -563,98 +680,142 @@ public machine typed_parent_requirements(
     // Neither a truncated destination nor an unprojected set of
     // contract clauses can yield a usable normalized surface.
     mutable output: [u8; 8192];
-    let width: u64 = storage.names.application.length;
-    match width <= storage.names.application.bytes.length {
-        true -> {
-            let path: @[u8] = |targets|::entry_slot_boundary_schema(cli);
-            let app: @[u8] = @storage.names.application.bytes[..width];
-            require_true(|service|::encode(path, app, @storage.names.calling, @storage.names.methods, @mutable output[..4332]) == 0);
-            storage.names.methods.items[1].closed = false;
-            require_true(|service|::encode(path, app, @storage.names.calling, @storage.names.methods, @mutable output[..]) == 0)
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let path: @[u8] = |targets|::entry_slot_boundary_schema(cli);
+    check_truncated_and_unclosed_surface(path, @storage.names.application, @storage.names.calling, @mutable storage.names.methods, @mutable output[..]);
 
     // The authored CLI parameter must agree with the Stage 03 type.
-    surface.requirements[1].machine_type = physical.machine_type;
+    mutable wrong_arg: |projection|::Requirement = arguments;
+    wrong_arg.machine_type = physical.machine_type;
+    set_surface_requirement(surface, 1u64, wrong_arg);
     |methods|::collect(
         |embedded|::installed_source(|selection|::CONTRACT_LINUX_ARM64 as u64),
         |targets|::entry_slot_boundary_schema(cli),
         3,
         @storage.workspace.page.roots,
         @storage.workspace.symbols,
-        @surface,
+        surface,
         "",
         @storage.storage_page,
         @mutable storage.names.methods
     );
     require_true(storage.names.methods.count == 0);
-    surface.requirements[1] = arguments;
+    set_surface_requirement(surface, 1u64, arguments);
 
     // The independent satisfies clause does not select a policy.
     // Two identical named declarations must also refuse.
     let source: @[u8] = |embedded|::installed_source(|selection|::CONTRACT_LINUX_ARM64 as u64);
     require_true(|calling|::select(source, @storage.workspace.page.roots, prior.reference, prior.ordinal, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
-    let provider: |parser|::Root = storage.workspace.page.roots.items[4];
-    storage.workspace.page.roots.items[4] = storage.workspace.page.roots.items[5];
+    let provider: |parser|::Root = |parser|::root_items_get(@storage.workspace.page.roots, 4u64);
+    let next_root: |parser|::Root = |parser|::root_items_get(@storage.workspace.page.roots, 5u64);
+    |parser|::root_items_set(@mutable storage.workspace.page.roots, 4u64, next_root);
     require_true(|calling|::select(source, @storage.workspace.page.roots, current.reference, current.ordinal, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
-    storage.workspace.page.roots.items[4] = provider;
-    storage.workspace.page.roots.items[5] = provider;
+    |parser|::root_items_set(@mutable storage.workspace.page.roots, 4u64, provider);
+    |parser|::root_items_set(@mutable storage.workspace.page.roots, 5u64, provider);
     require_true(|calling|::select(source, @storage.workspace.page.roots, current.reference, current.ordinal, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
-    let shapes: |driver|::EntryContractSourceFile = storage.sources.files[2];
-    storage.sources.files[2].is_selected = false;
-    refused(storage, @mutable surface, cli);
-    storage.sources.files[2] = shapes;
+    let shapes: |driver|::EntryContractSourceFile = seeds.sources.files[2];
+    seeds.sources.files[2].is_selected = false;
+    refused(seeds, storage, surface, cli);
+    seeds.sources.files[2] = shapes;
     let helper: u64 = shapes.source.offset;
-    match helper < storage.bytes.length {
+    match helper < seeds.bytes.length {
         true -> {
-            let prior_byte: u8 = storage.bytes[helper];
-            storage.bytes[helper] = prior_byte ^ 1u8;
-            refused(storage, @mutable surface, cli);
-            storage.bytes[helper] = prior_byte;
+            let prior_byte: u8 = seeds.bytes[helper];
+            seeds.bytes[helper] = prior_byte ^ 1u8;
+            refused(seeds, storage, surface, cli);
+            seeds.bytes[helper] = prior_byte;
         },
         false -> {
             crash Trap;
         }
     };
-    let calling_file: |driver|::EntryContractSourceFile = storage.sources.files[1];
-    storage.sources.files[1].is_selected = false;
-    refused(storage, @mutable surface, cli);
-    storage.sources.files[1] = calling_file;
-    storage.sources.files[1].package_root_id = 92;
-    refused(storage, @mutable surface, cli);
-    storage.sources.files[1] = calling_file;
-    storage.sources.files[1].source_id = storage.sources.files[2].source_id;
-    refused(storage, @mutable surface, cli);
-    storage.sources.files[1] = calling_file;
+    let calling_file: |driver|::EntryContractSourceFile = seeds.sources.files[1];
+    seeds.sources.files[1].is_selected = false;
+    refused(seeds, storage, surface, cli);
+    seeds.sources.files[1] = calling_file;
+    seeds.sources.files[1].package_root_id = 92;
+    refused(seeds, storage, surface, cli);
+    seeds.sources.files[1] = calling_file;
+    seeds.sources.files[1].source_id = seeds.sources.files[2].source_id;
+    refused(seeds, storage, surface, cli);
+    seeds.sources.files[1] = calling_file;
     let start: u64 = calling_file.source.offset;
-    match start < storage.bytes.length {
+    match start < seeds.bytes.length {
         true -> {
-            let saved: u8 = storage.bytes[start];
-            storage.bytes[start] = 0;
-            refused(storage, @mutable surface, cli);
-            storage.bytes[start] = saved;
+            let saved: u8 = seeds.bytes[start];
+            seeds.bytes[start] = 0;
+            refused(seeds, storage, surface, cli);
+            seeds.bytes[start] = saved;
         },
         false -> {
             crash Trap;
         }
     };
-    storage.sources.files[0].is_selected = false;
-    refused(storage, @mutable surface, cli)
+    seeds.sources.files[0].is_selected = false;
+    refused(seeds, storage, surface, cli)
+}
+
+machine check_truncated_and_unclosed_surface(
+    path: @[u8],
+    application: @|identity|::Text,
+    calling: @|receiver|::Receiver,
+    methods: @mutable |methods|::Entries,
+    output: @mutable [u8]
+)
+    crashes? Trap {
+    let width: u64 = application.length;
+    match width <= application.bytes.length && output.length >= 4332u64 {
+        true -> {
+            let app: @[u8] = @application.bytes[..width];
+            require_true(|service|::encode(path, app, calling, methods, @mutable output[..4332]) == 0);
+            methods.items[1].closed = false;
+            require_true(|service|::encode(path, app, calling, methods, output) == 0);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine copy_requirement(
+    value: @|projection|::Requirement
+) -> |projection|::Requirement {
+    |projection|::Requirement {
+        declaring_trait: value.declaring_trait,
+        symbol: value.symbol,
+        signature_index: value.signature_index,
+        machine_type: value.machine_type
+    }
+}
+
+machine set_surface_requirement(
+    surface: @mutable |projection|::LocalSurface,
+    index: u64,
+    value: |projection|::Requirement
+)
+    crashes? Trap {
+    let reqs: @mutable [|projection|::Requirement] = |dyn|::as_mut_slice::<|projection|::Requirement>(@mutable surface.requirements);
+    match index < reqs.length {
+        true -> {
+            reqs[index] = value;
+        },
+        false -> {
+            crash Trap;
+        }
+    }
 }
 
 machine refused(
+    seeds: @SeedStorage,
     storage: @mutable Storage,
     surface: @mutable |projection|::LocalSurface,
     cli: |targets|::EntrySlotInfo
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_true(|installed|::project_installed_entry(
         cli,
-        @storage.sources,
-        @storage.bytes[..],
+        @seeds.sources,
+        @seeds.bytes[..],
         4,
         @mutable storage.workspace,
         surface,
@@ -670,8 +831,17 @@ machine refused(
     require_true(storage.names.realization.machine == 0 && storage.names.policy_machine.length == 0 && storage.names.policy_entry.length == 0);
     require_true(storage.names.generation == 0 && storage.names.exact.length == 0 && storage.names.declaration.length == 0 && storage.names.application.length == 0);
     require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
-    require_true(storage.shapes.types.generation == 0 && storage.shapes.types.module_scope == 0 && storage.shapes.types.source_id == 0);
-    require_true(storage.shapes.binding.generation == 0 && storage.shapes.binding.module_scope == 0 && storage.shapes.parsed.roots.count == 0);
+    let shape_types: @[|typed_pages|::TypedPage] = |vm_pages|::as_slice::<|typed_pages|::TypedPage>(@storage.shapes.types);
+    let shape_binding: @[|resolved_pages|::ResolvedPage] = |vm_pages|::as_slice::<|resolved_pages|::ResolvedPage>(@storage.shapes.binding);
+    match shape_types.length > 0u64 && shape_binding.length > 0u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_true(shape_types[0u64].generation == 0 && shape_types[0u64].module_scope == 0 && shape_types[0u64].source_id == 0);
+            require_true(shape_binding[0u64].generation == 0 && shape_binding[0u64].module_scope == 0 && storage.shapes.parsed.roots.count == 0);
+        }
+    };
     require_true(surface.policy in |calling|::Policy::Absent);
     require_true(surface.scope_count == 0 && surface.requirement_count == 0 && surface.import_count == 0 && surface.selection in |frontend|::Selection::InvalidSource)
 }
@@ -685,8 +855,9 @@ machine parameter(
     require_true(|typed|::type_kind(pool, signature) == |typed|::TY_KIND_MACHINE);
     require_true(|typed|::type_data_b(pool, signature) == 1 && |typed|::type_data_c(pool, signature) == result);
     let index: u64 = |typed|::type_data_a(pool, signature) as u64;
-    transition index < pool.args.length && index < pool.args_count as u64 {
-        true -> pool.args[index],
+    let args: @[u32] = |typed|::pool_args_slice(pool);
+    transition index < args.length && index < pool.args_count as u64 {
+        true -> args[index],
         false -> {
             crash Trap;
         }
@@ -766,17 +937,20 @@ machine check_storage(
     require_true(page.import_index == 1 && page.parent.ordinal == 0);
     require_true(page.surface.scope_count == 1 && page.surface.requirement_count == 1);
     require_true(page.surface.types.metrics.domain_checks == 0);
-    let index: u64 = page.surface.requirements[0].signature_index;
-    match index < page.parsed.roots.signatures.items.length && index < page.parsed.roots.signatures.used as u64 {
+    let reqs: @[|projection|::Requirement] = |projection|::requirements_slice(@page.surface);
+    require_true(reqs.length >= 1u64);
+    let index: u64 = reqs[0u64].signature_index;
+    let sigs: @[|declarations|::Machine] = |dyn|::as_slice::<|declarations|::Machine>(@page.parsed.roots.signatures.items);
+    match index < sigs.length && index < page.parsed.roots.signatures.used as u64 {
         true -> {
-            require_true(page.parsed.roots.signatures.items[index].span.source_id == page.source_id as u64);
-            require_true(page.parsed.roots.signatures.items[index].parameters.count == 0);
+            require_true(sigs[index].span.source_id == page.source_id as u64);
+            require_true(sigs[index].parameters.count == 0);
         },
         false -> {
             crash Trap;
         }
     };
-    let signature: u32 = page.surface.requirements[0].machine_type;
+    let signature: u32 = reqs[0u64].machine_type;
     require_true(|typed|::type_kind(@page.surface.types.pool, signature) == |typed|::TY_KIND_MACHINE);
     require_true(|typed|::type_data_b(@page.surface.types.pool, signature) == 0 && |typed|::type_data_c(@page.surface.types.pool, signature) == |typed|::TYPE_UNIT)
 }
@@ -866,9 +1040,10 @@ machine check_surface(
     expected: @[u8]
 )
     crashes? Trap {
-    match size == value.length && size <= value.bytes.length {
+    let payload: @[u8] = |service|::surface_slice(value);
+    match size == value.length && size <= payload.length {
         true -> {
-            let hash: |blake3|::Hash = |blake3|::hash(@value.bytes[..size]);
+            let hash: |blake3|::Hash = |blake3|::hash(@payload[..size]);
             let hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@hash);
             require_true(|targets|::bytes_eq(@hex.bytes[..], expected))
         },
@@ -924,32 +1099,64 @@ machine check_realization(
     let root: u64 = row.root_index;
     require_true(row.provider != 0 && row.generation == storage.names.generation);
     require_true(row.entry.source_span.source_id == storage.names.source_id && row.entry.source_gen == row.generation);
-    transition symbol > 0 && symbol <= table.symbol_count as u64 && symbol <= table.symbol_kind.length && symbol <= table.symbol_decl_index.length
-            && root < roots.count && root < roots.items.length {
+    let sym_kinds: @[u8] = |symbols|::symbol_kind_slice(table);
+    let sym_decls: @[u32] = |symbols|::symbol_decl_index_slice(table);
+    let root_slice: @[|parser|::Root] = |parser|::root_items_slice(roots);
+    let conf_slice: @[|declarations|::ConformanceMember] = |dyn|::as_slice::<|declarations|::ConformanceMember>(@roots.conformances.items);
+    transition symbol > 0 && symbol <= table.symbol_count as u64 && symbol <= sym_kinds.length && symbol <= sym_decls.length && root < roots.count
+            && root < root_slice.length && conf_slice.length > 0u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            require_true(table.symbol_kind[symbol - 1] == |symbols|::KIND_MACHINE && table.symbol_decl_index[symbol - 1] as u64 == root);
-            let item: |parser|::Root = roots.items[root];
-            let original: |declarations|::ConformanceMember = roots.conformances.items[0];
-            let source_row: |declarations|::Machine = match original {
-                |declarations|::ConformanceMember::Machine { declaration,.. } -> declaration,
-                _ -> {
-                    crash Trap;
-                }
-            };
-            match item {
-                |parser|::Root::Machine { declaration } -> {
-                    require_true(!declaration.bodyless && declaration.statements.count != 0 && declaration.statements.count == source_row.statements.count);
-                    require_true(declaration.statements.start.arena_index == source_row.statements.start.arena_index && declaration.statements.start.generation == row.generation);
-                    require_true(declaration.parameters.start.arena_index == source_row.parameters.start.arena_index)
-                },
-                _ -> {
-                    crash Trap;
-                }
-            }
+            require_true(sym_kinds[symbol - 1] == |symbols|::KIND_MACHINE && sym_decls[symbol - 1] as u64 == root);
+            let item: |parser|::Root = |parser|::root_items_get(roots, root);
+            check_conformance_member(item, @conf_slice[0u64], row.generation);
         }
+    }
+}
+
+machine check_conformance_member(
+    item: |parser|::Root,
+    original: @|declarations|::ConformanceMember,
+    generation: u32
+)
+    crashes? Trap {
+    let source_row: |declarations|::Machine = match original {
+        |declarations|::ConformanceMember::Machine { declaration,.. } -> declaration,
+        _ -> {
+            crash Trap;
+        }
+    };
+    match item {
+        |parser|::Root::Machine { declaration } -> {
+            require_true(!declaration.bodyless && declaration.statements.count != 0 && declaration.statements.count == source_row.statements.count);
+            require_true(declaration.statements.start.arena_index == source_row.statements.start.arena_index && declaration.statements.start.generation == generation);
+            require_true(declaration.parameters.start.arena_index == source_row.parameters.start.arena_index)
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine typed_page_expr_type(
+    page: @|typed_pages|::TypedPage,
+    index: u64
+) -> u32 {
+    transition index < page.expr_types.length {
+        true -> page.expr_types[index],
+        false -> 0u32
+    }
+}
+
+machine resolved_page_root_sym(
+    page: @|resolved_pages|::ResolvedPage,
+    root: u64
+) -> u32 {
+    transition root < page.root_syms.length {
+        true -> page.root_syms[root],
+        false -> 0u32
     }
 }
 
@@ -964,23 +1171,25 @@ machine retained_call(
 ) -> bool8
     requires index <= page.parsed.roots.tables.expressions.count
     terminates by page.parsed.roots.tables.expressions.count - index {
+    let nodes: @[|exprs|::ExpressionNode] = |exprs|::expr_nodes_slice(@page.parsed.roots.tables.expressions);
+    let types_slice: @[|typed_pages|::TypedPage] = |vm_pages|::as_slice::<|typed_pages|::TypedPage>(@page.types);
+    let binding_slice: @[|resolved_pages|::ResolvedPage] = |vm_pages|::as_slice::<|resolved_pages|::ResolvedPage>(@page.binding);
+    let occ_syms: @[u32] = |symbols|::resolved_syntax_side_table_occurrence_symbols(table);
     transition {
-        index >= page.parsed.roots.tables.expressions.count || index >= page.parsed.roots.tables.expressions.nodes.length || index >= page.types.expr_types.length ->
-            false,
+        types_slice.length == 0u64 || binding_slice.length == 0u64 -> false,
+        index >= page.parsed.roots.tables.expressions.count || index >= nodes.length || index >= types_slice[0u64].expr_types.length -> false,
         _ -> {
-            let item: |exprs|::ExpressionNode = page.parsed.roots.tables.expressions.nodes[index];
+            let item: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@page.parsed.roots.tables.expressions, index);
             let head: u64 = match item {
                 |exprs|::ExpressionNode::Call { slot } -> |exprs|::call_at(@page.parsed.roots.tables.expressions, slot).callee.arena_index as u64,
                 _ -> 0u64
             };
-            let matches: bool8 = match head > 0 && head <= page.binding.occurrence_count && page.binding.occurrence_start < table.occurrence_symbols.length
-                    && head <= table.occurrence_symbols.length - page.binding.occurrence_start {
+            let occ_count: u64 = binding_slice[0u64].occurrence_count;
+            let occ_start: u64 = binding_slice[0u64].occurrence_start;
+            let matches: bool8 = match head > 0 && head <= occ_count && occ_start < occ_syms.length && head <= occ_syms.length - occ_start {
                 true -> {
-                    let slot: u64 = page.binding.occurrence_start + (head - 1);
-                    slot < table.occurrence_symbols.length && table.occurrence_symbols[slot] == target && |typed|::is_boolean_type(
-                        @typed.pool,
-                        page.types.expr_types[index]
-                    )
+                    let slot: u64 = occ_start + (head - 1);
+                    slot < occ_syms.length && occ_syms[slot] == target && |typed|::is_boolean_type(@typed.pool, typed_page_expr_type(@types_slice[0u64], index))
                 },
                 false -> false
             };
@@ -996,6 +1205,7 @@ machine retained_call(
 // distinct from the policy's qualified realization. Both Boundary types
 // belong to the selected imported module, not the entry page.
 machine check_plan(
+    seeds: @SeedStorage,
     storage: @Storage,
     typed: @|typed|::TypedSyntaxSideTable,
     helper: @[u8]
@@ -1010,28 +1220,37 @@ machine check_plan(
     let result: u32 = |typed|::type_data_c(@typed.pool, machine_type);
     let argument: u32 = parameter(@typed.pool, machine_type, result);
     require_true(|symbols|::is_ok(table) && |typed|::is_ok(typed));
-    let shape_scope: u32 = storage.shapes.binding.module_scope;
-    require_true(storage.shapes.binding.generation > storage.names.generation && storage.shapes.binding.source_id == storage.sources.files[2].source_id);
+    let shape_types_slice: @[|typed_pages|::TypedPage] = |vm_pages|::as_slice::<|typed_pages|::TypedPage>(@storage.shapes.types);
+    let shape_binding_slice: @[|resolved_pages|::ResolvedPage] = |vm_pages|::as_slice::<|resolved_pages|::ResolvedPage>(@storage.shapes.binding);
+    require_true(shape_types_slice.length > 0u64 && shape_binding_slice.length > 0u64);
+    let shape_scope: u32 = shape_binding_slice[0u64].module_scope;
+    let shape_source_id: u64 = shape_binding_slice[0u64].source_id;
+    let shape_generation: u32 = shape_binding_slice[0u64].generation;
+    require_true(shape_generation > storage.names.generation && shape_source_id == seeds.sources.files[2].source_id);
     require_true(shape_scope > |symbols|::ROOT_SYMBOL && shape_scope != scope);
-    require_true(table.file_aliases[1].importer == table.file_aliases[0].importer && table.file_aliases[1].scope == shape_scope);
-    require_true(table.file_aliases[2].importer == storage.shapes.binding.source_id && table.file_aliases[2].scope == scope);
-    require_true(|symbols|::name_equals(@table.names, table.file_aliases[1].name, "shapes") == true);
-    require_true(|symbols|::name_equals(@table.names, table.file_aliases[2].name, "abi") == true);
-    require_true(table.file_alias_count == 3 && scope > |symbols|::ROOT_SYMBOL && table.file_aliases[0].scope == scope);
+    let alias0: |symbols|::FileAlias = |symbols|::file_aliases_get(table, 0u64);
+    let alias1: |symbols|::FileAlias = |symbols|::file_aliases_get(table, 1u64);
+    let alias2: |symbols|::FileAlias = |symbols|::file_aliases_get(table, 2u64);
+    require_true(alias1.importer == alias0.importer && alias1.scope == shape_scope);
+    require_true(alias2.importer == shape_source_id && alias2.scope == scope);
+    require_true(|symbols|::name_equals(@table.names, alias1.name, "shapes") == true);
+    require_true(|symbols|::name_equals(@table.names, alias2.name, "abi") == true);
+    require_true(table.file_alias_count == 3 && scope > |symbols|::ROOT_SYMBOL && alias0.scope == scope);
     let name: u32 = |symbols|::lookup_name_id(@table.names, "hosted_entry_integer_shape");
     let integer_shape: u32 = |symbols|::lookup_lexical(table, shape_scope, name, |symbols|::NS_VALUE);
     require_true(named(table, integer_shape as u64, shape_scope, "hosted_entry_integer_shape"));
     require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, integer_shape, storage.names.source_id));
-    require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, target, storage.shapes.binding.source_id));
+    require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, target, shape_source_id));
     let nested: u32 = |symbols|::lookup_lexical(table, integer_shape, |symbols|::lookup_name_id(@table.names, "integer"), |symbols|::NS_VALUE);
     require_true(named(table, nested as u64, integer_shape, "integer"));
-    require_true(storage.shapes.types.source_id == storage.shapes.binding.source_id && storage.shapes.types.generation == storage.shapes.binding.generation);
-    require_true(storage.shapes.types.module_scope == shape_scope);
-    match integer_shape > 0 && integer_shape as u64 <= table.symbol_decl_index.length {
+    require_true(shape_types_slice[0u64].source_id == shape_source_id && shape_types_slice[0u64].generation == shape_generation);
+    require_true(shape_types_slice[0u64].module_scope == shape_scope);
+    let decl_indices: @[u32] = |symbols|::symbol_decl_index_slice(table);
+    match integer_shape > 0 && integer_shape as u64 <= decl_indices.length {
         true -> {
-            let root: u64 = table.symbol_decl_index[(integer_shape - 1) as u64] as u64;
-            match root < storage.shapes.parsed.roots.count && root < storage.shapes.binding.root_syms.length {
-                true -> require_true(storage.shapes.binding.root_syms[root] == integer_shape),
+            let root: u64 = decl_indices[(integer_shape - 1) as u64] as u64;
+            match root < storage.shapes.parsed.roots.count && root < shape_binding_slice[0u64].root_syms.length {
+                true -> require_true(resolved_page_root_sym(@shape_binding_slice[0u64], root) == integer_shape),
                 false -> {
                     crash Trap;
                 }
@@ -1050,10 +1269,11 @@ machine check_plan(
     require_true(has_body(@storage.shapes.policy, nested));
     // Both machines receive the same borrowed shape and byte count.
     // Their signature symbols survive restoration of the provider page.
-    match nested > 0 && nested as u64 <= typed.sym_types.length && integer_shape > 0 && integer_shape as u64 <= typed.sym_types.length {
+    let sym_types: @[u32] = |typed|::sym_types_slice(typed);
+    match nested > 0 && nested as u64 <= sym_types.length && integer_shape > 0 && integer_shape as u64 <= sym_types.length {
         true -> {
-            let inner: u32 = typed.sym_types[(nested - 1) as u64];
-            let outer: u32 = typed.sym_types[(integer_shape - 1) as u64];
+            let inner: u32 = sym_types[(nested - 1) as u64];
+            let outer: u32 = sym_types[(integer_shape - 1) as u64];
             require_true(|typed|::type_kind(@typed.pool, inner) == |typed|::TY_KIND_MACHINE && |typed|::type_data_b(@typed.pool, inner) == 2);
             require_true(|typed|::is_boolean_type(@typed.pool, |typed|::type_data_c(@typed.pool, inner)));
             require_true(outer == inner);
@@ -1073,25 +1293,26 @@ machine check_plan(
     require_true(arm_extent > 0 && extent > 0 && arm_extent as u64 != extent);
     require_true(has_body(@storage.shapes.policy, arm_extent) == |targets|::bytes_eq(helper, "linux_arm64_entry_plan"));
     require_true(has_body(@storage.shapes.policy, extent as u32) == |targets|::bytes_eq(helper, "linux_x86_64_entry_plan"));
-    match extent > 0 && extent <= typed.sym_types.length {
+    let pool_args: @[u32] = |typed|::pool_args_slice(@typed.pool);
+    match extent > 0 && extent <= sym_types.length {
         true -> {
-            let signature: u32 = typed.sym_types[extent - 1];
+            let signature: u32 = sym_types[extent - 1];
             require_true(|typed|::type_kind(@typed.pool, signature) == |typed|::TY_KIND_MACHINE && |typed|::type_data_b(@typed.pool, signature) == 2);
             let placement: u32 = |typed|::type_data_c(@typed.pool, signature);
             let value_name: u32 = |symbols|::lookup_name_id(@table.names, "value");
             let value_id: u64 = |symbols|::lookup_lexical(table, extent as u32, value_name, |symbols|::NS_VALUE) as u64;
-            match value_id > 0 && value_id <= typed.sym_types.length {
-                true -> require_true(typed.sym_types[value_id - 1] == placement),
+            match value_id > 0 && value_id <= sym_types.length {
+                true -> require_true(sym_types[value_id - 1] == placement),
                 false -> {
                     crash Trap;
                 }
             };
             require_true(named(table, |typed|::type_data_a(@typed.pool, placement) as u64, scope, "ValuePlacement"));
             let start: u64 = |typed|::type_data_a(@typed.pool, signature) as u64;
-            match start < typed.pool.args.length && start + 1 < typed.pool.args.length && start + 1 < typed.pool.args_count as u64 {
+            match start < pool_args.length && start + 1 < pool_args.length && start + 1 < typed.pool.args_count as u64 {
                 true -> {
-                    let register: u32 = typed.pool.args[start];
-                    require_true(register == typed.pool.args[start + 1]);
+                    let register: u32 = pool_args[start];
+                    require_true(register == pool_args[start + 1]);
                     require_true(named(table, |typed|::type_data_a(@typed.pool, register) as u64, scope, "MachineRegister"));
                 },
                 false -> {
@@ -1121,9 +1342,9 @@ machine check_plan(
     let cli: u32 = |symbols|::lookup_lexical(table, target, |symbols|::lookup_name_id(@table.names, "build_cli"), |symbols|::NS_VALUE);
     require_true(named(table, cli as u64, target, "build_cli"));
     let output: u64 = |symbols|::lookup_lexical(table, cli, |symbols|::lookup_name_id(@table.names, "output"), |symbols|::NS_VALUE) as u64;
-    match output > 0 && output <= typed.sym_types.length {
+    match output > 0 && output <= sym_types.length {
         true -> {
-            let local: u32 = typed.sym_types[output - 1];
+            let local: u32 = sym_types[output - 1];
             require_true(named(table, |typed|::type_data_a(@typed.pool, local) as u64, scope, "BoundaryEntryPlan"));
             let program: @|lowered|::LoweredProgram = @storage.shapes.policy.lowered.program;
             require_true(|lowered|::can_zero_record(program, |typed|::type_data_a(@typed.pool, local)) == true);
@@ -1140,8 +1361,8 @@ machine check_plan(
     require_true(outer_param != inner_param && named(table, outer_param as u64, target, "signature") && named(table, inner_param as u64, single, "signature"));
     require_true(argument == parameter(@typed.pool, storage.names.plan.helper_type, result));
     let nested_id: u64 = single as u64;
-    match nested_id > 0 && nested_id <= typed.sym_types.length {
-        true -> require_true(argument == parameter(@typed.pool, typed.sym_types[nested_id - 1], result)),
+    match nested_id > 0 && nested_id <= sym_types.length {
+        true -> require_true(argument == parameter(@typed.pool, sym_types[nested_id - 1], result)),
         false -> {
             crash Trap;
         }
@@ -1151,8 +1372,9 @@ machine check_plan(
     require_true(|typed|::type_kind(@typed.pool, result) == |typed|::TY_KIND_GENERIC_INSTANCE && |typed|::type_data_c(@typed.pool, result) == 0);
     let data_id: u64 = |typed|::type_data_a(@typed.pool, result) as u64;
     require_true(named(table, data_id, scope, "BoundaryPlanResult"));
-    match data_id > 0 && data_id <= table.data_lifetime_count.length {
-        true -> require_true(table.data_lifetime_count[data_id - 1] == 1),
+    let data_lifetimes: @[u32] = |symbols|::data_lifetime_count_slice(table);
+    match data_id > 0 && data_id <= data_lifetimes.length {
+        true -> require_true(data_lifetimes[data_id - 1] == 1),
         false -> {
             crash Trap;
         }
@@ -1167,13 +1389,14 @@ machine check_plan(
         |symbols|::KIND_DATA
     );
     let field: u64 = |symbols|::find_child_by_name_and_kind(table, rejection, |symbols|::lookup_name_id(@table.names, "reason"), |symbols|::KIND_FIELD) as u64;
-    match rejection != 0 && field > 0 && field <= typed.sym_types.length && field <= typed.byte_field_domains.length {
+    let byte_domains: @[u32] = |typed|::byte_field_domains_slice(typed);
+    match rejection != 0 && field > 0 && field <= sym_types.length && field <= byte_domains.length {
         true -> {
-            let reason: u32 = typed.sym_types[field - 1];
+            let reason: u32 = sym_types[field - 1];
             require_true(|typed|::type_kind(@typed.pool, reason) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(@typed.pool, reason) == |typed|::REF_ACCESS_SHARED);
             let carrier: u32 = |typed|::reference_carrier(@typed.pool, reason);
             require_true(|typed|::type_kind(@typed.pool, carrier) == |typed|::TY_KIND_SLICE);
-            require_true(typed_byte_domain(typed, typed.byte_field_domains[field - 1] as u64, carrier));
+            require_true(typed_byte_domain(typed, byte_domains[field - 1] as u64, carrier));
         },
         false -> {
             crash Trap;
@@ -1187,8 +1410,9 @@ machine check_plan(
     );
     require_true(|typed|::is_variant(typed, accepted) == true);
     let id: u64 = storage.names.plan.call.arena_index as u64;
-    transition id > 0 && id <= typed.expr_types.length {
-        true -> require_true(typed.expr_types[id - 1] == result),
+    let expr_types: @[u32] = |typed|::expr_types_slice(typed);
+    transition id > 0 && id <= expr_types.length {
+        true -> require_true(expr_types[id - 1] == result),
         false -> {
             crash Trap;
         }
@@ -1200,12 +1424,14 @@ machine check_plan(
         carrier: u32
     ) -> bool8 {
         let slot: u64 = domain -| 1;
+        let predicates: @[|typed|::DomainPredicate] = |typed|::domain_predicates_slice(typed);
+        let sym_types: @[u32] = |typed|::sym_types_slice(typed);
         transition {
-            domain == 0 || slot >= typed.domain_predicates.length || slot >= typed.sym_types.length -> false,
+            domain == 0 || slot >= predicates.length || slot >= sym_types.length -> false,
             _ -> {
-                let predicate: |typed|::DomainPredicate = typed.domain_predicates[slot];
+                let predicate: |typed|::DomainPredicate = |typed|::domain_predicates_get(typed, slot);
                 let subject: u64 = predicate.subject as u64;
-                predicate.byte_mask != 0 && typed.sym_types[slot] == carrier && subject > 0 && subject <= typed.sym_types.length && typed.sym_types[subject - 1] == carrier
+                predicate.byte_mask != 0 && sym_types[slot] == carrier && subject > 0 && subject <= sym_types.length && sym_types[subject - 1] == carrier
             }
         }
     }
@@ -1216,8 +1442,9 @@ machine check_plan(
     ) -> bool8 {
         let spec: u32 = |prepared|::find_monomorphic_spec(@body.lowered.facts.specs, symbol);
         let id: u64 = |lowered|::find_machine_by_spec(@body.lowered.program, spec) as u64;
-        transition id > 0 && id <= body.lowered.program.machines.length {
-            true -> body.lowered.program.machines[id - 1].sym_id == symbol && body.lowered.program.machines[id - 1].block_count != 0,
+        let machines: @[|lowered|::LoweredMachine] = |lowered|::machines_slice(@body.lowered.program);
+        transition id > 0 && id <= machines.length {
+            true -> machines[id - 1].sym_id == symbol && machines[id - 1].block_count != 0,
             false -> false
         }
     }
@@ -1228,8 +1455,10 @@ machine check_plan(
         owner: u32,
         expected: @[u8]
     ) -> bool8 {
-        transition id > 0 && id <= table.symbol_count as u64 && id <= table.symbol_parent.length && id <= table.symbol_name.length {
-            true -> table.symbol_parent[id - 1] == owner && |symbols|::name_equals(@table.names, table.symbol_name[id - 1], expected),
+        let parents: @[u32] = |symbols|::symbol_parent_slice(table);
+        let names: @[u32] = |symbols|::symbol_name_slice(table);
+        transition id > 0 && id <= table.symbol_count as u64 && id <= parents.length && id <= names.length {
+            true -> parents[id - 1] == owner && |symbols|::name_equals(@table.names, names[id - 1], expected),
             false -> false
         }
     }
@@ -1237,35 +1466,55 @@ machine check_plan(
 
 public trait PolicyForwardingTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
 public machine installed_byte_domain_observes_the_whole_subject()
     satisfies PolicyForwardingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable page: |syntax|::ParsedText;
-    check(
-        @mutable page,
-        "use {omega}/language/core/collections/byte_observation.omg as bytes; public domain[u8]::Utf8 requires |bytes|::valid_utf8(@self [..]);",
-        1
-    );
-    check(@mutable page, "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8]::Clean requires |obs|::no_nul(@self[..]);", 2);
-    check(@mutable page, "use {omega}/language/core/collections/other.omg as bytes; domain[u8]::Utf8 requires |bytes|::valid_utf8(@self[..]);", 0);
-    check(@mutable page, "use {omega}/language/core/collections/byte_observation.omg as bytes; domain[u8]::Utf8 requires |bytes|::valid_utf8(@self[1..]);", 0);
-    check(@mutable page, "use {omega}/language/core/collections/byte_observation.omg as bytes; domain[u8]::Utf8 requires |bytes|::valid_utf8(@other[..]);", 0);
-    check(@mutable page, "domain[u8]::Utf8 requires valid_utf8(@self[..]);", 0);
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_page } -> {
+            mutable page: |syntax|::ParsedText = move owned_page;
+            check(
+                @mutable page,
+                "use {omega}/language/core/collections/byte_observation.omg as bytes; public domain[u8]::Utf8 requires |bytes|::valid_utf8(@self [..]);",
+                1
+            );
+            check(@mutable page, "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8]::Clean requires |obs|::no_nul(@self[..]);", 2);
+            check(@mutable page, "use {omega}/language/core/collections/other.omg as bytes; domain[u8]::Utf8 requires |bytes|::valid_utf8(@self[..]);", 0);
+            check(
+                @mutable page,
+                "use {omega}/language/core/collections/byte_observation.omg as bytes; domain[u8]::Utf8 requires |bytes|::valid_utf8(@self[1..]);",
+                0
+            );
+            check(
+                @mutable page,
+                "use {omega}/language/core/collections/byte_observation.omg as bytes; domain[u8]::Utf8 requires |bytes|::valid_utf8(@other[..]);",
+                0
+            );
+            check(@mutable page, "domain[u8]::Utf8 requires valid_utf8(@self[..]);", 0);
+            |syntax|::parsed_text_release(move page);
+        }
+    }
 
     machine check(
         page: @mutable |syntax|::ParsedText,
         source: @[u8],
         expected: u8
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap {
         require_true(|syntax|::parse_page(source, 37, 7, page) in |syntax|::ParseResult::Complete);
         let count: u64 = page.roots.count;
-        match count > 0 && count <= page.roots.items.length {
+        let items: @[|parser|::Root] = |parser|::root_items_slice(@page.roots);
+        match count > 0 && count <= items.length {
             true ->
-                match page.roots.items[count - 1] {
+                match |parser|::root_items_get(@page.roots, count - 1) {
                     |parser|::Root::Domain { declaration } -> require_true(|byte_domains|::predicate(source, @page.roots, declaration) == expected),
                     _ -> {
                         crash Trap;
@@ -1280,76 +1529,104 @@ public machine installed_byte_domain_observes_the_whole_subject()
 
 public machine returned_call_and_parameter()
     satisfies PolicyForwardingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable body: |batch|::PolicyProgram;
-    |prepared|::init_prepared_side_table(@mutable body.facts);
-    |batch|::clear_policy(@mutable body);
-    // Prepare the provider first, then lower its helper first. A specialization
-    // number cannot be used as a machine index or vice versa.
-    let provider: u32 = |prepared|::register_monomorphic_spec(@mutable body.facts, 11, 6, false);
-    let helper: u32 = |prepared|::register_monomorphic_spec(@mutable body.facts, 18, 3, false);
-    let argument: u32 = |lowered|::append_local(@mutable body.program, 19, |typed|::TYPE_U64, true, false);
-    let target: u32 = |lowered|::append_block(@mutable body.program);
-    let base: u32 = |lowered|::append_inst(@mutable body.program, target, |lowered|::OP_PARAM, |typed|::TYPE_U64, argument, 0, 0);
-    body.program.blocks[0].terminator_kind = |lowered|::TERM_RETURN;
-    body.program.blocks[0].term_val_a = base;
-    body.program.machine_count = 1;
-    body.program.machines[0] = |lowered|::LoweredMachine {
-        sym_id: 18,
-        spec_id: helper,
-        param_count: 1,
-        entry_block: target,
-        block_count: 1,
-        local_count: 1,
-        return_type: |typed|::TYPE_U64,
-        ..
-    };
-    require_true(!|batch|::returns_call_to(@body, 11, 18));
-    let parameter: u32 = |lowered|::append_local(@mutable body.program, 12, |typed|::TYPE_U64, true, false);
-    let caller: u32 = |lowered|::append_block(@mutable body.program);
-    let source: u32 = |lowered|::append_inst(@mutable body.program, caller, |lowered|::OP_PARAM, |typed|::TYPE_U64, parameter, 0, 0);
-    require_true(|lowered|::append_arg(@mutable body.program, source) == true);
-    let returned: u32 = |lowered|::append_inst(@mutable body.program, caller, |lowered|::OP_CALL, |typed|::TYPE_U64, helper, 0, 1);
-    body.program.blocks[1].terminator_kind = |lowered|::TERM_RETURN;
-    body.program.blocks[1].term_val_a = returned;
-    body.program.machines[1] = |lowered|::LoweredMachine {
-        sym_id: 11,
-        spec_id: provider,
-        param_start: 1,
-        param_count: 1,
-        entry_block: caller,
-        block_start: 1,
-        block_count: 1,
-        local_start: 1,
-        local_count: 1,
-        return_type: |typed|::TYPE_U64
-    };
-    body.program.machine_count = 2;
-    require_true(target == 1 && caller == 2 && provider == 1 && helper == 2);
-    require_true(|batch|::returns_call_to(@body, 11, 18) == true);
-    require_true(!|batch|::returns_call_to(@body, 11, 11));
-    require_true(!|batch|::returns_call_to(@body, 18, 11));
-    require_true(!|batch|::returns_call_to(@body, 11, 42));
-    // Reject a value from another block, a future result and a different local.
-    body.program.args[0] = base;
-    require_true(!|batch|::returns_call_to(@body, 11, 18));
-    body.program.args[0] = returned;
-    require_true(!|batch|::returns_call_to(@body, 11, 18));
-    body.program.args[0] = source;
-    body.program.insts[1].arg_a = argument;
-    require_true(!|batch|::returns_call_to(@body, 11, 18));
-    body.program.insts[1].arg_a = parameter;
-    body.program.insts[1].op = |lowered|::OP_LOAD_LOCAL;
-    require_true(|batch|::returns_call_to(@body, 11, 18) == true);
-    // A well-typed call to the wrong target or a return of the original
-    // parameter does not realize the selected helper.
-    body.program.insts[2].arg_a = provider;
-    require_true(!|batch|::returns_call_to(@body, 11, 18));
-    body.program.insts[2].arg_a = helper;
-    body.program.blocks[1].term_val_a = source;
-    require_true(!|batch|::returns_call_to(@body, 11, 18));
-    |batch|::clear_policy(@mutable body);
-    require_true(!|batch|::returns_call_to(@body, 11, 18));
+    transition |batch|::policy_program_create() {
+        |batch|::PolicyProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |batch|::PolicyProgramCreateOutcome::Ok { body as owned_body } -> {
+            mutable body: |batch|::PolicyProgram = move owned_body;
+            |prepared|::init_prepared_side_table(@mutable body.facts);
+            |batch|::clear_policy(@mutable body);
+            // Prepare the provider first, then lower its helper first. A specialization
+            // number cannot be used as a machine index or vice versa.
+            let provider: u32 = |prepared|::register_monomorphic_spec(@mutable body.facts, 11, 6, false);
+            let helper: u32 = |prepared|::register_monomorphic_spec(@mutable body.facts, 18, 3, false);
+            let argument: u32 = |lowered|::append_local(@mutable body.program, 19, |typed|::TYPE_U64, true, false);
+            let target: u32 = |lowered|::append_block(@mutable body.program);
+            let base: u32 = |lowered|::append_inst(@mutable body.program, target, |lowered|::OP_PARAM, |typed|::TYPE_U64, argument, 0, 0);
+            mutable blk0: |lowered|::LoweredBlock = |lowered|::blocks_at(@body.program, 0u64);
+            blk0.terminator_kind = |lowered|::TERM_RETURN;
+            blk0.term_val_a = base;
+            require_true(|lowered|::set_blocks_at(@mutable body.program, 0u64, blk0));
+            body.program.machine_count = 1;
+            require_true(|lowered|::set_machines_at(
+                @mutable body.program,
+                0u64,
+                |lowered|::LoweredMachine {
+                    sym_id: 18,
+                    spec_id: helper,
+                    param_count: 1,
+                    entry_block: target,
+                    block_count: 1,
+                    local_count: 1,
+                    return_type: |typed|::TYPE_U64,
+                    ..
+                }
+            ));
+            require_true(!|batch|::returns_call_to(@body, 11, 18));
+            let parameter: u32 = |lowered|::append_local(@mutable body.program, 12, |typed|::TYPE_U64, true, false);
+            let caller: u32 = |lowered|::append_block(@mutable body.program);
+            let source: u32 = |lowered|::append_inst(@mutable body.program, caller, |lowered|::OP_PARAM, |typed|::TYPE_U64, parameter, 0, 0);
+            require_true(|lowered|::append_arg(@mutable body.program, source) == true);
+            let returned: u32 = |lowered|::append_inst(@mutable body.program, caller, |lowered|::OP_CALL, |typed|::TYPE_U64, helper, 0, 1);
+            mutable blk1: |lowered|::LoweredBlock = |lowered|::blocks_at(@body.program, 1u64);
+            blk1.terminator_kind = |lowered|::TERM_RETURN;
+            blk1.term_val_a = returned;
+            require_true(|lowered|::set_blocks_at(@mutable body.program, 1u64, blk1));
+            require_true(|lowered|::set_machines_at(
+                @mutable body.program,
+                1u64,
+                |lowered|::LoweredMachine {
+                    sym_id: 11,
+                    spec_id: provider,
+                    param_start: 1,
+                    param_count: 1,
+                    entry_block: caller,
+                    block_start: 1,
+                    block_count: 1,
+                    local_start: 1,
+                    local_count: 1,
+                    return_type: |typed|::TYPE_U64
+                }
+            ));
+            body.program.machine_count = 2;
+            require_true(target == 1 && caller == 2 && provider == 1 && helper == 2);
+            require_true(|batch|::returns_call_to(@body, 11, 18) == true);
+            require_true(!|batch|::returns_call_to(@body, 11, 11));
+            require_true(!|batch|::returns_call_to(@body, 18, 11));
+            require_true(!|batch|::returns_call_to(@body, 11, 42));
+            // Reject a value from another block, a future result and a different local.
+            require_true(|lowered|::set_args_at(@mutable body.program, 0u64, base));
+            require_true(!|batch|::returns_call_to(@body, 11, 18));
+            require_true(|lowered|::set_args_at(@mutable body.program, 0u64, returned));
+            require_true(!|batch|::returns_call_to(@body, 11, 18));
+            require_true(|lowered|::set_args_at(@mutable body.program, 0u64, source));
+            mutable inst1: |lowered|::LoweredInst = |lowered|::insts_at(@body.program, 1u64);
+            inst1.arg_a = argument;
+            require_true(|lowered|::set_insts_at(@mutable body.program, 1u64, inst1));
+            require_true(!|batch|::returns_call_to(@body, 11, 18));
+            inst1.arg_a = parameter;
+            inst1.op = |lowered|::OP_LOAD_LOCAL;
+            require_true(|lowered|::set_insts_at(@mutable body.program, 1u64, inst1));
+            require_true(|batch|::returns_call_to(@body, 11, 18) == true);
+            // A well-typed call to the wrong target or a return of the original
+            // parameter does not realize the selected helper.
+            mutable inst2: |lowered|::LoweredInst = |lowered|::insts_at(@body.program, 2u64);
+            inst2.arg_a = provider;
+            require_true(|lowered|::set_insts_at(@mutable body.program, 2u64, inst2));
+            require_true(!|batch|::returns_call_to(@body, 11, 18));
+            inst2.arg_a = helper;
+            require_true(|lowered|::set_insts_at(@mutable body.program, 2u64, inst2));
+            blk1.term_val_a = source;
+            require_true(|lowered|::set_blocks_at(@mutable body.program, 1u64, blk1));
+            require_true(!|batch|::returns_call_to(@body, 11, 18));
+            |batch|::clear_policy(@mutable body);
+            require_true(!|batch|::returns_call_to(@body, 11, 18));
+            |batch|::policy_program_release(move body);
+        }
+    }
 }
 
 machine has_register_limit(
@@ -1357,12 +1634,13 @@ machine has_register_limit(
     registers: u32,
     index: u64
 ) -> bool8
-    requires index <= program.field_bounds.length
-    terminates by program.field_bounds.length - index {
-    transition index < program.field_bounds.length && index < program.field_bound_count {
+    requires index <= program.field_bound_count
+    terminates by program.field_bound_count - index {
+    let bounds: @[|lowered|::FieldBound] = |lowered|::field_bounds_slice(program);
+    transition index < bounds.length && index < program.field_bound_count {
         false -> false,
         true -> {
-            let bound: |lowered|::FieldBound = program.field_bounds[index];
+            let bound: |lowered|::FieldBound = |lowered|::field_bounds_at(program, index);
             transition bound.owner == registers {
                 true -> registers != 0 && bound.depth == 1 && bound.offsets[0] == 1 && bound.upper && !bound.strict && bound.endpoint == 64,
                 false -> has_register_limit(program, registers, index + 1)
@@ -1375,6 +1653,7 @@ machine checked_helper(
     storage: @mutable Storage,
     types: @|typed|::TypedSyntaxSideTable
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let owner: |realized|::Realization = storage.names.realization;
     let helper: u32 = storage.names.plan.helper;
@@ -1382,44 +1661,55 @@ machine checked_helper(
     require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types) == true);
     require_true(storage.shapes.policy.lowered.program.service_closure_count == 0);
     let entry: u64 = storage.shapes.policy.entry_id as u64;
-    match entry > 0 && entry <= storage.shapes.policy.lowered.program.machines.length {
+    let machines: @[|lowered|::LoweredMachine] = |lowered|::machines_slice(@storage.shapes.policy.lowered.program);
+    match entry > 0 && entry <= machines.length {
         true -> {},
         false -> {
             crash Trap;
         }
     };
-    require_true(storage.shapes.policy.lowered.program.machines[entry - 1].sym_id == owner.machine);
+    require_true(machines[entry - 1].sym_id == owner.machine);
     require_true(storage.shapes.policy.verdict.admitted && storage.shapes.policy.verdict.checked_machine_count == storage.shapes.policy.lowered.program.machine_count);
     let spec: u32 = |prepared|::find_monomorphic_spec(@storage.shapes.policy.lowered.facts.specs, helper);
     let target: u64 = |lowered|::find_machine_by_spec(@storage.shapes.policy.lowered.program, spec) as u64;
-    match target > 0 && target <= storage.shapes.policy.lowered.program.machines.length {
+    match target > 0 && target <= machines.length {
         true -> {},
         false -> {
             crash Trap;
         }
     };
-    let block: u64 = storage.shapes.policy.lowered.program.machines[target -1].entry_block as u64;
-    match block > 0 && block <= storage.shapes.policy.lowered.program.blocks.length {
+    let block: u64 = machines[target -1].entry_block as u64;
+    let blocks: @[|lowered|::LoweredBlock] = |lowered|::blocks_slice(@storage.shapes.policy.lowered.program);
+    match block > 0 && block <= blocks.length {
         true -> {},
         false -> {
             crash Trap;
         }
     };
-    let terminator: u8 = storage.shapes.policy.lowered.program.blocks[block - 1].terminator_kind;
-    storage.shapes.policy.lowered.program.blocks[block - 1].terminator_kind = |lowered|::TERM_NONE;
+    mutable blk: |lowered|::LoweredBlock = |lowered|::blocks_at(@storage.shapes.policy.lowered.program, block - 1);
+    let terminator: u8 = blk.terminator_kind;
+    blk.terminator_kind = |lowered|::TERM_NONE;
+    require_true(|lowered|::set_blocks_at(@mutable storage.shapes.policy.lowered.program, block - 1, blk));
     require_true(|plans|::forwards_to(@storage.shapes.policy, owner, helper, source) == true);
     require_true(!|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types));
     require_true(storage.shapes.policy.entry_id == 0 && storage.shapes.policy.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MISSING_TERMINATOR);
-    storage.shapes.policy.lowered.program.blocks[block - 1].terminator_kind = terminator;
+    blk.terminator_kind = terminator;
+    require_true(|lowered|::set_blocks_at(@mutable storage.shapes.policy.lowered.program, block - 1, blk));
     require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types) == true);
-    require_true(!|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, storage.shapes.binding.source_id, types));
+    let shape_binding_slice: @[|resolved_pages|::ResolvedPage] = |vm_pages|::as_slice::<|resolved_pages|::ResolvedPage>(@storage.shapes.binding);
+    require_true(shape_binding_slice.length > 0u64);
+    let shape_source_id: u64 = shape_binding_slice[0u64].source_id;
+    require_true(!|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, shape_source_id, types));
     require_true(storage.shapes.policy.entry_id == 0 && !storage.shapes.policy.verdict.admitted);
 }
 
 public machine test_selected_sources_share_installed_pages(
-    storage: @mutable Storage
+    seeds: @mutable SeedStorage,
+    storage: @mutable Storage,
+    surface: @mutable |projection|::LocalSurface
 )
     satisfies EntryCandidateTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable entries: |selection|::EntryContractSelection;
     mutable imports: |authored|::EntryImports;
@@ -1440,11 +1730,13 @@ public machine test_selected_sources_share_installed_pages(
 
 public trait PhysicalArrivalStorageTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
 public machine test_physical_arrival_storage_classification_twins()
     satisfies PhysicalArrivalStorageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Scalar predicate & carrier helpers.
     require_true(|methods|::is_supported_physical_scalar(|typed|::TYPE_ADDRESS));
@@ -1522,6 +1814,7 @@ public machine test_physical_arrival_storage_classification_twins()
                                 |typed|::TypedSyntaxSideTableCreateOutcome::Ok { typed as types_init } -> {
                                     mutable types: |typed|::TypedSyntaxSideTable = move types_init;
                                     |typed|::init_typed_side_table(@mutable types);
+                                    require_true(|typed|::ensure_type_ref_len(@mutable types, 8u64));
 
                                     // Type ref slot 0 -> u64, slot 1 -> i32, slot 2 -> u8 (erased), slot 3 -> Handle (2-hop).
                                     |typed|::type_ref_types_set(@mutable types, 0u64, |typed|::TYPE_U64);
@@ -1539,6 +1832,7 @@ public machine test_physical_arrival_storage_classification_twins()
                                         0u64,
                                         1u64
                                     );
+                                    require_true(handle_sym > 0u32);
                                     |symbols|::symbol_decl_index_set(@mutable table, (handle_sym - 1u32) as u64, 0u32);
                                     let handle_ty: u32 = |typed|::intern_type(@mutable types.pool, |typed|::TY_KIND_DATA, handle_sym, 0u32, 0u32);
                                     |trees|::tables_data_members_set(
@@ -1552,17 +1846,21 @@ public machine test_physical_arrival_storage_classification_twins()
                                             }
                                         }
                                     );
-                                    roots.items[0] = |parser|::Root::Data {
-                                        item: |records|::DataItem::Definition {
-                                            definition: |decl|::DataDefinition {
-                                                members: |rel|::PageHandleSpan {
-                                                    start: |rel|::PageHandle { arena_index: 1u32, generation: 1u32 },
-                                                    count: 1u32
-                                                },
-                                                ..
+                                    |parser|::root_items_set(
+                                        @mutable roots,
+                                        0u64,
+                                        |parser|::Root::Data {
+                                            item: |records|::DataItem::Definition {
+                                                definition: |decl|::DataDefinition {
+                                                    members: |rel|::PageHandleSpan {
+                                                        start: |rel|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                                                        count: 1u32
+                                                    },
+                                                    ..
+                                                }
                                             }
                                         }
-                                    };
+                                    );
 
                                     // Root 1: EfiStatus { erased_tag: u8, code: i32 } (one erased + one runtime scalar)
                                     let status_sym: u32 = |symbols|::insert_symbol_raw(
@@ -1575,6 +1873,7 @@ public machine test_physical_arrival_storage_classification_twins()
                                         0u64,
                                         1u64
                                     );
+                                    require_true(status_sym > 0u32);
                                     |symbols|::symbol_decl_index_set(@mutable table, (status_sym - 1u32) as u64, 1u32);
                                     let status_ty: u32 = |typed|::intern_type(@mutable types.pool, |typed|::TY_KIND_DATA, status_sym, 0u32, 0u32);
                                     |trees|::tables_data_members_set(
@@ -1599,17 +1898,21 @@ public machine test_physical_arrival_storage_classification_twins()
                                             }
                                         }
                                     );
-                                    roots.items[1] = |parser|::Root::Data {
-                                        item: |records|::DataItem::Definition {
-                                            definition: |decl|::DataDefinition {
-                                                members: |rel|::PageHandleSpan {
-                                                    start: |rel|::PageHandle { arena_index: 2u32, generation: 1u32 },
-                                                    count: 2u32
-                                                },
-                                                ..
+                                    |parser|::root_items_set(
+                                        @mutable roots,
+                                        1u64,
+                                        |parser|::Root::Data {
+                                            item: |records|::DataItem::Definition {
+                                                definition: |decl|::DataDefinition {
+                                                    members: |rel|::PageHandleSpan {
+                                                        start: |rel|::PageHandle { arena_index: 2u32, generation: 1u32 },
+                                                        count: 2u32
+                                                    },
+                                                    ..
+                                                }
                                             }
                                         }
-                                    };
+                                    );
 
                                     // Root 2: OuterHandle { inner: EfiImageHandle } (2-hop wrapper)
                                     |typed|::type_ref_types_set(@mutable types, 3u64, handle_ty);
@@ -1623,6 +1926,7 @@ public machine test_physical_arrival_storage_classification_twins()
                                         0u64,
                                         1u64
                                     );
+                                    require_true(outer_sym > 0u32);
                                     |symbols|::symbol_decl_index_set(@mutable table, (outer_sym - 1u32) as u64, 2u32);
                                     let outer_ty: u32 = |typed|::intern_type(@mutable types.pool, |typed|::TY_KIND_DATA, outer_sym, 0u32, 0u32);
                                     |trees|::tables_data_members_set(
@@ -1636,17 +1940,21 @@ public machine test_physical_arrival_storage_classification_twins()
                                             }
                                         }
                                     );
-                                    roots.items[2] = |parser|::Root::Data {
-                                        item: |records|::DataItem::Definition {
-                                            definition: |decl|::DataDefinition {
-                                                members: |rel|::PageHandleSpan {
-                                                    start: |rel|::PageHandle { arena_index: 4u32, generation: 1u32 },
-                                                    count: 1u32
-                                                },
-                                                ..
+                                    |parser|::root_items_set(
+                                        @mutable roots,
+                                        2u64,
+                                        |parser|::Root::Data {
+                                            item: |records|::DataItem::Definition {
+                                                definition: |decl|::DataDefinition {
+                                                    members: |rel|::PageHandleSpan {
+                                                        start: |rel|::PageHandle { arena_index: 4u32, generation: 1u32 },
+                                                        count: 1u32
+                                                    },
+                                                    ..
+                                                }
                                             }
                                         }
-                                    };
+                                    );
 
                                     // Root 3: MultiField { a: u64, b: i32 } (negative)
                                     let multi_sym: u32 = |symbols|::insert_symbol_raw(
@@ -1659,6 +1967,7 @@ public machine test_physical_arrival_storage_classification_twins()
                                         0u64,
                                         1u64
                                     );
+                                    require_true(multi_sym > 0u32);
                                     |symbols|::symbol_decl_index_set(@mutable table, (multi_sym - 1u32) as u64, 3u32);
                                     let multi_ty: u32 = |typed|::intern_type(@mutable types.pool, |typed|::TY_KIND_DATA, multi_sym, 0u32, 0u32);
                                     |trees|::tables_data_members_set(
@@ -1683,17 +1992,21 @@ public machine test_physical_arrival_storage_classification_twins()
                                             }
                                         }
                                     );
-                                    roots.items[3] = |parser|::Root::Data {
-                                        item: |records|::DataItem::Definition {
-                                            definition: |decl|::DataDefinition {
-                                                members: |rel|::PageHandleSpan {
-                                                    start: |rel|::PageHandle { arena_index: 5u32, generation: 1u32 },
-                                                    count: 2u32
-                                                },
-                                                ..
+                                    |parser|::root_items_set(
+                                        @mutable roots,
+                                        3u64,
+                                        |parser|::Root::Data {
+                                            item: |records|::DataItem::Definition {
+                                                definition: |decl|::DataDefinition {
+                                                    members: |rel|::PageHandleSpan {
+                                                        start: |rel|::PageHandle { arena_index: 5u32, generation: 1u32 },
+                                                        count: 2u32
+                                                    },
+                                                    ..
+                                                }
                                             }
                                         }
-                                    };
+                                    );
 
                                     // Root 4: GenericWrap<T> { raw: u64 } (negative)
                                     let generic_sym: u32 = |symbols|::insert_symbol_raw(
@@ -1706,26 +2019,31 @@ public machine test_physical_arrival_storage_classification_twins()
                                         0u64,
                                         1u64
                                     );
+                                    require_true(generic_sym > 0u32);
                                     |symbols|::symbol_decl_index_set(@mutable table, (generic_sym - 1u32) as u64, 4u32);
                                     let generic_ty: u32 = |typed|::intern_type(@mutable types.pool, |typed|::TY_KIND_DATA, generic_sym, 0u32, 0u32);
-                                    roots.items[4] = |parser|::Root::Data {
-                                        item: |records|::DataItem::Definition {
-                                            definition: |decl|::DataDefinition {
-                                                generics: |decl|::GenericParameters {
-                                                    type_parameters: |rel|::PageHandleSpan {
+                                    |parser|::root_items_set(
+                                        @mutable roots,
+                                        4u64,
+                                        |parser|::Root::Data {
+                                            item: |records|::DataItem::Definition {
+                                                definition: |decl|::DataDefinition {
+                                                    generics: |decl|::GenericParameters {
+                                                        type_parameters: |rel|::PageHandleSpan {
+                                                            start: |rel|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                                                            count: 1u32
+                                                        },
+                                                        ..
+                                                    },
+                                                    members: |rel|::PageHandleSpan {
                                                         start: |rel|::PageHandle { arena_index: 1u32, generation: 1u32 },
                                                         count: 1u32
                                                     },
                                                     ..
-                                                },
-                                                members: |rel|::PageHandleSpan {
-                                                    start: |rel|::PageHandle { arena_index: 1u32, generation: 1u32 },
-                                                    count: 1u32
-                                                },
-                                                ..
+                                                }
                                             }
                                         }
-                                    };
+                                    );
                                     roots.tables.data_member_count = 6u64;
                                     roots.count = 5u64;
 
