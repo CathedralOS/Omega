@@ -1041,8 +1041,6 @@
 64 source/subsystems/package-manager/dependencies/graph-closure/closure_and_pins.omg
 72 source/subsystems/package-manager/dependencies/graph-reconcile/reconcile.omg
 52 source/subsystems/package-manager/dependencies/reviewed-host-packages/reviewed_host_packages.omg
-56 source/subsystems/package-manager/dependencies/subject-encoding/framing_and_source.omg
-64 source/subsystems/package-manager/dependencies/subject-encoding/subject_selection_encoding.omg
 92 source/subsystems/package-manager/dependencies/subject-requests-and-construction/root_and_dependency_requests.omg
 88 source/subsystems/package-manager/dependencies/subject-requests-and-construction/subject_construction_and_budget.omg
 72 source/subsystems/package-manager/dependencies/subject-text-framing/source_and_requests.omg
