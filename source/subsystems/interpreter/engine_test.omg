@@ -9005,3 +9005,66 @@ public machine test_realpath_errors_update_one_guest_cell(
         require_ok(vm.posix_errno_root == 0 && !|file_io|::borrow_errno(vm, 1, 42));
     }
 }
+
+// Each platform implementation calls its own import. Validate the entire
+// selected chain before execution, even when it is recursive.
+public machine test_provider_coverage_follows_only_installed_bodies(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    |st|::reset_interpreter_state(@mutable bufs.vm);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    let start: u64 = writer.offset;
+    body(@mutable writer, @mutable bufs.semantic[..], 800);
+    let second: u64 = writer.offset;
+    body(@mutable writer, @mutable bufs.semantic[..], 801);
+    let third: u64 = writer.offset;
+    body(@mutable writer, @mutable bufs.semantic[..], 802);
+    let end: u64 = writer.offset;
+    require_ok(end <= 4096);
+    register_entry_machine(bufs, 0, start, second);
+    let rows: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    rows[1] = rows[0];
+    rows[1].body.machine_id = 2;
+    rows[1].body.blocks_start = second;
+    rows[1].body.blocks_end = third;
+    rows[2] = rows[0];
+    rows[2].body.machine_id = 3;
+    rows[2].body.blocks_start = third;
+    rows[2].body.blocks_end = end;
+    register_boundary(bufs, 0, 800, 0);
+    register_boundary(bufs, 1, 801, 1);
+    register_boundary(bufs, 2, 802, 2);
+    mutable summary: |mi|::ModuleSummary = make_single_machine_summary(3, 3);
+    summary.counts.machine_count = 3;
+    require_ok(|eng|::init(@bufs.semantic[..end], @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable bufs.vm) == |eng|::INIT_OK);
+    require_ok(|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.provider_machines, 3));
+    require_ok(|st|::opt_set_at::<u64>(@mutable bufs.vm.provider_machines, 0, 2));
+    require_ok(|st|::opt_set_at::<u64>(@mutable bufs.vm.provider_machines, 1, 1));
+    require_ok(|providers|::confirm_calls(@bufs.semantic[..end], @summary.counts, @bufs.catalog_bufs, @mutable bufs.vm));
+    require_ok(bufs.vm.indexed_op_total == 2);
+    // Selecting the previously dormant machine makes its import mandatory.
+    require_ok(|st|::opt_set_at::<u64>(@mutable bufs.vm.provider_machines, 1, 3));
+    require_ok(!|providers|::confirm_calls(@bufs.semantic[..end], @summary.counts, @bufs.catalog_bufs, @mutable bufs.vm));
+    require_ok(bufs.vm.indexed_op_total == 3);
+    require_ok(|st|::install_host_boundary_slot(@mutable bufs.vm, 802, |bounds|::HOST_BOUNDARY_FS_CLOSE, true));
+    require_ok(|providers|::confirm_calls(@bufs.semantic[..end], @summary.counts, @bufs.catalog_bufs, @mutable bufs.vm));
+    require_ok(|st|::install_host_boundary_slot(@mutable bufs.vm, 801, |bounds|::HOST_BOUNDARY_FS_CLOSE, true));
+    require_ok(!|providers|::confirm_calls(@bufs.semantic[..end], @summary.counts, @bufs.catalog_bufs, @mutable bufs.vm));
+
+    machine body(out: @mutable |wire|::WireWriter, bytes: @mutable [u8], id: u64) {
+        write_block_prefix(out, bytes, 10, 1);
+        write_op_header_unit(out, bytes, 1);
+        _ = |wire|::write_u8(out, bytes, 35);
+        _ = |wire|::write_id(out, bytes, id);
+        _ = |wire|::write_u32(out, bytes, 0);
+        _ = |wire|::write_u32(out, bytes, 0);
+        _ = |wire|::write_u32(out, bytes, 0);
+        _ = |wire|::write_u32(out, bytes, 0);
+        write_op_trailer(out, bytes);
+        write_return_unit_terminator(out, bytes, 901);
+    }
+}

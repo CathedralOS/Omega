@@ -673,6 +673,7 @@ public const SYNC_SCAN_CONTROL: u8 = 4u8;
 public data SyncTerminatorPass [copy] {
     case Layout;
     case CheckCleanup;
+    case Callees;
     case NestedCall;
     case WriteEdges;
 }
@@ -1202,12 +1203,13 @@ machine sync_scan_cleanup_actions(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     state: @mutable MachineSyncScanState,
-    out: @mutable [u8]
+    out: @mutable [u8],
+    callees: @mutable [u64]
 ) -> u8 {
     let action_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
     match action_count.status != |codec|::CODEC_OK {
         true -> action_count.status,
-        false -> scan_rows(reader, bytes, keys, sites, action_count.value, state, out)
+        false -> scan_rows(reader, bytes, keys, sites, action_count.value, state, out, callees)
     }
 
     machine scan_rows(
@@ -1217,7 +1219,8 @@ machine sync_scan_cleanup_actions(
         ss: @mutable |evidence|::SiteMatches,
         remaining: u64,
         st: @mutable MachineSyncScanState,
-        destination: @mutable [u8]
+        destination: @mutable [u8],
+        callees: @mutable [u64]
     ) -> u8
         terminates by remaining {
         transition remaining == 0u64 || !st.out_ok {
@@ -1252,6 +1255,7 @@ machine sync_scan_cleanup_actions(
                             true -> callee.status,
                             false -> {
                                 match st.term_pass {
+                                    SyncTerminatorPass::Callees -> record_callee(st, callees, callee.value),
                                     SyncTerminatorPass::Layout -> sync_observe_callee(st, destination, SYNC_SCAN_LAYOUT, callee.value),
                                     _ -> {
                                         st.term_pass = SyncTerminatorPass::NestedCall;
@@ -1269,7 +1273,7 @@ machine sync_scan_cleanup_actions(
                 };
                 match row_status != |codec|::CODEC_OK {
                     true -> row_status,
-                    false -> scan_rows(reader, bytes, ks, ss, remaining - 1u64, st, destination)
+                    false -> scan_rows(reader, bytes, ks, ss, remaining - 1u64, st, destination, callees)
                 }
             }
         }
@@ -1296,6 +1300,7 @@ machine sync_successor_ids(
                 },
                 SyncTerminatorPass::Layout -> {},
                 SyncTerminatorPass::CheckCleanup -> {},
+                SyncTerminatorPass::Callees -> {},
                 SyncTerminatorPass::NestedCall -> {}
             };
             target.status
@@ -1309,7 +1314,8 @@ machine sync_scan_successor_edge(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     state: @mutable MachineSyncScanState,
-    out: @mutable [u8]
+    out: @mutable [u8],
+    callees: @mutable [u64]
 ) -> u8 {
     let ids_s: u8 = sync_successor_ids(reader, bytes, state, out);
     let args_s: u8 = match ids_s == |codec|::CODEC_OK {
@@ -1329,7 +1335,7 @@ machine sync_scan_successor_edge(
         false -> ep_s
     };
     match st_s == |codec|::CODEC_OK {
-        true -> sync_scan_cleanup_actions(reader, bytes, keys, sites, state, out),
+        true -> sync_scan_cleanup_actions(reader, bytes, keys, sites, state, out, callees),
         false -> st_s
     }
 }
@@ -1341,7 +1347,8 @@ machine sync_scan_case_successors(
     sites: @mutable |evidence|::SiteMatches,
     remaining_cases: u64,
     state: @mutable MachineSyncScanState,
-    out: @mutable [u8]
+    out: @mutable [u8],
+    callees: @mutable [u64]
 ) -> u8
     terminates by remaining_cases {
     transition remaining_cases == 0u64 || !state.out_ok {
@@ -1361,23 +1368,24 @@ machine sync_scan_case_successors(
                 false -> pay_s
             };
             let cl_s: u8 = match st_s == |codec|::CODEC_OK {
-                true -> sync_scan_cleanup_actions(reader, bytes, keys, sites, state, out),
+                true -> sync_scan_cleanup_actions(reader, bytes, keys, sites, state, out, callees),
                 false -> st_s
             };
             match cl_s != |codec|::CODEC_OK {
                 true -> cl_s,
-                false -> sync_scan_case_successors(reader, bytes, keys, sites, remaining_cases - 1u64, state, out)
+                false -> sync_scan_case_successors(reader, bytes, keys, sites, remaining_cases - 1u64, state, out, callees)
             }
         }
     }
 }
 
-machine sync_scan_terminator(
+machine walk_terminator(
     bytes: @[u8],
     term_offset: u64,
     term_tag: u8,
     state: @mutable MachineSyncScanState,
-    out: @mutable [u8]
+    out: @mutable [u8],
+    callees: @mutable [u64]
 ) -> u8 {
     match term_offset < bytes.length {
         false -> |codec|::CODEC_ERR_UNEXPECTED_END,
@@ -1390,26 +1398,26 @@ machine sync_scan_terminator(
                 2u8 -> {
                     let ids_s: u8 = |mb_leaf|::skip_fixed_ids(@mutable reader, bytes, 2u64);
                     match ids_s == |codec|::CODEC_OK {
-                        true -> sync_scan_cleanup_actions(@mutable reader, bytes, ks, @mutable dummy_sites, state, out),
+                        true -> sync_scan_cleanup_actions(@mutable reader, bytes, ks, @mutable dummy_sites, state, out, callees),
                         false -> ids_s
                     }
                 },
                 13u8 -> {
                     let edge_s: u8 = |wire|::read_id(@mutable reader, bytes).status;
                     match edge_s == |codec|::CODEC_OK {
-                        true -> sync_scan_cleanup_actions(@mutable reader, bytes, ks, @mutable dummy_sites, state, out),
+                        true -> sync_scan_cleanup_actions(@mutable reader, bytes, ks, @mutable dummy_sites, state, out, callees),
                         false -> edge_s
                     }
                 },
-                14u8 -> sync_scan_successor_edge(@mutable reader, bytes, ks, @mutable dummy_sites, state, out),
+                14u8 -> sync_scan_successor_edge(@mutable reader, bytes, ks, @mutable dummy_sites, state, out, callees),
                 15u8 -> {
                     let cond_s: u8 = |wire|::read_id(@mutable reader, bytes).status;
                     let t_s: u8 = match cond_s == |codec|::CODEC_OK {
-                        true -> sync_scan_successor_edge(@mutable reader, bytes, ks, @mutable dummy_sites, state, out),
+                        true -> sync_scan_successor_edge(@mutable reader, bytes, ks, @mutable dummy_sites, state, out, callees),
                         false -> cond_s
                     };
                     match t_s == |codec|::CODEC_OK {
-                        true -> sync_scan_successor_edge(@mutable reader, bytes, ks, @mutable dummy_sites, state, out),
+                        true -> sync_scan_successor_edge(@mutable reader, bytes, ks, @mutable dummy_sites, state, out, callees),
                         false -> t_s
                     }
                 },
@@ -1425,7 +1433,7 @@ machine sync_scan_terminator(
                             let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 36u64);
                             match count.status != |codec|::CODEC_OK {
                                 true -> count.status,
-                                false -> sync_scan_case_successors(@mutable reader, bytes, ks, @mutable dummy_sites, count.value, state, out)
+                                false -> sync_scan_case_successors(@mutable reader, bytes, ks, @mutable dummy_sites, count.value, state, out, callees)
                             }
                         }
                     }
@@ -1437,7 +1445,7 @@ machine sync_scan_terminator(
                         false -> ids_s
                     };
                     match cl_s == |codec|::CODEC_OK {
-                        true -> sync_scan_cleanup_actions(@mutable reader, bytes, ks, @mutable dummy_sites, state, out),
+                        true -> sync_scan_cleanup_actions(@mutable reader, bytes, ks, @mutable dummy_sites, state, out, callees),
                         false -> cl_s
                     }
                 },
@@ -1458,7 +1466,10 @@ machine sync_scan_terminator(
                     match callee.status != |codec|::CODEC_OK {
                         true -> callee.status,
                         false -> {
-                            sync_observe_callee(state, out, SYNC_SCAN_LAYOUT, callee.value);
+                            match state.term_pass in SyncTerminatorPass::Callees {
+                                true -> record_callee(state, callees, callee.value),
+                                false -> sync_observe_callee(state, out, SYNC_SCAN_LAYOUT, callee.value)
+                            };
                             |codec|::CODEC_OK
                         }
                     }
@@ -1467,6 +1478,42 @@ machine sync_scan_terminator(
             }
         }
     }
+}
+
+machine sync_scan_terminator(
+    bytes: @[u8],
+    term_offset: u64,
+    term_tag: u8,
+    state: @mutable MachineSyncScanState,
+    out: @mutable [u8]
+) -> u8 {
+    mutable empty: [u64; 0] = [];
+    walk_terminator(bytes, term_offset, term_tag, state, out, @mutable empty[..])
+}
+
+// Share the wire traversal with synchronization review. The interpreter
+// needs machine identities, including calls hidden in successor cleanups.
+// Return the required count when the caller lends too little storage.
+public machine terminator_callees(
+    bytes: @[u8], offset: u64, tag: u8, callees: @mutable [u64]
+) -> |wire|::ReadU64Result {
+    mutable state: MachineSyncScanState = zero_machine_sync_scan_state();
+    state.term_pass = SyncTerminatorPass::Callees;
+    mutable empty: [u8; 0] = [];
+    let status: u8 = match {
+        offset >= bytes.length || bytes[offset] != tag -> |codec|::CODEC_ERR_INVALID_TAG,
+        sync_has_cleanup_roster(tag) || tag == 19 -> walk_terminator(bytes, offset, tag, @mutable state, @mutable empty[..], callees),
+        _ -> |codec|::CODEC_OK
+    };
+    |wire|::ReadU64Result { status: status, value: state.out_pos }
+}
+
+machine record_callee(state: @mutable MachineSyncScanState, callees: @mutable [u64], id: u64) {
+    match state.out_pos < callees.length {
+        true -> { callees[state.out_pos] = id; },
+        false -> {}
+    };
+    state.out_pos = state.out_pos +| 1u64;
 }
 
 machine sync_has_cleanup_roster(
