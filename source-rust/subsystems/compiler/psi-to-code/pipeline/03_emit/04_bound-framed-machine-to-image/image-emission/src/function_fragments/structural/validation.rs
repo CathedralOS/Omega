@@ -261,7 +261,7 @@ pub(in crate::function_fragments) fn validate_settlements(
             for (receipt_index, (custody, receipt)) in row
                 .completion_provider_custody
                 .iter()
-                .zip(&expected.completion_receipts)
+                .zip(expected.completion_receipts.iter())
                 .enumerate()
             {
                 let expected_source = expected

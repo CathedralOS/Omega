@@ -36,13 +36,13 @@ fn settlement(
                 value: 0x20,
             },
         ),
-        scalar_arguments: Vec::new(),
-        runtime_scalar_arguments: Vec::new(),
-        arguments,
-        byte_sequence_arguments: Vec::new(),
-        completion_claim_sources,
-        completion_receipts,
-        completion_provider_custody,
+        scalar_arguments: std::sync::Arc::from([]),
+        runtime_scalar_arguments: std::sync::Arc::from([]),
+        arguments: arguments.into(),
+        byte_sequence_arguments: std::sync::Arc::from([]),
+        completion_claim_sources: completion_claim_sources.into(),
+        completion_receipts: completion_receipts.into(),
+        completion_provider_custody: completion_provider_custody.into(),
         native_result: machine_code::BoundaryResultRecord::Unit,
         operation_ordinal: 1,
         code_offset: 0,
@@ -198,33 +198,41 @@ fn complete_custody_replay_preserves_validation_precedence() {
     );
 
     let mut invalid_argument = valid.clone();
-    invalid_argument.arguments[0].path = vec![StructuralPathSegment::Field(
+    let mut args = invalid_argument.arguments.to_vec();
+    args[0].path = vec![StructuralPathSegment::Field(
         terminal_psi::TerminalIdentityIndex(0),
     )];
-    invalid_argument.completion_receipts[0].argument_index = 2;
+    invalid_argument.arguments = args.into();
+    let mut receipts = invalid_argument.completion_receipts.to_vec();
+    receipts[0].argument_index = 2;
+    invalid_argument.completion_receipts = receipts.into();
     assert_eq!(
         validate_completion_custody(&invalid_argument, &Default::default()),
         Err(CompletionCustodyError::ArgumentPath)
     );
 
     let mut invalid_index = valid.clone();
-    invalid_index.completion_receipts[0].argument_index = 2;
+    let mut receipts = invalid_index.completion_receipts.to_vec();
+    receipts[0].argument_index = 2;
+    invalid_index.completion_receipts = receipts.into();
     assert_eq!(
         validate_completion_custody(&invalid_index, &Default::default()),
         Err(CompletionCustodyError::ReceiptArgumentIndex)
     );
 
     let mut invalid_receipt = valid.clone();
-    invalid_receipt.completion_receipts[0].claim = ClaimId::new(2).expect("other claim");
+    let mut receipts = invalid_receipt.completion_receipts.to_vec();
+    receipts[0].claim = ClaimId::new(2).expect("other claim");
+    invalid_receipt.completion_receipts = receipts.into();
     assert_eq!(
         validate_completion_custody(&invalid_receipt, &Default::default()),
         Err(CompletionCustodyError::ReceiptCustody)
     );
 
     let mut invalid_provider = valid;
-    invalid_provider.completion_provider_custody[0]
-        .provider_execution
-        .provider_plan_report_identity = 9;
+    let mut custody = invalid_provider.completion_provider_custody.to_vec();
+    custody[0].provider_execution.provider_plan_report_identity = 9;
+    invalid_provider.completion_provider_custody = custody.into();
     assert_eq!(
         validate_completion_custody(&invalid_provider, &Default::default()),
         Err(CompletionCustodyError::ProviderCustody)

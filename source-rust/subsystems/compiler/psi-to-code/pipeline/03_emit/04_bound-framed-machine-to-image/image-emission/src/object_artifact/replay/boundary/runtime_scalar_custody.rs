@@ -36,7 +36,7 @@ pub(crate) fn selected_byte_output_bytes_are_exact(
     if !selected_byte_output_shape_is_exact(target, settlement) {
         return false;
     }
-    let [argument] = settlement.runtime_scalar_arguments.as_slice() else {
+    let [argument] = settlement.runtime_scalar_arguments.as_ref() else {
         return false;
     };
     let InternalUnitScalarArgumentSourceRecord::SelectedBoundary {
@@ -68,7 +68,7 @@ pub(crate) fn single_i32_register_argument(
     settlement: &BoundarySettlementRecord,
     expected_register: Option<MachineRegister>,
 ) -> Option<&machine_code::ForeignCallScalarArgumentRecord> {
-    let [argument] = settlement.runtime_scalar_arguments.as_slice() else {
+    let [argument] = settlement.runtime_scalar_arguments.as_ref() else {
         return None;
     };
     (argument.parameter_index == 0

@@ -25,7 +25,7 @@ pub fn encode_boundary_settlement(bytes: &mut Vec<u8>, settlement: &LegalizedBou
     encode_provider_execution(bytes, settlement.provider_execution);
     bytes.push(1);
     encode_len(bytes, settlement.arguments.len());
-    for argument in &settlement.arguments {
+    for argument in settlement.arguments.iter() {
         encode_structural_argument(bytes, argument);
     }
     encode_completion_roster(

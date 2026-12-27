@@ -92,15 +92,15 @@ mod tests {
                     )
                     .unwrap(),
                 realization: target_vocabulary::ClaimCompletionOnlyRealization,
-                arguments: vec![],
-                completion_claim_sources: vec![],
-                completion_receipts: vec![],
-                work: vec![],
+                arguments: std::sync::Arc::from([]),
+                completion_claim_sources: std::sync::Arc::from([]),
+                completion_receipts: std::sync::Arc::from([]),
+                work: std::sync::Arc::from([]),
                 effect: operation_evidence::provenance::EffectLink {
                     input: 1,
                     output: 2,
                 },
-                ownership: vec![],
+                ownership: std::sync::Arc::from([]),
             },
         )
     }

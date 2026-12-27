@@ -159,14 +159,14 @@ pub(crate) fn hash_boundary_settlement_record(
     }
     hash_boundary_realization(digest, &settlement.realization);
     digest.len(settlement.scalar_arguments.len());
-    for argument in &settlement.scalar_arguments {
+    for argument in settlement.scalar_arguments.iter() {
         digest.raw(&argument.source_value.get().to_le_bytes());
         hash_scalar_type(digest, argument.scalar_type);
         hash_integer_value(digest, argument.immediate);
         hash_machine_register(digest, argument.destination);
     }
     digest.len(settlement.runtime_scalar_arguments.len());
-    for argument in &settlement.runtime_scalar_arguments {
+    for argument in settlement.runtime_scalar_arguments.iter() {
         digest.raw(&argument.parameter_index.to_le_bytes());
         hash_internal_scalar_argument_source(digest, &argument.source);
         hash_value_placement(digest, &argument.placement);
@@ -174,11 +174,11 @@ pub(crate) fn hash_boundary_settlement_record(
         digest.len(argument.byte_count);
     }
     digest.len(settlement.arguments.len());
-    for argument in &settlement.arguments {
+    for argument in settlement.arguments.iter() {
         hash_structural_argument(digest, argument);
     }
     digest.len(settlement.byte_sequence_arguments.len());
-    for custody in &settlement.byte_sequence_arguments {
+    for custody in settlement.byte_sequence_arguments.iter() {
         hash_structural_argument(digest, &custody.argument);
         digest.raw(&custody.literal_operation.get().to_le_bytes());
         let declaration = terminal_codec::encode_structural_type_declaration(
@@ -193,17 +193,17 @@ pub(crate) fn hash_boundary_settlement_record(
         digest.len(custody.data_byte_count);
     }
     digest.len(settlement.completion_claim_sources.len());
-    for source in &settlement.completion_claim_sources {
+    for source in settlement.completion_claim_sources.iter() {
         hash_claim_source(digest, source);
     }
     digest.len(settlement.completion_receipts.len());
-    for receipt in &settlement.completion_receipts {
+    for receipt in settlement.completion_receipts.iter() {
         digest.raw(&receipt.claim.get().to_le_bytes());
         digest.raw(&receipt.argument_index.to_le_bytes());
         hash_structural_path(digest, &receipt.path);
     }
     digest.len(settlement.completion_provider_custody.len());
-    for binding in &settlement.completion_provider_custody {
+    for binding in settlement.completion_provider_custody.iter() {
         hash_claim_source(digest, &binding.source);
         digest.raw(&binding.receipt.claim.get().to_le_bytes());
         digest.raw(&binding.receipt.argument_index.to_le_bytes());

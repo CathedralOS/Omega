@@ -383,7 +383,7 @@ pub(super) fn audit_instruction_places(
             }
         }
         Kind::BoundarySettlement(settlement) => {
-            for arg in &settlement.arguments {
+            for arg in settlement.arguments.iter() {
                 reject_if_candidate(arg.place, rejected);
             }
         }

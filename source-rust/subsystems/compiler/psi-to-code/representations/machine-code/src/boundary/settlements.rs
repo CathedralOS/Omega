@@ -47,13 +47,13 @@ pub struct BoundarySettlementRecord {
     pub boundary: BoundaryMachineId,
     pub execution: BoundaryExecutionRecord,
     pub realization: BoundaryRealization,
-    pub scalar_arguments: Vec<BoundaryScalarArgument>,
-    pub runtime_scalar_arguments: Vec<ForeignCallScalarArgumentRecord>,
-    pub arguments: Vec<StructuralArgument>,
-    pub byte_sequence_arguments: Vec<BoundaryByteSequenceArgumentRecord>,
-    pub completion_claim_sources: Vec<CompletionClaimSource>,
-    pub completion_receipts: Vec<CompletionReceipt>,
-    pub completion_provider_custody: Vec<CompletionProviderCustodyBinding>, // Non-authoritative cache; verifiers rederive via `derive_completion_provider_custody`.
+    pub scalar_arguments: std::sync::Arc<[BoundaryScalarArgument]>,
+    pub runtime_scalar_arguments: std::sync::Arc<[ForeignCallScalarArgumentRecord]>,
+    pub arguments: std::sync::Arc<[StructuralArgument]>,
+    pub byte_sequence_arguments: std::sync::Arc<[BoundaryByteSequenceArgumentRecord]>,
+    pub completion_claim_sources: std::sync::Arc<[CompletionClaimSource]>,
+    pub completion_receipts: std::sync::Arc<[CompletionReceipt]>,
+    pub completion_provider_custody: std::sync::Arc<[CompletionProviderCustodyBinding]>, // Non-authoritative cache; verifiers rederive via `derive_completion_provider_custody`.
     pub native_result: BoundaryResultRecord,
     pub operation_ordinal: usize,
     pub code_offset: usize, // Byte offset of this settlement's emitted sequence within the function body.
@@ -65,7 +65,7 @@ pub struct BoundaryByteSequenceArgumentRecord {
     pub argument: StructuralArgument,
     pub literal_operation: OperationId,
     pub structural_type: StructuralTypeDeclaration,
-    pub bytes: Vec<u8>,
+    pub bytes: std::sync::Arc<[u8]>,
     pub code_offset: usize, // Byte offset in the function body where the argument address/length is materialized.
     pub code_byte_count: usize, // Byte length of the materialization code at `code_offset`.
     pub data_offset: usize, // Byte offset of `bytes` in the companion read-only data section.

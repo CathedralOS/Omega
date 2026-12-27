@@ -150,8 +150,8 @@ fn bind_scalar_form(
             scalar,
             destination,
         } => match (
-            settlement.scalar_arguments.as_slice(),
-            settlement.runtime_scalar_arguments.as_slice(),
+            settlement.scalar_arguments.as_ref(),
+            settlement.runtime_scalar_arguments.as_ref(),
         ) {
             ([argument], [])
                 if argument.scalar_type == scalar()
@@ -163,8 +163,8 @@ fn bind_scalar_form(
             _ => None,
         },
         HostedScalarArgumentForm::RuntimeScalar { source } => match (
-            settlement.scalar_arguments.as_slice(),
-            settlement.runtime_scalar_arguments.as_slice(),
+            settlement.scalar_arguments.as_ref(),
+            settlement.runtime_scalar_arguments.as_ref(),
         ) {
             ([], [argument]) if source.is_none_or(|source| source(&argument.source)) => Some(
                 CompilerBuiltinScalarArgument::RuntimeScalar(argument.clone()),
