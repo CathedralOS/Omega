@@ -570,33 +570,41 @@ machine parse_arguments(
             false -> check_baseline_rev_flag(arguments, index, flag, value, config)
         }
 
-        machine check_limit_flag_finish(arguments: @ArgumentList, index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8)
-        requires index < MAX_TOKENS
-        terminates?
+        machine check_limit_flag_finish(
+            arguments: @ArgumentList,
+            index: u64,
+            value: @[u8],
+            config: @mutable CompareConfig,
+            selected_branch: bool8
+        )
+            requires index < MAX_TOKENS
+            terminates?
             requires selected_branch {
-                let parsed: |text|::ParsedCount = |text|::parse_u64_decimal(value);
-                transition parsed.valid && parsed.value >= 1 && parsed.value <= MAX_ANALYSIS_LIMIT {
-                    true -> check_limit_flag_step_2(arguments, index, value, config, selected_branch, parsed),
-                    false -> check_limit_flag_step_3(index, value, config, selected_branch, parsed)
-                }
-
-                machine check_limit_flag_step_2(arguments: @ArgumentList, index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8, parsed: |text|::ParsedCount)
-        requires index < MAX_TOKENS
-        terminates?
-            requires selected_branch
-                    requires parsed.valid && parsed.value >= 1 && parsed.value <= MAX_ANALYSIS_LIMIT {
-                        config.analysis_limit = parsed.value;
-                        parse_compare_flags(arguments, index + 2, config)
-                    }
-
-                machine check_limit_flag_step_3(index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8, parsed: |text|::ParsedCount)
-        requires index < MAX_TOKENS
-        terminates?
-            requires selected_branch
-                    requires !(parsed.valid && parsed.value >= 1 && parsed.value <= MAX_ANALYSIS_LIMIT) {
-                        config.command = CMD_ERROR;
-                    }
+            let parsed: |text|::ParsedCount = |text|::parse_u64_decimal(value);
+            transition parsed.valid && parsed.value >= 1 && parsed.value <= MAX_ANALYSIS_LIMIT {
+                true -> check_limit_flag_step_2(arguments, index, config, parsed.value),
+                false -> check_limit_flag_step_3(config)
             }
+
+            machine check_limit_flag_step_2(
+                arguments: @ArgumentList,
+                index: u64,
+                config: @mutable CompareConfig,
+                limit_value: u64
+            )
+                requires index < MAX_TOKENS
+                terminates? {
+                config.analysis_limit = limit_value;
+                parse_compare_flags(arguments, index + 2, config)
+            }
+
+            machine check_limit_flag_step_3(
+                config: @mutable CompareConfig
+            )
+                terminates? {
+                config.command = CMD_ERROR;
+            }
+        }
     }
 
     machine check_baseline_rev_flag(
