@@ -98,6 +98,74 @@ fn function_with_instructions(
     }
 }
 
+fn all_caps(architecture: target::Architecture) -> ImmediateCapabilities {
+    ImmediateCapabilities {
+        architecture,
+        add_i64_immediate: true,
+        subtract_i64_immediate: true,
+        compare_i64_immediate: true,
+    }
+}
+
+fn empty_block(
+    id: BlockId,
+    instructions: Vec<LegalizedScalarInstruction>,
+    terminator: LegalizedScalarTerminator,
+) -> LegalizedScalarBlock {
+    LegalizedScalarBlock {
+        id,
+        parameters: Vec::new(),
+        structural_parameters: std::sync::Arc::new([]),
+        instructions,
+        terminator,
+    }
+}
+
+fn return_term(
+    edge: EdgeId,
+    value: ValueId,
+    scalar_type: ClosedScalarType,
+) -> LegalizedScalarTerminator {
+    LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+        edge,
+        value: LegalizedScalarReturnValue::Value { value, scalar_type },
+        work: Vec::new().into(),
+        effect: effect(),
+        ownership: Vec::new().into(),
+    })
+}
+
+fn cmp_kind(
+    predicate: legalized_operations::LegalizedScalarComparison,
+    operand_type: ClosedScalarType,
+    left: ValueId,
+    right: ValueId,
+) -> LegalizedScalarInstructionKind {
+    LegalizedScalarInstructionKind::Compare {
+        predicate,
+        operand_type,
+        right_operand_type: operand_type,
+        left,
+        right,
+    }
+}
+
+fn exact_bin(
+    operator: legalized_operations::LegalizedExactIntegerOperator,
+    left: ValueId,
+    right: ValueId,
+    obligation: ObligationId,
+    accepted_fact: optimization_core::AcceptedObligationFactIdentity,
+) -> LegalizedScalarInstructionKind {
+    LegalizedScalarInstructionKind::ExactBinary {
+        operator,
+        left,
+        right,
+        obligation,
+        accepted_fact,
+    }
+}
+
 #[test]
 fn bitwise_and_mask_width_respects_target_immediate_limits() {
     assert_eq!(
@@ -363,12 +431,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     ];
     let func = function_with_instructions(instructions, v_and2);
 
-    let caps = |architecture| ImmediateCapabilities {
-        architecture,
-        add_i64_immediate: true,
-        subtract_i64_immediate: true,
-        compare_i64_immediate: true,
-    };
+    let caps = |architecture| all_caps(architecture);
     let no_branch = [func.blocks[0].instructions.len()];
     let all_results: Vec<ValueId> = func.blocks[0]
         .instructions
@@ -521,13 +584,13 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
         inst(
             3,
             Some(def(3, i32_type)),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: legalized_operations::LegalizedExactIntegerOperator::Add,
-                left: v_neg5,
-                right: v_x,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+            exact_bin(
+                legalized_operations::LegalizedExactIntegerOperator::Add,
+                v_neg5,
+                v_x,
+                ob,
+                fact,
+            ),
         ),
         // 3: v_pos7 = 7i32
         inst(
@@ -539,13 +602,13 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
         inst(
             5,
             Some(def(5, i32_type)),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: legalized_operations::LegalizedExactIntegerOperator::Subtract,
-                left: v_pos7,
-                right: v_x,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+            exact_bin(
+                legalized_operations::LegalizedExactIntegerOperator::Subtract,
+                v_pos7,
+                v_x,
+                ob,
+                fact,
+            ),
         ),
         // 5: v_big = 4096i32 (out of u12 range)
         inst(
@@ -557,13 +620,13 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
         inst(
             7,
             Some(def(7, i32_type)),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: legalized_operations::LegalizedExactIntegerOperator::Add,
-                left: v_x,
-                right: v_big,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+            exact_bin(
+                legalized_operations::LegalizedExactIntegerOperator::Add,
+                v_x,
+                v_big,
+                ob,
+                fact,
+            ),
         ),
         // 7: v_byte = 65u8 (also used as non-folded operand since we test u8 compare)
         inst(
@@ -581,13 +644,12 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
         inst(
             10,
             Some(def(10, bool_type)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: legalized_operations::LegalizedScalarComparison::Equal,
-                operand_type: u8_type,
-                right_operand_type: u8_type,
-                left: v_byte,
-                right: v_space,
-            },
+            cmp_kind(
+                legalized_operations::LegalizedScalarComparison::Equal,
+                u8_type,
+                v_byte,
+                v_space,
+            ),
         ),
         // 10: v_limit = 10i32
         inst(
@@ -599,22 +661,16 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
         inst(
             12,
             Some(def(12, bool_type)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
-                operand_type: i32_type,
-                right_operand_type: i32_type,
-                left: v_limit,
-                right: v_x,
-            },
+            cmp_kind(
+                legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                i32_type,
+                v_limit,
+                v_x,
+            ),
         ),
     ];
     let func = function_with_instructions(instructions, v_add_neg);
-    let caps = ImmediateCapabilities {
-        architecture: target::Architecture::Aarch64,
-        add_i64_immediate: true,
-        subtract_i64_immediate: true,
-        compare_i64_immediate: true,
-    };
+    let caps = all_caps(target::Architecture::Aarch64);
     let branch_suffix = [11usize];
     let all_results: Vec<ValueId> = func.blocks[0]
         .instructions
@@ -645,13 +701,13 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
         inst(
             13,
             Some(def(13, i32_type)),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: legalized_operations::LegalizedExactIntegerOperator::Subtract,
-                left: v_x,
+            exact_bin(
+                legalized_operations::LegalizedExactIntegerOperator::Subtract,
+                v_x,
                 right,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+                ob,
+                fact,
+            ),
         )
     };
     let subtract_negative = subtract(v_neg5);
@@ -746,13 +802,12 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
         inst(
             2,
             Some(def(4, bool_type)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                operand_type: i64_type,
-                right_operand_type: i64_type,
-                left: v_k20,
-                right: v_x,
-            },
+            cmp_kind(
+                legalized_operations::LegalizedScalarComparison::LessThan,
+                i64_type,
+                v_k20,
+                v_x,
+            ),
         ),
         inst(
             3,
@@ -762,13 +817,12 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
         inst(
             4,
             Some(def(6, bool_type)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                operand_type: i64_type,
-                right_operand_type: i64_type,
-                left: v_km1,
-                right: v_x,
-            },
+            cmp_kind(
+                legalized_operations::LegalizedScalarComparison::LessThan,
+                i64_type,
+                v_km1,
+                v_x,
+            ),
         ),
         inst(
             5,
@@ -778,13 +832,12 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
         inst(
             6,
             Some(def(8, bool_type)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
-                operand_type: u64_type,
-                right_operand_type: u64_type,
-                left: v_u,
-                right: v_k4094,
-            },
+            cmp_kind(
+                legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                u64_type,
+                v_u,
+                v_k4094,
+            ),
         ),
         inst(
             7,
@@ -794,23 +847,17 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
         inst(
             8,
             Some(def(10, bool_type)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
-                operand_type: u64_type,
-                right_operand_type: u64_type,
-                left: v_u,
-                right: v_k4095,
-            },
+            cmp_kind(
+                legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                u64_type,
+                v_u,
+                v_k4095,
+            ),
         ),
     ];
     let _ = (v_cmp_left_lt, v_cmp_neg_lt, v_cmp_right_le);
     let func = function_with_instructions(instructions, v_cmp_overflow);
-    let caps = ImmediateCapabilities {
-        architecture: target::Architecture::Aarch64,
-        add_i64_immediate: true,
-        subtract_i64_immediate: true,
-        compare_i64_immediate: true,
-    };
+    let caps = all_caps(target::Architecture::Aarch64);
     let all_results: Vec<ValueId> = func.blocks[0]
         .instructions
         .iter()
@@ -1045,12 +1092,7 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
             }),
         }],
     };
-    let caps = ImmediateCapabilities {
-        architecture: target::Architecture::Aarch64,
-        add_i64_immediate: true,
-        subtract_i64_immediate: true,
-        compare_i64_immediate: true,
-    };
+    let caps = all_caps(target::Architecture::Aarch64);
     let required = value_transport::required_values(&func, &[], Default::default());
     let analyzed = ImmediateConstants::analyze(&func, caps, &[usize::MAX], &[], &required, None);
 
@@ -1171,13 +1213,13 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         inst(
             4,
             Some(def(4, u64_type())),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: LegalizedExactIntegerOperator::Multiply,
-                left: v_x,
-                right: v_256,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+            exact_bin(
+                LegalizedExactIntegerOperator::Multiply,
+                v_x,
+                v_256,
+                ob,
+                fact,
+            ),
         ),
         // Commutative wrapping multiply 16 * x -> shift left 4, constant elided.
         inst(
@@ -1202,13 +1244,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         inst(
             8,
             Some(def(8, u64_type())),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: LegalizedExactIntegerOperator::Divide,
-                left: v_x,
-                right: v_8,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+            exact_bin(LegalizedExactIntegerOperator::Divide, v_x, v_8, ob, fact),
         ),
         // Negative twin 1: constant on LHS of divide (8 / x) must NOT fold.
         inst(
@@ -1219,13 +1255,13 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         inst(
             10,
             Some(def(10, u64_type())),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: LegalizedExactIntegerOperator::Divide,
-                left: v_8_lhs,
-                right: v_x,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+            exact_bin(
+                LegalizedExactIntegerOperator::Divide,
+                v_8_lhs,
+                v_x,
+                ob,
+                fact,
+            ),
         ),
         // Negative twin 2: signed exact divide (-5 / 8) must NOT fold to arithmetic shift.
         inst(
@@ -1236,13 +1272,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         inst(
             12,
             Some(def(12, i64_type())),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: LegalizedExactIntegerOperator::Divide,
-                left: v_sx,
-                right: v_s8,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+            exact_bin(LegalizedExactIntegerOperator::Divide, v_sx, v_s8, ob, fact),
         ),
         // Signed exact multiply (-5 * 4) -> shift left 2, constant elided.
         inst(
@@ -1253,13 +1283,13 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         inst(
             14,
             Some(def(14, i64_type())),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: LegalizedExactIntegerOperator::Multiply,
-                left: v_sx,
-                right: v_s4,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+            exact_bin(
+                LegalizedExactIntegerOperator::Multiply,
+                v_sx,
+                v_s4,
+                ob,
+                fact,
+            ),
         ),
         // Negative twin 3: non-power-of-two multiply (x * 24) must NOT fold.
         inst(
@@ -1277,12 +1307,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         ),
     ];
     let func = function_with_instructions(instructions, v_exact_mul);
-    let caps = ImmediateCapabilities {
-        architecture: target::Architecture::Aarch64,
-        add_i64_immediate: true,
-        subtract_i64_immediate: true,
-        compare_i64_immediate: true,
-    };
+    let caps = all_caps(target::Architecture::Aarch64);
     let required = value_transport::required_values(
         &func,
         &[
@@ -1413,13 +1438,13 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         inst(
             11,
             Some(def(11, i64_type)),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: LegalizedExactIntegerOperator::Divide,
-                left: v_nonneg,
-                right: v_c8_a,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+            exact_bin(
+                LegalizedExactIntegerOperator::Divide,
+                v_nonneg,
+                v_c8_a,
+                ob,
+                fact,
+            ),
         ),
         // 2..=3: sdiv_signed = v_signed / 8 (negative twin)
         inst(
@@ -1430,13 +1455,13 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         inst(
             13,
             Some(def(13, i64_type)),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: LegalizedExactIntegerOperator::Divide,
-                left: v_signed,
-                right: v_c8_b,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+            exact_bin(
+                LegalizedExactIntegerOperator::Divide,
+                v_signed,
+                v_c8_b,
+                ob,
+                fact,
+            ),
         ),
         // 4..=5: srem_nonneg = v_nonneg % 8
         inst(
@@ -1447,13 +1472,13 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         inst(
             15,
             Some(def(15, i64_type)),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: LegalizedExactIntegerOperator::Remainder,
-                left: v_nonneg,
-                right: v_c8_c,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+            exact_bin(
+                LegalizedExactIntegerOperator::Remainder,
+                v_nonneg,
+                v_c8_c,
+                ob,
+                fact,
+            ),
         ),
         // 6..=7: srem_signed = v_signed % 8 (negative twin)
         inst(
@@ -1464,13 +1489,13 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         inst(
             17,
             Some(def(17, i64_type)),
-            LegalizedScalarInstructionKind::ExactBinary {
-                operator: LegalizedExactIntegerOperator::Remainder,
-                left: v_signed,
-                right: v_c8_d,
-                obligation: ob,
-                accepted_fact: fact,
-            },
+            exact_bin(
+                LegalizedExactIntegerOperator::Remainder,
+                v_signed,
+                v_c8_d,
+                ob,
+                fact,
+            ),
         ),
         // 8..=9: wrapping i32 divide by 4 on nonneg i32
         inst(
@@ -1513,13 +1538,12 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         inst(
             23,
             Some(def(23, bool_type)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                operand_type: i64_type,
-                right_operand_type: i64_type,
-                left: v_clamped,
-                right: v_c0_a,
-            },
+            cmp_kind(
+                legalized_operations::LegalizedScalarComparison::LessThan,
+                i64_type,
+                v_clamped,
+                v_c0_a,
+            ),
         ),
         // 14..=15: 255 < v_clamped (always false)
         inst(
@@ -1530,13 +1554,12 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         inst(
             25,
             Some(def(25, bool_type)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                operand_type: i64_type,
-                right_operand_type: i64_type,
-                left: v_c255_a,
-                right: v_clamped,
-            },
+            cmp_kind(
+                legalized_operations::LegalizedScalarComparison::LessThan,
+                i64_type,
+                v_c255_a,
+                v_clamped,
+            ),
         ),
         // 16..=17: 0 <= v_clamped (always true)
         inst(
@@ -1547,13 +1570,12 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         inst(
             27,
             Some(def(27, bool_type)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
-                operand_type: i64_type,
-                right_operand_type: i64_type,
-                left: v_c0_b,
-                right: v_clamped,
-            },
+            cmp_kind(
+                legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                i64_type,
+                v_c0_b,
+                v_clamped,
+            ),
         ),
         // 18..=19: v_signed < 0 (undecided negative twin)
         inst(
@@ -1564,13 +1586,12 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         inst(
             29,
             Some(def(29, bool_type)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                operand_type: i64_type,
-                right_operand_type: i64_type,
-                left: v_signed,
-                right: v_c0_c,
-            },
+            cmp_kind(
+                legalized_operations::LegalizedScalarComparison::LessThan,
+                i64_type,
+                v_signed,
+                v_c0_c,
+            ),
         ),
         // 20..=21: v_clamped < 100 (undecided interior constant)
         inst(
@@ -1581,25 +1602,23 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         inst(
             31,
             Some(def(31, bool_type)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                operand_type: i64_type,
-                right_operand_type: i64_type,
-                left: v_clamped,
-                right: v_c100,
-            },
+            cmp_kind(
+                legalized_operations::LegalizedScalarComparison::LessThan,
+                i64_type,
+                v_clamped,
+                v_c100,
+            ),
         ),
         // 22: v_clamped < v_high (ranged vs ranged, always true)
         inst(
             32,
             Some(def(32, bool_type)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                operand_type: i64_type,
-                right_operand_type: i64_type,
-                left: v_clamped,
-                right: v_high,
-            },
+            cmp_kind(
+                legalized_operations::LegalizedScalarComparison::LessThan,
+                i64_type,
+                v_clamped,
+                v_high,
+            ),
         ),
     ];
 
@@ -1637,12 +1656,7 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
     };
 
     for arch in [target::Architecture::Aarch64, target::Architecture::X86_64] {
-        let caps = ImmediateCapabilities {
-            architecture: arch,
-            add_i64_immediate: true,
-            subtract_i64_immediate: true,
-            compare_i64_immediate: true,
-        };
+        let caps = all_caps(arch);
         let analyzed = ImmediateConstants::analyze_with_aliases(
             &func,
             caps,
@@ -1903,13 +1917,12 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
             inst(
                 5,
                 Some(def(5, ClosedScalarType::Boolean)),
-                LegalizedScalarInstructionKind::Compare {
-                    predicate: LegalizedScalarComparison::LessThan,
-                    operand_type: i64_type(),
-                    right_operand_type: i64_type(),
-                    left: result,
-                    right: limit,
-                },
+                cmp_kind(
+                    LegalizedScalarComparison::LessThan,
+                    i64_type(),
+                    result,
+                    limit,
+                ),
             ),
         ];
         let block = LegalizedScalarBlock {
@@ -1917,16 +1930,11 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
             parameters: Vec::new(),
             structural_parameters: Default::default(),
             instructions,
-            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-                edge: EdgeId::new(1).unwrap(),
-                value: LegalizedScalarReturnValue::Value {
-                    value: comparison,
-                    scalar_type: ClosedScalarType::Boolean,
-                },
-                work: Vec::new().into(),
-                effect: effect(),
-                ownership: Vec::new().into(),
-            }),
+            terminator: return_term(
+                EdgeId::new(1).unwrap(),
+                comparison,
+                ClosedScalarType::Boolean,
+            ),
         };
         let function = function_with_blocks(vec![(input, i64_type())], vec![block]);
         for (bound, expected) in [(maximum, Some(true)), (maximum + 1, None)] {
@@ -1965,12 +1973,7 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
             }
             let analysis = ImmediateConstants::analyze_with_scoped_ranges(
                 &function,
-                ImmediateCapabilities {
-                    architecture: target::Architecture::Aarch64,
-                    add_i64_immediate: true,
-                    subtract_i64_immediate: true,
-                    compare_i64_immediate: true,
-                },
+                all_caps(target::Architecture::Aarch64),
                 &[usize::MAX],
                 &[],
                 &required,
@@ -2015,11 +2018,9 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
     // No MachineValueRanges (unconstrained signed `x: i64`).
     // `y = x & 255` proves `y in [0, 255]` so `y / 8` and `y % 8` strength-reduce,
     // while unmasked `x / 8` keeps signed negative-dividend lowering.
-    let blocks = vec![LegalizedScalarBlock {
-        id: BlockId::new(1).unwrap(),
-        parameters: Vec::new(),
-        structural_parameters: std::sync::Arc::new([]),
-        instructions: vec![
+    let blocks = vec![empty_block(
+        BlockId::new(1).unwrap(),
+        vec![
             inst(
                 2,
                 Some(def(2, i64_type())),
@@ -2041,13 +2042,13 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
             inst(
                 5,
                 Some(def(5, i64_type())),
-                LegalizedScalarInstructionKind::ExactBinary {
-                    operator: LegalizedExactIntegerOperator::Divide,
-                    left: v_masked,
-                    right: v_c8_pos,
-                    obligation: ob,
-                    accepted_fact: fact,
-                },
+                exact_bin(
+                    LegalizedExactIntegerOperator::Divide,
+                    v_masked,
+                    v_c8_pos,
+                    ob,
+                    fact,
+                ),
             ),
             inst(
                 6,
@@ -2057,13 +2058,13 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
             inst(
                 7,
                 Some(def(7, i64_type())),
-                LegalizedScalarInstructionKind::ExactBinary {
-                    operator: LegalizedExactIntegerOperator::Remainder,
-                    left: v_masked,
-                    right: v_c8_rem,
-                    obligation: ob,
-                    accepted_fact: fact,
-                },
+                exact_bin(
+                    LegalizedExactIntegerOperator::Remainder,
+                    v_masked,
+                    v_c8_rem,
+                    ob,
+                    fact,
+                ),
             ),
             inst(
                 8,
@@ -2073,38 +2074,24 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
             inst(
                 9,
                 Some(def(9, i64_type())),
-                LegalizedScalarInstructionKind::ExactBinary {
-                    operator: LegalizedExactIntegerOperator::Divide,
-                    left: v_x,
-                    right: v_c8_neg,
-                    obligation: ob,
-                    accepted_fact: fact,
-                },
+                exact_bin(
+                    LegalizedExactIntegerOperator::Divide,
+                    v_x,
+                    v_c8_neg,
+                    ob,
+                    fact,
+                ),
             ),
         ],
-        terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-            edge: EdgeId::new(1).unwrap(),
-            value: LegalizedScalarReturnValue::Value {
-                value: v_div_pos,
-                scalar_type: i64_type(),
-            },
-            work: Vec::new().into(),
-            effect: effect(),
-            ownership: Vec::new().into(),
-        }),
-    }];
+        return_term(EdgeId::new(1).unwrap(), v_div_pos, i64_type()),
+    )];
     let func = function_with_blocks(vec![(v_x, i64_type())], blocks);
     let required = value_transport::required_values(
         &func,
         &[v_x, v_masked, v_div_pos, v_rem_pos, v_div_neg],
         Default::default(),
     );
-    let caps = ImmediateCapabilities {
-        architecture: target::Architecture::Aarch64,
-        add_i64_immediate: true,
-        subtract_i64_immediate: true,
-        compare_i64_immediate: true,
-    };
+    let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
         &func,
         caps,
@@ -2190,13 +2177,7 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
         let mut instruction = inst(
             number,
             Some(def(number, ClosedScalarType::Boolean)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate,
-                operand_type: u64_type(),
-                right_operand_type: u64_type(),
-                left,
-                right,
-            },
+            cmp_kind(predicate, u64_type(), left, right),
         );
         instruction.effect = EffectLink {
             input: number - 3,
@@ -2223,12 +2204,8 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
         input: 100,
         output: 101,
     };
-    let block = |number, instructions, terminator| LegalizedScalarBlock {
-        id: BlockId::new(number).unwrap(),
-        parameters: Vec::new(),
-        structural_parameters: std::sync::Arc::new([]),
-        instructions,
-        terminator,
+    let block = |number, instructions, terminator| {
+        empty_block(BlockId::new(number).unwrap(), instructions, terminator)
     };
     let function = function_with_blocks(
         vec![
@@ -2255,16 +2232,7 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
             block(
                 2,
                 vec![compare(11, Equal, index, length)],
-                LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-                    edge: EdgeId::new(2).unwrap(),
-                    value: LegalizedScalarReturnValue::Value {
-                        value: index,
-                        scalar_type: u64_type(),
-                    },
-                    work: Vec::new().into(),
-                    effect: effect(),
-                    ownership: Vec::new().into(),
-                }),
+                return_term(EdgeId::new(2).unwrap(), index, u64_type()),
             ),
         ],
     );
@@ -2707,13 +2675,7 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
         inst(
             number,
             Some(def(number, ClosedScalarType::Boolean)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate,
-                operand_type: i64_type(),
-                right_operand_type: i64_type(),
-                left: value(left),
-                right: value(right),
-            },
+            cmp_kind(predicate, i64_type(), value(left), value(right)),
         )
     };
     let block = |number, parameters, instructions, terminator| LegalizedScalarBlock {
@@ -2777,16 +2739,7 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
                     compare(13, LessOrEqual, 11, 12),
                     compare(14, LessThan, 11, 12),
                 ],
-                LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-                    edge: EdgeId::new(5).unwrap(),
-                    value: LegalizedScalarReturnValue::Value {
-                        value: value(11),
-                        scalar_type: i64_type(),
-                    },
-                    work: Vec::new().into(),
-                    effect: effect(),
-                    ownership: Vec::new().into(),
-                }),
+                return_term(EdgeId::new(5).unwrap(), value(11), i64_type()),
             ),
         ],
     );
@@ -2845,13 +2798,7 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
             inst(
                 16,
                 Some(def(16, ClosedScalarType::Boolean)),
-                LegalizedScalarInstructionKind::Compare {
-                    predicate: Equal,
-                    operand_type: ClosedScalarType::Boolean,
-                    right_operand_type: ClosedScalarType::Boolean,
-                    left: value(left),
-                    right: value(right),
-                },
+                cmp_kind(Equal, ClosedScalarType::Boolean, value(left), value(right)),
             ),
         ]);
         let LegalizedScalarTerminator::Conditional { condition, .. } = &mut entry.terminator else {
@@ -2894,13 +2841,7 @@ fn scoped_boolean_outcomes_cross_parallel_bindings_only_when_every_edge_agrees()
         inst(
             number,
             Some(def(number, boolean)),
-            LegalizedScalarInstructionKind::Compare {
-                predicate: Equal,
-                operand_type: boolean,
-                right_operand_type: boolean,
-                left: operand,
-                right: literal,
-            },
+            cmp_kind(Equal, boolean, operand, literal),
         )
     };
     // A branch on !flag establishes both the tested result and its operand.
@@ -2941,16 +2882,7 @@ fn scoped_boolean_outcomes_cross_parallel_bindings_only_when_every_edge_agrees()
                         comparison(8, flag),
                         comparison(9, inverted),
                     ],
-                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-                        edge: EdgeId::new(3).unwrap(),
-                        value: LegalizedScalarReturnValue::Value {
-                            value: value(6),
-                            scalar_type: boolean,
-                        },
-                        work: Vec::new().into(),
-                        effect: effect(),
-                        ownership: Vec::new().into(),
-                    }),
+                    terminator: return_term(EdgeId::new(3).unwrap(), value(6), boolean),
                 },
             ],
         );
@@ -3040,13 +2972,12 @@ fn widening_refreshes_outgoing_boolean_bindings_before_replaying_consumers() {
                 vec![inst(
                     36,
                     Some(def(36, boolean)),
-                    LegalizedScalarInstructionKind::Compare {
-                        predicate: legalized_operations::LegalizedScalarComparison::Equal,
-                        operand_type: boolean,
-                        right_operand_type: boolean,
-                        left: value(35),
-                        right: value(1),
-                    },
+                    cmp_kind(
+                        legalized_operations::LegalizedScalarComparison::Equal,
+                        boolean,
+                        value(35),
+                        value(1),
+                    ),
                 )],
                 LegalizedScalarTerminator::Conditional {
                     condition: value(36),
@@ -3104,11 +3035,9 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
     let v_join_lt0 = ValueId::new(13).unwrap();
 
     let blocks = vec![
-        LegalizedScalarBlock {
-            id: BlockId::new(1).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: std::sync::Arc::new([]),
-            instructions: vec![
+        empty_block(
+            BlockId::new(1).unwrap(),
+            vec![
                 inst(
                     2,
                     Some(def(2, i64_type())),
@@ -3117,28 +3046,25 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
                 inst(
                     3,
                     Some(def(3, bool_type)),
-                    LegalizedScalarInstructionKind::Compare {
-                        predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
-                        operand_type: i64_type(),
-                        right_operand_type: i64_type(),
-                        left: v_c0_b1,
-                        right: v_x,
-                    },
+                    cmp_kind(
+                        legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                        i64_type(),
+                        v_c0_b1,
+                        v_x,
+                    ),
                 ),
             ],
-            terminator: LegalizedScalarTerminator::Conditional {
+            LegalizedScalarTerminator::Conditional {
                 condition: v_cond_ge0,
                 when_true: succ(1, 2, Vec::new()),
                 when_false: succ(2, 4, Vec::new()),
                 effect: effect(),
                 ownership: Vec::new().into(),
             },
-        },
-        LegalizedScalarBlock {
-            id: BlockId::new(2).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: std::sync::Arc::new([]),
-            instructions: vec![
+        ),
+        empty_block(
+            BlockId::new(2).unwrap(),
+            vec![
                 inst(
                     4,
                     Some(def(4, i64_type())),
@@ -3147,28 +3073,25 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
                 inst(
                     5,
                     Some(def(5, bool_type)),
-                    LegalizedScalarInstructionKind::Compare {
-                        predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
-                        operand_type: i64_type(),
-                        right_operand_type: i64_type(),
-                        left: v_x,
-                        right: v_c255_b2,
-                    },
+                    cmp_kind(
+                        legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                        i64_type(),
+                        v_x,
+                        v_c255_b2,
+                    ),
                 ),
             ],
-            terminator: LegalizedScalarTerminator::Conditional {
+            LegalizedScalarTerminator::Conditional {
                 condition: v_cond_le255,
                 when_true: succ(3, 3, Vec::new()),
                 when_false: succ(4, 4, Vec::new()),
                 effect: effect(),
                 ownership: Vec::new().into(),
             },
-        },
-        LegalizedScalarBlock {
-            id: BlockId::new(3).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: std::sync::Arc::new([]),
-            instructions: vec![
+        ),
+        empty_block(
+            BlockId::new(3).unwrap(),
+            vec![
                 inst(
                     6,
                     Some(def(6, i64_type())),
@@ -3177,13 +3100,12 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
                 inst(
                     7,
                     Some(def(7, bool_type)),
-                    LegalizedScalarInstructionKind::Compare {
-                        predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                        operand_type: i64_type(),
-                        right_operand_type: i64_type(),
-                        left: v_x,
-                        right: v_c0_b3,
-                    },
+                    cmp_kind(
+                        legalized_operations::LegalizedScalarComparison::LessThan,
+                        i64_type(),
+                        v_x,
+                        v_c0_b3,
+                    ),
                 ),
                 inst(
                     8,
@@ -3193,26 +3115,23 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
                 inst(
                     9,
                     Some(def(9, bool_type)),
-                    LegalizedScalarInstructionKind::Compare {
-                        predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                        operand_type: i64_type(),
-                        right_operand_type: i64_type(),
-                        left: v_c255_b3,
-                        right: v_x,
-                    },
+                    cmp_kind(
+                        legalized_operations::LegalizedScalarComparison::LessThan,
+                        i64_type(),
+                        v_c255_b3,
+                        v_x,
+                    ),
                 ),
             ],
-            terminator: LegalizedScalarTerminator::Jump {
+            LegalizedScalarTerminator::Jump {
                 successor: succ(5, 5, Vec::new()),
                 effect: effect(),
                 ownership: Vec::new().into(),
             },
-        },
-        LegalizedScalarBlock {
-            id: BlockId::new(4).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: std::sync::Arc::new([]),
-            instructions: vec![
+        ),
+        empty_block(
+            BlockId::new(4).unwrap(),
+            vec![
                 inst(
                     10,
                     Some(def(10, i64_type())),
@@ -3221,26 +3140,23 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
                 inst(
                     11,
                     Some(def(11, bool_type)),
-                    LegalizedScalarInstructionKind::Compare {
-                        predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                        operand_type: i64_type(),
-                        right_operand_type: i64_type(),
-                        left: v_x,
-                        right: v_c0_b4,
-                    },
+                    cmp_kind(
+                        legalized_operations::LegalizedScalarComparison::LessThan,
+                        i64_type(),
+                        v_x,
+                        v_c0_b4,
+                    ),
                 ),
             ],
-            terminator: LegalizedScalarTerminator::Jump {
+            LegalizedScalarTerminator::Jump {
                 successor: succ(6, 5, Vec::new()),
                 effect: effect(),
                 ownership: Vec::new().into(),
             },
-        },
-        LegalizedScalarBlock {
-            id: BlockId::new(5).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: std::sync::Arc::new([]),
-            instructions: vec![
+        ),
+        empty_block(
+            BlockId::new(5).unwrap(),
+            vec![
                 inst(
                     12,
                     Some(def(12, i64_type())),
@@ -3249,26 +3165,16 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
                 inst(
                     13,
                     Some(def(13, bool_type)),
-                    LegalizedScalarInstructionKind::Compare {
-                        predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                        operand_type: i64_type(),
-                        right_operand_type: i64_type(),
-                        left: v_x,
-                        right: v_c0_b5,
-                    },
+                    cmp_kind(
+                        legalized_operations::LegalizedScalarComparison::LessThan,
+                        i64_type(),
+                        v_x,
+                        v_c0_b5,
+                    ),
                 ),
             ],
-            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-                edge: EdgeId::new(7).unwrap(),
-                value: LegalizedScalarReturnValue::Value {
-                    value: v_x,
-                    scalar_type: i64_type(),
-                },
-                work: Vec::new().into(),
-                effect: effect(),
-                ownership: Vec::new().into(),
-            }),
-        },
+            return_term(EdgeId::new(7).unwrap(), v_x, i64_type()),
+        ),
     ];
 
     let mut func = function_with_blocks(vec![(v_x, i64_type())], blocks);
@@ -3392,12 +3298,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
         ],
         Default::default(),
     );
-    let caps = ImmediateCapabilities {
-        architecture: target::Architecture::Aarch64,
-        add_i64_immediate: true,
-        subtract_i64_immediate: true,
-        compare_i64_immediate: true,
-    };
+    let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
         &func,
         caps,
@@ -3459,21 +3360,19 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
     // B3 (body): i_phi / 4, i_phi % 4, i_next = i_phi + 1; jump B2(i_phi = i_next)
     // B4 (exit): return i_phi
     let blocks = vec![
-        LegalizedScalarBlock {
-            id: BlockId::new(1).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: std::sync::Arc::new([]),
-            instructions: vec![inst(
+        empty_block(
+            BlockId::new(1).unwrap(),
+            vec![inst(
                 1,
                 Some(def(1, i64_type())),
                 LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(0)),
             )],
-            terminator: LegalizedScalarTerminator::Jump {
+            LegalizedScalarTerminator::Jump {
                 successor: succ(1, 2, vec![(v_i_phi, v_zero)]),
                 effect: effect(),
                 ownership: Vec::new().into(),
             },
-        },
+        ),
         LegalizedScalarBlock {
             id: BlockId::new(2).unwrap(),
             parameters: vec![def(2, i64_type())],
@@ -3487,13 +3386,12 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
                 inst(
                     4,
                     Some(def(4, bool_type)),
-                    LegalizedScalarInstructionKind::Compare {
-                        predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                        operand_type: i64_type(),
-                        right_operand_type: i64_type(),
-                        left: v_i_phi,
-                        right: v_c64,
-                    },
+                    cmp_kind(
+                        legalized_operations::LegalizedScalarComparison::LessThan,
+                        i64_type(),
+                        v_i_phi,
+                        v_c64,
+                    ),
                 ),
             ],
             terminator: LegalizedScalarTerminator::Conditional {
@@ -3504,11 +3402,9 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
                 ownership: Vec::new().into(),
             },
         },
-        LegalizedScalarBlock {
-            id: BlockId::new(3).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: std::sync::Arc::new([]),
-            instructions: vec![
+        empty_block(
+            BlockId::new(3).unwrap(),
+            vec![
                 inst(
                     5,
                     Some(def(5, i64_type())),
@@ -3517,13 +3413,13 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
                 inst(
                     6,
                     Some(def(6, i64_type())),
-                    LegalizedScalarInstructionKind::ExactBinary {
-                        operator: LegalizedExactIntegerOperator::Divide,
-                        left: v_i_phi,
-                        right: v_c4_div,
-                        obligation: ob,
-                        accepted_fact: fact,
-                    },
+                    exact_bin(
+                        LegalizedExactIntegerOperator::Divide,
+                        v_i_phi,
+                        v_c4_div,
+                        ob,
+                        fact,
+                    ),
                 ),
                 inst(
                     7,
@@ -3533,13 +3429,13 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
                 inst(
                     8,
                     Some(def(8, i64_type())),
-                    LegalizedScalarInstructionKind::ExactBinary {
-                        operator: LegalizedExactIntegerOperator::Remainder,
-                        left: v_i_phi,
-                        right: v_c4_rem,
-                        obligation: ob,
-                        accepted_fact: fact,
-                    },
+                    exact_bin(
+                        LegalizedExactIntegerOperator::Remainder,
+                        v_i_phi,
+                        v_c4_rem,
+                        ob,
+                        fact,
+                    ),
                 ),
                 inst(
                     9,
@@ -3549,37 +3445,20 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
                 inst(
                     10,
                     Some(def(10, i64_type())),
-                    LegalizedScalarInstructionKind::ExactBinary {
-                        operator: LegalizedExactIntegerOperator::Add,
-                        left: v_i_phi,
-                        right: v_c1,
-                        obligation: ob,
-                        accepted_fact: fact,
-                    },
+                    exact_bin(LegalizedExactIntegerOperator::Add, v_i_phi, v_c1, ob, fact),
                 ),
             ],
-            terminator: LegalizedScalarTerminator::Jump {
+            LegalizedScalarTerminator::Jump {
                 successor: succ(4, 2, vec![(v_i_phi, v_i_next)]),
                 effect: effect(),
                 ownership: Vec::new().into(),
             },
-        },
-        LegalizedScalarBlock {
-            id: BlockId::new(4).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: std::sync::Arc::new([]),
-            instructions: Vec::new(),
-            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-                edge: EdgeId::new(5).unwrap(),
-                value: LegalizedScalarReturnValue::Value {
-                    value: v_i_phi,
-                    scalar_type: i64_type(),
-                },
-                work: Vec::new().into(),
-                effect: effect(),
-                ownership: Vec::new().into(),
-            }),
-        },
+        ),
+        empty_block(
+            BlockId::new(4).unwrap(),
+            Vec::new(),
+            return_term(EdgeId::new(5).unwrap(), v_i_phi, i64_type()),
+        ),
     ];
 
     let func = function_with_blocks(Vec::new(), blocks);
@@ -3588,12 +3467,7 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
         &[v_zero, v_i_phi, v_cond, v_div, v_rem, v_i_next],
         Default::default(),
     );
-    let caps = ImmediateCapabilities {
-        architecture: target::Architecture::Aarch64,
-        add_i64_immediate: true,
-        subtract_i64_immediate: true,
-        compare_i64_immediate: true,
-    };
+    let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
         &func,
         caps,
@@ -3649,41 +3523,35 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
     // Therefore `v_joined / 8` in B4 must NOT strength-reduce (negative values possible!),
     // while `v_joined <= 20` DOES fold to `true`.
     let blocks = vec![
-        LegalizedScalarBlock {
-            id: BlockId::new(1).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: std::sync::Arc::new([]),
-            instructions: Vec::new(),
-            terminator: LegalizedScalarTerminator::Conditional {
+        empty_block(
+            BlockId::new(1).unwrap(),
+            Vec::new(),
+            LegalizedScalarTerminator::Conditional {
                 condition: v_cond,
                 when_true: succ(1, 2, Vec::new()),
                 when_false: succ(2, 3, Vec::new()),
                 effect: effect(),
                 ownership: Vec::new().into(),
             },
-        },
-        LegalizedScalarBlock {
-            id: BlockId::new(2).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: std::sync::Arc::new([]),
-            instructions: Vec::new(),
-            terminator: LegalizedScalarTerminator::Jump {
+        ),
+        empty_block(
+            BlockId::new(2).unwrap(),
+            Vec::new(),
+            LegalizedScalarTerminator::Jump {
                 successor: succ(3, 4, vec![(v_joined, v_x)]),
                 effect: effect(),
                 ownership: Vec::new().into(),
             },
-        },
-        LegalizedScalarBlock {
-            id: BlockId::new(3).unwrap(),
-            parameters: Vec::new(),
-            structural_parameters: std::sync::Arc::new([]),
-            instructions: Vec::new(),
-            terminator: LegalizedScalarTerminator::Jump {
+        ),
+        empty_block(
+            BlockId::new(3).unwrap(),
+            Vec::new(),
+            LegalizedScalarTerminator::Jump {
                 successor: succ(4, 4, vec![(v_joined, v_y)]),
                 effect: effect(),
                 ownership: Vec::new().into(),
             },
-        },
+        ),
         LegalizedScalarBlock {
             id: BlockId::new(4).unwrap(),
             parameters: vec![def(4, i64_type())],
@@ -3697,13 +3565,13 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
                 inst(
                     6,
                     Some(def(6, i64_type())),
-                    LegalizedScalarInstructionKind::ExactBinary {
-                        operator: LegalizedExactIntegerOperator::Divide,
-                        left: v_joined,
-                        right: v_c8,
-                        obligation: ob,
-                        accepted_fact: fact,
-                    },
+                    exact_bin(
+                        LegalizedExactIntegerOperator::Divide,
+                        v_joined,
+                        v_c8,
+                        ob,
+                        fact,
+                    ),
                 ),
                 inst(
                     7,
@@ -3713,25 +3581,15 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
                 inst(
                     8,
                     Some(def(8, bool_type)),
-                    LegalizedScalarInstructionKind::Compare {
-                        predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
-                        operand_type: i64_type(),
-                        right_operand_type: i64_type(),
-                        left: v_joined,
-                        right: v_c20,
-                    },
+                    cmp_kind(
+                        legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                        i64_type(),
+                        v_joined,
+                        v_c20,
+                    ),
                 ),
             ],
-            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-                edge: EdgeId::new(5).unwrap(),
-                value: LegalizedScalarReturnValue::Value {
-                    value: v_div,
-                    scalar_type: i64_type(),
-                },
-                work: Vec::new().into(),
-                effect: effect(),
-                ownership: Vec::new().into(),
-            }),
+            terminator: return_term(EdgeId::new(5).unwrap(), v_div, i64_type()),
         },
     ];
 
@@ -3751,12 +3609,7 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
         ],
         return_range: None,
     };
-    let caps = ImmediateCapabilities {
-        architecture: target::Architecture::Aarch64,
-        add_i64_immediate: true,
-        subtract_i64_immediate: true,
-        compare_i64_immediate: true,
-    };
+    let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
         &func,
         caps,
@@ -3785,7 +3638,7 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
 
 #[test]
 fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
-    use legalized_operations::{LegalizedExactIntegerOperator, LegalizedScalarReturnValue};
+    use legalized_operations::LegalizedExactIntegerOperator;
     use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
     use semantic_vocabulary::{BlockId, EdgeId, ObligationId, ValueId};
 
@@ -3806,11 +3659,9 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
         b"immediate-folding-policy-test",
     );
 
-    let blocks = vec![LegalizedScalarBlock {
-        id: BlockId::new(1).unwrap(),
-        parameters: Vec::new(),
-        structural_parameters: std::sync::Arc::new([]),
-        instructions: vec![
+    let blocks = vec![empty_block(
+        BlockId::new(1).unwrap(),
+        vec![
             inst(
                 1,
                 Some(def(2, i64_type())),
@@ -3827,13 +3678,13 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
             inst(
                 3,
                 Some(def(4, i64_type())),
-                LegalizedScalarInstructionKind::ExactBinary {
-                    operator: LegalizedExactIntegerOperator::Divide,
-                    left: v_param,
-                    right: v_eight,
-                    obligation: ob,
-                    accepted_fact: fact,
-                },
+                exact_bin(
+                    LegalizedExactIntegerOperator::Divide,
+                    v_param,
+                    v_eight,
+                    ob,
+                    fact,
+                ),
             ),
             inst(
                 4,
@@ -3843,13 +3694,12 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
             inst(
                 5,
                 Some(def(6, bool_type)),
-                LegalizedScalarInstructionKind::Compare {
-                    predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
-                    operand_type: i64_type(),
-                    right_operand_type: i64_type(),
-                    left: v_param,
-                    right: v_bound,
-                },
+                cmp_kind(
+                    legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                    i64_type(),
+                    v_param,
+                    v_bound,
+                ),
             ),
             inst(
                 6,
@@ -3886,17 +3736,8 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
                 },
             ),
         ],
-        terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-            edge: EdgeId::new(1).unwrap(),
-            value: LegalizedScalarReturnValue::Value {
-                value: v_sum,
-                scalar_type: i64_type(),
-            },
-            work: Vec::new().into(),
-            effect: effect(),
-            ownership: Vec::new().into(),
-        }),
-    }];
+        return_term(EdgeId::new(1).unwrap(), v_sum, i64_type()),
+    )];
     let func = function_with_blocks(vec![(v_param, i64_type())], blocks);
     let _ = (v_dead_add, v_masked);
 
@@ -3943,12 +3784,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
         Some(v_param)
     );
 
-    let caps = ImmediateCapabilities {
-        architecture: target::Architecture::Aarch64,
-        add_i64_immediate: true,
-        subtract_i64_immediate: true,
-        compare_i64_immediate: true,
-    };
+    let caps = all_caps(target::Architecture::Aarch64);
 
     // Empty folding policy: neither power-of-two mul/div nor static compare folds.
     let empty_policy = ImmediateConstants::analyze_with_scoped_ranges(
@@ -4062,12 +3898,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
         },
     )
     .unwrap();
-    let caps = ImmediateCapabilities {
-        architecture: target::Architecture::Aarch64,
-        add_i64_immediate: true,
-        subtract_i64_immediate: true,
-        compare_i64_immediate: true,
-    };
+    let caps = all_caps(target::Architecture::Aarch64);
 
     // Case 1: constant used once in ExactBinary::Add and again as an
     // InvokeNoNormal Callable selector must not be folded away.
@@ -4084,11 +3915,9 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
             placement: call_plan.parameters[0].clone(),
         }],
         entry_block: b1,
-        blocks: vec![LegalizedScalarBlock {
-            id: b1,
-            parameters: Vec::new(),
-            structural_parameters: std::sync::Arc::new([]),
-            instructions: vec![
+        blocks: vec![empty_block(
+            b1,
+            vec![
                 inst(
                     1,
                     Some(def(2, u64_type())),
@@ -4097,17 +3926,16 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                 inst(
                     2,
                     Some(def(3, u64_type())),
-                    LegalizedScalarInstructionKind::ExactBinary {
-                        operator: legalized_operations::LegalizedExactIntegerOperator::Add,
-                        left: v_param,
-                        right: v_sel,
-                        obligation: ObligationId::new(1).unwrap(),
-                        accepted_fact:
-                            optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
-                    },
+                    exact_bin(
+                        legalized_operations::LegalizedExactIntegerOperator::Add,
+                        v_param,
+                        v_sel,
+                        ObligationId::new(1).unwrap(),
+                        optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                    ),
                 ),
             ],
-            terminator: LegalizedScalarTerminator::InvokeNoNormal {
+            LegalizedScalarTerminator::InvokeNoNormal {
                 psi_edge: EdgeId::new(1).unwrap(),
                 call: legalized_operations::LegalizedScalarCall {
                     suspension_crossing: None,
@@ -4138,7 +3966,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                 effect: effect(),
                 ownership: Vec::new().into(),
             },
-        }],
+        )],
     };
     let required = value_transport::required_values(&invoke_func, &[], Default::default());
     let imm = ImmediateConstants::analyze(&invoke_func, caps, &[2], &[], &required, None);
@@ -4197,25 +4025,23 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                     inst(
                         3,
                         Some(def(12, bool_ty)),
-                        LegalizedScalarInstructionKind::Compare {
-                            predicate: legalized_operations::LegalizedScalarComparison::Equal,
-                            operand_type: bool_ty,
-                            right_operand_type: bool_ty,
-                            left: v_flag,
-                            right: v_false,
-                        },
+                        cmp_kind(
+                            legalized_operations::LegalizedScalarComparison::Equal,
+                            bool_ty,
+                            v_flag,
+                            v_false,
+                        ),
                     ),
                     // Branch-suffix BooleanGuard whose `operand` is `v_false` and `constant` is `v_true`.
                     inst(
                         4,
                         Some(def(13, bool_ty)),
-                        LegalizedScalarInstructionKind::Compare {
-                            predicate: legalized_operations::LegalizedScalarComparison::Equal,
-                            operand_type: bool_ty,
-                            right_operand_type: bool_ty,
-                            left: v_false,
-                            right: v_true,
-                        },
+                        cmp_kind(
+                            legalized_operations::LegalizedScalarComparison::Equal,
+                            bool_ty,
+                            v_false,
+                            v_true,
+                        ),
                     ),
                 ],
                 terminator: LegalizedScalarTerminator::Conditional {
@@ -4240,22 +4066,11 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                     ownership: Vec::new().into(),
                 },
             },
-            LegalizedScalarBlock {
-                id: b2,
-                parameters: Vec::new(),
-                structural_parameters: std::sync::Arc::new([]),
-                instructions: Vec::new(),
-                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-                    edge: EdgeId::new(3).unwrap(),
-                    value: LegalizedScalarReturnValue::Value {
-                        value: v_cmp_other,
-                        scalar_type: bool_ty,
-                    },
-                    work: Vec::new().into(),
-                    effect: effect(),
-                    ownership: Vec::new().into(),
-                }),
-            },
+            empty_block(
+                b2,
+                Vec::new(),
+                return_term(EdgeId::new(3).unwrap(), v_cmp_other, bool_ty),
+            ),
         ],
     };
     let required_guard = value_transport::required_values(&guard_func, &[], Default::default());
@@ -4298,11 +4113,9 @@ fn bitwise_and_two_constants_folds_mask_operand_matching_emit_precedence() {
             structural: None,
             parameters: Vec::new(),
             entry_block: b1,
-            blocks: vec![LegalizedScalarBlock {
-                id: b1,
-                parameters: Vec::new(),
-                structural_parameters: std::sync::Arc::new([]),
-                instructions: vec![
+            blocks: vec![empty_block(
+                b1,
+                vec![
                     inst(
                         1,
                         Some(def(1, u32_ty)),
@@ -4324,24 +4137,10 @@ fn bitwise_and_two_constants_folds_mask_operand_matching_emit_precedence() {
                         },
                     ),
                 ],
-                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-                    edge: EdgeId::new(1).unwrap(),
-                    value: LegalizedScalarReturnValue::Value {
-                        value: v_res,
-                        scalar_type: u32_ty,
-                    },
-                    work: Vec::new().into(),
-                    effect: effect(),
-                    ownership: Vec::new().into(),
-                }),
-            }],
+                return_term(EdgeId::new(1).unwrap(), v_res, u32_ty),
+            )],
         };
-        let caps = ImmediateCapabilities {
-            architecture,
-            add_i64_immediate: true,
-            subtract_i64_immediate: true,
-            compare_i64_immediate: true,
-        };
+        let caps = all_caps(architecture);
         let required = value_transport::required_values(&func, &[], Default::default());
         let imm = ImmediateConstants::analyze(&func, caps, &[3], &[], &required, None);
 
