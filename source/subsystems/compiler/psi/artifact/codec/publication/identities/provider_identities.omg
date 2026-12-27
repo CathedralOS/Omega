@@ -188,20 +188,24 @@ machine intern_boundary(
             _ -> {
                 mutable writer: |identity|::Writer = |identity|::start();
                 |identity|::append(path, @mutable writer, @pool[start..start + size]);
-                match !row.toolchain || direct {
-                    true -> |identity|::append(path, @mutable writer, "::entry"),
-                    false -> {}
+                let suffix: @[u8] = match !row.toolchain || direct {
+                    true -> "::entry",
+                    false -> ""
                 };
-                transition writer.ok && writer.length <= path.length {
+                |identity|::append(path, @mutable writer, suffix);
+                let path_length: u64 = writer.length;
+                transition writer.ok && path_length <= path.length {
                     false -> 0,
                     true -> {
+                        let declaration_path: @[u8] = @path[..path_length];
                         mutable state: |identity|::Writer = |identity|::start();
                         match row.toolchain {
-                            true -> |identity|::toolchain_nominal(text, @mutable state, @row.package_key, @path[..writer.length]),
-                            false -> |identity|::nominal(text, @mutable state, @row.package_key, @path[..writer.length])
+                            true -> |identity|::toolchain_nominal(text, @mutable state, @row.package_key, declaration_path),
+                            false -> |identity|::nominal(text, @mutable state, @row.package_key, declaration_path)
                         };
-                        transition state.ok && state.length <= text.length {
-                            true -> |identity_table|::intern_identity(scratch, @text[..state.length]),
+                        let length: u64 = state.length;
+                        transition state.ok && length <= text.length {
+                            true -> |identity_table|::intern_identity(scratch, @text[..length]),
                             false -> 0
                         }
                     }
