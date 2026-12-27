@@ -817,7 +817,8 @@ machine emit_hw_entry_loop(
                         true -> |als|::ST_OK,
                         false -> ST_ERR_UNSUPPORTED_SHAPE
                     },
-                _ -> |als|::ST_OK
+                HardwareEntryKind::None -> |als|::ST_OK,
+                HardwareEntryKind::IdtNoErrorCode -> |als|::ST_OK
             },
         false -> {
             let parameter: EntryParamSpec = params[index];
@@ -1476,7 +1477,8 @@ public machine emit_structural_entry(
         true ->
             match unit.hardware_entry {
                 HardwareEntryKind::IdtErrorCode -> ST_ERR_UNSUPPORTED_SHAPE,
-                _ -> |als|::ST_OK
+                HardwareEntryKind::None -> |als|::ST_OK,
+                HardwareEntryKind::IdtNoErrorCode -> |als|::ST_OK
             },
         false -> {
             match unit.hardware_entry {

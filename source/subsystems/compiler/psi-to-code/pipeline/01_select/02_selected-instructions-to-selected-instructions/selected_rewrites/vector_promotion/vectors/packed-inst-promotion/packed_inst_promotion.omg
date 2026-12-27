@@ -131,7 +131,11 @@ public machine can_promote_packed_keys(
     kind: u8
 ) -> bool8 {
     match {
-        kind > PACKED_OP_LOAD_I16X4_ZERO_EXTEND -> false,
+        kind == PACKED_OP_BASELINE_BINARY || kind == PACKED_OP_ADD_I16X8 || kind == PACKED_OP_BIT_OR_U32X4 || kind == PACKED_OP_BIT_OR_U8X16
+            || kind == PACKED_OP_BIT_AND_I16X8 || kind == PACKED_OP_BIT_AND_U32X4 || kind == PACKED_OP_BIT_AND_U8X16
+            || kind == PACKED_OP_BIT_ANDNOT_I16X8 || kind == PACKED_OP_BIT_ANDNOT_U32X4 || kind == PACKED_OP_BIT_XOR_U64X2
+            || kind == PACKED_OP_CLMUL_STEP_U64X2 || kind == PACKED_OP_WIDEN_U8X8_TO_I16X8 || kind == PACKED_OP_WIDEN_U8X4_TO_I16X8
+            || kind == PACKED_OP_WIDEN_DUP_U8X4_TO_I16X8 || kind == PACKED_OP_LOAD_I16X4_ZERO_EXTEND -> true,
         kind == PACKED_OP_CONCAT_U8X8 -> keys.has_concat_u8x8_reg,
         kind == PACKED_OP_WIDEN_ADD_U8X8_TO_I16X8 || kind == PACKED_OP_WIDEN_ADD_LOW_U8X16_TO_I16X8 || kind == PACKED_OP_WIDEN_ADD_HIGH_U8X16_TO_I16X8 ->
             keys.has_abs_diff_i16x8_reg,
@@ -144,7 +148,7 @@ public machine can_promote_packed_keys(
         kind == PACKED_OP_MOVEMASK_U8X16 -> keys.has_movemask_u8x16_reg,
         kind == PACKED_OP_MOVEMASK_U32X4 -> keys.has_movemask_u32x4_reg,
         kind == PACKED_OP_MOVEMASK_U64X2 -> keys.has_movemask_u64x2_reg,
-        _ -> true
+        _ -> false
     }
 }
 
