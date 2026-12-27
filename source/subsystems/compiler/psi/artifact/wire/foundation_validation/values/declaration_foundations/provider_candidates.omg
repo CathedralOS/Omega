@@ -10,6 +10,13 @@ use codecs/values/semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 
+use {omega}/language/core/collections/byte_observation.omg as observation;
+use {omega}/language/core/collections/slice.omg;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as surface;
+use {psi_wire_service_schema_wire}/schema/schema.omg as surfaces;
+use {psi_wire_service_schema_wire}/methods/method_body.omg as method;
+use {psi_wire_service_schema_wire}/methods/receiver.omg;
+
 public machine validate_references(
     bytes: @[u8],
     names: @[|prefix|::IdentitySlot],
@@ -20,12 +27,16 @@ public machine validate_references(
     machines: @[|catalog|::MachineEntryRow]
 ) -> bool8 {
     let size: u64 = counts.provider_candidate_count;
+    let exported: u64 = counts.provider_export_count;
+    let schemas: u64 = counts.service_schema_count;
     transition {
-        size == 0 -> true,
+        size == 0 && exported == 0 -> true,
+        schemas > tables.service_schemas.length || exported > tables.provider_exports.length -> false,
         size > tables.provider_candidates.length || counts.machine_count > machines.length || counts.boundary_machine_count > boundary_machines.length -> false,
         counts.structural_type_count > structural_types.length || counts.structural_domain_count > tables.structural_domains.length || counts.service_count > tables.services.length ->
             false,
-        _ -> candidates(bytes, names, counts, tables, structural_types, boundary_machines, machines, @tables.provider_candidates[..size], 0)
+        !candidates(bytes, names, counts, tables, structural_types, boundary_machines, machines, @tables.provider_candidates[..size], 0) -> false,
+        _ -> exports(bytes, names, @tables.service_schemas[..schemas], @tables.provider_candidates[..size], @tables.provider_exports[..exported])
     }
 }
 
@@ -41,7 +52,8 @@ machine candidates(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     let machines: u64 = counts.machine_count;
     let boundaries: u64 = counts.boundary_machine_count;
     transition {
@@ -69,7 +81,8 @@ machine boundary_index(
     index: u64
 ) -> u64
     requires index <= boundaries.length
-    terminates by boundaries.length - index {
+    terminates by boundaries.length - index
+{
     transition {
         index == boundaries.length || boundaries[index].boundary_id > row.boundary -> boundaries.length,
         boundaries[index].boundary_id < row.boundary -> boundary_index(boundaries, row, index + 1),
@@ -105,7 +118,8 @@ machine identities(
         reader: @mutable |wire|::WireReader,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -152,7 +166,8 @@ machine signature(
         reader: @mutable |wire|::WireReader,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -202,7 +217,8 @@ machine references(
         size: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -223,7 +239,8 @@ machine contains(
     id: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0 {
         true -> false,
         false -> {
@@ -238,5 +255,309 @@ machine contains(
                 false -> contains (tables, structural_types, kind, id, index)
             }
         }
+    }
+}
+
+// An internal candidate exposes no action by itself. Each explicit export
+// has to cover the methods of one closed surface with its own candidates.
+machine exports(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    schemas: @[|providers|::ServiceSchemaRow],
+    candidates: @[|providers|::ProviderCandidateRow],
+    remaining: @[|providers|::ProviderExportRow]
+) -> bool8
+    terminates by remaining.length
+{
+    transition {
+        remaining.length == 0 -> true,
+        !|prefix|::has_text(bytes, names, remaining[0].provider_declaration) -> false,
+        !|prefix|::has_text(bytes, names, remaining[0].provider_identity) -> false,
+        !resolve_export(bytes, names, schemas, candidates, @remaining[0]) -> false,
+        _ -> exports(bytes, names, schemas, candidates, @remaining[1..])
+    }
+}
+
+machine resolve_export(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    schemas: @[|providers|::ServiceSchemaRow],
+    candidates: @[|providers|::ProviderCandidateRow],
+    row: @|providers|::ProviderExportRow
+) -> bool8
+    terminates by schemas.length
+{
+    transition {
+        schemas.length == 0 -> false,
+        schemas[0].declaration != row.schema_declaration || schemas[0].application != row.schema_application ->
+            resolve_export(bytes, names, @schemas[1..], candidates, row),
+        row.member_count != schemas[0].method_count || row.member_count > candidates.length -> false,
+        row.members_start > row.end || row.end > bytes.length -> false,
+        row.end - row.members_start != row.member_count *% 16 -> false,
+        row.member_count == 0 -> true,
+        _ -> check_surface(bytes, names, @schemas[0], candidates, row)
+    }
+}
+
+// A surface interns its own names. Index the export by local requirement,
+// since boundary order need not be method order. Zero denotes no candidate.
+data Member {
+    candidate_slot: u64;
+    owner: |surface|::ByteSpan;
+    has_package: bool8;
+    package: [u8; 32];
+    declared: bool8;
+}
+
+machine check_surface(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    schema: @|providers|::ServiceSchemaRow,
+    candidates: @[|providers|::ProviderCandidateRow],
+    row: @|providers|::ProviderExportRow
+) -> bool8 {
+    // Same identity capacity as the service schema reader in ModuleCatalogTables.
+    mutable local: [|surface|::ByteSpan; 512];
+    mutable members: [Member; 512];
+    let decoded: |surfaces|::Decoded = |surfaces|::decode(bytes, schema.start, @mutable local[..]);
+    let size: u64 = decoded.header.identity_count as u64;
+    transition {
+        decoded.status != |codec|::CODEC_OK || decoded.offset != schema.end -> false,
+        size > local.length || size > members.length || row.members_start > row.end || row.end > bytes.length -> false,
+        decoded.header.value.declaration != row.schema_declaration || decoded.header.value.application != row.schema_application -> false,
+        (decoded.method_count as u64) != row.member_count -> false,
+        _ -> {
+            let identities: @[|surface|::ByteSpan] = @local[..size];
+            let links: @mutable [Member] = @mutable members[..size];
+            let listed: @[u8] = @bytes[row.members_start..row.end];
+            transition {
+                !link_members(bytes, names, identities, candidates, row, listed, 0, links) -> false,
+                !link_methods(bytes, decoded.first_method, row.member_count, links) -> false,
+                !link_receivers(bytes, names, identities, candidates, decoded.header.offset, decoded.header.value.receiver_count, links) -> false,
+                _ -> complete(links)
+            }
+        }
+    }
+}
+
+machine local_name(
+    bytes: @[u8],
+    names: @[|surface|::ByteSpan],
+    text: |prefix|::IdentitySlot,
+    index: u64
+) -> u64
+    requires index <= names.length
+    terminates by names.length - index
+{
+    transition {
+        index == names.length || text.end <= text.start -> names.length,
+        names[index].len == text.end - text.start && |surface|::spans_equal_loop(bytes, text.start, names[index].start, names[index].len) -> index,
+        _ -> local_name(bytes, names, text, index + 1)
+    }
+}
+
+// Candidates and exported members are both ordered by boundary. Search
+// only the current group and reject an ambiguous join.
+machine unique_candidate(
+    rows: @[|providers|::ProviderCandidateRow],
+    row: @|providers|::ProviderExportRow,
+    boundary: u64,
+    body: u64,
+    cursor: u64,
+    found: u64
+) -> u64
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition {
+        cursor == rows.length || rows[cursor].boundary > boundary -> found,
+        _ -> {
+            let member: bool8 = rows[cursor].boundary == boundary && rows[cursor].candidate == body;
+            let supplier: bool8 = rows[cursor].provider_declaration == row.provider_declaration && rows[cursor].provider_identity == row.provider_identity;
+            transition {
+                !member || !supplier -> unique_candidate(rows, row, boundary, body, cursor + 1, found),
+                found != rows.length -> rows.length,
+                _ -> unique_candidate(rows, row, boundary, body, cursor + 1, cursor)
+            }
+        }
+    }
+}
+
+machine link_members(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    local: @[|surface|::ByteSpan],
+    candidates: @[|providers|::ProviderCandidateRow],
+    row: @|providers|::ProviderExportRow,
+    listed: @[u8],
+    cursor: u64,
+    members: @mutable [Member]
+) -> bool8
+    terminates by listed.length
+{
+    transition {
+        listed.length == 0 -> true,
+        listed.length < 16 || cursor >= candidates.length -> false,
+        _ -> {
+            let boundary: u64 = |observation|::load_u64_le(listed, 0);
+            let body: u64 = |observation|::load_u64_le(listed, 8);
+            let slot: u64 = unique_candidate(candidates, row, boundary, body, cursor, candidates.length);
+            transition slot < candidates.length {
+                false -> false,
+                true -> {
+                    let source: u64 = candidates[slot].source_requirement_identity as u64;
+                    transition source < names.length {
+                        false -> false,
+                        true -> {
+                            let index: u64 = local_name(bytes, local, names[source], 0);
+                            transition {
+                                index >= members.length || members[index].candidate_slot != 0 -> false,
+                                _ -> {
+                                    members[index].candidate_slot = slot + 1;
+                                    link_members(bytes, names, local, candidates, row, @listed[16..], slot + 1, members)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine link_methods(
+    bytes: @[u8],
+    offset: u64,
+    remaining: u64,
+    members: @mutable [Member]
+) -> bool8
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let item: |method|::Decoded = |method|::decode(bytes, offset);
+            let requirement: u64 = item.header.value.requirement_identity as u64;
+            transition {
+                item.status != |codec|::CODEC_OK || requirement == 0 || requirement > members.length -> false,
+                members[requirement - 1].candidate_slot == 0 || members[requirement - 1].owner.len != 0 -> false,
+                item.header.requirement_owner.len == 0 -> false,
+                _ -> {
+                    members[requirement - 1].owner = item.header.requirement_owner;
+                    members[requirement - 1].has_package = item.header.value.has_owner_package;
+                    members[requirement - 1].package = item.header.value.owner_package;
+                    link_methods(bytes, item.offset, remaining - 1, members)
+                }
+            }
+        }
+    }
+}
+
+// The declaring receiver can be inherited. Compare both its owner and
+// package, and resolve its local application against the module name table.
+machine link_receivers(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    local: @[|surface|::ByteSpan],
+    candidates: @[|providers|::ProviderCandidateRow],
+    offset: u64,
+    remaining: u32,
+    members: @mutable [Member]
+) -> bool8
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let view: |receiver|::Decoded = |receiver|::decode(bytes, offset);
+            let owner: u64 = view.value.trait_name as u64;
+            let application: u64 = view.value.application as u64;
+            transition {
+                view.code != |surface|::OK -> false,
+                owner == 0 || owner > local.length || application == 0 || application > local.length -> false,
+                !requirements(bytes, names, candidates, @view, local[owner - 1], local[application - 1], 0, members) -> false,
+                _ -> link_receivers(bytes, names, local, candidates, view.offset, remaining - 1, members)
+            }
+        }
+    }
+}
+
+machine requirements(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    candidates: @[|providers|::ProviderCandidateRow],
+    view: @|receiver|::Decoded,
+    owner: |surface|::ByteSpan,
+    application: |surface|::ByteSpan,
+    index: u32,
+    members: @mutable [Member]
+) -> bool8
+    requires index <= view.requirements.count
+    terminates by view.requirements.count - index
+{
+    transition index == view.requirements.count {
+        true -> true,
+        false -> {
+            let position: u64 = view.requirements.start +% (index as u64) * 4;
+            let read: |surface|::ReadU32 = |surface|::read_u32_le(bytes, position);
+            let id: u64 = read.value as u64;
+            transition {
+                read.code != |surface|::OK || id == 0 || id > members.length -> false,
+                !check_receiver(bytes, names, candidates, view, owner, application, @mutable members[id - 1]) -> false,
+                _ -> requirements(bytes, names, candidates, view, owner, application, index + 1, members)
+            }
+        }
+    }
+}
+
+machine check_receiver(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    candidates: @[|providers|::ProviderCandidateRow],
+    view: @|receiver|::Decoded,
+    owner: |surface|::ByteSpan,
+    application: |surface|::ByteSpan,
+    member: @mutable Member
+) -> bool8 {
+    let same_owner: bool8 = owner.len == member.owner.len && |surface|::spans_equal_loop(bytes, owner.start, member.owner.start, owner.len);
+    let same_package: bool8 = member.has_package == view.value.has_trait_package && |slice|::bytes_equal(@member.package[..], @view.value.trait_package[..]);
+    let slot: u64 = member.candidate_slot;
+    transition {
+        !same_owner || !same_package -> true,
+        slot == 0 || slot > candidates.length -> false,
+        _ -> {
+            let declared: u64 = candidates[slot - 1].declaration_application as u64;
+            transition {
+                declared == 0 -> {
+                    let plain: bool8 = view.arguments.count == 0 && view.lifetimes.count == 0;
+                    member.declared = plain;
+                    plain
+                },
+                declared >= names.length -> false,
+                _ -> {
+                    let text: |prefix|::IdentitySlot = names[declared];
+                    let matches: bool8 = text.end > text.start && text.end - text.start == application.len && |surface|::spans_equal_loop(
+                        bytes,
+                        text.start,
+                        application.start,
+                        application.len
+                    );
+                    member.declared = member.declared || matches;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine complete(
+    members: @[Member]
+) -> bool8
+    terminates by members.length
+{
+    transition {
+        members.length == 0 -> true,
+        members[0].candidate_slot != 0 && !members[0].declared -> false,
+        _ -> complete(@members[1..])
     }
 }
