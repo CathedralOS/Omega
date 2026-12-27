@@ -922,14 +922,17 @@ may wait on another participant without either marker while still owing its
 synchronization proof.
 
 A call marked `suspends` or `suspends?` may appear only as a complete
-statement, simple `let` right-hand side, transition subject, or terminal
+statement, simple `let` right-hand side, or terminal
 expression, including a
 [terminal machine call in a transition arm](state_contracts.md#terminal-calls-in-transition-arms).
 Such arms acknowledge every required effect even when targeting a nested
 machine. Nesting and jump/frame-reuse lowering grant no exemption.
 Calls with either suspension marker cannot nest inside arguments, operators,
 aggregate literals, or conditions. A call marked only `blocks` or `blocks?`
-may nest when its checked envelope forbids suspension. Keeping a redundant
+may nest when its checked envelope forbids suspension and the context
+allows calls. [Transition dispatch](patterns.md#local-work-and-terminal-dispatch)
+never allows intermediate calls, even without either effect. Bind a call's
+result before dispatch to inspect it as a subject. Keeping a redundant
 `suspends?` reserves a legal suspension slot without promising live values
 would survive a future envelope change.
 

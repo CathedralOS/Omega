@@ -44,7 +44,8 @@ public data Counter { value: i32; }
 
 public SaturatingIncrement satisfies Incrementable<Counter> {
     machine increment(counter: @mutable Counter) {
-        transition counter.value < |integer|::max::<i32>() {
+        let limit: i32 = |integer|::max::<i32>();
+        transition counter.value < limit {
             true -> raise(counter),
             false -> hold(),
         }

@@ -410,7 +410,7 @@ data Outcome<Value, Error> {
 }
 
 machine take_value(outcome: Outcome<u32, Never>) -> u32 {
-    match outcome {
+    transition outcome {
         Outcome::Ok { value } -> value,
     }
 }

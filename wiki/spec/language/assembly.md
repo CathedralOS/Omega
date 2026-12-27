@@ -316,7 +316,8 @@ requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 
 // Runtime dispatch in a default build (crash-free):
 machine add_i32x8(left: @[i32; 8], right: @[i32; 8], output: @mutable [i32; 8]) {
-    transition |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) {
+    let available: bool8 = |x86_64|::cpu_supports(|x86_64|::Feature::Avx2);
+    transition available {
         true -> add_i32x8_avx2(left, right, output),
         _ -> add_i32x8_scalar(left, right, output),
     }

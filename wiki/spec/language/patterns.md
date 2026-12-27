@@ -2,12 +2,11 @@
 
 A dispatch evaluates its subject once, tests arms in source order, and runs
 only the first matching arm. Matching adds facts valid for that subject and
-program point; skipped arms do not run. An expression `match` produces
-compatible values across its arms, while a `transition` selects an outgoing
-control edge. Both share the same pattern vocabulary.
+program point; skipped arms do not run. Both forms share the same pattern
+vocabulary. They differ in where normal execution continues.
 
 In both forms, a comma separates each arm from the next, including after a
-block-valued arm. The final arm may end with a trailing comma. A newline alone
+block-valued `match` arm. The final arm may end with a trailing comma. A newline alone
 never separates arms.
 
 Decomposing a `some` package opens its witness once for that stable subject and
@@ -16,6 +15,48 @@ witness, equate it with another package's witness, or let dependent bindings
 escape their valid scope. This follows the ordinary
 [package opening rules](some_packages.md#opening-by-stable-subject), not a
 runtime type test.
+
+## Local work and terminal dispatch
+
+`match` is local. Every normally completing arm rejoins the surrounding
+expression or statement with a compatible value (possibly Unit). Arms may
+bind locals, assign, call machines and nest matches. An arm's final expression
+yields to the match, never directly to the machine. A match cannot be the
+machine's terminal expression, even through parentheses or a block tail.
+No `transition` may occur inside a match. A crash or a call that never
+returns has no normal continuation; it does not supply an early result.
+
+`transition` is the final executable statement of a machine, not an
+expression. Each arm selects exactly one exit:
+
+- Complete with a value, including a constructed aggregate, or with Unit (`{}`).
+- Make one [terminal call](state_contracts.md#terminal-calls-in-transition-arms)
+  and forward its result unchanged.
+- Crash directly (for example, `{ crash Abort; }`). This and `{}` are
+  terminal forms, not general statement blocks.
+
+Subjects, guards (including subjectless tests), result expressions and
+successor arguments may use ordinary value operations such as projections,
+comparisons, arithmetic and casts. None may contain a statement block,
+`match`, another `transition` or an intermediate call, at any depth. The
+only call allowed is the entire successor arm, including any required
+acknowledgements. This also excludes calls in its callee expression and
+calls hidden in indices or aggregate fields. Resolving an operator to a
+user machine does not exempt that intermediate call. Check before folding
+or inlining; purity does not grant an exception.
+
+```omega
+let ready: bool8 = check(input);
+transition ready && remaining > 0 {
+    false -> 0,
+    true -> process(input, remaining - 1),
+}
+```
+
+Here the true arm knows `remaining > 0` for the subtraction. Neither
+`transition check(input) { ... }` nor `true -> process(input, size(input))`
+is valid. Compute shared inputs before dispatch. If only one path should
+perform the work, put it in that successor machine, not before the test.
 
 ## Pattern subjects and bindings
 
@@ -57,7 +98,7 @@ data Command {
 }
 
 machine targets_one_user(operation: @Command::Operation) -> bool8 {
-    match operation {
+    transition operation {
         Command::Operation::GetUser { user_id as _ } -> true,
         Command::Operation::CountUsers -> false,
     }
@@ -83,12 +124,12 @@ tests its own fields and cannot embed a case pattern. Match a held sum as its
 own subject, alone or inside a tuple:
 
 ```omega
-match command.operation {
+transition command.operation {
     Command::Operation::GetUser { user_id } -> lookup(user_id),
     Command::Operation::CountUsers -> count(),
 }
 
-match (command.command_id, command.operation) {
+transition (command.command_id, command.operation) {
     (0, _) -> reject(),
     (_, Command::Operation::GetUser { user_id }) -> lookup(user_id),
     (_, Command::Operation::CountUsers) -> count(),
@@ -156,7 +197,7 @@ For an existing `command: @Command`, the outer match above can be written:
 ```omega
 let Command { command_id as _, operation as action } = command;
 
-match action {
+transition action {
     Command::Operation::GetUser { user_id as _ } -> true,
     Command::Operation::CountUsers -> false,
 }

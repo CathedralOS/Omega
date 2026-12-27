@@ -372,7 +372,9 @@ without inspecting the callee's body.
 
 ## Terminal calls in transition arms
 
-Every transition target resolves as a machine, nested or top-level. A terminal
+Only a [successor arm](patterns.md#local-work-and-terminal-dispatch) calls a
+machine. It may call a nested or top-level machine or use an explicit
+[`invoke`](machine_values.md#invocation-storage-and-evidence). A terminal
 call is one whose normal result completes the current machine, including Unit
 completion. Argument checks, result types, postconditions, cleanup, crashes,
 and no-return behavior follow ordinary call-and-completion rules. Only the
