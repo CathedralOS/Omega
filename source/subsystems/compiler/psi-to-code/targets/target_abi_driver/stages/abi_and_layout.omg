@@ -88,6 +88,7 @@ public machine is_hosted_native_profile(
 ) -> bool8 {
     profile == |target_profile|::PROFILE_LINUX_X64 || profile == |target_profile|::PROFILE_WINDOWS_X64 || profile == |target_profile|::PROFILE_MACOS_X64
         || profile == |target_profile|::PROFILE_LINUX_ARM64 || profile == |target_profile|::PROFILE_WINDOWS_ARM64 || profile == |target_profile|::PROFILE_MACOS_ARM64
+        || profile == |target_profile|::PROFILE_LINUX_RISCV64
 }
 
 machine fail_hosted_target_plan(
@@ -140,7 +141,10 @@ public machine plan_hosted_target_profile(
                                     let syscall_policy: u8 = |calling_vocabulary|::policy_native_syscall_for_target(native_target);
                                     let policy_arch: u8 = |calling_vocabulary|::policy_architecture(calling_policy);
                                     let override_conflict: bool8 = enforce_policy_override && (policy_override != calling_policy || |calling_vocabulary|::policy_architecture(policy_override) != native_target.architecture);
-                                    match policy_arch != native_target.architecture || override_conflict {
+                                    let rv64_abi_conflict: bool8 = profile == |target_profile|::PROFILE_LINUX_RISCV64 && (native_target.architecture != |target_profile|::ARCH_RISCV64
+                                        || native_target.object_format != |target_profile|::FMT_ELF || calling_policy != |calling_vocabulary|::POLICY_RISCV_LP64D
+                                        || syscall_policy != |calling_vocabulary|::POLICY_LINUX_SYSCALL_RISCV64);
+                                    match policy_arch != native_target.architecture || override_conflict || rv64_abi_conflict {
                                         true -> fail_hosted_target_plan(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, calling_policy),
                                         false -> {
                                             let stack_supply: |target_profile|::OptU64 = |target_profile|::loader_stack_supply_bytes(native_target, 256u64);
@@ -154,22 +158,31 @@ public machine plan_hosted_target_profile(
                                                         false ->
                                                             match profile == |target_profile|::PROFILE_LINUX_ARM64 {
                                                                 true -> |process_entry|::linux_arm64_entry_plan().policy == |calling_vocabulary|::POLICY_AAPCS64,
-                                                                false -> true
+                                                                false ->
+                                                                    match profile == |target_profile|::PROFILE_LINUX_RISCV64 {
+                                                                        true ->
+                                                                            |process_entry|::linux_riscv64_entry_plan().policy == |calling_vocabulary|::POLICY_RISCV_LP64D,
+                                                                        false -> true
+                                                                    }
                                                             }
                                                     };
-                                                    HostedTargetPlan {
-                                                        ok: true,
-                                                        refusal: |refusals|::ABI_DRIVER_OK,
-                                                        detail: 0u8,
-                                                        profile: profile,
-                                                        native_target: native_target,
-                                                        calling_policy: calling_policy,
-                                                        syscall_policy: syscall_policy,
-                                                        pointer_layout: |target_layout|::pointer_layout(native_target),
-                                                        fat_descriptor_layout: |target_layout|::fat_descriptor_layout(native_target),
-                                                        loader_stack_supply_bytes: stack_supply.value,
-                                                        entry_stack_residue_bytes: stack_residue.value,
-                                                        has_process_entry_plan: has_linux_entry
+                                                    match profile == |target_profile|::PROFILE_LINUX_RISCV64 && !has_linux_entry {
+                                                        true -> fail_hosted_target_plan(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, calling_policy),
+                                                        false ->
+                                                            HostedTargetPlan {
+                                                                ok: true,
+                                                                refusal: |refusals|::ABI_DRIVER_OK,
+                                                                detail: 0u8,
+                                                                profile: profile,
+                                                                native_target: native_target,
+                                                                calling_policy: calling_policy,
+                                                                syscall_policy: syscall_policy,
+                                                                pointer_layout: |target_layout|::pointer_layout(native_target),
+                                                                fat_descriptor_layout: |target_layout|::fat_descriptor_layout(native_target),
+                                                                loader_stack_supply_bytes: stack_supply.value,
+                                                                entry_stack_residue_bytes: stack_residue.value,
+                                                                has_process_entry_plan: has_linux_entry
+                                                            }
                                                     }
                                                 }
                                             }
@@ -357,7 +370,17 @@ machine build_canonical_descriptor_write_locator(
                 false -> {
                     match descriptor_profile == |runtime_abi|::PROFILE_LINUX_X64 {
                         true -> |descriptor_io|::digest_elf_versioned(encoder, descriptor_profile, @linux_library[..], @plain_write[..], @glibc_x64[..]),
-                        false -> |descriptor_io|::digest_elf_versioned(encoder, descriptor_profile, @linux_library[..], @plain_write[..], @glibc_arm64[..])
+                        false ->
+                            match descriptor_profile == |runtime_abi|::PROFILE_LINUX_ARM64 {
+                                true ->
+                                    |descriptor_io|::digest_elf_versioned(encoder, descriptor_profile, @linux_library[..], @plain_write[..], @glibc_arm64[..]),
+                                false ->
+                                    |descriptor_io|::ForeignLocatorDigest {
+                                        ok: false,
+                                        target: descriptor_profile,
+                                        identity_digest: |refusals|::zero_digest32()
+                                    }
+                            }
                     }
                 }
             }
@@ -368,8 +391,9 @@ machine build_canonical_descriptor_write_locator(
 
 // Cross-verifies all `{backend_runtime_abi}` contracts for a hosted target:
 // carrier/descriptor geometry agreement, execution owner home, OS-matched
-// descriptor I/O digest admission, scalar reference codec round-trip,
-// borrowed-storage sealing/decoding, and classful network address round-trip.
+// descriptor I/O digest or Linux RV64 kernel syscall admission, scalar
+// reference codec round-trip, borrowed-storage sealing/decoding, and classful
+// network address round-trip.
 public machine verify_runtime_abi_contracts(
     encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     blake3_hasher: @mutable |blake3|::Hasher,
@@ -397,13 +421,44 @@ public machine verify_runtime_abi_contracts(
                         true -> descriptor_profile_override,
                         false -> profile
                     };
-                    let locator: |descriptor_io|::ForeignLocatorDigest = build_canonical_descriptor_write_locator(encoder, query_profile);
-                    let descriptor_match: |descriptor_io|::DescriptorMatch = |descriptor_io|::descriptor_import_by_digest(
-                        encoder,
-                        profile,
-                        locator.identity_digest
-                    );
-                    match !locator.ok || !descriptor_match.some || descriptor_match.operation != |descriptor_io|::DESC_OP_WRITE {
+                    let descriptor_match: |descriptor_io|::DescriptorMatch = match query_profile == |runtime_abi|::PROFILE_LINUX_RISCV64 {
+                        true ->
+                            match profile == |target_profile|::PROFILE_LINUX_RISCV64 {
+                                false ->
+                                    |descriptor_io|::DescriptorMatch {
+                                        some: false,
+                                        abi: |descriptor_io|::DESC_ABI_NONE,
+                                        operation: |descriptor_io|::DESC_OP_NONE
+                                    },
+                                true -> {
+                                    let rv_write: |descriptor_io|::DescriptorMatch = |descriptor_io|::descriptor_system_call(profile, 64i64);
+                                    let bad_x64_write: |descriptor_io|::DescriptorMatch = |descriptor_io|::descriptor_system_call(profile, 1i64);
+                                    match rv_write.some && rv_write.abi == |descriptor_io|::DESC_ABI_LINUX_KERNEL && rv_write.operation == |descriptor_io|::DESC_OP_WRITE
+                                            && !bad_x64_write.some {
+                                        true -> rv_write,
+                                        false ->
+                                            |descriptor_io|::DescriptorMatch {
+                                                some: false,
+                                                abi: |descriptor_io|::DESC_ABI_NONE,
+                                                operation: |descriptor_io|::DESC_OP_NONE
+                                            }
+                                    }
+                                }
+                            },
+                        false -> {
+                            let locator: |descriptor_io|::ForeignLocatorDigest = build_canonical_descriptor_write_locator(encoder, query_profile);
+                            match locator.ok {
+                                true -> |descriptor_io|::descriptor_import_by_digest(encoder, profile, locator.identity_digest),
+                                false ->
+                                    |descriptor_io|::DescriptorMatch {
+                                        some: false,
+                                        abi: |descriptor_io|::DESC_ABI_NONE,
+                                        operation: |descriptor_io|::DESC_OP_NONE
+                                    }
+                            }
+                        }
+                    };
+                    match !descriptor_match.some || descriptor_match.operation != |descriptor_io|::DESC_OP_WRITE {
                         true -> fail_runtime_abi_plan(|refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_DESCRIPTOR_IO_MISMATCH, query_profile),
                         false -> {
                             let ref_layout: |scalar_reference|::ScalarReferenceLayout = |scalar_reference|::scalar_reference_layout_for_pointer_width(8u32);
@@ -580,7 +635,9 @@ public machine verify_target_intrinsic_availability(
     query: IntrinsicCheckRequest
 ) -> IntrinsicCheckResult {
     mutable encoded_identity: [u8; 80];
-    let outcome: IntrinsicCheckResult = match native_target.architecture > |target_profile|::ARCH_WASM64 {
+    let supported_arch: bool8 = native_target.architecture == |target_profile|::ARCH_AARCH64 || native_target.architecture == |target_profile|::ARCH_X86_64
+        || native_target.architecture == |target_profile|::ARCH_WASM32 || native_target.architecture == |target_profile|::ARCH_WASM64 || native_target.architecture == |target_profile|::ARCH_RISCV64;
+    let outcome: IntrinsicCheckResult = match !supported_arch {
         true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET, native_target.architecture),
         false -> {
             match query.query_kind == INTRINSIC_QUERY_SIMPLE {
@@ -590,7 +647,8 @@ public machine verify_target_intrinsic_availability(
                     match tag == |native_intrinsics|::TAG_RETIRED_6 || tag == |native_intrinsics|::TAG_RETIRED_16 {
                         true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, tag),
                         false -> {
-                            let is_native_arch: bool8 = native_target.architecture == |target_profile|::ARCH_X86_64 || native_target.architecture == |target_profile|::ARCH_AARCH64;
+                            let is_native_arch: bool8 = native_target.architecture == |target_profile|::ARCH_X86_64 || native_target.architecture == |target_profile|::ARCH_AARCH64
+                                || native_target.architecture == |target_profile|::ARCH_RISCV64;
                             match is_native_arch && is_wasm_only_intrinsic_tag(tag) {
                                 true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET, tag),
                                 false -> {
