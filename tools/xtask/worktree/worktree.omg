@@ -22,6 +22,32 @@ use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/pages.omg;
 
+machine view_bytes(
+    buffer: @|bytes|::DynamicBytes
+) -> @[u8]
+    reaches none {
+    let raw: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
+    @raw[0..|bytes|::min_u64(buffer.length, raw.length)]
+}
+
+machine list_item_at(
+    list: @|slist|::DynamicStringList,
+    index: u64
+) -> @[u8]
+    reaches none {
+    let full: @[u8] = view_bytes(@list.text);
+    let span: |slist|::StringSpanRange = |slist|::list_span(list, index, full.length);
+    @full[span.start..span.end]
+}
+
+machine trim_ascii_view(
+    text: @[u8]
+) -> @[u8]
+    reaches none {
+    let bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(text);
+    @text[bounds.start..bounds.end]
+}
+
 const POOL_LOCK_WAIT_MS: u64 = 120000u64;
 const SLOT_LOCK_WAIT_MS: u64 = 180000u64;
 const LOCK_POLL_MS: u32 = 10u32;
@@ -543,15 +569,13 @@ public machine primary_root(
                     |fs_helpers|::CanonicalPathOutcome::Ok { buffer as ready_canon } ->
                         match is_win {
                             true -> {
-                                let slice_raw_bytes_1: @[u8] = |pages|::as_slice::<u8>(@ready_canon.run);
-                                let slice_bytes_1: @[u8] = @slice_raw_bytes_1[0..|bytes|::min_u64(ready_canon.length, slice_raw_bytes_1.length)];
+                                let slice_bytes_1: @[u8] = view_bytes(@ready_canon);
                                 let appended: |bytes|::BufferAppendOutcome = |bytes|::buffer_append_stripped_windows_path(move target, slice_bytes_1);
                                 |bytes|::buffer_release(move ready_canon);
                                 appended
                             },
                             false -> {
-                                let slice_raw_bytes_2: @[u8] = |pages|::as_slice::<u8>(@ready_canon.run);
-                                let slice_bytes_2: @[u8] = @slice_raw_bytes_2[0..|bytes|::min_u64(ready_canon.length, slice_raw_bytes_2.length)];
+                                let slice_bytes_2: @[u8] = view_bytes(@ready_canon);
                                 let appended: |bytes|::BufferAppendOutcome = |bytes|::buffer_append_bytes(move target, slice_bytes_2);
                                 |bytes|::buffer_release(move ready_canon);
                                 appended
@@ -637,20 +661,14 @@ machine trim_loaded_buffer(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let slice_raw_bytes_3: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-    let slice_bytes_3: @[u8] = @slice_raw_bytes_3[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_3.length)];
-    let span_src_7: @[u8] = slice_bytes_3;
-    let span_bounds_7: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_7);
-    let span_slice_7: @[u8] = @span_src_7[span_bounds_7.start..span_bounds_7.end];
+    let slice_bytes_3: @[u8] = view_bytes(@loaded);
+    let span_slice_7: @[u8] = trim_ascii_view(slice_bytes_3);
     let slice_length: u64 = span_slice_7.length;
     transition |bytes|::buffer_allocate(|bytes|::max_u64(slice_length +| 1u64, 64u64)) {
         |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move loaded },
         |bytes|::BufferCreateOutcome::Ok { buffer as fresh } -> {
-            let slice_raw_bytes_4: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-            let slice_bytes_4: @[u8] = @slice_raw_bytes_4[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_4.length)];
-            let span_src_8: @[u8] = slice_bytes_4;
-            let span_bounds_8: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_8);
-            let span_slice_8: @[u8] = @span_src_8[span_bounds_8.start..span_bounds_8.end];
+            let slice_bytes_4: @[u8] = view_bytes(@loaded);
+            let span_slice_8: @[u8] = trim_ascii_view(slice_bytes_4);
             let trimmed: @[u8] = span_slice_8;
             let copied: |bytes|::BufferAppendOutcome = |bytes|::buffer_append_bytes(move fresh, trimmed);
             |bytes|::buffer_release(move loaded);
@@ -881,8 +899,7 @@ machine read_topic_for_git_dir(
                     |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer }
                 },
                 |bytes|::BufferAppendOutcome::Ok { buffer as ready_path } -> {
-                    let slice_raw_bytes_5: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
-                    let slice_bytes_5: @[u8] = @slice_raw_bytes_5[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_5.length)];
+                    let slice_bytes_5: @[u8] = view_bytes(@ready_path);
                     let read_res: |fs_helpers|::BytesReadOutcome = blocks? |fs_helpers|::read_entire_file_exact(slice_bytes_5, move out_buffer);
                     let missing: bool8 = match blocks? |fs_helpers|::query_metadata_path(slice_bytes_5) {
                         |fs_helpers|::MetadataQueryResult::NotFound -> true,
@@ -926,8 +943,7 @@ machine write_topic_for_git_dir(
                     false
                 },
                 |bytes|::BufferAppendOutcome::Ok { buffer as ready_path } -> {
-                    let slice_raw_bytes_6: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
-                    let slice_bytes_6: @[u8] = @slice_raw_bytes_6[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_6.length)];
+                    let slice_bytes_6: @[u8] = view_bytes(@ready_path);
                     let outcome_value: bool8 = blocks? perform_topic_op(slice_bytes_6, has_topic, topic);
                     |bytes|::buffer_release(move ready_path);
                     outcome_value
@@ -1021,8 +1037,7 @@ machine write_topic_for_git_dir(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_7: @[u8] = |pages|::as_slice::<u8>(@ready_content.run);
-            let slice_bytes_7: @[u8] = @slice_raw_bytes_7[0..|bytes|::min_u64(ready_content.length, slice_raw_bytes_7.length)];
+            let slice_bytes_7: @[u8] = view_bytes(@ready_content);
             transition blocks? |filesystem|::Filesystem::write_all(path_slice as + |fs_paths|::Path, slice_bytes_7) {
                 |filesystem|::UnitResult::Ok -> {
                     |bytes|::buffer_release(move ready_content);
@@ -1107,8 +1122,7 @@ machine fetch_open_pr_commits(
                             list_init
                         },
                         true -> {
-                            let slice_raw_bytes_8: @[u8] = |pages|::as_slice::<u8>(@cap_out.run);
-                            let slice_bytes_8: @[u8] = @slice_raw_bytes_8[0..|bytes|::min_u64(cap_out.length, slice_raw_bytes_8.length)];
+                            let slice_bytes_8: @[u8] = view_bytes(@cap_out);
                             let outcome_value: |slist|::DynamicStringList = collect_oids(slice_bytes_8, move list_init);
                             |bytes|::buffer_release(move cap_out);
                             outcome_value
@@ -1148,8 +1162,7 @@ machine fetch_open_pr_commits(
                         |bytes|::BufferCreateOutcome::Ok { buffer as ob } ->
                             match |json|::parse_object_string_field_to_buffer(obj, "headRefOid", move ob) {
                                 |json|::JsonStringFieldOutcome::Found { buffer as ready_oid } -> {
-                                    let slice_raw_bytes_9: @[u8] = |pages|::as_slice::<u8>(@ready_oid.run);
-                                    let slice_bytes_9: @[u8] = @slice_raw_bytes_9[0..|bytes|::min_u64(ready_oid.length, slice_raw_bytes_9.length)];
+                                    let slice_bytes_9: @[u8] = view_bytes(@ready_oid);
                                     let oid_slice: @[u8] = slice_bytes_9;
                                     match oid_slice.length > 0u64 {
                                         true ->
@@ -1203,11 +1216,8 @@ machine worktree_is_dirty(
                     true
                 },
                 |fs_helpers|::CanonicalPathOutcome::Ok { buffer as ready } -> {
-                    let slice_raw_bytes_10: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                    let slice_bytes_10: @[u8] = @slice_raw_bytes_10[0..|bytes|::min_u64(ready.length, slice_raw_bytes_10.length)];
-                    let span_src_10: @[u8] = slice_bytes_10;
-                    let span_bounds_10: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_10);
-                    let span_slice_10: @[u8] = @span_src_10[span_bounds_10.start..span_bounds_10.end];
+                    let slice_bytes_10: @[u8] = view_bytes(@ready);
+                    let span_slice_10: @[u8] = trim_ascii_view(slice_bytes_10);
                     let dirty: bool8 = span_slice_10.length > 0u64;
                     |bytes|::buffer_release(move ready);
                     dirty
@@ -1256,8 +1266,7 @@ machine checkout_has_unsaved_commits(
                         false
                     },
                     |fs_helpers|::CanonicalPathOutcome::Ok { buffer as ready_mb } -> {
-                        let slice_raw_bytes_11: @[u8] = |pages|::as_slice::<u8>(@ready_mb.run);
-                        let slice_bytes_11: @[u8] = @slice_raw_bytes_11[0..|bytes|::min_u64(ready_mb.length, slice_raw_bytes_11.length)];
+                        let slice_bytes_11: @[u8] = view_bytes(@ready_mb);
                         let base_oid: @[u8] = slice_bytes_11;
                         let matched: bool8 = match base_oid.length == 0u64 || |bytes|::slice_equal(base_oid, head_oid) {
                             true -> true,
@@ -1291,12 +1300,10 @@ machine checkout_has_unsaved_commits(
                         false
                     },
                     |fs_helpers|::CanonicalPathOutcome::Ok { buffer as diff_ready } -> {
-                        let slice_raw_bytes_12: @[u8] = |pages|::as_slice::<u8>(@diff_ready.run);
-                        let slice_bytes_12: @[u8] = @slice_raw_bytes_12[0..|bytes|::min_u64(diff_ready.length, slice_raw_bytes_12.length)];
+                        let slice_bytes_12: @[u8] = view_bytes(@diff_ready);
                         let pid: |bytes|::DynamicBytes = blocks? compute_patch_id(main_root, slice_bytes_12);
                         |bytes|::buffer_release(move diff_ready);
-                        let slice_raw_bytes_13: @[u8] = |pages|::as_slice::<u8>(@pid.run);
-                        let slice_bytes_13: @[u8] = @slice_raw_bytes_13[0..|bytes|::min_u64(pid.length, slice_raw_bytes_13.length)];
+                        let slice_bytes_13: @[u8] = view_bytes(@pid);
                         let pid_slice: @[u8] = slice_bytes_13;
                         let found: bool8 = match pid_slice.length == 0u64 {
                             true -> false,
@@ -1374,11 +1381,8 @@ machine checkout_has_unsaved_commits(
             let target_len: u64 = match ok {
                 false -> 0u64,
                 true -> {
-                    let slice_raw_bytes_14: @[u8] = |pages|::as_slice::<u8>(@res_buffer.run);
-                    let slice_bytes_14: @[u8] = @slice_raw_bytes_14[0..|bytes|::min_u64(res_buffer.length, slice_raw_bytes_14.length)];
-                    let span_src_11: @[u8] = slice_bytes_14;
-                    let span_bounds_11: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_11);
-                    let span_slice_11: @[u8] = @span_src_11[span_bounds_11.start..span_bounds_11.end];
+                    let slice_bytes_14: @[u8] = view_bytes(@res_buffer);
+                    let span_slice_11: @[u8] = trim_ascii_view(slice_bytes_14);
                     let raw: @[u8] = span_slice_11;
                     match |bytes|::find_byte_from(raw, 32u8, 0u64) {
                         |bytes|::FindOutcome::Found { index } -> index,
@@ -1416,8 +1420,7 @@ machine checkout_has_unsaved_commits(
                                 false
                             },
                             |bytes|::BufferAppendOutcome::Ok { buffer as range_ready } -> {
-                                let slice_raw_bytes_15: @[u8] = |pages|::as_slice::<u8>(@range_ready.run);
-                                let slice_bytes_15: @[u8] = @slice_raw_bytes_15[0..|bytes|::min_u64(range_ready.length, slice_raw_bytes_15.length)];
+                                let slice_bytes_15: @[u8] = view_bytes(@range_ready);
                                 let rev_args: [@[u8]; 4] = ["rev-list", "--max-count=128", "--no-merges", slice_bytes_15];
                                 let commits_out: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096u64) {
                                     |bytes|::BufferCreateOutcome::Failed -> {
@@ -1436,8 +1439,7 @@ machine checkout_has_unsaved_commits(
                                         false
                                     },
                                     |fs_helpers|::CanonicalPathOutcome::Ok { buffer as loaded_commits } -> {
-                                        let slice_raw_bytes_16: @[u8] = |pages|::as_slice::<u8>(@loaded_commits.run);
-                                        let slice_bytes_16: @[u8] = @slice_raw_bytes_16[0..|bytes|::min_u64(loaded_commits.length, slice_raw_bytes_16.length)];
+                                        let slice_bytes_16: @[u8] = view_bytes(@loaded_commits);
                                         let found: bool8 = blocks? scan_commit_list(main_root, slice_bytes_16, 0u64, target_patch_id);
                                         |bytes|::buffer_release(move loaded_commits);
                                         found
@@ -1471,9 +1473,7 @@ machine checkout_has_unsaved_commits(
                         true -> raw_end,
                         false -> commits_text.length
                     };
-                    let span_src_12: @[u8] = @commits_text[start..line_end];
-                    let span_bounds_12: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_12);
-                    let span_slice_12: @[u8] = @span_src_12[span_bounds_12.start..span_bounds_12.end];
+                    let span_slice_12: @[u8] = trim_ascii_view(@commits_text[start..line_end]);
                     let sha: @[u8] = span_slice_12;
                     let matched: bool8 = match sha.length > 0u64 {
                         false -> false,
@@ -1488,12 +1488,10 @@ machine checkout_has_unsaved_commits(
                                             false
                                         },
                                         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as show_ready } -> {
-                                            let slice_raw_bytes_17: @[u8] = |pages|::as_slice::<u8>(@show_ready.run);
-                                            let slice_bytes_17: @[u8] = @slice_raw_bytes_17[0..|bytes|::min_u64(show_ready.length, slice_raw_bytes_17.length)];
+                                            let slice_bytes_17: @[u8] = view_bytes(@show_ready);
                                             let pid: |bytes|::DynamicBytes = blocks? compute_patch_id(main_root, slice_bytes_17);
                                             |bytes|::buffer_release(move show_ready);
-                                            let slice_raw_bytes_18: @[u8] = |pages|::as_slice::<u8>(@pid.run);
-                                            let slice_bytes_18: @[u8] = @slice_raw_bytes_18[0..|bytes|::min_u64(pid.length, slice_raw_bytes_18.length)];
+                                            let slice_bytes_18: @[u8] = view_bytes(@pid);
                                             let eq: bool8 = |bytes|::slice_equal(slice_bytes_18, target_patch_id);
                                             |bytes|::buffer_release(move pid);
                                             eq
@@ -1548,8 +1546,7 @@ public machine acquire_for_topic(
                                     |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_path }
                                 },
                                 |bytes|::BufferCreateOutcome::Ok { buffer as main_alloc } -> {
-                                    let slice_raw_bytes_19: @[u8] = |pages|::as_slice::<u8>(@current_root.run);
-                                    let slice_bytes_19: @[u8] = @slice_raw_bytes_19[0..|bytes|::min_u64(current_root.length, slice_raw_bytes_19.length)];
+                                    let slice_bytes_19: @[u8] = view_bytes(@current_root);
                                     match blocks? primary_root(slice_bytes_19, move main_alloc) {
                                         |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> {
                                             |bytes|::buffer_release(move failed_bytes_buffer);
@@ -1558,8 +1555,7 @@ public machine acquire_for_topic(
                                         },
                                         |bytes|::BufferAppendOutcome::Ok { buffer as main_root_buffer } -> {
                                             |bytes|::buffer_release(move current_root);
-                                            let slice_raw_bytes_20: @[u8] = |pages|::as_slice::<u8>(@main_root_buffer.run);
-                                            let slice_bytes_20: @[u8] = @slice_raw_bytes_20[0..|bytes|::min_u64(main_root_buffer.length, slice_raw_bytes_20.length)];
+                                            let slice_bytes_20: @[u8] = view_bytes(@main_root_buffer);
                                             let is_cloud: bool8 = blocks? is_cloud_session();
                                             let outcome_value: |fs_helpers|::CanonicalPathOutcome = blocks? acquire_slot(
                                                 slice_bytes_20,
@@ -1986,20 +1982,16 @@ machine scan_slots_into_lists(
                                             blocks? walk_admin_entries(main_root, common_git_dir, "", "", open_prs, main_oid, is_win, "", 0u64, move lists)
                                         },
                                         |bytes|::BufferCreateOutcome::Ok { buffer as list_buffer } -> {
-                                            let slice_raw_bytes_21: @[u8] = |pages|::as_slice::<u8>(@wt_admin.run);
-                                            let slice_bytes_21: @[u8] = @slice_raw_bytes_21[0..|bytes|::min_u64(wt_admin.length, slice_raw_bytes_21.length)];
+                                            let slice_bytes_21: @[u8] = view_bytes(@wt_admin);
                                             let dir_res: |fs_helpers|::DirListOutcome = blocks? |fs_helpers|::list_directory_names_nul_separated(
                                                 slice_bytes_21,
                                                 move list_buffer
                                             );
                                             match dir_res {
                                                 |fs_helpers|::DirListOutcome::Ok { buffer as ready_names } -> {
-                                                    let slice_raw_bytes_22: @[u8] = |pages|::as_slice::<u8>(@wt_admin.run);
-                                                    let slice_bytes_22: @[u8] = @slice_raw_bytes_22[0..|bytes|::min_u64(wt_admin.length, slice_raw_bytes_22.length)];
-                                                    let slice_raw_bytes_23: @[u8] = |pages|::as_slice::<u8>(@pool_dir.run);
-                                                    let slice_bytes_23: @[u8] = @slice_raw_bytes_23[0..|bytes|::min_u64(pool_dir.length, slice_raw_bytes_23.length)];
-                                                    let slice_raw_bytes_24: @[u8] = |pages|::as_slice::<u8>(@ready_names.run);
-                                                    let slice_bytes_24: @[u8] = @slice_raw_bytes_24[0..|bytes|::min_u64(ready_names.length, slice_raw_bytes_24.length)];
+                                                    let slice_bytes_22: @[u8] = view_bytes(@wt_admin);
+                                                    let slice_bytes_23: @[u8] = view_bytes(@pool_dir);
+                                                    let slice_bytes_24: @[u8] = view_bytes(@ready_names);
                                                     let walked: SlotScanLists = blocks? walk_admin_entries(
                                                         main_root,
                                                         common_git_dir,
@@ -2175,8 +2167,7 @@ machine scan_slots_into_lists(
                         )
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as git_dir_buffer } -> {
-                        let slice_raw_bytes_25: @[u8] = |pages|::as_slice::<u8>(@git_dir_buffer.run);
-                        let slice_bytes_25: @[u8] = @slice_raw_bytes_25[0..|bytes|::min_u64(git_dir_buffer.length, slice_raw_bytes_25.length)];
+                        let slice_bytes_25: @[u8] = view_bytes(@git_dir_buffer);
                         let git_dir: @[u8] = slice_bytes_25;
                         let is_git_dir: bool8 = match blocks? |fs_helpers|::query_metadata_path(git_dir) {
                             |fs_helpers|::MetadataQueryResult::Ok { metadata as meta } ->
@@ -2650,8 +2641,7 @@ machine scan_slots_into_lists(
                                                                 |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_bytes_buffer } ->
                                                                     failed_bytes_buffer
                                                             };
-                                                            let slice_raw_bytes_27: @[u8] = |pages|::as_slice::<u8>(@head_buffer.run);
-                                                            let slice_bytes_27: @[u8] = @slice_raw_bytes_27[0..|bytes|::min_u64(head_buffer.length, slice_raw_bytes_27.length)];
+                                                            let slice_bytes_27: @[u8] = view_bytes(@head_buffer);
                                                             let head_slice: @[u8] = slice_bytes_27;
                                                             let at_main: bool8 = head_slice.length > 0u64 && |bytes|::slice_equal(head_slice, main_oid);
                                                             let open_pr: bool8 = head_slice.length > 0u64 && |slist|::list_contains(open_prs, head_slice);
@@ -2665,8 +2655,7 @@ machine scan_slots_into_lists(
                                                                 warm,
                                                                 @mutable flag_buffer[..]
                                                             );
-                                                            let slice_raw_bytes_28: @[u8] = |pages|::as_slice::<u8>(@topic_buffer.run);
-                                                            let slice_bytes_28: @[u8] = @slice_raw_bytes_28[0..|bytes|::min_u64(topic_buffer.length, slice_raw_bytes_28.length)];
+                                                            let slice_bytes_28: @[u8] = view_bytes(@topic_buffer);
                                                             let appended: SlotScanLists = append_slot_row(
                                                                 move lists,
                                                                 slot_name,
@@ -2731,22 +2720,14 @@ machine scan_slots_into_lists(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let SlotScanLists {
-            names as l_names,
-            paths as l_paths,
-            git_dirs as l_git_dirs,
-            topics as l_topics,
-            heads as l_heads,
-            flags as l_flags
-        } = move lists;
-        SlotScanLists {
-            names: push_list_entry(move l_names, name),
-            paths: push_list_entry(move l_paths, path),
-            git_dirs: push_list_entry(move l_git_dirs, git_dir),
-            topics: push_list_entry(move l_topics, topic),
-            heads: push_list_entry(move l_heads, head),
-            flags: push_list_entry(move l_flags, flags)
-        }
+        mutable updated: SlotScanLists = move lists;
+        updated.names = push_list_entry(move updated.names, name);
+        updated.paths = push_list_entry(move updated.paths, path);
+        updated.git_dirs = push_list_entry(move updated.git_dirs, git_dir);
+        updated.topics = push_list_entry(move updated.topics, topic);
+        updated.heads = push_list_entry(move updated.heads, head);
+        updated.flags = push_list_entry(move updated.flags, flags);
+        move updated
     }
 
     machine path_exists_join(
@@ -2766,8 +2747,7 @@ machine scan_slots_into_lists(
                         false
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                        let slice_raw_bytes_29: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                        let slice_bytes_29: @[u8] = @slice_raw_bytes_29[0..|bytes|::min_u64(ready.length, slice_raw_bytes_29.length)];
+                        let slice_bytes_29: @[u8] = view_bytes(@ready);
                         let ex: bool8 = blocks? |repo|::path_exists_any(slice_bytes_29);
                         |bytes|::buffer_release(move ready);
                         ex
@@ -2793,8 +2773,7 @@ machine scan_slots_into_lists(
                         false
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                        let slice_raw_bytes_30: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                        let slice_bytes_30: @[u8] = @slice_raw_bytes_30[0..|bytes|::min_u64(ready.length, slice_raw_bytes_30.length)];
+                        let slice_bytes_30: @[u8] = view_bytes(@ready);
                         let ex: bool8 = match blocks? |fs_helpers|::query_metadata_path(slice_bytes_30) {
                             |fs_helpers|::MetadataQueryResult::Ok { metadata as meta } ->
                                 match meta.kind {
@@ -3414,8 +3393,7 @@ machine acquire_slot(
     reaches |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     let wt_base: |bytes|::DynamicBytes = build_wt_base(main_root);
-    let slice_raw_bytes_31: @[u8] = |pages|::as_slice::<u8>(@wt_base.run);
-    let slice_bytes_31: @[u8] = @slice_raw_bytes_31[0..|bytes|::min_u64(wt_base.length, slice_raw_bytes_31.length)];
+    let slice_bytes_31: @[u8] = view_bytes(@wt_base);
     _ = blocks? |execution|::reserve_directory(slice_bytes_31);
     match fetch_origin {
         true -> {
@@ -3508,14 +3486,11 @@ machine acquire_slot(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let slice_raw_bytes_32: @[u8] = |pages|::as_slice::<u8>(@common_git_dir_buffer.run);
-        let slice_bytes_32: @[u8] = @slice_raw_bytes_32[0..|bytes|::min_u64(common_git_dir_buffer.length, slice_raw_bytes_32.length)];
+        let slice_bytes_32: @[u8] = view_bytes(@common_git_dir_buffer);
         let common_git_dir: @[u8] = slice_bytes_32;
-        let slice_raw_bytes_33: @[u8] = |pages|::as_slice::<u8>(@wt_base_buffer.run);
-        let slice_bytes_33: @[u8] = @slice_raw_bytes_33[0..|bytes|::min_u64(wt_base_buffer.length, slice_raw_bytes_33.length)];
+        let slice_bytes_33: @[u8] = view_bytes(@wt_base_buffer);
         let wt_base: @[u8] = slice_bytes_33;
-        let slice_raw_bytes_34: @[u8] = |pages|::as_slice::<u8>(@main_oid_buffer.run);
-        let slice_bytes_34: @[u8] = @slice_raw_bytes_34[0..|bytes|::min_u64(main_oid_buffer.length, slice_raw_bytes_34.length)];
+        let slice_bytes_34: @[u8] = view_bytes(@main_oid_buffer);
         let main_oid: @[u8] = slice_bytes_34;
         match |slist|::list_allocate() {
             |slist|::StringListCreateOutcome::Failed -> {
@@ -3609,8 +3584,7 @@ machine acquire_slot(
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
                 }
         };
-        let slice_raw_bytes_35: @[u8] = |pages|::as_slice::<u8>(@pool_lock_path.run);
-        let slice_bytes_35: @[u8] = @slice_raw_bytes_35[0..|bytes|::min_u64(pool_lock_path.length, slice_raw_bytes_35.length)];
+        let slice_bytes_35: @[u8] = view_bytes(@pool_lock_path);
         let pool_lock_res: |fs_helpers|::LockOpenOutcome = blocks? acquire_lock_file_blocking(
             slice_bytes_35,
             POOL_LOCK_WAIT_MS,
@@ -3721,10 +3695,7 @@ machine acquire_slot(
                         match index <= 9223372036854775807u64 {
                             false -> -1i64,
                             true -> {
-                                let list_raw_text_36: @[u8] = |pages|::as_slice::<u8>(@topics.text.run);
-                                let list_full_text_36: @[u8] = @list_raw_text_36[0..|bytes|::min_u64(topics.text.length, list_raw_text_36.length)];
-                                let list_item_span_36: |slist|::StringSpanRange = |slist|::list_span(topics, index, list_full_text_36.length);
-                                let list_item_view_36: @[u8] = @list_full_text_36[list_item_span_36.start..list_item_span_36.end];
+                                let list_item_view_36: @[u8] = list_item_at(topics, index);
                                 match |bytes|::slice_equal(list_item_view_36, target_topic) {
                                     true -> index as i64,
                                     false -> step(topics, target_topic, index + 1u64, remaining - 1u64)
@@ -3774,23 +3745,14 @@ machine acquire_slot(
                             slot_lock: |filesystem|::File { handle: 0u64 }
                         },
                     false -> {
-                        let list_raw_text_37: @[u8] = |pages|::as_slice::<u8>(@flags.text.run);
-                        let list_full_text_37: @[u8] = @list_raw_text_37[0..|bytes|::min_u64(flags.text.length, list_raw_text_37.length)];
-                        let list_item_span_37: |slist|::StringSpanRange = |slist|::list_span(flags, index, list_full_text_37.length);
-                        let list_item_view_37: @[u8] = @list_full_text_37[list_item_span_37.start..list_item_span_37.end];
+                        let list_item_view_37: @[u8] = list_item_at(flags, index);
                         let enc: @[u8] = list_item_view_37;
                         let is_locked: bool8 = flag_at(enc, 7u64);
                         let is_open_pr: bool8 = flag_at(enc, 3u64);
                         let is_warm: bool8 = flag_at(enc, 1u64);
-                        let list_raw_text_38: @[u8] = |pages|::as_slice::<u8>(@names.text.run);
-                        let list_full_text_38: @[u8] = @list_raw_text_38[0..|bytes|::min_u64(names.text.length, list_raw_text_38.length)];
-                        let list_item_span_38: |slist|::StringSpanRange = |slist|::list_span(names, index, list_full_text_38.length);
-                        let list_item_view_38: @[u8] = @list_full_text_38[list_item_span_38.start..list_item_span_38.end];
+                        let list_item_view_38: @[u8] = list_item_at(names, index);
                         let slot_name: @[u8] = list_item_view_38;
-                        let list_raw_text_39: @[u8] = |pages|::as_slice::<u8>(@topics.text.run);
-                        let list_full_text_39: @[u8] = @list_raw_text_39[0..|bytes|::min_u64(topics.text.length, list_raw_text_39.length)];
-                        let list_item_span_39: |slist|::StringSpanRange = |slist|::list_span(topics, index, list_full_text_39.length);
-                        let list_item_view_39: @[u8] = @list_full_text_39[list_item_span_39.start..list_item_span_39.end];
+                        let list_item_view_39: @[u8] = list_item_at(topics, index);
                         let unassigned: bool8 = list_item_view_39.length == 0u64;
                         let skipped_here: bool8 = |slist|::list_contains(skipped, slot_name);
                         let eligible: bool8 = unassigned && !is_open_pr && !is_locked && !skipped_here && (!want_warm || is_warm);
@@ -3830,8 +3792,7 @@ machine acquire_slot(
                             |fs_helpers|::LockOpenOutcome::Failed
                         },
                         |bytes|::BufferAppendOutcome::Ok { buffer as ready_path } -> {
-                            let slice_raw_bytes_40: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
-                            let slice_bytes_40: @[u8] = @slice_raw_bytes_40[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_40.length)];
+                            let slice_bytes_40: @[u8] = view_bytes(@ready_path);
                             let path_slice: @[u8] = slice_bytes_40;
                             _ = blocks? |fs_helpers|::ensure_parent_directory(path_slice);
                             let outcome_value: |fs_helpers|::LockOpenOutcome = blocks? |fs_helpers|::try_lock_exclusive_file(path_slice);
@@ -3897,8 +3858,7 @@ machine acquire_slot(
                                                             true
                                                         },
                                                         |bytes|::BufferAppendOutcome::Ok { buffer as rp } -> {
-                                                            let slice_raw_bytes_41: @[u8] = |pages|::as_slice::<u8>(@rp.run);
-                                                            let slice_bytes_41: @[u8] = @slice_raw_bytes_41[0..|bytes|::min_u64(rp.length, slice_raw_bytes_41.length)];
+                                                            let slice_bytes_41: @[u8] = view_bytes(@rp);
                                                             let ex: bool8 = blocks? |repo|::path_exists_any(slice_bytes_41);
                                                             |bytes|::buffer_release(move rp);
                                                             ex
@@ -3965,29 +3925,17 @@ machine acquire_slot(
             transition existing_slot_index >= 0i64 {
                 true -> {
                     let e_u64: u64 = existing_slot_index as u64;
-                    let list_raw_text_42: @[u8] = |pages|::as_slice::<u8>(@s_flags.text.run);
-                    let list_full_text_42: @[u8] = @list_raw_text_42[0..|bytes|::min_u64(s_flags.text.length, list_raw_text_42.length)];
-                    let list_item_span_42: |slist|::StringSpanRange = |slist|::list_span(@s_flags, e_u64, list_full_text_42.length);
-                    let list_item_view_42: @[u8] = @list_full_text_42[list_item_span_42.start..list_item_span_42.end];
+                    let list_item_view_42: @[u8] = list_item_at(@s_flags, e_u64);
                     let slot_index_number: u64 = parse_flag_slot_index(list_item_view_42);
                     let lock_res: |fs_helpers|::LockOpenOutcome = blocks? try_lock_slot(common_git_dir, slot_index_number);
                     match lock_res {
                         |fs_helpers|::LockOpenOutcome::Ok { file as slot_lock } -> {
                             blocks? |fs_helpers|::unlock_and_close_file(pool_lock);
-                            let list_raw_text_43: @[u8] = |pages|::as_slice::<u8>(@s_paths.text.run);
-                            let list_full_text_43: @[u8] = @list_raw_text_43[0..|bytes|::min_u64(s_paths.text.length, list_raw_text_43.length)];
-                            let list_item_span_43: |slist|::StringSpanRange = |slist|::list_span(@s_paths, e_u64, list_full_text_43.length);
-                            let list_item_view_43: @[u8] = @list_full_text_43[list_item_span_43.start..list_item_span_43.end];
+                            let list_item_view_43: @[u8] = list_item_at(@s_paths, e_u64);
                             let e_path: @[u8] = list_item_view_43;
-                            let list_raw_text_44: @[u8] = |pages|::as_slice::<u8>(@s_heads.text.run);
-                            let list_full_text_44: @[u8] = @list_raw_text_44[0..|bytes|::min_u64(s_heads.text.length, list_raw_text_44.length)];
-                            let list_item_span_44: |slist|::StringSpanRange = |slist|::list_span(@s_heads, e_u64, list_full_text_44.length);
-                            let list_item_view_44: @[u8] = @list_full_text_44[list_item_span_44.start..list_item_span_44.end];
+                            let list_item_view_44: @[u8] = list_item_at(@s_heads, e_u64);
                             let e_head: @[u8] = list_item_view_44;
-                            let list_raw_text_45: @[u8] = |pages|::as_slice::<u8>(@s_flags.text.run);
-                            let list_full_text_45: @[u8] = @list_raw_text_45[0..|bytes|::min_u64(s_flags.text.length, list_raw_text_45.length)];
-                            let list_item_span_45: |slist|::StringSpanRange = |slist|::list_span(@s_flags, e_u64, list_full_text_45.length);
-                            let list_item_view_45: @[u8] = @list_full_text_45[list_item_span_45.start..list_item_span_45.end];
+                            let list_item_view_45: @[u8] = list_item_at(@s_flags, e_u64);
                             let e_flags: @[u8] = list_item_view_45;
                             let reason_code: u8 = blocks? slot_refusal_code(main_root, e_path, e_head, flag_at(e_flags, 7u64), flag_at(e_flags, 3u64));
                             match reason_code != 0u8 {
@@ -4063,8 +4011,7 @@ machine acquire_slot(
                                         |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
                                     }
                             };
-                            let slice_raw_bytes_46: @[u8] = |pages|::as_slice::<u8>(@sl_path.run);
-                            let slice_bytes_46: @[u8] = @slice_raw_bytes_46[0..|bytes|::min_u64(sl_path.length, slice_raw_bytes_46.length)];
+                            let slice_bytes_46: @[u8] = view_bytes(@sl_path);
                             let waited: |fs_helpers|::LockOpenOutcome = blocks? acquire_lock_file_blocking(
                                 slice_bytes_46,
                                 SLOT_LOCK_WAIT_MS,
@@ -4102,30 +4049,15 @@ machine acquire_slot(
                         true -> {
                             let idle_slot_index: u64 = idle_pick.list_index;
                             let slot_lock: |filesystem|::File = idle_pick.slot_lock;
-                            let list_raw_text_47: @[u8] = |pages|::as_slice::<u8>(@s_names.text.run);
-                            let list_full_text_47: @[u8] = @list_raw_text_47[0..|bytes|::min_u64(s_names.text.length, list_raw_text_47.length)];
-                            let list_item_span_47: |slist|::StringSpanRange = |slist|::list_span(@s_names, idle_slot_index, list_full_text_47.length);
-                            let list_item_view_47: @[u8] = @list_full_text_47[list_item_span_47.start..list_item_span_47.end];
+                            let list_item_view_47: @[u8] = list_item_at(@s_names, idle_slot_index);
                             let i_name: @[u8] = list_item_view_47;
-                            let list_raw_text_48: @[u8] = |pages|::as_slice::<u8>(@s_paths.text.run);
-                            let list_full_text_48: @[u8] = @list_raw_text_48[0..|bytes|::min_u64(s_paths.text.length, list_raw_text_48.length)];
-                            let list_item_span_48: |slist|::StringSpanRange = |slist|::list_span(@s_paths, idle_slot_index, list_full_text_48.length);
-                            let list_item_view_48: @[u8] = @list_full_text_48[list_item_span_48.start..list_item_span_48.end];
+                            let list_item_view_48: @[u8] = list_item_at(@s_paths, idle_slot_index);
                             let i_path: @[u8] = list_item_view_48;
-                            let list_raw_text_49: @[u8] = |pages|::as_slice::<u8>(@s_git_dirs.text.run);
-                            let list_full_text_49: @[u8] = @list_raw_text_49[0..|bytes|::min_u64(s_git_dirs.text.length, list_raw_text_49.length)];
-                            let list_item_span_49: |slist|::StringSpanRange = |slist|::list_span(@s_git_dirs, idle_slot_index, list_full_text_49.length);
-                            let list_item_view_49: @[u8] = @list_full_text_49[list_item_span_49.start..list_item_span_49.end];
+                            let list_item_view_49: @[u8] = list_item_at(@s_git_dirs, idle_slot_index);
                             let i_git_dir: @[u8] = list_item_view_49;
-                            let list_raw_text_50: @[u8] = |pages|::as_slice::<u8>(@s_heads.text.run);
-                            let list_full_text_50: @[u8] = @list_raw_text_50[0..|bytes|::min_u64(s_heads.text.length, list_raw_text_50.length)];
-                            let list_item_span_50: |slist|::StringSpanRange = |slist|::list_span(@s_heads, idle_slot_index, list_full_text_50.length);
-                            let list_item_view_50: @[u8] = @list_full_text_50[list_item_span_50.start..list_item_span_50.end];
+                            let list_item_view_50: @[u8] = list_item_at(@s_heads, idle_slot_index);
                             let i_head: @[u8] = list_item_view_50;
-                            let list_raw_text_51: @[u8] = |pages|::as_slice::<u8>(@s_flags.text.run);
-                            let list_full_text_51: @[u8] = @list_raw_text_51[0..|bytes|::min_u64(s_flags.text.length, list_raw_text_51.length)];
-                            let list_item_span_51: |slist|::StringSpanRange = |slist|::list_span(@s_flags, idle_slot_index, list_full_text_51.length);
-                            let list_item_view_51: @[u8] = @list_full_text_51[list_item_span_51.start..list_item_span_51.end];
+                            let list_item_view_51: @[u8] = list_item_at(@s_flags, idle_slot_index);
                             let i_flags: @[u8] = list_item_view_51;
                             let topic_ok: bool8 = match has_topic {
                                 true -> blocks? write_topic_for_git_dir(i_git_dir, true, topic),
@@ -4250,8 +4182,7 @@ machine acquire_slot(
                                     let slot_title_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@slot_name_buffer.run);
                                     let slot_name: @[u8] = @slot_title_backing_bytes[0..|bytes|::min_u64(slot_name_buffer.length, slot_title_backing_bytes.length)];
                                     let slot_path_buffer: |bytes|::DynamicBytes = build_joined_slot_path(wt_base, slot_name);
-                                    let slice_raw_bytes_52: @[u8] = |pages|::as_slice::<u8>(@slot_path_buffer.run);
-                                    let slice_bytes_52: @[u8] = @slice_raw_bytes_52[0..|bytes|::min_u64(slot_path_buffer.length, slice_raw_bytes_52.length)];
+                                    let slice_bytes_52: @[u8] = view_bytes(@slot_path_buffer);
                                     let slot_path_s: @[u8] = slice_bytes_52;
                                     let add_args: [@[u8]; 5] = ["worktree", "add", "--detach", slot_path_s, "origin/main"];
                                     let add_ok: bool8 = blocks? run_git_status_ok(main_root, @add_args[..]);
@@ -4284,8 +4215,7 @@ machine acquire_slot(
                                                             |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_path }
                                                         },
                                                         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as gd_ready } -> {
-                                                            let slice_raw_bytes_53: @[u8] = |pages|::as_slice::<u8>(@gd_ready.run);
-                                                            let slice_bytes_53: @[u8] = @slice_raw_bytes_53[0..|bytes|::min_u64(gd_ready.length, slice_raw_bytes_53.length)];
+                                                            let slice_bytes_53: @[u8] = view_bytes(@gd_ready);
                                                             let gd_s: @[u8] = slice_bytes_53;
                                                             let wrote_topic: bool8 = blocks? write_topic_for_git_dir(gd_s, has_topic, topic);
                                                             |bytes|::buffer_release(move gd_ready);
@@ -4435,10 +4365,7 @@ machine run_cli_internal(
     let is_help: bool8 = match arg_start < arguments.count {
         false -> false,
         true -> {
-            let list_raw_text_54: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-            let list_full_text_54: @[u8] = @list_raw_text_54[0..|bytes|::min_u64(arguments.text.length, list_raw_text_54.length)];
-            let list_item_span_54: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start, list_full_text_54.length);
-            let list_item_view_54: @[u8] = @list_full_text_54[list_item_span_54.start..list_item_span_54.end];
+            let list_item_view_54: @[u8] = list_item_at(arguments, arg_start);
             let sub_arg: @[u8] = list_item_view_54;
             |bytes|::slice_equal(sub_arg, "-h") || |bytes|::slice_equal(sub_arg, "--help") || |bytes|::slice_equal(sub_arg, "help")
         }
@@ -4463,8 +4390,7 @@ machine run_cli_internal(
                             1i32
                         },
                         |repo|::RepoDiscoverOutcome::Found { root_buffer as current_buffer } -> {
-                            let slice_raw_bytes_55: @[u8] = |pages|::as_slice::<u8>(@current_buffer.run);
-                            let slice_bytes_55: @[u8] = @slice_raw_bytes_55[0..|bytes|::min_u64(current_buffer.length, slice_raw_bytes_55.length)];
+                            let slice_bytes_55: @[u8] = view_bytes(@current_buffer);
                             let current: @[u8] = slice_bytes_55;
                             let main_buffer: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(4096u64) {
                                 |bytes|::BufferCreateOutcome::Failed -> {
@@ -4476,8 +4402,7 @@ machine run_cli_internal(
                                         |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
                                     }
                             };
-                            let slice_raw_bytes_56: @[u8] = |pages|::as_slice::<u8>(@main_buffer.run);
-                            let slice_bytes_56: @[u8] = @slice_raw_bytes_56[0..|bytes|::min_u64(main_buffer.length, slice_raw_bytes_56.length)];
+                            let slice_bytes_56: @[u8] = view_bytes(@main_buffer);
                             let main_root: @[u8] = slice_bytes_56;
                             let span_src_13: @[u8] = current;
                             let span_bounds_13: |bytes|::ByteSpan = |bytes|::path_file_name_span(span_src_13);
@@ -4485,10 +4410,7 @@ machine run_cli_internal(
                             let current_name: @[u8] = span_slice_13;
                             let code: i32 = match arg_start < arguments.count {
                                 true -> {
-                                    let list_raw_text_57: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                                    let list_full_text_57: @[u8] = @list_raw_text_57[0..|bytes|::min_u64(arguments.text.length, list_raw_text_57.length)];
-                                    let list_item_span_57: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start, list_full_text_57.length);
-                                    let list_item_view_57: @[u8] = @list_full_text_57[list_item_span_57.start..list_item_span_57.end];
+                                    let list_item_view_57: @[u8] = list_item_at(arguments, arg_start);
                                     blocks? dispatch_worktree_sub(
                                         list_item_view_57,
                                         arguments,
@@ -4615,8 +4537,7 @@ machine run_cli_internal(
                 1i32
             },
             |fs_helpers|::CanonicalPathOutcome::Ok { buffer as common_buffer } -> {
-                let slice_raw_bytes_58: @[u8] = |pages|::as_slice::<u8>(@common_buffer.run);
-                let slice_bytes_58: @[u8] = @slice_raw_bytes_58[0..|bytes|::min_u64(common_buffer.length, slice_raw_bytes_58.length)];
+                let slice_bytes_58: @[u8] = view_bytes(@common_buffer);
                 let common_git_dir: @[u8] = slice_bytes_58;
                 let status_code: i32 = match |bytes|::buffer_allocate(128u64) {
                     |bytes|::BufferCreateOutcome::Failed -> 1i32,
@@ -4627,8 +4548,7 @@ machine run_cli_internal(
                             SlotScanListsOutcome::Failed -> 1i32,
                             SlotScanListsOutcome::Ok { lists as scan_lists } -> {
                                 let open_prs: |slist|::DynamicStringList = blocks? fetch_open_pr_commits(main_root);
-                                let slice_raw_bytes_59: @[u8] = |pages|::as_slice::<u8>(@main_oid_buffer.run);
-                                let slice_bytes_59: @[u8] = @slice_raw_bytes_59[0..|bytes|::min_u64(main_oid_buffer.length, slice_raw_bytes_59.length)];
+                                let slice_bytes_59: @[u8] = view_bytes(@main_oid_buffer);
                                 let ready_lists: SlotScanLists = blocks? scan_slots_into_lists(
                                     main_root,
                                     common_git_dir,
@@ -4697,25 +4617,13 @@ machine run_cli_internal(
                 true -> {},
                 false -> {
                     let row: u64 = next_arg_index as u64;
-                    let list_raw_text_60: @[u8] = |pages|::as_slice::<u8>(@names.text.run);
-                    let list_full_text_60: @[u8] = @list_raw_text_60[0..|bytes|::min_u64(names.text.length, list_raw_text_60.length)];
-                    let list_item_span_60: |slist|::StringSpanRange = |slist|::list_span(names, row, list_full_text_60.length);
-                    let list_item_view_60: @[u8] = @list_full_text_60[list_item_span_60.start..list_item_span_60.end];
+                    let list_item_view_60: @[u8] = list_item_at(names, row);
                     let name: @[u8] = list_item_view_60;
-                    let list_raw_text_61: @[u8] = |pages|::as_slice::<u8>(@flags.text.run);
-                    let list_full_text_61: @[u8] = @list_raw_text_61[0..|bytes|::min_u64(flags.text.length, list_raw_text_61.length)];
-                    let list_item_span_61: |slist|::StringSpanRange = |slist|::list_span(flags, row, list_full_text_61.length);
-                    let list_item_view_61: @[u8] = @list_full_text_61[list_item_span_61.start..list_item_span_61.end];
+                    let list_item_view_61: @[u8] = list_item_at(flags, row);
                     let enc: @[u8] = list_item_view_61;
-                    let list_raw_text_62: @[u8] = |pages|::as_slice::<u8>(@topics.text.run);
-                    let list_full_text_62: @[u8] = @list_raw_text_62[0..|bytes|::min_u64(topics.text.length, list_raw_text_62.length)];
-                    let list_item_span_62: |slist|::StringSpanRange = |slist|::list_span(topics, row, list_full_text_62.length);
-                    let list_item_view_62: @[u8] = @list_full_text_62[list_item_span_62.start..list_item_span_62.end];
+                    let list_item_view_62: @[u8] = list_item_at(topics, row);
                     let topic_backing_bytes: @[u8] = list_item_view_62;
-                    let list_raw_text_63: @[u8] = |pages|::as_slice::<u8>(@heads.text.run);
-                    let list_full_text_63: @[u8] = @list_raw_text_63[0..|bytes|::min_u64(heads.text.length, list_raw_text_63.length)];
-                    let list_item_span_63: |slist|::StringSpanRange = |slist|::list_span(heads, row, list_full_text_63.length);
-                    let list_item_view_63: @[u8] = @list_full_text_63[list_item_span_63.start..list_item_span_63.end];
+                    let list_item_view_63: @[u8] = list_item_at(heads, row);
                     let head_ref_backing_bytes: @[u8] = list_item_view_63;
                     let head_short: @[u8] = @head_ref_backing_bytes[0..|bytes|::min_u64(head_ref_backing_bytes.length, 11u64)];
                     let at_main: bool8 = flag_at(enc, 5u64);
@@ -4749,10 +4657,7 @@ machine run_cli_internal(
                         false -> print_padded_col("-", 6u64)
                     };
                     |console|::Console::write(" ");
-                    let list_raw_text_64: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
-                    let list_full_text_64: @[u8] = @list_raw_text_64[0..|bytes|::min_u64(paths.text.length, list_raw_text_64.length)];
-                    let list_item_span_64: |slist|::StringSpanRange = |slist|::list_span(paths, row, list_full_text_64.length);
-                    let list_item_view_64: @[u8] = @list_full_text_64[list_item_span_64.start..list_item_span_64.end];
+                    let list_item_view_64: @[u8] = list_item_at(paths, row);
                     |console|::Console::write_line(list_item_view_64);
                     print_slots_sorted(names, paths, topics, heads, flags, current_name, next_slot_value)
                 }
@@ -4772,10 +4677,7 @@ machine run_cli_internal(
                 transition remaining > 0u64 {
                     false -> {},
                     true -> {
-                        let list_raw_text_65: @[u8] = |pages|::as_slice::<u8>(@flags.text.run);
-                        let list_full_text_65: @[u8] = @list_raw_text_65[0..|bytes|::min_u64(flags.text.length, list_raw_text_65.length)];
-                        let list_item_span_65: |slist|::StringSpanRange = |slist|::list_span(flags, index, list_full_text_65.length);
-                        let list_item_view_65: @[u8] = @list_full_text_65[list_item_span_65.start..list_item_span_65.end];
+                        let list_item_view_65: @[u8] = list_item_at(flags, index);
                         let slot_value_text: u64 = parse_flag_slot_index(list_item_view_65);
                         match index <= 9223372036854775807u64 {
                             false -> find_next(flags, min_slot_excl, index + 1u64, remaining - 1u64, best_slot_index, best_slot_value),
@@ -4815,10 +4717,7 @@ machine run_cli_internal(
                 match next_arg < arguments.count {
                     false -> blocks? run_acquire_with_opt(main_root, false, "", override_cloud, cloud_override_value),
                     true -> {
-                        let list_raw_text_66: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                        let list_full_text_66: @[u8] = @list_raw_text_66[0..|bytes|::min_u64(arguments.text.length, list_raw_text_66.length)];
-                        let list_item_span_66: |slist|::StringSpanRange = |slist|::list_span(arguments, next_arg, list_full_text_66.length);
-                        let list_item_view_66: @[u8] = @list_full_text_66[list_item_span_66.start..list_item_span_66.end];
+                        let list_item_view_66: @[u8] = list_item_at(arguments, next_arg);
                         blocks? run_acquire_with_opt(main_root, true, list_item_view_66, override_cloud, cloud_override_value)
                     }
                 }
@@ -4862,8 +4761,7 @@ machine run_cli_internal(
                                     1i32
                                 },
                                 |fs_helpers|::CanonicalPathOutcome::Ok { buffer as slot_path } -> {
-                                    let slice_raw_bytes_67: @[u8] = |pages|::as_slice::<u8>(@slot_path.run);
-                                    let slice_bytes_67: @[u8] = @slice_raw_bytes_67[0..|bytes|::min_u64(slot_path.length, slice_raw_bytes_67.length)];
+                                    let slice_bytes_67: @[u8] = view_bytes(@slot_path);
                                     |console|::Console::write_line(slice_bytes_67);
                                     |bytes|::buffer_release(move slot_path);
                                     0i32
@@ -4923,16 +4821,14 @@ machine run_cli_internal(
                                                 crash Trap;
                                             },
                                             |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> {
-                                                let slice_raw_bytes_68: @[u8] = |pages|::as_slice::<u8>(@common_buffer.run);
-                                                let slice_bytes_68: @[u8] = @slice_raw_bytes_68[0..|bytes|::min_u64(common_buffer.length, slice_raw_bytes_68.length)];
+                                                let slice_bytes_68: @[u8] = view_bytes(@common_buffer);
                                                 match slot_lock_path_buffer(slice_bytes_68, slot_index, move byte_buffer) {
                                                     |bytes|::BufferAppendOutcome::Ok { buffer as ready_buffer } -> ready_buffer,
                                                     |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
                                                 }
                                             }
                                         };
-                                        let slice_raw_bytes_69: @[u8] = |pages|::as_slice::<u8>(@sl_path_buffer.run);
-                                        let slice_bytes_69: @[u8] = @slice_raw_bytes_69[0..|bytes|::min_u64(sl_path_buffer.length, slice_raw_bytes_69.length)];
+                                        let slice_bytes_69: @[u8] = view_bytes(@sl_path_buffer);
                                         let lock_res: |fs_helpers|::LockOpenOutcome = blocks? acquire_lock_file_blocking(
                                             slice_bytes_69,
                                             SLOT_LOCK_WAIT_MS,
@@ -4960,8 +4856,7 @@ machine run_cli_internal(
                                                         crash Trap;
                                                     },
                                                     |bytes|::BufferCreateOutcome::Ok { buffer as text_decode_buffer } -> {
-                                                        let slice_raw_bytes_70: @[u8] = |pages|::as_slice::<u8>(@gd_buffer.run);
-                                                        let slice_bytes_70: @[u8] = @slice_raw_bytes_70[0..|bytes|::min_u64(gd_buffer.length, slice_raw_bytes_70.length)];
+                                                        let slice_bytes_70: @[u8] = view_bytes(@gd_buffer);
                                                         match blocks? read_topic_for_git_dir(slice_bytes_70, move text_decode_buffer) {
                                                             |fs_helpers|::CanonicalPathOutcome::Ok { buffer as ready_buffer } -> ready_buffer,
                                                             |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
@@ -5019,10 +4914,7 @@ machine run_cli_internal(
                 let next_arg: u64 = arg_start + 1u64;
                 match next_arg < arguments.count {
                     true -> {
-                        let list_raw_text_71: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                        let list_full_text_71: @[u8] = @list_raw_text_71[0..|bytes|::min_u64(arguments.text.length, list_raw_text_71.length)];
-                        let list_item_span_71: |slist|::StringSpanRange = |slist|::list_span(arguments, next_arg, list_full_text_71.length);
-                        let list_item_view_71: @[u8] = @list_full_text_71[list_item_span_71.start..list_item_span_71.end];
+                        let list_item_view_71: @[u8] = list_item_at(arguments, next_arg);
                         blocks? run_release_for_target(main_root, list_item_view_71)
                     },
                     false -> blocks? run_release_for_target(main_root, current_name)
@@ -5071,8 +4963,7 @@ machine run_cli_internal(
                             1i32
                         },
                         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as common_buffer } -> {
-                            let slice_raw_bytes_72: @[u8] = |pages|::as_slice::<u8>(@common_buffer.run);
-                            let slice_bytes_72: @[u8] = @slice_raw_bytes_72[0..|bytes|::min_u64(common_buffer.length, slice_raw_bytes_72.length)];
+                            let slice_bytes_72: @[u8] = view_bytes(@common_buffer);
                             let common_git_dir: @[u8] = slice_bytes_72;
                             let pre_fetch_ok: bool8 = blocks? retain_published_head_before_lock(main_root, common_git_dir, target_name);
                             let code: i32 = match pre_fetch_ok {
@@ -5088,8 +4979,7 @@ machine run_cli_internal(
                                                 |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
                                             }
                                     };
-                                    let slice_raw_bytes_73: @[u8] = |pages|::as_slice::<u8>(@sl_path_buffer.run);
-                                    let slice_bytes_73: @[u8] = @slice_raw_bytes_73[0..|bytes|::min_u64(sl_path_buffer.length, slice_raw_bytes_73.length)];
+                                    let slice_bytes_73: @[u8] = view_bytes(@sl_path_buffer);
                                     let lock_res: |fs_helpers|::LockOpenOutcome = blocks? acquire_lock_file_blocking(
                                         slice_bytes_73,
                                         SLOT_LOCK_WAIT_MS,
@@ -5250,25 +5140,13 @@ machine run_cli_internal(
                                 },
                                 false -> {
                                     let row: u64 = matched_slot_index as u64;
-                                    let list_raw_text_74: @[u8] = |pages|::as_slice::<u8>(@s_paths.text.run);
-                                    let list_full_text_74: @[u8] = @list_raw_text_74[0..|bytes|::min_u64(s_paths.text.length, list_raw_text_74.length)];
-                                    let list_item_span_74: |slist|::StringSpanRange = |slist|::list_span(@s_paths, row, list_full_text_74.length);
-                                    let list_item_view_74: @[u8] = @list_full_text_74[list_item_span_74.start..list_item_span_74.end];
+                                    let list_item_view_74: @[u8] = list_item_at(@s_paths, row);
                                     let w_path: @[u8] = list_item_view_74;
-                                    let list_raw_text_75: @[u8] = |pages|::as_slice::<u8>(@s_git_dirs.text.run);
-                                    let list_full_text_75: @[u8] = @list_raw_text_75[0..|bytes|::min_u64(s_git_dirs.text.length, list_raw_text_75.length)];
-                                    let list_item_span_75: |slist|::StringSpanRange = |slist|::list_span(@s_git_dirs, row, list_full_text_75.length);
-                                    let list_item_view_75: @[u8] = @list_full_text_75[list_item_span_75.start..list_item_span_75.end];
+                                    let list_item_view_75: @[u8] = list_item_at(@s_git_dirs, row);
                                     let w_git_dir: @[u8] = list_item_view_75;
-                                    let list_raw_text_76: @[u8] = |pages|::as_slice::<u8>(@s_heads.text.run);
-                                    let list_full_text_76: @[u8] = @list_raw_text_76[0..|bytes|::min_u64(s_heads.text.length, list_raw_text_76.length)];
-                                    let list_item_span_76: |slist|::StringSpanRange = |slist|::list_span(@s_heads, row, list_full_text_76.length);
-                                    let list_item_view_76: @[u8] = @list_full_text_76[list_item_span_76.start..list_item_span_76.end];
+                                    let list_item_view_76: @[u8] = list_item_at(@s_heads, row);
                                     let w_head: @[u8] = list_item_view_76;
-                                    let list_raw_text_77: @[u8] = |pages|::as_slice::<u8>(@s_flags.text.run);
-                                    let list_full_text_77: @[u8] = @list_raw_text_77[0..|bytes|::min_u64(s_flags.text.length, list_raw_text_77.length)];
-                                    let list_item_span_77: |slist|::StringSpanRange = |slist|::list_span(@s_flags, row, list_full_text_77.length);
-                                    let list_item_view_77: @[u8] = @list_full_text_77[list_item_span_77.start..list_item_span_77.end];
+                                    let list_item_view_77: @[u8] = list_item_at(@s_flags, row);
                                     let w_flags: @[u8] = list_item_view_77;
                                     let reason_code: u8 = blocks? slot_refusal_code(main_root, w_path, w_head, flag_at(w_flags, 7u64), false);
                                     match reason_code != 0u8 {
@@ -5336,10 +5214,7 @@ machine run_cli_internal(
                         match index <= 9223372036854775807u64 {
                             false -> {},
                             true -> {
-                                let list_raw_text_78: @[u8] = |pages|::as_slice::<u8>(@names.text.run);
-                                let list_full_text_78: @[u8] = @list_raw_text_78[0..|bytes|::min_u64(names.text.length, list_raw_text_78.length)];
-                                let list_item_span_78: |slist|::StringSpanRange = |slist|::list_span(names, index, list_full_text_78.length);
-                                let list_item_view_78: @[u8] = @list_full_text_78[list_item_span_78.start..list_item_span_78.end];
+                                let list_item_view_78: @[u8] = list_item_at(names, index);
                                 match |bytes|::slice_equal(list_item_view_78, target) {
                                     true -> {
                                         $out_slot_index = index as i64;
@@ -5430,8 +5305,7 @@ machine run_cli_internal(
                             1i32
                         },
                         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as common_buffer } -> {
-                            let slice_raw_bytes_79: @[u8] = |pages|::as_slice::<u8>(@common_buffer.run);
-                            let slice_bytes_79: @[u8] = @slice_raw_bytes_79[0..|bytes|::min_u64(common_buffer.length, slice_raw_bytes_79.length)];
+                            let slice_bytes_79: @[u8] = view_bytes(@common_buffer);
                             let common_git_dir: @[u8] = slice_bytes_79;
                             let inner_res: i32 = match |bytes|::buffer_allocate(128u64) {
                                 |bytes|::BufferCreateOutcome::Failed -> 1i32,
@@ -5442,8 +5316,7 @@ machine run_cli_internal(
                                         SlotScanListsOutcome::Failed -> 1i32,
                                         SlotScanListsOutcome::Ok { lists as scan_lists } -> {
                                             let open_prs: |slist|::DynamicStringList = blocks? fetch_open_pr_commits(main_root);
-                                            let slice_raw_bytes_80: @[u8] = |pages|::as_slice::<u8>(@main_oid_buffer.run);
-                                            let slice_bytes_80: @[u8] = @slice_raw_bytes_80[0..|bytes|::min_u64(main_oid_buffer.length, slice_raw_bytes_80.length)];
+                                            let slice_bytes_80: @[u8] = view_bytes(@main_oid_buffer);
                                             let ready_lists: SlotScanLists = blocks? scan_slots_into_lists(
                                                 main_root,
                                                 common_git_dir,
@@ -5523,10 +5396,7 @@ machine run_cli_internal(
             transition index >= arguments.count {
                 true -> CleanArgsOutcome { ok: true, dry_run: dry_run, keep: move keep },
                 false -> {
-                    let list_raw_text_81: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                    let list_full_text_81: @[u8] = @list_raw_text_81[0..|bytes|::min_u64(arguments.text.length, list_raw_text_81.length)];
-                    let list_item_span_81: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_81.length);
-                    let list_item_view_81: @[u8] = @list_full_text_81[list_item_span_81.start..list_item_span_81.end];
+                    let list_item_view_81: @[u8] = list_item_at(arguments, index);
                     let arg: @[u8] = list_item_view_81;
                     match |bytes|::slice_equal(arg, "--dry-run") {
                         true -> parse_clean_args(arguments, index + 1u64, true, move keep),
@@ -5534,14 +5404,8 @@ machine run_cli_internal(
                             match |bytes|::slice_equal(arg, "--keep") {
                                 true -> {
                                     let next_arg_index: u64 = index +| 2u64;
-                                    let list_raw_text_82: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                                    let list_full_text_82: @[u8] = @list_raw_text_82[0..|bytes|::min_u64(arguments.text.length, list_raw_text_82.length)];
-                                    let list_item_span_82: |slist|::StringSpanRange = |slist|::list_span(arguments, index + 1u64, list_full_text_82.length);
-                                    let list_item_view_82: @[u8] = @list_full_text_82[list_item_span_82.start..list_item_span_82.end];
-                                    let list_raw_text_83: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                                    let list_full_text_83: @[u8] = @list_raw_text_83[0..|bytes|::min_u64(arguments.text.length, list_raw_text_83.length)];
-                                    let list_item_span_83: |slist|::StringSpanRange = |slist|::list_span(arguments, index + 1u64, list_full_text_83.length);
-                                    let list_item_view_83: @[u8] = @list_full_text_83[list_item_span_83.start..list_item_span_83.end];
+                                    let list_item_view_82: @[u8] = list_item_at(arguments, index + 1u64);
+                                    let list_item_view_83: @[u8] = list_item_at(arguments, index + 1u64);
                                     match next_arg_index <= arguments.count && next_arg_index > index && list_item_view_82.length > 0u64 && !|bytes|::starts_with(
                                             list_item_view_83,
                                             "--"
@@ -5551,14 +5415,7 @@ machine run_cli_internal(
                                             CleanArgsOutcome { ok: false, dry_run: dry_run, keep: move keep }
                                         },
                                         true -> {
-                                            let list_raw_text_84: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                                            let list_full_text_84: @[u8] = @list_raw_text_84[0..|bytes|::min_u64(arguments.text.length, list_raw_text_84.length)];
-                                            let list_item_span_84: |slist|::StringSpanRange = |slist|::list_span(
-                                                arguments,
-                                                index + 1u64,
-                                                list_full_text_84.length
-                                            );
-                                            let list_item_view_84: @[u8] = @list_full_text_84[list_item_span_84.start..list_item_span_84.end];
+                                            let list_item_view_84: @[u8] = list_item_at(arguments, index + 1u64);
                                             match |slist|::list_push_unique(move keep, list_item_view_84) {
                                                 |slist|::StringListAppendOutcome::Ok { list as updated_string_list } ->
                                                     parse_clean_args(arguments, next_arg_index, dry_run, move updated_string_list),
@@ -5600,30 +5457,15 @@ machine run_cli_internal(
             transition index >= names.count {
                 true -> true,
                 false -> {
-                    let list_raw_text_85: @[u8] = |pages|::as_slice::<u8>(@names.text.run);
-                    let list_full_text_85: @[u8] = @list_raw_text_85[0..|bytes|::min_u64(names.text.length, list_raw_text_85.length)];
-                    let list_item_span_85: |slist|::StringSpanRange = |slist|::list_span(names, index, list_full_text_85.length);
-                    let list_item_view_85: @[u8] = @list_full_text_85[list_item_span_85.start..list_item_span_85.end];
+                    let list_item_view_85: @[u8] = list_item_at(names, index);
                     let s_name: @[u8] = list_item_view_85;
-                    let list_raw_text_86: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
-                    let list_full_text_86: @[u8] = @list_raw_text_86[0..|bytes|::min_u64(paths.text.length, list_raw_text_86.length)];
-                    let list_item_span_86: |slist|::StringSpanRange = |slist|::list_span(paths, index, list_full_text_86.length);
-                    let list_item_view_86: @[u8] = @list_full_text_86[list_item_span_86.start..list_item_span_86.end];
+                    let list_item_view_86: @[u8] = list_item_at(paths, index);
                     let s_path: @[u8] = list_item_view_86;
-                    let list_raw_text_87: @[u8] = |pages|::as_slice::<u8>(@topics.text.run);
-                    let list_full_text_87: @[u8] = @list_raw_text_87[0..|bytes|::min_u64(topics.text.length, list_raw_text_87.length)];
-                    let list_item_span_87: |slist|::StringSpanRange = |slist|::list_span(topics, index, list_full_text_87.length);
-                    let list_item_view_87: @[u8] = @list_full_text_87[list_item_span_87.start..list_item_span_87.end];
+                    let list_item_view_87: @[u8] = list_item_at(topics, index);
                     let s_topic: @[u8] = list_item_view_87;
-                    let list_raw_text_88: @[u8] = |pages|::as_slice::<u8>(@heads.text.run);
-                    let list_full_text_88: @[u8] = @list_raw_text_88[0..|bytes|::min_u64(heads.text.length, list_raw_text_88.length)];
-                    let list_item_span_88: |slist|::StringSpanRange = |slist|::list_span(heads, index, list_full_text_88.length);
-                    let list_item_view_88: @[u8] = @list_full_text_88[list_item_span_88.start..list_item_span_88.end];
+                    let list_item_view_88: @[u8] = list_item_at(heads, index);
                     let s_head: @[u8] = list_item_view_88;
-                    let list_raw_text_89: @[u8] = |pages|::as_slice::<u8>(@flags.text.run);
-                    let list_full_text_89: @[u8] = @list_raw_text_89[0..|bytes|::min_u64(flags.text.length, list_raw_text_89.length)];
-                    let list_item_span_89: |slist|::StringSpanRange = |slist|::list_span(flags, index, list_full_text_89.length);
-                    let list_item_view_89: @[u8] = @list_full_text_89[list_item_span_89.start..list_item_span_89.end];
+                    let list_item_view_89: @[u8] = list_item_at(flags, index);
                     let s_flags: @[u8] = list_item_view_89;
                     let skip: bool8 = |slist|::list_contains(keep, s_name) || flag_at(s_flags, 3u64);
                     let continue_ok: bool8 = match skip {
@@ -5760,8 +5602,7 @@ machine run_cli_internal(
                             1i32
                         },
                         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as common_buffer } -> {
-                            let slice_raw_bytes_90: @[u8] = |pages|::as_slice::<u8>(@common_buffer.run);
-                            let slice_bytes_90: @[u8] = @slice_raw_bytes_90[0..|bytes|::min_u64(common_buffer.length, slice_raw_bytes_90.length)];
+                            let slice_bytes_90: @[u8] = view_bytes(@common_buffer);
                             let common_git_dir: @[u8] = slice_bytes_90;
                             let inner_code: i32 = match |bytes|::buffer_allocate(128u64) {
                                 |bytes|::BufferCreateOutcome::Failed -> 1i32,
@@ -5772,8 +5613,7 @@ machine run_cli_internal(
                                         SlotScanListsOutcome::Failed -> 1i32,
                                         SlotScanListsOutcome::Ok { lists as scan_lists } -> {
                                             let open_prs: |slist|::DynamicStringList = blocks? fetch_open_pr_commits(main_root);
-                                            let slice_raw_bytes_91: @[u8] = |pages|::as_slice::<u8>(@main_oid_buffer.run);
-                                            let slice_bytes_91: @[u8] = @slice_raw_bytes_91[0..|bytes|::min_u64(main_oid_buffer.length, slice_raw_bytes_91.length)];
+                                            let slice_bytes_91: @[u8] = view_bytes(@main_oid_buffer);
                                             let ready_lists: SlotScanLists = blocks? scan_slots_into_lists(
                                                 main_root,
                                                 common_git_dir,
@@ -5857,10 +5697,7 @@ machine run_cli_internal(
                         keep: move keep
                     },
                 false -> {
-                    let list_raw_text_92: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                    let list_full_text_92: @[u8] = @list_raw_text_92[0..|bytes|::min_u64(arguments.text.length, list_raw_text_92.length)];
-                    let list_item_span_92: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_92.length);
-                    let list_item_view_92: @[u8] = @list_full_text_92[list_item_span_92.start..list_item_span_92.end];
+                    let list_item_view_92: @[u8] = list_item_at(arguments, index);
                     let arg: @[u8] = list_item_view_92;
                     match |bytes|::slice_equal(arg, "--dry-run") {
                         true -> parse_prune_args(arguments, index + 1u64, keep_warm, true, move keep),
@@ -5879,26 +5716,12 @@ machine run_cli_internal(
                                             }
                                         },
                                         true -> {
-                                            let list_raw_text_93: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                                            let list_full_text_93: @[u8] = @list_raw_text_93[0..|bytes|::min_u64(arguments.text.length, list_raw_text_93.length)];
-                                            let list_item_span_93: |slist|::StringSpanRange = |slist|::list_span(
-                                                arguments,
-                                                index + 1u64,
-                                                list_full_text_93.length
-                                            );
-                                            let list_item_view_93: @[u8] = @list_full_text_93[list_item_span_93.start..list_item_span_93.end];
+                                            let list_item_view_93: @[u8] = list_item_at(arguments, index + 1u64);
                                             match |bytes|::parse_u64_decimal(list_item_view_93) {
                                                 |bytes|::U64ParseOutcome::Ok { value } -> parse_prune_args(arguments, next_arg_index, value, dry_run, move keep),
                                                 |bytes|::U64ParseOutcome::Invalid -> {
                                                     |stderr|::ErrorConsole::write("worktree prune: invalid --keep-warm value `");
-                                                    let list_raw_text_94: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                                                    let list_full_text_94: @[u8] = @list_raw_text_94[0..|bytes|::min_u64(arguments.text.length, list_raw_text_94.length)];
-                                                    let list_item_span_94: |slist|::StringSpanRange = |slist|::list_span(
-                                                        arguments,
-                                                        index + 1u64,
-                                                        list_full_text_94.length
-                                                    );
-                                                    let list_item_view_94: @[u8] = @list_full_text_94[list_item_span_94.start..list_item_span_94.end];
+                                                    let list_item_view_94: @[u8] = list_item_at(arguments, index + 1u64);
                                                     |stderr|::ErrorConsole::write(list_item_view_94);
                                                     |stderr|::ErrorConsole::write_line("`");
                                                     PruneArgsOutcome {
@@ -5916,22 +5739,8 @@ machine run_cli_internal(
                                     match |bytes|::slice_equal(arg, "--keep") {
                                         true -> {
                                             let next_arg_index: u64 = index +| 2u64;
-                                            let list_raw_text_95: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                                            let list_full_text_95: @[u8] = @list_raw_text_95[0..|bytes|::min_u64(arguments.text.length, list_raw_text_95.length)];
-                                            let list_item_span_95: |slist|::StringSpanRange = |slist|::list_span(
-                                                arguments,
-                                                index + 1u64,
-                                                list_full_text_95.length
-                                            );
-                                            let list_item_view_95: @[u8] = @list_full_text_95[list_item_span_95.start..list_item_span_95.end];
-                                            let list_raw_text_96: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                                            let list_full_text_96: @[u8] = @list_raw_text_96[0..|bytes|::min_u64(arguments.text.length, list_raw_text_96.length)];
-                                            let list_item_span_96: |slist|::StringSpanRange = |slist|::list_span(
-                                                arguments,
-                                                index + 1u64,
-                                                list_full_text_96.length
-                                            );
-                                            let list_item_view_96: @[u8] = @list_full_text_96[list_item_span_96.start..list_item_span_96.end];
+                                            let list_item_view_95: @[u8] = list_item_at(arguments, index + 1u64);
+                                            let list_item_view_96: @[u8] = list_item_at(arguments, index + 1u64);
                                             match next_arg_index <= arguments.count && next_arg_index > index && list_item_view_95.length > 0u64
                                                     && !|bytes|::starts_with(list_item_view_96, "--") {
                                                 false -> {
@@ -5944,14 +5753,7 @@ machine run_cli_internal(
                                                     }
                                                 },
                                                 true -> {
-                                                    let list_raw_text_97: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                                                    let list_full_text_97: @[u8] = @list_raw_text_97[0..|bytes|::min_u64(arguments.text.length, list_raw_text_97.length)];
-                                                    let list_item_span_97: |slist|::StringSpanRange = |slist|::list_span(
-                                                        arguments,
-                                                        index + 1u64,
-                                                        list_full_text_97.length
-                                                    );
-                                                    let list_item_view_97: @[u8] = @list_full_text_97[list_item_span_97.start..list_item_span_97.end];
+                                                    let list_item_view_97: @[u8] = list_item_at(arguments, index + 1u64);
                                                     match |slist|::list_push_unique(move keep, list_item_view_97) {
                                                         |slist|::StringListAppendOutcome::Ok { list as updated_string_list } ->
                                                             parse_prune_args(arguments, next_arg_index, keep_warm, dry_run, move updated_string_list),
