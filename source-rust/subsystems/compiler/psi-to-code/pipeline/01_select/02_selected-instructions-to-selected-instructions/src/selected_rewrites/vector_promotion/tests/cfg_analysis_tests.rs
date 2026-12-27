@@ -1,7 +1,7 @@
 // Focused CFG, chunk-liveness, `VZeroUpper`, and movemask-fusion unit tests
 // for `vector_promotion`.
 
-use super::super::fixtures::*;
+use super::fixtures::*;
 use super::{propagate_dirty_ymm_backward_bfs, propagate_foreign_returns_forward_bfs};
 
 #[test]
