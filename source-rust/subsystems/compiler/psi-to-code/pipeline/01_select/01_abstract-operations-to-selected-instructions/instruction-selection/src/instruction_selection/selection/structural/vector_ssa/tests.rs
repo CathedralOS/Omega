@@ -318,11 +318,11 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: structural_types.into(),
-            parameters: Vec::new(),
-            structural_places: Vec::new(),
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         blocks: vec![LegalizedScalarBlock {
             id: block_id,
@@ -575,17 +575,19 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: structural_types.into(),
-                parameters: Vec::new(),
-                structural_places: vec![terminal_psi::StructuralPlaceDeclaration {
-                    id: simd_place,
-                    kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
-                        producer: OperationId::new(1).unwrap(),
-                        structural_type: array_type,
+                parameters: std::sync::Arc::from([]),
+                structural_places: std::sync::Arc::from([
+                    terminal_psi::StructuralPlaceDeclaration {
+                        id: simd_place,
+                        kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                            producer: OperationId::new(1).unwrap(),
+                            structural_type: array_type,
+                        },
                     },
-                }],
-                entry_claims: Vec::new(),
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: Vec::new(),
+                ]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             blocks: vec![LegalizedScalarBlock {
                 id: block_id,

@@ -5047,7 +5047,7 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
             Arc::make_mut(&mut func.contracts).structural = Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: Default::default(),
-                parameters: vec![LegalizedCallUnitParameter {
+                parameters: std::sync::Arc::from([LegalizedCallUnitParameter {
                     semantic: StructuralParameterDeclaration {
                         place: context_place,
                         position: 1,
@@ -5070,11 +5070,11 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                             locations: vec![],
                         },
                     },
-                }],
-                structural_places: vec![],
-                entry_claims: vec![],
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: vec![],
+                }]),
+                structural_places: std::sync::Arc::from([]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             });
         }
         func.blocks = SelectedBlocks::from(vec![

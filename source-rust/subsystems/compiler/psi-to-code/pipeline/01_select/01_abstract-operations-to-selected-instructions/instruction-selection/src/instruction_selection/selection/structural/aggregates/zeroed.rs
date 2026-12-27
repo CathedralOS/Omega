@@ -361,11 +361,11 @@ mod tests {
                 structural: Some(LegalizedStructuralContract {
                     result: None,
                     structural_types: types.into(),
-                    parameters: Vec::new(),
-                    structural_places: Vec::new(),
-                    entry_claims: Vec::new(),
-                    block_entry_claims: Vec::new(),
-                    published_service_ceiling: Vec::new(),
+                    parameters: std::sync::Arc::from([]),
+                    structural_places: std::sync::Arc::from([]),
+                    entry_claims: std::sync::Arc::from([]),
+                    block_entry_claims: std::sync::Arc::from([]),
+                    published_service_ceiling: std::sync::Arc::from([]),
                 }),
                 blocks: vec![LegalizedScalarBlock {
                     id: block_id,
@@ -793,11 +793,11 @@ mod tests {
                 structural: Some(LegalizedStructuralContract {
                     result: None,
                     structural_types: types.into(),
-                    parameters: Vec::new(),
-                    structural_places: Vec::new(),
-                    entry_claims: Vec::new(),
-                    block_entry_claims: Vec::new(),
-                    published_service_ceiling: Vec::new(),
+                    parameters: std::sync::Arc::from([]),
+                    structural_places: std::sync::Arc::from([]),
+                    entry_claims: std::sync::Arc::from([]),
+                    block_entry_claims: std::sync::Arc::from([]),
+                    published_service_ceiling: std::sync::Arc::from([]),
                 }),
                 blocks: vec![LegalizedScalarBlock {
                     id: block_id,

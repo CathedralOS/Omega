@@ -1030,11 +1030,11 @@ mod tests {
                 reference_sources: Vec::new(),
             }),
             structural_types: Vec::new().into(),
-            parameters: Vec::new(),
-            structural_places: Vec::new(),
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         });
         // Re-anchored to instruction 1 (e.g. after aegraph folds instruction 0).
         let reanchored = VirtualRegister {

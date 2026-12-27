@@ -849,7 +849,7 @@ mod tests {
                 structural: Some(LegalizedStructuralContract {
                     result: None,
                     structural_types: vec![bytes_decl.clone()].into(),
-                    parameters: vec![LegalizedCallUnitParameter {
+                    parameters: std::sync::Arc::from([LegalizedCallUnitParameter {
                         semantic: terminal_psi::StructuralParameterDeclaration {
                             place,
                             position: 0,
@@ -869,11 +869,11 @@ mod tests {
                             shape: ptr_shape,
                             placement: call_plan.parameters[0].clone(),
                         },
-                    }],
-                    structural_places: Vec::new(),
-                    entry_claims: Vec::new(),
-                    block_entry_claims: Vec::new(),
-                    published_service_ceiling: Vec::new(),
+                    }]),
+                    structural_places: std::sync::Arc::from([]),
+                    entry_claims: std::sync::Arc::from([]),
+                    block_entry_claims: std::sync::Arc::from([]),
+                    published_service_ceiling: std::sync::Arc::from([]),
                 }),
                 entry_block: BlockId::new(1).unwrap(),
                 blocks: Vec::new(),

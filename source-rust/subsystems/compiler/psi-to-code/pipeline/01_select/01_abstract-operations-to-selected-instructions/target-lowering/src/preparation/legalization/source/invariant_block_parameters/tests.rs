@@ -372,15 +372,15 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
                 vec![record_type_decl(rec_ty)],
                 Vec::new(),
             ),
-            parameters: vec![entry_param(
+            parameters: std::sync::Arc::from([entry_param(
                 p_entry,
                 0,
                 rec_ty,
                 StructuralAccess::MutableBorrow,
                 entry_struct_place.clone(),
                 ptr_shape,
-            )],
-            structural_places: vec![
+            )]),
+            structural_places: std::sync::Arc::from([
                 StructuralPlaceDeclaration {
                     id: p_entry,
                     kind: StructuralPlaceKind::Parameter { position: 0 },
@@ -399,10 +399,10 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
                         position: 0,
                     },
                 },
-            ],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         entry_block: b0,
         blocks: vec![
@@ -582,15 +582,15 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
                 vec![byte_view_type_decl(view_ty)],
                 Vec::new(),
             ),
-            parameters: vec![entry_param(
+            parameters: std::sync::Arc::from([entry_param(
                 p_entry,
                 0,
                 view_ty,
                 StructuralAccess::SharedBorrow,
                 entry_view_place,
                 view_shape,
-            )],
-            structural_places: vec![
+            )]),
+            structural_places: std::sync::Arc::from([
                 StructuralPlaceDeclaration {
                     id: p_entry,
                     kind: StructuralPlaceKind::Parameter { position: 0 },
@@ -616,10 +616,10 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
                         structural_type: view_ty,
                     },
                 },
-            ],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         entry_block: b0,
         blocks: vec![
@@ -741,8 +741,8 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                 vec![record_type_decl(rec_ty)],
                 Vec::new(),
             ),
-            parameters: Vec::new(),
-            structural_places: vec![
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([
                 StructuralPlaceDeclaration {
                     id: p_home,
                     kind: StructuralPlaceKind::OperationResult {
@@ -757,10 +757,10 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                         position: 0,
                     },
                 },
-            ],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         entry_block: b0,
         blocks: vec![
@@ -939,7 +939,7 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
                 vec![record_type_decl(rec_ty)],
                 Vec::new(),
             ),
-            parameters: vec![
+            parameters: std::sync::Arc::from([
                 entry_param(
                     p_a,
                     0,
@@ -956,8 +956,8 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
                     pl_b,
                     ptr_shape,
                 ),
-            ],
-            structural_places: vec![
+            ]),
+            structural_places: std::sync::Arc::from([
                 StructuralPlaceDeclaration {
                     id: p_a,
                     kind: StructuralPlaceKind::Parameter { position: 0 },
@@ -980,10 +980,10 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
                         position: 0,
                     },
                 },
-            ],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         entry_block: b0,
         blocks: vec![
@@ -1162,7 +1162,7 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
                 vec![record_type_decl(rec_ty)],
                 Vec::new(),
             ),
-            parameters: vec![
+            parameters: std::sync::Arc::from([
                 entry_param(
                     p_inv_e,
                     0,
@@ -1187,8 +1187,8 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
                     pl_b,
                     ptr_shape,
                 ),
-            ],
-            structural_places: vec![
+            ]),
+            structural_places: std::sync::Arc::from([
                 StructuralPlaceDeclaration {
                     id: p_inv_e,
                     kind: StructuralPlaceKind::Parameter { position: 0 },
@@ -1215,10 +1215,10 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
                         position: 1,
                     },
                 },
-            ],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         entry_block: b0,
         blocks: vec![
@@ -1496,7 +1496,7 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
                 vec![record_type_decl(rec_ty)],
                 Vec::new(),
             ),
-            parameters: vec![
+            parameters: std::sync::Arc::from([
                 entry_param(
                     p_mut_e,
                     0,
@@ -1521,8 +1521,8 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
                     pl2,
                     ValueShape::integer(8, 8),
                 ),
-            ],
-            structural_places: vec![
+            ]),
+            structural_places: std::sync::Arc::from([
                 StructuralPlaceDeclaration {
                     id: p_mut_e,
                     kind: StructuralPlaceKind::Parameter { position: 0 },
@@ -1563,10 +1563,10 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
                         position: 3,
                     },
                 },
-            ],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         entry_block: b0,
         blocks: vec![
@@ -1664,7 +1664,7 @@ fn unreachable_block_only_blocks_candidates_it_references() {
                 vec![record_type_decl(rec_ty)],
                 Vec::new(),
             ),
-            parameters: vec![
+            parameters: std::sync::Arc::from([
                 entry_param(
                     p_e1,
                     0,
@@ -1681,8 +1681,8 @@ fn unreachable_block_only_blocks_candidates_it_references() {
                     pl1,
                     ptr_shape,
                 ),
-            ],
-            structural_places: vec![
+            ]),
+            structural_places: std::sync::Arc::from([
                 StructuralPlaceDeclaration {
                     id: p_e1,
                     kind: StructuralPlaceKind::Parameter { position: 0 },
@@ -1705,10 +1705,10 @@ fn unreachable_block_only_blocks_candidates_it_references() {
                         position: 1,
                     },
                 },
-            ],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         entry_block: b0,
         blocks: vec![
@@ -1807,15 +1807,15 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
                 vec![byte_view_type_decl(view_ty)],
                 Vec::new(),
             ),
-            parameters: vec![entry_param(
+            parameters: std::sync::Arc::from([entry_param(
                 p_entry,
                 0,
                 view_ty,
                 StructuralAccess::SharedBorrow,
                 entry_view_place,
                 view_shape,
-            )],
-            structural_places: vec![
+            )]),
+            structural_places: std::sync::Arc::from([
                 StructuralPlaceDeclaration {
                     id: p_entry,
                     kind: StructuralPlaceKind::Parameter { position: 0 },
@@ -1834,10 +1834,10 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
                         position: 0,
                     },
                 },
-            ],
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }),
         entry_block: b0,
         blocks: vec![

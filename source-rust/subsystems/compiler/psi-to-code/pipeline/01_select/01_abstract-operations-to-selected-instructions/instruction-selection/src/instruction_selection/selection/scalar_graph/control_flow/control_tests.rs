@@ -450,17 +450,17 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: StructuralTypeCatalog::new(types.clone(), vec![]),
-                parameters: vec![LegalizedCallUnitParameter {
+                parameters: std::sync::Arc::from([LegalizedCallUnitParameter {
                     semantic: semantic_param,
                     target: target_param,
-                }],
-                structural_places: vec![StructuralPlaceDeclaration {
+                }]),
+                structural_places: std::sync::Arc::from([StructuralPlaceDeclaration {
                     id: regs_place,
                     kind: StructuralPlaceKind::Parameter { position: 0 },
-                }],
-                entry_claims: vec![],
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: vec![],
+                }]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             blocks: vec![block.clone()],
         };
@@ -821,11 +821,11 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: StructuralTypeCatalog::new(types.clone(), vec![]),
-                parameters: params,
-                structural_places: places,
-                entry_claims: vec![],
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: vec![],
+                parameters: params.into(),
+                structural_places: places.into(),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             blocks: vec![block],
         }

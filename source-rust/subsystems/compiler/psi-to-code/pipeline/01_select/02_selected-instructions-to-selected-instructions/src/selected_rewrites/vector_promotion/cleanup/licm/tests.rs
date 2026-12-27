@@ -187,14 +187,14 @@ fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: vec![].into(),
-                parameters: vec![
+                parameters: std::sync::Arc::from([
                     mk_param(place_ro, 0, StructuralAccess::SharedBorrow),
                     mk_param(place_rw, 1, StructuralAccess::MutableBorrow),
-                ],
-                structural_places: vec![],
-                entry_claims: vec![],
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: vec![],
+                ]),
+                structural_places: std::sync::Arc::from([]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             provenance: TerminalPsiProvenance {
                 operations: vec![],
@@ -411,11 +411,11 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: vec![].into(),
-                parameters: vec![param_ro],
-                structural_places: vec![],
-                entry_claims: vec![],
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: vec![],
+                parameters: std::sync::Arc::from([param_ro]),
+                structural_places: std::sync::Arc::from([]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             provenance: TerminalPsiProvenance {
                 operations: vec![],
@@ -915,11 +915,11 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
                 structural: Some(LegalizedStructuralContract {
                     result: None,
                     structural_types: vec![].into(),
-                    parameters: vec![param_ro.clone()],
-                    structural_places: vec![],
-                    entry_claims: vec![],
-                    block_entry_claims: Vec::new(),
-                    published_service_ceiling: vec![],
+                    parameters: std::sync::Arc::from([param_ro.clone()]),
+                    structural_places: std::sync::Arc::from([]),
+                    entry_claims: std::sync::Arc::from([]),
+                    block_entry_claims: std::sync::Arc::from([]),
+                    published_service_ceiling: std::sync::Arc::from([]),
                 }),
                 local_storage_slots: if spill_dup {
                     vec![selected_instructions::SelectedLocalStorageSlot {
@@ -1403,11 +1403,11 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
                 structural: Some(LegalizedStructuralContract {
                     result: None,
                     structural_types: vec![].into(),
-                    parameters: vec![param_mut.clone()],
-                    structural_places: vec![],
-                    entry_claims: vec![],
-                    block_entry_claims: Vec::new(),
-                    published_service_ceiling: vec![],
+                    parameters: std::sync::Arc::from([param_mut.clone()]),
+                    structural_places: std::sync::Arc::from([]),
+                    entry_claims: std::sync::Arc::from([]),
+                    block_entry_claims: std::sync::Arc::from([]),
+                    published_service_ceiling: std::sync::Arc::from([]),
                 }),
                 ..empty_contracts(MachineId::new(1).unwrap(), vregs)
             }),

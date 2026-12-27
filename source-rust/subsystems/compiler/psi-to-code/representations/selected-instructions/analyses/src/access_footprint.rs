@@ -1435,9 +1435,9 @@ mod tests {
             structural_types: Default::default(),
             parameters,
             structural_places,
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         }
     }
 

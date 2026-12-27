@@ -216,7 +216,7 @@ fn collect_structural_roots(
     dominance: &CfgDominance,
 ) -> DenseIdMap<PlaceId, StructuralRoot> {
     let mut roots = DenseIdMap::new();
-    for param in &contract.parameters {
+    for param in contract.parameters.iter() {
         if is_immutable_borrowed_or_view_parameter(&param.semantic, contract) {
             roots.insert(
                 param.semantic.place,
@@ -699,16 +699,28 @@ pub(super) fn eliminate_structural(
 
     // Update `structural_places` in the function's structural contract.
     if let Some(contract) = function.structural.as_mut() {
-        contract.structural_places.retain(|place_decl| {
-            !(matches!(place_decl.kind, StructuralPlaceKind::BlockParameter { .. })
-                && resolved.contains_key(&place_decl.id))
+        let needs_update = contract.structural_places.iter().any(|place_decl| {
+            matches!(place_decl.kind, StructuralPlaceKind::BlockParameter { .. })
+                && (resolved.contains_key(&place_decl.id)
+                    || renumbered_positions.contains_key(&place_decl.id))
         });
-        for place_decl in &mut contract.structural_places {
-            if let StructuralPlaceKind::BlockParameter { position, .. } = &mut place_decl.kind
-                && let Some(&new_pos) = renumbered_positions.get(&place_decl.id)
-            {
-                *position = new_pos;
+        if needs_update {
+            let mut updated_places = Vec::with_capacity(contract.structural_places.len());
+            for place_decl in contract.structural_places.iter() {
+                if matches!(place_decl.kind, StructuralPlaceKind::BlockParameter { .. })
+                    && resolved.contains_key(&place_decl.id)
+                {
+                    continue;
+                }
+                let mut next = *place_decl;
+                if let StructuralPlaceKind::BlockParameter { position, .. } = &mut next.kind
+                    && let Some(&new_pos) = renumbered_positions.get(&next.id)
+                {
+                    *position = new_pos;
+                }
+                updated_places.push(next);
             }
+            contract.structural_places = updated_places.into();
         }
     }
 

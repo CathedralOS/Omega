@@ -80,15 +80,15 @@ fn stage03_disjointness_accepts_exclusive_destination_and_distinct_sources() {
     let contract = LegalizedStructuralContract {
         result: None,
         structural_types: Default::default(),
-        structural_places: vec![structural_local(30, 1)],
-        parameters: vec![
+        structural_places: std::sync::Arc::from([structural_local(30, 1)]),
+        parameters: std::sync::Arc::from([
             structural_parameter(10, 0, 1, StructuralAccess::MutableBorrow),
             structural_parameter(20, 1, 1, StructuralAccess::SharedBorrow),
             structural_parameter(40, 2, 1, StructuralAccess::Owned),
-        ],
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        ]),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
     };
 
     assert!(has_exclusive_structural_parameter(Some(&contract)));
@@ -117,14 +117,14 @@ fn stage03_disjointness_fails_closed_on_missing_contract_aliasing_and_shared_dst
     let contract = LegalizedStructuralContract {
         result: None,
         structural_types: Default::default(),
-        structural_places: Vec::new(),
-        parameters: vec![
+        structural_places: std::sync::Arc::from([]),
+        parameters: std::sync::Arc::from([
             structural_parameter(10, 0, 2, StructuralAccess::MutableBorrow),
             structural_parameter(20, 1, 2, StructuralAccess::SharedBorrow),
-        ],
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        ]),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
     };
 
     // Empty sources fail closed.

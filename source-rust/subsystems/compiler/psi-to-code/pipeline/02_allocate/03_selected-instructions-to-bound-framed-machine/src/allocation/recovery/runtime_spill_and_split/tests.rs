@@ -3732,11 +3732,11 @@ fn entry_result_pointer_tracks_its_surviving_spill_instruction() {
                     reference_sources: Vec::new(),
                 }),
                 structural_types: Default::default(),
-                parameters: Vec::new(),
-                structural_places: Vec::new(),
-                entry_claims: Vec::new(),
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: Vec::new(),
+                parameters: std::sync::Arc::from([]),
+                structural_places: std::sync::Arc::from([]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             });
         selected_instructions::verify_selected_function_invariants(function).unwrap();
         let spilled = run_spill(&selected, pointer, &environment).unwrap();
@@ -7350,7 +7350,7 @@ fn shared_borrow(selected: &mut SelectedProgram, shared_place: PlaceId) {
     contracts.structural = Some(target_vocabulary::LegalizedStructuralContract {
         result: None,
         structural_types: Default::default(),
-        parameters: vec![target_vocabulary::LegalizedCallUnitParameter {
+        parameters: std::sync::Arc::from([target_vocabulary::LegalizedCallUnitParameter {
             semantic: terminal_psi::StructuralParameterDeclaration {
                 place: shared_place,
                 position: 0,
@@ -7373,11 +7373,11 @@ fn shared_borrow(selected: &mut SelectedProgram, shared_place: PlaceId) {
                     locations: Vec::new(),
                 },
             },
-        }],
-        structural_places: Vec::new(),
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        }]),
+        structural_places: std::sync::Arc::from([]),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
     });
 }
 
@@ -8104,7 +8104,7 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
         contracts.structural = Some(target_vocabulary::LegalizedStructuralContract {
             result: None,
             structural_types: Default::default(),
-            parameters: vec![target_vocabulary::LegalizedCallUnitParameter {
+            parameters: std::sync::Arc::from([target_vocabulary::LegalizedCallUnitParameter {
                 semantic: terminal_psi::StructuralParameterDeclaration {
                     place: shared_place,
                     position: 0,
@@ -8127,11 +8127,11 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
                         locations: Vec::new(),
                     },
                 },
-            }],
-            structural_places: Vec::new(),
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            }]),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         });
     };
 
@@ -8679,7 +8679,7 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
         contracts.structural = Some(target_vocabulary::LegalizedStructuralContract {
             result: None,
             structural_types: Default::default(),
-            parameters: vec![target_vocabulary::LegalizedCallUnitParameter {
+            parameters: std::sync::Arc::from([target_vocabulary::LegalizedCallUnitParameter {
                 semantic: terminal_psi::StructuralParameterDeclaration {
                     place: shared_place,
                     position: 0,
@@ -8702,11 +8702,11 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
                         locations: Vec::new(),
                     },
                 },
-            }],
-            structural_places: Vec::new(),
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            }]),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
         });
     };
 

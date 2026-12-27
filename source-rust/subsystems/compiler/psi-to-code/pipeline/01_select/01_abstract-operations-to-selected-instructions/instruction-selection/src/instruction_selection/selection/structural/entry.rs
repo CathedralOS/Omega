@@ -35,7 +35,7 @@ pub(crate) fn entry(
         let expected_frame_bytes = hardware_entry.hardware_frame_bytes();
         let mut saw_frame = false;
         let mut saw_ack = false;
-        for parameter in &signature.parameters {
+        for parameter in signature.parameters.iter() {
             let place = parameter.semantic.place;
             let used = crate::instruction_selection::selection::parameter_use::referent_used(
                 source, place,

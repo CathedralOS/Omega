@@ -333,20 +333,20 @@ pub fn encode_structural_contract(
         *cached_catalog = Some((function.structural_types.clone(), bytes[start..].to_vec()));
     }
     encode_len(bytes, function.parameters.len());
-    for parameter in &function.parameters {
+    for parameter in function.parameters.iter() {
         encode_structural_parameter(bytes, &parameter.semantic);
         encode_target_structural_parameter(bytes, &parameter.target);
     }
     encode_len(bytes, function.structural_places.len());
-    for place in &function.structural_places {
+    for place in function.structural_places.iter() {
         encode_structural_place(bytes, *place);
     }
     encode_len(bytes, function.entry_claims.len());
-    for claim in &function.entry_claims {
+    for claim in function.entry_claims.iter() {
         encode_entry_claim(bytes, claim);
     }
     encode_len(bytes, function.block_entry_claims.len());
-    for claim in &function.block_entry_claims {
+    for claim in function.block_entry_claims.iter() {
         encode_entry_claim(bytes, claim);
     }
     encode_ids(

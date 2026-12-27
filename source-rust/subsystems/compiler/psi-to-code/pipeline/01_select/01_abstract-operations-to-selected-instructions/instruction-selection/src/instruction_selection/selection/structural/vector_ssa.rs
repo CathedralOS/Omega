@@ -267,7 +267,7 @@ impl VectorSsaPlan {
             };
         let mut next_value_raw: u64 = 1;
         if let Some(structural) = source.structural.as_ref() {
-            for parameter in &structural.parameters {
+            for parameter in structural.parameters.iter() {
                 let _ = parameter;
             }
         }
@@ -978,7 +978,7 @@ impl VectorSsaPlan {
         if let Some(structural) = source.structural.as_ref()
             && let Some(entry_block_index) = source.block_index(source.entry_block)
         {
-            for parameter in &structural.parameters {
+            for parameter in structural.parameters.iter() {
                 let place = parameter.semantic.place;
                 if !block_admits_chunk(entry_block_index, 16) {
                     record_rejection(place, VectorMemoryReason::UnsupportedBlockVectorFeature);

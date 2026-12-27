@@ -454,7 +454,7 @@ pub(crate) fn select_with_descriptors(
     }
     let mut next_local_word = 0usize;
     if let Some(contract) = &function.structural {
-        for parameter in &contract.parameters {
+        for parameter in contract.parameters.iter() {
             let meta = match parameter.target.access {
                 StructuralAccess::SharedBorrow
                 | StructuralAccess::MutableBorrow

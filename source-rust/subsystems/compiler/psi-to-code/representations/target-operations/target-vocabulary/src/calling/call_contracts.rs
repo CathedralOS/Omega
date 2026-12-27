@@ -16,15 +16,34 @@ use terminal_psi::StructuralArgument;
 use terminal_psi::StructuralParameterDeclaration;
 use terminal_psi::StructuralPlaceDeclaration;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct LegalizedStructuralContract {
     pub result: Option<terminal_psi::StructuralResultDeclaration>,
     pub structural_types: structural_storage::structural_type_catalog::StructuralTypeCatalog,
-    pub parameters: Vec<LegalizedCallUnitParameter>,
-    pub structural_places: Vec<StructuralPlaceDeclaration>,
-    pub entry_claims: Vec<EntryClaim>,
-    pub block_entry_claims: Vec<EntryClaim>,
-    pub published_service_ceiling: Vec<ServiceId>,
+    pub parameters: std::sync::Arc<[LegalizedCallUnitParameter]>,
+    pub structural_places: std::sync::Arc<[StructuralPlaceDeclaration]>,
+    pub entry_claims: std::sync::Arc<[EntryClaim]>,
+    pub block_entry_claims: std::sync::Arc<[EntryClaim]>,
+    pub published_service_ceiling: std::sync::Arc<[ServiceId]>,
+}
+
+impl PartialEq for LegalizedStructuralContract {
+    fn eq(&self, other: &Self) -> bool {
+        self.result == other.result
+            && self.structural_types == other.structural_types
+            && (std::sync::Arc::ptr_eq(&self.parameters, &other.parameters)
+                || self.parameters == other.parameters)
+            && (std::sync::Arc::ptr_eq(&self.structural_places, &other.structural_places)
+                || self.structural_places == other.structural_places)
+            && (std::sync::Arc::ptr_eq(&self.entry_claims, &other.entry_claims)
+                || self.entry_claims == other.entry_claims)
+            && (std::sync::Arc::ptr_eq(&self.block_entry_claims, &other.block_entry_claims)
+                || self.block_entry_claims == other.block_entry_claims)
+            && (std::sync::Arc::ptr_eq(
+                &self.published_service_ceiling,
+                &other.published_service_ceiling,
+            ) || self.published_service_ceiling == other.published_service_ceiling)
+    }
 }
 
 impl LegalizedStructuralContract {

@@ -44,7 +44,7 @@ fn field_storage_access_retains_write_only_attenuation_and_rejects_widening() {
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: Vec::new().into(),
-                parameters: vec![LegalizedCallUnitParameter {
+                parameters: std::sync::Arc::from([LegalizedCallUnitParameter {
                     semantic: terminal_psi::StructuralParameterDeclaration {
                         place,
                         position: 0,
@@ -64,11 +64,11 @@ fn field_storage_access_retains_write_only_attenuation_and_rejects_widening() {
                         shape,
                         placement: call_plan.parameters[0].clone(),
                     },
-                }],
-                structural_places: Vec::new(),
-                entry_claims: Vec::new(),
-                block_entry_claims: Vec::new(),
-                published_service_ceiling: Vec::new(),
+                }]),
+                structural_places: std::sync::Arc::from([]),
+                entry_claims: std::sync::Arc::from([]),
+                block_entry_claims: std::sync::Arc::from([]),
+                published_service_ceiling: std::sync::Arc::from([]),
             }),
             entry_block: BlockId::new(1).unwrap(),
             blocks: Vec::new(),

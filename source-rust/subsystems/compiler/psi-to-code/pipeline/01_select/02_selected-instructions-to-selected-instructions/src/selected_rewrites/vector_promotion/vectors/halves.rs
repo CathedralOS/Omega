@@ -35,7 +35,7 @@ impl Copies {
         function
             .structural
             .iter()
-            .flat_map(|contract| &contract.parameters)
+            .flat_map(|contract| contract.parameters.iter())
             .filter_map(|parameter| {
                 (parameter.target.shape.byte_size == 64
                     && matches!(
