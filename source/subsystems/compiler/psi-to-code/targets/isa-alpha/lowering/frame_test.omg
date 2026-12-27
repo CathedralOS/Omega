@@ -11089,6 +11089,129 @@ public machine test_packed_128_bit_ops_on_alpha_vm()
     };
 }
 
+public machine test_element_view_register_overlap()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable program: |tape|::Tape;
+    mutable code: [u8; 2048];
+    program.writing = true;
+    program.const_tracking = true;
+    let descriptor: u64 = |tape|::FRAME_STACK_ORIGIN +% 64u64;
+    let data_start: u64 = |tape|::FRAME_STACK_ORIGIN +% 128u64;
+
+    // Cross the data and destination registers, then replace the descriptor
+    // in place with its middle two rows. Both words must come from the input.
+    |tape|::immediate(@mutable program, @mutable code[..], 12u8, descriptor);
+    |tape|::immediate(@mutable program, @mutable code[..], 11u8, data_start);
+    |tape|::immediate(@mutable program, @mutable code[..], 16u8, 4u64);
+    require_true(|element_views|::emit_element_view_establish(@mutable program, @mutable code[..], 12u8, 11u8, 16u8));
+    |tape|::immediate(@mutable program, @mutable code[..], 17u8, descriptor);
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOAD, 18u8, 17u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 18u8, data_start);
+    |tape|::immediate(@mutable program, @mutable code[..], 11u8, 1u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 13u8, 3u64);
+    require_true(|element_views|::emit_element_view_subslice(@mutable program, @mutable code[..], 17u8, 17u8, 11u8, 13u8, 16u64));
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOAD, 18u8, 17u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 18u8, data_start +% 16u64);
+    require_true(|element_views|::emit_element_view_length(@mutable program, @mutable code[..], 17u8, 18u8));
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 18u8, 2u64);
+
+    // Resolve row 1, field offset 2 and index 2 at stride 4. The index
+    // in R11 must survive both the bounds check and the field projection.
+    let steps: [|element_views|::AlphaPathStep; 2] = [
+        |element_views|::AlphaPathStep {
+            step_kind: |element_views|::ALPHA_PATH_STATIC_OFFSET,
+            static_offset: 2u64,
+            ..
+        },
+        |element_views|::AlphaPathStep {
+            step_kind: |element_views|::ALPHA_PATH_RUNTIME_INDEX,
+            index_reg: 11u8,
+            element_stride: 4u64,
+            ..
+        }
+    ];
+    |tape|::immediate(@mutable program, @mutable code[..], 13u8, descriptor);
+    |tape|::immediate(@mutable program, @mutable code[..], 9u8, 1u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 11u8, 2u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 5u8, 42u64);
+    require_true(|element_views|::emit_element_view_projected_write(@mutable program, @mutable code[..], 13u8, 9u8, 16u64, @steps[..], 1u8, 5u8, true));
+    |tape|::immediate(@mutable program, @mutable code[..], 18u8, data_start +% 42u64);
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 19u8, 42u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 9u8, 1u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 11u8, 2u64);
+    require_true(|element_views|::emit_element_view_projected_read(@mutable program, @mutable code[..], 17u8, 9u8, 16u64, @steps[..], 1u8, false, 11u8, true));
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 11u8, 42u64);
+    |tape|::byte(@mutable program, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable program, @mutable code[..], 11u8);
+    let empty: [u8; 0] = [];
+    transition program.length <= code.length {
+        false -> require_true(false),
+        true -> {
+            let outcome: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], program.length, @empty[..]);
+            require_true(outcome.halted && !outcome.trapped && outcome.exit_code == 42u64);
+        }
+    }
+}
+
+// Saving start in R13 used to overwrite the end in R13. An invalid
+// range then appeared to be empty, bypassing its bounds trap.
+public machine test_element_view_overlapping_range_traps()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable program: |tape|::Tape;
+    mutable code: [u8; 1024];
+    program.writing = true;
+    |tape|::immediate(@mutable program, @mutable code[..], 16u8, |tape|::FRAME_STACK_ORIGIN +% 64u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 17u8, |tape|::FRAME_STACK_ORIGIN +% 128u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 18u8, 4u64);
+    require_true(|element_views|::emit_element_view_establish(@mutable program, @mutable code[..], 16u8, 17u8, 18u8));
+    |tape|::immediate(@mutable program, @mutable code[..], 14u8, 1u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 13u8, 5u64);
+    require_true(|element_views|::emit_element_view_subslice(@mutable program, @mutable code[..], 16u8, 16u8, 14u8, 13u8, 1u64));
+    expect_trap(@mutable program, @mutable code[..]);
+
+    program.length = 0u64;
+    |tape|::immediate(@mutable program, @mutable code[..], 16u8, |tape|::FRAME_STACK_ORIGIN +% 64u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 17u8, |tape|::FRAME_STACK_ORIGIN +% 128u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 14u8, 2u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 13u8, 1u64);
+    require_true(|element_views|::emit_element_view_establish_representation(
+        @mutable program,
+        @mutable code[..],
+        16u8,
+        17u8,
+        |element_views|::ALPHA_VIEW_REGION_REPRESENTATION_BYTES,
+        14u8,
+        13u8,
+        8u64,
+        1u64
+    ));
+    expect_trap(@mutable program, @mutable code[..]);
+
+    machine expect_trap(
+        target: @mutable |tape|::Tape,
+        output: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        |tape|::byte(target, output, |tape|::HALT);
+        |tape|::byte(target, output, 0u8);
+        let empty: [u8; 0] = [];
+        let size: u64 = target.length;
+        transition size <= output.length {
+            false -> require_true(false),
+            true -> {
+                let outcome: AlphaFullRunOutcome = eval_alpha_full_tape(@output[..], size, @empty[..]);
+                require_true(outcome.trapped && !outcome.halted);
+            }
+        }
+    }
+}
+
 public machine test_element_view_ops_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
