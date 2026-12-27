@@ -147,7 +147,7 @@ impl BoundaryApplicationRealizationCompanion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalBoundaryApplicationRealizations {
     terminal_psi: terminal_psi::TerminalPsiIdentity,
-    rows: Vec<BoundaryApplicationRealizationCompanion>,
+    rows: std::sync::Arc<[BoundaryApplicationRealizationCompanion]>,
 }
 
 impl TerminalBoundaryApplicationRealizations {
@@ -174,7 +174,7 @@ impl TerminalBoundaryApplicationRealizations {
         }
         Ok(Self {
             terminal_psi: demands.terminal_psi(),
-            rows,
+            rows: rows.into(),
         })
     }
 

@@ -142,8 +142,8 @@ impl OptimizedOperatorOccurrence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeOptimizationProjection {
     terminal: TerminalPsiIdentity, // Terminal Psi identity shared by every retained occurrence.
-    operator_occurrences: Vec<OptimizedOperatorOccurrence>, // Surviving D29 operator occurrences; must be unique.
-    boundary_occurrences: Vec<OptimizedBoundaryOccurrence>, // Surviving boundary occurrences; must be unique.
+    operator_occurrences: std::sync::Arc<[OptimizedOperatorOccurrence]>, // Surviving D29 operator occurrences; must be unique.
+    boundary_occurrences: std::sync::Arc<[OptimizedBoundaryOccurrence]>, // Surviving boundary occurrences; must be unique.
     identity: NativeOptimizationProjectionIdentity, // Canonical commitment over authority, coverage, and both rosters.
 }
 
@@ -876,8 +876,8 @@ fn native_optimization_projection(
 ) -> NativeOptimizationProjection {
     NativeOptimizationProjection {
         terminal,
-        operator_occurrences,
-        boundary_occurrences,
+        operator_occurrences: operator_occurrences.into(),
+        boundary_occurrences: boundary_occurrences.into(),
         identity,
     }
 }
