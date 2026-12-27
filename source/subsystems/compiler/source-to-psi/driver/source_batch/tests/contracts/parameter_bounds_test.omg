@@ -2364,6 +2364,116 @@ public machine test_parameter_bounds_cross_multiple_dominating_branches()
     };
 }
 
+public machine test_parameter_chains_end_at_guarded_constant_limits()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move owned;
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8; 8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= 8u64 requires !enabled || middle <= upper requires !enabled || position < middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8; 8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper < 8u64 requires !enabled || middle <= upper requires !enabled || position <= middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8; 8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || middle <= upper requires !enabled || position < middle { transition { !enabled -> 0, upper > 8u64 -> 0, _ -> bytes[position] } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8; 8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper < 9u64 requires !enabled || middle <= upper requires !enabled || position < middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8; 8], position: u64, middle: u64, upper: @[u8]) -> u8 requires !enabled || upper.length <= 8u64 requires !enabled || middle <= upper.length requires !enabled || position < middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8; 8], position: u64, middle: u64, upper: u64) -> u8 requires enabled || upper <= 8u64 requires enabled || middle <= upper requires enabled || position < middle { match enabled { false -> bytes[position], true -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8; 8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= 9u64 requires !enabled || middle <= upper requires !enabled || position < middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8; 8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper < 9u64 requires !enabled || middle <= upper requires !enabled || position <= middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8; 8], position: u64, middle: u64, upper: u64) -> u8 requires enabled || upper <= 8u64 requires !enabled || middle <= upper requires !enabled || position < middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8; 8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= 8u64 requires !enabled || middle >= upper requires !enabled || position < middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8; 8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper >= 8u64 requires !enabled || middle <= upper requires !enabled || position < middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8; 8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= 8u64 requires !enabled || middle <= upper requires !enabled || position <= middle { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= 8u64 requires !enabled || middle <= upper requires !enabled || position < middle requires 8u64 <= bytes.length { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= 8u64 requires !enabled || middle <= upper requires !enabled || position < middle requires !enabled || 8u64 <= bytes.length { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= 8u64 requires !enabled || middle <= upper requires !enabled || position < middle { transition { !enabled -> 0, bytes.length < 8u64 -> 0, _ -> bytes[position] } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= 8u64 requires !enabled || middle <= upper requires !enabled || position <= middle requires 8u64 <= bytes.length { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, other: @[u8], bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= 8u64 requires !enabled || middle <= upper requires !enabled || position < middle requires 8u64 <= other.length { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= 8u64 requires !enabled || middle <= upper requires !enabled || position < middle requires enabled || 8u64 <= bytes.length { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(enabled: bool8, bytes: @[u8], position: u64, middle: u64, upper: u64) -> u8 requires !enabled || upper <= 8u64 requires !enabled || middle <= upper requires !enabled || position < middle requires 7u64 <= bytes.length { match enabled { true -> bytes[position], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
+}
+
 public machine test_subtraction_follows_ordered_parameter_chains()
     satisfies ParameterBoundsTests::run
     crashes? Trap {

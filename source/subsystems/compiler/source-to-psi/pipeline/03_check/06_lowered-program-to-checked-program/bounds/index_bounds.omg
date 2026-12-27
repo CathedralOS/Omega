@@ -2088,7 +2088,19 @@ machine check_index_bounds(
                     };
                     // Last valid start is length - width. Subtract before
                     // comparing so even u64::MAX cannot wrap into the view.
-                    let bounded: bool8 = width > 0 && length.minimum >= (width as i128) && |integer_bounds|::within_extent(index, minimum - width + 1);
+                    let bounded: bool8 = within_observed_extent(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        machine_idx,
+                        block_local_slot,
+                        collection_val,
+                        canonical_index,
+                        index,
+                        minimum,
+                        width
+                    );
                     // Retain the exact operands when the contract or arithmetic proves a
                     // relation to the live length beyond its static minimum.
                     let relative: bool8 = width == 1 && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, canonical_index)
@@ -2296,7 +2308,19 @@ machine minuend_in_bounds(
                 true -> |cverdict|::value_range_at(verdict, slot),
                 false -> |branch_bounds|::operand(program, facts, verdict, minuend_val).range
             };
-            let bounded: bool8 = width > 0u64 && minimum >= width && |integer_bounds|::within_extent(idx_iv, minimum - width + 1u64);
+            let bounded: bool8 = within_observed_extent(
+                program,
+                facts,
+                workspace,
+                verdict,
+                machine_idx,
+                block_local_slot,
+                collection_val,
+                minuend_val,
+                idx_iv,
+                minimum,
+                width
+            );
             let relative: bool8 = width == 1u64 && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, minuend_val)
                 || midpoint_below(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, true, minuend_val) || index_proved_below_length(
                 program,
@@ -2328,6 +2352,48 @@ machine minuend_in_bounds(
                 minuend_val,
                 width
             ))
+        }
+    }
+}
+
+// A slice's observed minimum can give the same constant endpoint as a
+// fixed array. Use only the extent already proved at this access.
+machine within_observed_extent(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    block: u64,
+    collection: u32,
+    index: u32,
+    range: |cverdict|::Interval,
+    minimum: u64,
+    width: u64
+) -> bool8
+    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+{
+    let receiver: u64 = collection as u64;
+    let value: u64 = index as u64;
+    transition {
+        width == 0u64 || minimum < width -> false,
+        |integer_bounds|::within_extent(range, minimum - width + 1u64) -> true,
+        width != 1u64 || receiver == 0u64 || receiver > program.insts.length || value == 0u64 || value > program.insts.length -> false,
+        |lpir|::insts_at(program, value - 1u64).type_id != |lowered_types|::TYPE_U64 -> false,
+        _ -> {
+            let declared: |cverdict|::Interval = declared_length(facts, |lpir|::insts_at(program, receiver - 1u64).type_id as u32);
+            let dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+            // The declared capacity is handled by guarded_index_below_length.
+            declared.known && declared.minimum < (minimum as i128) && |order_proof|::below(
+                program,
+                machine_idx,
+                |lowered_types|::TYPE_U64,
+                |branch_bounds|::affine_operand(program, facts, verdict, index),
+                |order_proof|::Limit::Constant { maximum: minimum },
+                |check_workspace|::branches_slice(workspace),
+                @dominators.positive,
+                @dominators.negative
+            )
         }
     }
 }
