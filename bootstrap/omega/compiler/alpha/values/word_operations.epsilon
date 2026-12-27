@@ -716,20 +716,20 @@ machine OmegaScalarCompiler::emit_rt_sub128(@mutable self, entry: i32) -> i32 {
         (self.tape.emit_ret() == 1);
 }
 
-// Emit unsigned hi32(src) -> dst using r218=2^63, r219=2^32, r220=0, r221=2^31.
-machine OmegaScalarCompiler::emit_u64_hi32(@mutable self, dst: i32, src: i32) -> i32 {
-    let neg: i32 = self.tape.new_label();
-    let done: i32 = self.tape.new_label();
-    return (neg >= 0) && (done >= 0) &&
-        (self.tape.emit_rr(2, dst, src) == 1) &&
-        (self.tape.emit_rrx_label(15, dst, 220, neg) == 1) &&
-        (self.tape.emit_rr(6, dst, 219) == 1) &&
-        (self.tape.emit_jump_label(12, done) == 1) &&
-        (self.tape.define_label(neg) == 1) &&
-        (self.tape.emit_rr(3, dst, 218) == 1) &&
-        (self.tape.emit_rr(6, dst, 219) == 1) &&
-        (self.tape.emit_rr(3, dst, 221) == 1) &&
-        (self.tape.define_label(done) == 1);
+// Extract the high 32 bits using r218=2^63, r219=2^32, r220=0, r221=2^31.
+machine OmegaScalarCompiler::emit_u64_hi32(@mutable self, destination_register: i32, source_register: i32) -> i32 {
+    let negative_branch_label: i32 = self.tape.new_label();
+    let completion_label: i32 = self.tape.new_label();
+    return (negative_branch_label >= 0) && (completion_label >= 0) &&
+        (self.tape.emit_rr(2, destination_register, source_register) == 1) &&
+        (self.tape.emit_rrx_label(15, destination_register, 220, negative_branch_label) == 1) &&
+        (self.tape.emit_rr(6, destination_register, 219) == 1) &&
+        (self.tape.emit_jump_label(12, completion_label) == 1) &&
+        (self.tape.define_label(negative_branch_label) == 1) &&
+        (self.tape.emit_rr(3, destination_register, 218) == 1) &&
+        (self.tape.emit_rr(6, destination_register, 219) == 1) &&
+        (self.tape.emit_rr(3, destination_register, 221) == 1) &&
+        (self.tape.define_label(completion_label) == 1);
 }
 
 // Inputs: r0 = &a, r2 = &b, r1 = &dst. Output: dst = a * b (mod 2^128), r0 = dst.
@@ -885,16 +885,16 @@ machine OmegaScalarCompiler::emit_abs128_pair(@mutable self, lo_reg: i32, hi_reg
     }
 }
 
-machine OmegaScalarCompiler::emit_reg_sign_bit(@mutable self, dst: i32, src: i32) -> i32 {
-    let is_neg: i32 = self.tape.new_label();
-    let done: i32 = self.tape.new_label();
-    return (is_neg >= 0) && (done >= 0) &&
-        (self.tape.emit_rrx_label(15, src, 220, is_neg) == 1) &&
-        (self.tape.emit_rr(2, dst, 220) == 1) &&
-        (self.tape.emit_jump_label(12, done) == 1) &&
-        (self.tape.define_label(is_neg) == 1) &&
-        (self.tape.emit_rr(2, dst, 219) == 1) &&
-        (self.tape.define_label(done) == 1);
+machine OmegaScalarCompiler::emit_reg_sign_bit(@mutable self, destination_register: i32, source_register: i32) -> i32 {
+    let negative_branch_label: i32 = self.tape.new_label();
+    let completion_label: i32 = self.tape.new_label();
+    return (negative_branch_label >= 0) && (completion_label >= 0) &&
+        (self.tape.emit_rrx_label(15, source_register, 220, negative_branch_label) == 1) &&
+        (self.tape.emit_rr(2, destination_register, 220) == 1) &&
+        (self.tape.emit_jump_label(12, completion_label) == 1) &&
+        (self.tape.define_label(negative_branch_label) == 1) &&
+        (self.tape.emit_rr(2, destination_register, 219) == 1) &&
+        (self.tape.define_label(completion_label) == 1);
 }
 
 machine OmegaScalarCompiler::emit_sdiv128_shift_a(@mutable self) -> i32 {
