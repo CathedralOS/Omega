@@ -5582,11 +5582,163 @@ machine close_split_block(
     outcome
 }
 
+machine count_arg_slice_vreg_uses(
+    arg_values: @[u32],
+    arg_count_pool: u64,
+    span: |abstract_ir|::CallArgumentSpan,
+    target: u64,
+    offset: u64,
+    remaining: u64,
+    count: u64
+) -> u64
+    requires target <= 4294967295u64
+    terminates by remaining
+{
+    let start: u64 = span.start as u64;
+    let total: u64 = span.count as u64;
+    let valid_span: bool8 = |abstract_ir|::contains_argument_slice(arg_values, arg_count_pool, span) && start <= arg_values.length && total <= arg_values.length - start;
+    let outcome: u64 = match {
+        count >= 2u64 -> 2u64,
+        remaining == 0u64 || offset >= total -> count,
+        !valid_span -> 2u64,
+        offset >= arg_values.length || start >= arg_values.length - offset -> 2u64,
+        _ -> {
+            let entry_index: u64 = start + offset;
+            let next_count: u64 = match entry_index < arg_values.length && (arg_values[entry_index] as u64) == target {
+                true -> count + 1u64,
+                false -> count
+            };
+            count_arg_slice_vreg_uses(arg_values, arg_count_pool, span, target, offset + 1u64, remaining - 1u64, next_count)
+        }
+    };
+    outcome
+}
+
+machine count_ops_vreg_uses(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    arg_count_pool: u64,
+    op_cursor: u64,
+    op_end: u64,
+    target: u64,
+    count: u64
+) -> u64
+    requires target <= 4294967295u64
+    requires op_cursor <= op_end && op_end <= operations.length
+    terminates by op_end - op_cursor
+{
+    let outcome: u64 = match {
+        count >= 2u64 -> 2u64,
+        op_cursor >= op_end -> count,
+        _ -> {
+            let op: @|abstract_ir|::AbstractOperationEntry = @operations[op_cursor];
+            let after_left: u64 = match op.left_value_id == target {
+                true -> count + 1u64,
+                false -> count
+            };
+            let after_right: u64 = match after_left < 2u64 && op.right_value_id == target {
+                true -> after_left + 1u64,
+                false -> after_left
+            };
+            let is_call: bool8 = op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
+            let after_args: u64 = match after_right < 2u64 && is_call {
+                true -> count_arg_slice_vreg_uses(arg_values, arg_count_pool, op.arguments, target, 0u64, op.arguments.count as u64, after_right),
+                false -> after_right
+            };
+            count_ops_vreg_uses(operations, arg_values, arg_count_pool, op_cursor + 1u64, op_end, target, after_args)
+        }
+    };
+    outcome
+}
+
+machine count_guard_vreg_uses(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    arg_count_pool: u64,
+    blocks_start: u64,
+    blocks_len: u64,
+    offset: u64,
+    target: u64,
+    count: u64
+) -> u64
+    requires target <= 4294967295u64
+    requires blocks_start <=
+    blocks.length && blocks_start <= terminators.length && blocks_len <=
+    blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start && offset <= blocks_len
+    terminates by blocks_len - offset
+{
+    let outcome: u64 = match {
+        count >= 2u64 -> 2u64,
+        offset >= blocks_len -> count,
+        _ -> {
+            let blk_idx: u64 = blocks_start + offset;
+            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blk_idx];
+            let term: @|abstract_ir|::AbstractTerminatorEntry = @terminators[blk_idx];
+            let ops_start: u64 = blk.operations_start as u64;
+            let ops_len: u64 = blk.operations_len as u64;
+            let has_edges: bool8 = term.scalar_edges.taken.count > 0u32 || term.scalar_edges.other.count > 0u32;
+            match has_edges || ops_start > operations.length || ops_len > operations.length - ops_start {
+                true -> 2u64,
+                false -> {
+                    let after_ops: u64 = count_ops_vreg_uses(operations, arg_values, arg_count_pool, ops_start, ops_start + ops_len, target, count);
+                    let tk: u8 = term.terminator_kind;
+                    let after_term: u64 = match {
+                        after_ops >= 2u64 -> 2u64,
+                        tk == |abstract_ir|::ADMIT_TERM_BRANCH ->
+                            match (term.value_id as u64) == target {
+                                true -> after_ops + 1u64,
+                                false -> after_ops
+                            },
+                        tk == |abstract_ir|::ADMIT_TERM_RETURN_VALUE -> {
+                            let after_ret_val: u64 = match (term.value_id as u64) == target {
+                                true -> after_ops + 1u64,
+                                false -> after_ops
+                            };
+                            match after_ret_val < 2u64 && term.returned_fields.count > 0u32 {
+                                true ->
+                                    count_arg_slice_vreg_uses(
+                                        arg_values,
+                                        arg_count_pool,
+                                        term.returned_fields,
+                                        target,
+                                        0u64,
+                                        term.returned_fields.count as u64,
+                                        after_ret_val
+                                    ),
+                                false -> after_ret_val
+                            }
+                        },
+                        tk == |abstract_ir|::ADMIT_TERM_RETURN_UNIT || tk == |abstract_ir|::ADMIT_TERM_JUMP || tk == |abstract_ir|::ADMIT_TERM_CRASH ->
+                            after_ops,
+                        _ -> 2u64
+                    };
+                    count_guard_vreg_uses(
+                        blocks,
+                        terminators,
+                        operations,
+                        arg_values,
+                        arg_count_pool,
+                        blocks_start,
+                        blocks_len,
+                        offset + 1u64,
+                        target,
+                        after_term
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine emit_guard_terminator(
     record_rows: @mutable [|record|::Field],
     term: @|abstract_ir|::AbstractTerminatorEntry,
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
     blocks_start: u64,
     blocks_len: u64,
     base_blk_id: u64,
@@ -5615,6 +5767,7 @@ machine emit_guard_terminator(
     fact_count: u64,
     active: @ActiveBlockCursor,
     state: @mutable BlockSelectionState,
+    scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -5768,18 +5921,130 @@ machine emit_guard_terminator(
                                 true -> cont_blk_id,
                                 false -> base_blk_id +| f_res
                             };
+                            let raw_cond: u64 = term.value_id as u64;
+                            let cond_vreg: u64 = resolve_frame_vreg(raw_cond, vreg_base, args, ret);
                             let br: |selected_ir|::SelectedTerminatorEntry = |selected_ir|::SelectedTerminatorEntry {
                                 terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-                                condition_vreg: resolve_frame_vreg(term.value_id as u64, vreg_base, args, ret),
+                                condition_vreg: cond_vreg,
                                 branch_condition_kind: |branch_fuse|::TERM_COND_NONZERO,
                                 taken_target_block: t_blk,
                                 fallthrough_target_block: f_blk,
                                 inverted_condition_code: 0u8,
                                 ..
                             };
+                            let block_start: u64 = active.inst_start;
+                            let block_len: u64 = match block_start <= out_selected.instruction_count {
+                                true -> out_selected.instruction_count - block_start,
+                                false -> 0u64
+                            };
+                            let allow_branch_fuse: bool8 = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
+                            let is_direct_ret_cond: bool8 = (ret.mode >= 1u8 && raw_cond == ret.ret_0) || (ret.mode >= 2u8 && raw_cond == ret.ret_1);
+                            let eligible_fuse: bool8 = kind == |abstract_ir|::ADMIT_TERM_BRANCH && t_raw < blocks_len && f_raw < blocks_len && allow_branch_fuse
+                                && out_selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA && block_start <= out_selected.instruction_count
+                                && block_len > 0u64 && block_len < 63u64 && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
+                                && cond_vreg < MAX_TRACKED_VREGS && raw_cond != 0u64 && raw_cond <= 4294967295u64 && !|acyclic_inline|::is_parameter(
+                                raw_cond,
+                                args.count
+                            ) && !is_direct_ret_cond;
+                            let chosen_term: |selected_ir|::SelectedTerminatorEntry = match eligible_fuse {
+                                false -> br,
+                                true -> {
+                                    let last_idx: u64 = block_start + (block_len - 1u64);
+                                    let last_is_cond_mat: bool8 = last_idx < si_instructions.length && si_instructions[last_idx].opcode == |selected_ir|::SEL_OP_MAT_BOOL
+                                        && (si_instructions[last_idx].destination_vreg as u64) == cond_vreg;
+                                    match last_is_cond_mat && count_guard_vreg_uses(
+                                            blocks,
+                                            terminators,
+                                            operations,
+                                            arg_values,
+                                            arg_count_pool,
+                                            blocks_start,
+                                            blocks_len,
+                                            0u64,
+                                            raw_cond,
+                                            0u64
+                                        ) == 1u64 {
+                                        false -> br,
+                                        true -> {
+                                            fill_branch_nodes(
+                                                out_selected,
+                                                block_start,
+                                                0u64,
+                                                block_len,
+                                                scratch,
+                                                si_functions,
+                                                si_blocks,
+                                                si_instructions,
+                                                si_terminators,
+                                                si_trapping,
+                                                si_arg_vregs,
+                                                si_arg_param_bits
+                                            );
+                                            scratch.branch_nodes[block_len] = |branch_fuse|::InstNode {
+                                                kind: |branch_fuse|::OP_COMPARE_I64_ZERO,
+                                                src0: cond_vreg,
+                                                src1: 0u64,
+                                                dst: 0u64,
+                                                imm_value: 0u64,
+                                                has_fixed_or_tied: false,
+                                                has_obligations: false,
+                                                has_mem_access: false,
+                                                dst_is_inst_origin: false
+                                            };
+                                            let saved_use_count: u64 = b_use_counts[cond_vreg];
+                                            b_use_counts[cond_vreg] = 1u64;
+                                            let fused: |branch_fuse|::FuseResult = |branch_fuse|::fuse_materialized_boolean_branch(
+                                                @mutable scratch.branch_nodes[..],
+                                                block_len + 1u64,
+                                                @b_use_counts[..],
+                                                |branch_fuse|::TERM_COND_NONZERO,
+                                                true,
+                                                t_blk,
+                                                f_blk,
+                                                |branch_fuse|::NO_INDEX
+                                            );
+                                            b_use_counts[cond_vreg] = saved_use_count;
+                                            let edits_compare: bool8 = fused.swapped_cmp || fused.bumped_imm;
+                                            match fused.fused && |branch_fuse|::is_conditional_branch(fused.new_term_kind) && fused.new_len <= block_len
+                                                    && (!edits_compare || fused.new_len > 0u64) {
+                                                false -> br,
+                                                true -> {
+                                                    match edits_compare && fused.new_len > 0u64 {
+                                                        true -> {
+                                                            let cmp_offset: u64 = fused.new_len - 1u64;
+                                                            let cmp_node: |branch_fuse|::InstNode = scratch.branch_nodes[cmp_offset];
+                                                            match cmp_node.src0 < MAX_TRACKED_VREGS && cmp_node.src1 < MAX_TRACKED_VREGS && cmp_offset < si_instructions.length
+                                                                    && block_start < si_instructions.length - cmp_offset {
+                                                                true -> {
+                                                                    si_instructions[block_start + cmp_offset].source_left_vreg = (cmp_node.src0) as u16;
+                                                                    si_instructions[block_start + cmp_offset].source_right_vreg = (cmp_node.src1) as u16;
+                                                                    si_instructions[block_start + cmp_offset].immediate_value = cmp_node.imm_value;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    out_selected.branch_fusions = saturating_inc_u64(out_selected.branch_fusions);
+                                                    out_selected.instruction_count = block_start + fused.new_len;
+                                                    |selected_ir|::SelectedTerminatorEntry {
+                                                        high_result_vreg: 0u64,
+                                                        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+                                                        condition_vreg: 0u64,
+                                                        branch_condition_kind: fused.new_term_kind,
+                                                        taken_target_block: fused.taken_target,
+                                                        fallthrough_target_block: fused.fallthrough_target,
+                                                        inverted_condition_code: 0u8
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
                             match kind == |abstract_ir|::ADMIT_TERM_BRANCH && t_raw < blocks_len && f_raw < blocks_len && close_split_block(
                                     active,
-                                    br,
+                                    chosen_term,
                                     out_selected,
                                     si_blocks,
                                     si_terminators
@@ -6213,6 +6478,7 @@ machine emit_guard_leaf_blocks(
     start_depth: u64,
     offset: u64,
     state: @mutable BlockSelectionState,
+    scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -6278,6 +6544,7 @@ machine emit_guard_leaf_blocks(
                         start_depth,
                         offset + 1u64,
                         state,
+                        scratch,
                         out_selected,
                         si_functions,
                         si_blocks,
@@ -6359,6 +6626,7 @@ machine emit_guard_leaf_blocks(
                                         term,
                                         blocks,
                                         terminators,
+                                        operations,
                                         plan.blocks_start,
                                         plan.blocks_len,
                                         base_blk_id,
@@ -6387,6 +6655,7 @@ machine emit_guard_leaf_blocks(
                                         fact_count,
                                         @cur,
                                         state,
+                                        scratch,
                                         out_selected,
                                         si_functions,
                                         si_blocks,
@@ -6434,6 +6703,7 @@ machine emit_guard_leaf_blocks(
                                                 start_depth,
                                                 offset + 1u64,
                                                 state,
+                                                scratch,
                                                 out_selected,
                                                 si_functions,
                                                 si_blocks,
@@ -6487,6 +6757,7 @@ machine emit_guard_outer_block_ops(
     end: u64,
     active: @mutable ActiveBlockCursor,
     state: @mutable BlockSelectionState,
+    scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -6547,6 +6818,7 @@ machine emit_guard_outer_block_ops(
                         raw_op,
                         active,
                         state,
+                        scratch,
                         out_selected,
                         si_functions,
                         si_blocks,
@@ -6627,6 +6899,7 @@ machine emit_guard_outer_block_ops(
                         end,
                         active,
                         state,
+                        scratch,
                         out_selected,
                         si_functions,
                         si_blocks,
@@ -6673,6 +6946,7 @@ machine emit_guard_outer_nested_call(
     raw_op: @|abstract_ir|::AbstractOperationEntry,
     active: @mutable ActiveBlockCursor,
     state: @mutable BlockSelectionState,
+    scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -6878,6 +7152,7 @@ machine emit_guard_outer_nested_call(
                                 2u64,
                                 0u64,
                                 state,
+                                scratch,
                                 out_selected,
                                 si_functions,
                                 si_blocks,
@@ -6933,6 +7208,7 @@ machine emit_guard_outer_blocks(
     cont_blk_id: u64,
     offset: u64,
     state: @mutable BlockSelectionState,
+    scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -6997,6 +7273,7 @@ machine emit_guard_outer_blocks(
                         cont_blk_id,
                         offset + 1u64,
                         state,
+                        scratch,
                         out_selected,
                         si_functions,
                         si_blocks,
@@ -7057,6 +7334,7 @@ machine emit_guard_outer_blocks(
                                 ops_s + ops_l,
                                 @mutable cur,
                                 state,
+                                scratch,
                                 out_selected,
                                 si_functions,
                                 si_blocks,
@@ -7078,6 +7356,7 @@ machine emit_guard_outer_blocks(
                                         term,
                                         blocks,
                                         terminators,
+                                        operations,
                                         plan.blocks_start,
                                         plan.blocks_len,
                                         base_blk_id,
@@ -7106,6 +7385,7 @@ machine emit_guard_outer_blocks(
                                         fact_count,
                                         @cur,
                                         state,
+                                        scratch,
                                         out_selected,
                                         si_functions,
                                         si_blocks,
@@ -7152,6 +7432,7 @@ machine emit_guard_outer_blocks(
                                                 cont_blk_id,
                                                 offset + 1u64,
                                                 state,
+                                                scratch,
                                                 out_selected,
                                                 si_functions,
                                                 si_blocks,
@@ -7201,6 +7482,7 @@ machine emit_guard_branch_callee(
     plan: @|acyclic_inline|::GuardBranchInlinePlan,
     active: @mutable ActiveBlockCursor,
     state: @mutable BlockSelectionState,
+    scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -7325,6 +7607,7 @@ machine emit_guard_branch_callee(
                 cont_blk,
                 0u64,
                 state,
+                scratch,
                 out_selected,
                 si_functions,
                 si_blocks,
@@ -7370,6 +7653,7 @@ machine select_block_operations_loop(
     caller_ops_len: u64,
     active_block: @mutable ActiveBlockCursor,
     state: @mutable BlockSelectionState,
+    scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -7448,6 +7732,7 @@ machine select_block_operations_loop(
                         @gplan,
                         active_block,
                         state,
+                        scratch,
                         out_selected,
                         si_functions,
                         si_blocks,
@@ -7525,6 +7810,7 @@ machine select_block_operations_loop(
                         caller_ops_len,
                         active_block,
                         state,
+                        scratch,
                         out_selected,
                         si_functions,
                         si_blocks,
@@ -9361,6 +9647,7 @@ machine select_single_block(
                         ops_len,
                         @mutable active_block,
                         state,
+                        scratch,
                         out_selected,
                         si_functions,
                         si_blocks,
