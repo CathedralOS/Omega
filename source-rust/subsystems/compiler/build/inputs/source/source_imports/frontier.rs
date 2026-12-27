@@ -866,7 +866,8 @@ impl SourceStorage {
             .unwrap_or_else(|error| error.into_inner());
         let mut owner_expanded = vec![false; owner_preps.len()];
         let mut newly_expanded = Vec::new();
-        let mut slow_paths: Vec<(usize, &PathBuf, source_provenance::DependencyScope)> = Vec::new();
+        let mut uncached_owners: Vec<(usize, &PathBuf, source_provenance::DependencyScope)> =
+            Vec::new();
         for ((path, scope), maybe_prep) in frontier.iter().zip(path_prep_indices) {
             let Some(prep_index) = maybe_prep else {
                 continue;
@@ -896,11 +897,11 @@ impl SourceStorage {
                     continue;
                 }
             }
-            slow_paths.push((prep_index, path, *scope));
+            uncached_owners.push((prep_index, path, *scope));
         }
         drop(shared_guard);
 
-        for (prep_index, path, scope) in slow_paths {
+        for (prep_index, path, scope) in uncached_owners {
             if owner_expanded[prep_index] {
                 continue;
             }

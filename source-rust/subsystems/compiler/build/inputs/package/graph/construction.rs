@@ -608,7 +608,27 @@ struct CompatibleNestedEntry {
     compatible: bool,
 }
 
-const MAX_COMPATIBLE_NESTED_CACHE: usize = 4096;
+struct CompatibleNestedCache {
+    entries: Vec<CompatibleNestedEntry>,
+    sweep_threshold: usize,
+}
+
+impl CompatibleNestedCache {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            sweep_threshold: 64,
+        }
+    }
+
+    fn sweep_dead_entries_if_needed(&mut self) {
+        if self.entries.len() >= self.sweep_threshold {
+            self.entries
+                .retain(|entry| entry.parent.strong_count() > 0 && entry.child.strong_count() > 0);
+            self.sweep_threshold = self.entries.len().saturating_mul(2).max(64);
+        }
+    }
+}
 
 /// Memoizes `compatible_nested_capture` across repeated `PackageCompilationInputs::new`
 /// calls within one process using ABA-free `Weak<CapturedSourceTree>` guards (a live
@@ -619,16 +639,17 @@ fn compatible_nested_capture_cached(
     relative: &Path,
     child: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
 ) -> bool {
-    static CACHE: std::sync::OnceLock<std::sync::RwLock<Vec<CompatibleNestedEntry>>> =
+    static CACHE: std::sync::OnceLock<std::sync::RwLock<CompatibleNestedCache>> =
         std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(|| std::sync::RwLock::new(Vec::new()));
+    let cache = CACHE.get_or_init(|| std::sync::RwLock::new(CompatibleNestedCache::new()));
     let parent_ptr = Arc::as_ptr(parent) as usize;
     let child_ptr = Arc::as_ptr(child) as usize;
     {
         let guard = cache.read().unwrap_or_else(|error| error.into_inner());
         let start = guard
+            .entries
             .partition_point(|entry| (entry.parent_ptr, entry.child_ptr) < (parent_ptr, child_ptr));
-        for entry in &guard[start..] {
+        for entry in &guard.entries[start..] {
             if entry.parent_ptr != parent_ptr || entry.child_ptr != child_ptr {
                 break;
             }
@@ -642,15 +663,11 @@ fn compatible_nested_capture_cached(
     }
     let compatible = compatible_nested_capture(parent, relative, child);
     let mut guard = cache.write().unwrap_or_else(|error| error.into_inner());
-    if guard.len() >= MAX_COMPATIBLE_NESTED_CACHE {
-        guard.retain(|entry| entry.parent.strong_count() > 0 && entry.child.strong_count() > 0);
-        if guard.len() >= MAX_COMPATIBLE_NESTED_CACHE {
-            guard.clear();
-        }
-    }
+    guard.sweep_dead_entries_if_needed();
     let insert_at = guard
+        .entries
         .partition_point(|entry| (entry.parent_ptr, entry.child_ptr) < (parent_ptr, child_ptr));
-    let already_present = guard[insert_at..]
+    let already_present = guard.entries[insert_at..]
         .iter()
         .take_while(|entry| entry.parent_ptr == parent_ptr && entry.child_ptr == child_ptr)
         .any(|entry| {
@@ -659,7 +676,7 @@ fn compatible_nested_capture_cached(
                 && entry.relative.as_ref() == relative
         });
     if !already_present {
-        guard.insert(
+        guard.entries.insert(
             insert_at,
             CompatibleNestedEntry {
                 parent_ptr,
