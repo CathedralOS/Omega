@@ -1802,8 +1802,16 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     crashes? Trap
 {
     mutable writer: |wire|::WireWriter;
+    // The identity prefix precedes every region reference. A names the
+    // requirement and application, B names the declaring trait.
+    put_bytes(@mutable writer, @mutable bufs.semantic[..], "AB");
+    let candidate_start: u64 = writer.offset;
     candidate(@mutable writer, @mutable bufs.semantic[..]);
-    let read: |providers|::CatalogResult = |providers|::decode_provider_candidate_catalog(@bufs.semantic[..], 0, @mutable bufs.tables.provider_candidates[..]);
+    let read: |providers|::CatalogResult = |providers|::decode_provider_candidate_catalog(
+        @bufs.semantic[..],
+        candidate_start,
+        @mutable bufs.tables.provider_candidates[..]
+    );
     require_ok(read.status == |codec|::CODEC_OK && read.next == writer.offset && read.count == 1);
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
     counts.provider_candidate_count = read.count;
@@ -1847,9 +1855,114 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     require_ok(!valid(bufs, @counts));
     counts.service_count = 1;
     require_ok(valid(bufs, @counts));
-    counts.provider_candidate_count = 0;
-    counts.machine_count = 0;
+    let schema_start: u64 = writer.offset;
+    surface(@mutable writer, @mutable bufs.semantic[..]);
+    let schemas: |providers|::CatalogResult = |providers|::decode_service_schema_catalog(
+        @bufs.semantic[..],
+        schema_start,
+        @mutable bufs.tables.service_schemas[..],
+        @mutable bufs.tables.service_schema_identities[..]
+    );
+    require_ok(schemas.status == |codec|::CODEC_OK && schemas.count == 1 && schemas.next == writer.offset);
+    counts.service_schema_count = schemas.count;
+    let start: u64 = writer.offset;
+    put_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    put_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    put_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    put_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    put_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    put_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    put_id(@mutable writer, @mutable bufs.semantic[..], 19);
+    put_id(@mutable writer, @mutable bufs.semantic[..], 37);
+    let exported: |providers|::CatalogResult = |providers|::decode_provider_export_catalog(@bufs.semantic[..], start, @mutable bufs.tables.provider_exports[..]);
+    require_ok(exported.status == |codec|::CODEC_OK && exported.count == 1 && exported.next == writer.offset);
+    counts.provider_export_count = exported.count;
     require_ok(valid(bufs, @counts));
+
+    bufs.tables.provider_exports[0].schema_declaration = 2;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.provider_exports[0].schema_declaration = 1;
+    bufs.tables.provider_exports[0].schema_application = 2;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.provider_exports[0].schema_application = 1;
+    bufs.tables.provider_exports[0].provider_declaration = 2;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.provider_exports[0].provider_declaration = 1;
+    bufs.tables.provider_exports[0].provider_identity = 2;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.provider_exports[0].provider_identity = 1;
+    bufs.tables.provider_exports[0].member_count = 0;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.provider_exports[0].member_count = 1;
+    let pair: u64 = bufs.tables.provider_exports[0].members_start;
+    require_ok(pair <= 4000);
+    bufs.semantic[pair] = 20;
+    require_ok(!valid(bufs, @counts));
+    bufs.semantic[pair] = 19;
+    bufs.semantic[pair + 8] = 38;
+    require_ok(!valid(bufs, @counts));
+    bufs.semantic[pair + 8] = 37;
+    // Both names exist. Neither a different method nor a differently
+    // instantiated receiver may fill the advertised slot.
+    bufs.tables.provider_candidates[0].source_requirement_identity = 2;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.provider_candidates[0].source_requirement_identity = 1;
+    bufs.tables.provider_candidates[0].declaration_application = 2;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.provider_candidates[0].declaration_application = 1;
+    bufs.tables.provider_candidates[1] = bufs.tables.provider_candidates[0];
+    bufs.tables.provider_candidates[1].candidate_identity = 2;
+    counts.provider_candidate_count = 2;
+    require_ok(!valid(bufs, @counts));
+    // Other implementations can remain private candidates.
+    bufs.tables.provider_candidates[1].provider_identity = 2;
+    require_ok(valid(bufs, @counts));
+    counts.provider_candidate_count = 0;
+    require_ok(!valid(bufs, @counts));
+    counts.service_schema_count = 0;
+    counts.machine_count = 0;
+    require_ok(!valid(bufs, @counts));
+    counts.provider_export_count = 0;
+    require_ok(valid(bufs, @counts));
+
+    machine surface(
+        writer: @mutable |wire|::WireWriter,
+        out: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        put_u32(writer, out, 1); // one schema
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 2); // trait B
+        put_u32(writer, out, 2);
+        put_string(writer, out, "A");
+        put_string(writer, out, "B");
+        put_bool(writer, out, false);
+        put_u32(writer, out, 1); // one receiver
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 2);
+        put_bool(writer, out, false);
+        put_zero_u32_list(writer, out, 2);
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 1); // one method
+        put_u8(writer, out, 0);
+        put_string(writer, out, "run");
+        put_string(writer, out, "B");
+        put_bool(writer, out, false);
+        put_u32(writer, out, 1);
+        put_zero_u32_list(writer, out, 2);
+        put_zero_u32_list(writer, out, 8); // declared signature
+        put_u32(writer, out, 0); // entry claims
+        put_bool(writer, out, false);
+        put_zero_u32_list(writer, out, 5); // result type and four lists
+        put_bool(writer, out, false);
+        put_bool(writer, out, false);
+        put_zero_u32_list(writer, out, 2); // stack
+        put_bool(writer, out, false);
+        put_u32(writer, out, 0); // progress
+    }
 
     machine valid(
         bufs: @ModuleInspectionTestBufs,
@@ -2162,14 +2275,14 @@ public machine test_invocation_positions_follow_the_complete_signature(
     // Ordered parameters are (bool, record, callable). The third
     // parameter occupies the second slot of the scalar list.
     mutable data: [u8; 108];
-    data [0] = 2;
-    data [4] = 1;
-    data [12] = 1;
-    data [21] = 2;
-    data [29] = 4;
-    data [30] = 1;
-    data [46] = 3;
-    data [51] = |callable_contract|::PARAMETER_KIND_STRUCTURAL;
+    data[0] = 2;
+    data[4] = 1;
+    data[12] = 1;
+    data[21] = 2;
+    data[29] = 4;
+    data[30] = 1;
+    data[46] = 3;
+    data[51] = |callable_contract|::PARAMETER_KIND_STRUCTURAL;
     bufs.slices.machines[0].contract.parameters_start = 0;
     bufs.slices.machines[0].contract.scalar_parameter_count = 2;
     bufs.slices.machines[0].contract.structural_parameter_count = 1;
@@ -2177,38 +2290,38 @@ public machine test_invocation_positions_follow_the_complete_signature(
     bufs.slices.machines[0].contract.parameter_order_count = 3;
 
     // Published reach [3] and synchronous entries [7].
-    data [53] = 1;
-    data [57] = 3;
-    data [65] = 1;
-    data [69] = 7;
+    data[53] = 1;
+    data[57] = 3;
+    data[65] = 1;
+    data[69] = 7;
     bufs.slices.machines[0].contract.published_service_ceiling_start = 53;
     bufs.slices.machines[0].contract.published_service_ceiling_count = 1;
     bufs.slices.machines[0].contract.published_synchronous_entry_count = 1;
-    data [77] = 1;
-    data [81] = 3;
-    data [89] = 2;
-    data [93] = |callable_contract|::CALLABLE_INVOCATION_PARAMETER;
-    data [94] = 2;
-    data [98] = |callable_contract|::CALLABLE_INVOCATION_SERVICE;
-    data [99] = 7;
+    data[77] = 1;
+    data[81] = 3;
+    data[89] = 2;
+    data[93] = |callable_contract|::CALLABLE_INVOCATION_PARAMETER;
+    data[94] = 2;
+    data[98] = |callable_contract|::CALLABLE_INVOCATION_SERVICE;
+    data[99] = 7;
     bufs.slices.machine_envelopes[0].envelope.service_reach_start = 77;
     bufs.slices.machine_envelopes[0].envelope.service_reach_count = 1;
     bufs.slices.machine_envelopes[0].envelope.invocations_start = 93;
     bufs.slices.machine_envelopes[0].envelope.invocation_count = 2;
-    require_ok(valid(@data [..], bufs, @counts));
-    data [94] = 0; // bool
-    require_ok(!valid(@data [..], bufs, @counts));
-    data [94] = 3; // past the end
-    require_ok(!valid(@data [..], bufs, @counts));
-    data [94] = 2;
-    data [99] = 3; // live service, wrong synchronous entry
-    require_ok(!valid(@data [..], bufs, @counts));
-    data [99] = 7;
-    data [81] = 7; // live service, different reach
-    require_ok(!valid(@data [..], bufs, @counts));
-    data [81] = 3;
+    require_ok(valid(@data[..], bufs, @counts));
+    data[94] = 0; // bool
+    require_ok(!valid(@data[..], bufs, @counts));
+    data[94] = 3; // past the end
+    require_ok(!valid(@data[..], bufs, @counts));
+    data[94] = 2;
+    data[99] = 3; // live service, wrong synchronous entry
+    require_ok(!valid(@data[..], bufs, @counts));
+    data[99] = 7;
+    data[81] = 7; // live service, different reach
+    require_ok(!valid(@data[..], bufs, @counts));
+    data[81] = 3;
     counts.service_count = 1;
-    require_ok(!valid(@data [..], bufs, @counts));
+    require_ok(!valid(@data[..], bufs, @counts));
 
     machine valid(
         bytes: @[u8],
