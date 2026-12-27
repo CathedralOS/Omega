@@ -188,3 +188,7 @@ Ordered Unit scalar definitions match source operations before entering the lega
 [Construction](selection/selection.rs) and independent validation compute separate projections; replay verifies the whole selected program against semantic/optimized input, target plan, and register catalog—including instruction order, ABI copies, call slots, memory accesses, and zero-instruction bindings—never trusting producer success alone.
 
 New features must enter this common graph with full ABI, memory, ownership, proof, and frame replay. Unsupported shapes fail at their owning stage with no fallback to pre-assigned programs. [Allocation](../../../../../02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/README.md) handles register homes and recovery, and [machine emission](README.md) handles the remaining physical stages.
+
+### Structural vector parameters
+
+[Vector SSA](selection/structural/vector_ssa.rs) assigns each promoted chunk a selected value ID and a `TransportParameter` site. The block and position keep the same edge, liveness and allocation checks as a scalar block parameter. The ID belongs to native selection. Only a register with a Psi definition can identify a scalar home in the emitted witness.

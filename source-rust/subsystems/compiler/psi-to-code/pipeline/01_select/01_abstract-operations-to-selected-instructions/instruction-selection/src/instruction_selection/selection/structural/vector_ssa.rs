@@ -323,7 +323,7 @@ impl VectorSsaPlan {
                             block: selected_block,
                             parameter_index: next_param_idx,
                         },
-                        definition_site: Some(ValueDefinitionSite::BlockParameter {
+                        definition_site: Some(ValueDefinitionSite::TransportParameter {
                             block: block.id,
                             position,
                         }),

@@ -2134,3 +2134,41 @@ machine build(builder: @mutable BuildPlan) {
         );
     }
 }
+
+#[test]
+fn vector_block_transport_preserves_psi_home_identity() {
+    let scratch = project::stage(
+        "vector-block-transport",
+        &[
+            (
+                "build.omg",
+                include_str!("../../fixtures/simd/positive/vector_block_transport/build.omg"),
+            ),
+            (
+                "sample.omg",
+                include_str!("../../fixtures/simd/positive/vector_block_transport/sample.omg"),
+            ),
+        ],
+    );
+    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
+    let (ok, report) = project::status(&psi);
+    assert!(ok, "vector loop failed in Psi: {report}");
+    for target in ["macos_x86_64", "linux_x86_64", "windows_x86_64"] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                target,
+                "build.omg",
+            ],
+        );
+        let (ok, report) = project::status(&output);
+        assert!(ok, "vector transport failed on {target}: {report}");
+    }
+    let native = project::build_and_run(scratch.path(), &["build.omg"]);
+    let (ok, report) = project::status(&native);
+    assert!(ok, "native vector loop failed: {report}");
+}

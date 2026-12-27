@@ -515,14 +515,13 @@ pub(crate) fn incoming_argument(
     if block != successor.block {
         return Ok(destination);
     }
-    if destination_register.definition_site
-        != Some(
-            operation_evidence::provenance::ValueDefinitionSite::BlockParameter {
-                block: successor.source_target,
-                position: u32::try_from(parameter_index).map_err(|_| mismatch())?,
-            },
-        )
-    {
+    use operation_evidence::provenance::ValueDefinitionSite;
+    if !matches!(
+        destination_register.definition_site,
+        Some(ValueDefinitionSite::BlockParameter { block: semantic_block, position }
+           | ValueDefinitionSite::TransportParameter { block: semantic_block, position })
+            if semantic_block == successor.source_target && position as usize == parameter_index
+    ) {
         return Err(mismatch());
     }
     if let Some(case) = &successor.structural_case {

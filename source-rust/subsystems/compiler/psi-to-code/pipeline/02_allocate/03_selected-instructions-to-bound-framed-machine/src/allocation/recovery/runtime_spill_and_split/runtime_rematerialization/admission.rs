@@ -321,6 +321,7 @@ fn admit_inner<'source>(
             victim.definition_site,
             None | Some(ValueDefinitionSite::FunctionParameter(_))
                 | Some(ValueDefinitionSite::BlockParameter { .. })
+                | Some(ValueDefinitionSite::TransportParameter { .. })
                 | Some(ValueDefinitionSite::Node { .. })
         ),
         Lineage::AbiTransport { .. } | Lineage::Scratch => victim.definition_site.is_none(),

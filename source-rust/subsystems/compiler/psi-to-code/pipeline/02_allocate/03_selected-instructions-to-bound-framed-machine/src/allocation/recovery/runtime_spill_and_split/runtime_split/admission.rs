@@ -61,6 +61,7 @@ pub(crate) fn admit(
             victim.definition_site,
             None | Some(ValueDefinitionSite::FunctionParameter(_))
                 | Some(ValueDefinitionSite::BlockParameter { .. })
+                | Some(ValueDefinitionSite::TransportParameter { .. })
                 | Some(ValueDefinitionSite::Node { .. })
         )
     {

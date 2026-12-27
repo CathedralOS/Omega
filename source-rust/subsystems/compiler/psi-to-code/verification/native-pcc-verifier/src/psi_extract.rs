@@ -24,6 +24,7 @@ pub struct CertificateSealError;
 
 #[derive(Debug, Clone, Copy)]
 pub struct PsiOpSummary {
+    pub direct_callee: Option<MachineId>,
     pub id: OperationId,
     pub obligations_start: u32,
     pub obligations_len: u32,
@@ -32,6 +33,7 @@ pub struct PsiOpSummary {
 
 #[derive(Debug, Clone)]
 pub struct PsiMachineSummary {
+    pub(crate) direct_only: bool,
     pub machine_id: MachineId,
     pub valid_values: Arc<[u32]>,
     pub valid_obligations: Arc<[u32]>,
@@ -77,6 +79,7 @@ impl PsiMachineSummary {
                 let obligations_len = (operation_obligations.len() as u32) - obligations_start;
                 operations.push(PsiOpSummary {
                     id: operation.id,
+                    direct_callee: operation.kind.direct_callee(),
                     obligations_start,
                     obligations_len,
                     requires_runtime_trap,
@@ -93,6 +96,7 @@ impl PsiMachineSummary {
 
         Self {
             machine_id: machine.id,
+            direct_only: false,
             valid_values: Arc::from(valid_values),
             valid_obligations: Arc::from(valid_obligations),
             operations: Arc::from(operations),
@@ -947,6 +951,15 @@ pub struct PsiVerificationIndex {
 
 impl PsiVerificationIndex {
     pub fn from_artifact(artifact: &CanonicalTerminalArtifact) -> Self {
+        Self::from_admitted_program(artifact, std::iter::empty())
+    }
+
+    /// Consume the direct-only roster from the checked deployment scope. Standalone
+    /// verification has no such permission. Never take ABI overrides from a witness.
+    pub fn from_admitted_program(
+        artifact: &CanonicalTerminalArtifact,
+        direct_only: impl Iterator<Item = MachineId>,
+    ) -> Self {
         let identity = artifact.view().identity();
         let semantic_module = artifact.semantic_module();
         let mut machines: Vec<PsiMachineSummary> = semantic_module
@@ -958,6 +971,11 @@ impl PsiVerificationIndex {
             machines.sort_unstable_by_key(|row| row.machine_id);
         }
 
+        for machine in direct_only {
+            if let Ok(position) = machines.binary_search_by_key(&machine, |row| row.machine_id) {
+                machines[position].direct_only = true;
+            }
+        }
         let mut ledger_seals = Vec::new();
         if let Some(ledger) = artifact.proof_ledger() {
             for seals in &ledger.evidence {

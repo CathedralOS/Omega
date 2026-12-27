@@ -138,7 +138,7 @@ pub(super) fn collect_victim_uses<'source>(
                 .ok_or(RuntimeSpillError::UnsupportedValue)?;
             if block == function.entry_block
                 || !matches!(victim.definition_site,
-                Some(ValueDefinitionSite::BlockParameter { block: semantic_block, position })
+                Some(ValueDefinitionSite::BlockParameter { block: semantic_block, position } | ValueDefinitionSite::TransportParameter { block: semantic_block, position })
                     if semantic_block == function.blocks[block_index].source_block()
                         && position as usize == parameter_index)
             {
@@ -274,6 +274,7 @@ pub(super) fn collect_victim_uses<'source>(
             victim.definition_site,
             Some(ValueDefinitionSite::FunctionParameter(_))
                 | Some(ValueDefinitionSite::BlockParameter { .. })
+                | Some(ValueDefinitionSite::TransportParameter { .. })
                 | Some(ValueDefinitionSite::Node { .. })
         ) || (victim.definition_site.is_none()
             && matches!(

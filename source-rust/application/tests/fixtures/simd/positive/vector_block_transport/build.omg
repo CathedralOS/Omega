@@ -1,0 +1,18 @@
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use sample.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "vector_block_transport" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
+    let services: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    Build::bind(builder, macos_arm64::ProgramEntry, |sample|::start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |sample|::start);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |sample|::start);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |sample|::start);
+    Build::bind(builder, linux_arm64::ProgramEntry, |sample|::start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |sample|::start);
+}

@@ -1,0 +1,70 @@
+use {omega}/language/core/process/process_exit.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/u8x16.omg;
+
+machine chunks(
+    data: @[u8],
+    offset: u64,
+    first: |simd|::Lanes<u8, 16>,
+    second: |simd|::Lanes<u8, 16>,
+    third: |simd|::Lanes<u8, 16>,
+    fourth: |simd|::Lanes<u8, 16>,
+    fifth: |simd|::Lanes<u8, 16>,
+    sixth: |simd|::Lanes<u8, 16>,
+    seventh: |simd|::Lanes<u8, 16>,
+    eighth: |simd|::Lanes<u8, 16>
+) -> u8
+    requires offset <= data.length && data.length <= 1048576u64
+    terminates?
+{
+    let result: u8 = match data.length - offset >= 128u64 {
+        true -> {
+            let key: |simd|::Lanes<u8, 16> = |u8x16|::load(@data[0u64..16u64] as @[u8; 16]);
+            let head: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@first, @key);
+            let left: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@second, @key);
+            let inner: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@third, @key);
+            let corner: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@fourth, @key);
+            let right: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@fifth, @key);
+            let middle: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@sixth, @key);
+            let outer: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@seventh, @key);
+            let tail: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@eighth, @key);
+            let raw_first: |simd|::Lanes<u8, 16> = |u8x16|::load(@data[offset..(offset + 16u64)] as @[u8; 16]);
+            let raw_second: |simd|::Lanes<u8, 16> = |u8x16|::load(@data[(offset + 16u64)..(offset + 32u64)] as @[u8; 16]);
+            let raw_third: |simd|::Lanes<u8, 16> = |u8x16|::load(@data[(offset + 32u64)..(offset + 48u64)] as @[u8; 16]);
+            let raw_fourth: |simd|::Lanes<u8, 16> = |u8x16|::load(@data[(offset + 48u64)..(offset + 64u64)] as @[u8; 16]);
+            let raw_fifth: |simd|::Lanes<u8, 16> = |u8x16|::load(@data[(offset + 64u64)..(offset + 80u64)] as @[u8; 16]);
+            let raw_sixth: |simd|::Lanes<u8, 16> = |u8x16|::load(@data[(offset + 80u64)..(offset + 96u64)] as @[u8; 16]);
+            let raw_seventh: |simd|::Lanes<u8, 16> = |u8x16|::load(@data[(offset + 96u64)..(offset + 112u64)] as @[u8; 16]);
+            let raw_eighth: |simd|::Lanes<u8, 16> = |u8x16|::load(@data[(offset + 112u64)..(offset + 128u64)] as @[u8; 16]);
+            chunks(
+                data,
+                offset + 128u64,
+                |u8x16|::bit_xor(@head, @raw_first),
+                |u8x16|::bit_xor(@left, @raw_second),
+                |u8x16|::bit_xor(@inner, @raw_third),
+                |u8x16|::bit_xor(@corner, @raw_fourth),
+                |u8x16|::bit_xor(@right, @raw_fifth),
+                |u8x16|::bit_xor(@middle, @raw_sixth),
+                |u8x16|::bit_xor(@outer, @raw_seventh),
+                |u8x16|::bit_xor(@tail, @raw_eighth)
+            )
+        },
+        false ->
+            first.values[0] ^ second.values[0] ^ third.values[0] ^ fourth.values[0] ^ fifth.values[0] ^ sixth.values[0] ^ seventh.values[0] ^ eighth.values[0]
+    };
+    result
+}
+
+public machine start()
+    terminates?
+    reaches |process_exit|::ProcessExit
+{
+    mutable input: [u8; 512];
+    input[16] = 7u8;
+    let value: |simd|::Lanes<u8, 16> = |u8x16|::load(@input[0u64..16u64] as @[u8; 16]);
+    let observed: u8 = chunks(@input[..], 0u64, value, value, value, value, value, value, value, value);
+    match observed != 7u8 {
+        true -> |process_exit|::ProcessExit::exit_process(1),
+        false -> {}
+    };
+}
