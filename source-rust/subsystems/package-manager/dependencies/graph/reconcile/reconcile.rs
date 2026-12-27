@@ -590,6 +590,12 @@ fn collect_conflicts(
             }
             let reverse =
                 reverse_adjacency.get_or_insert_with(|| build_reverse_adjacency(packages));
+            let graph = ConflictPathGraph {
+                root_index,
+                root,
+                packages,
+                reverse,
+            };
             let key = &package.key;
             let candidates =
                 std::iter::once((&package.custody, package.primary_origins.as_slice()))
@@ -606,12 +612,9 @@ fn collect_conflicts(
                                 break;
                             }
                             append_paths_for_origin(
-                                root_index,
-                                root,
+                                graph,
                                 origin,
                                 key,
-                                packages,
-                                reverse,
                                 &mut requesting_paths,
                                 MAX_CONFLICT_REQUESTING_PATHS,
                             );
@@ -658,14 +661,18 @@ fn reverse_reachable_from(target_index: usize, reverse: &[Vec<u32>]) -> Vec<bool
     can_reach
 }
 
-#[allow(clippy::too_many_arguments)]
-fn append_paths_for_origin(
+#[derive(Clone, Copy)]
+struct ConflictPathGraph<'a> {
     root_index: usize,
-    root: &PackageKey,
+    root: &'a PackageKey,
+    packages: &'a [AcceptedPackage],
+    reverse: &'a [Vec<u32>],
+}
+
+fn append_paths_for_origin(
+    graph: ConflictPathGraph<'_>,
     origin: &CustodyOrigin,
     target: &PackageKey,
-    packages: &[AcceptedPackage],
-    reverse: &[Vec<u32>],
     paths: &mut Vec<DependencyRequestPath>,
     limit: usize,
 ) {
@@ -674,7 +681,7 @@ fn append_paths_for_origin(
     }
     match origin {
         CustodyOrigin::Root => paths.push(DependencyRequestPath {
-            root: root.clone(),
+            root: graph.root.clone(),
             steps: Vec::new(),
         }),
         CustodyOrigin::Dependency {
@@ -684,14 +691,14 @@ fn append_paths_for_origin(
             alias,
         } => {
             let requester_slot = *requester_index as usize;
-            let requester = &packages[requester_slot].key;
+            let requester = &graph.packages[requester_slot].key;
             let start_len = paths.len();
             collect_paths_to_package(
-                root_index,
-                root,
+                graph.root_index,
+                graph.root,
                 requester_slot,
-                packages,
-                reverse,
+                graph.packages,
+                graph.reverse,
                 paths,
                 limit,
             );
