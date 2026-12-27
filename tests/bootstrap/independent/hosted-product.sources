@@ -16,8 +16,10 @@ edge	admit_native_pipeline	admit_machine_and_scalar_lowering	admit_machine_and_s
 edge	admit_native_pipeline	admit_program_entry	admit_program_entry
 edge	admit_native_pipeline	admit_storage_lowering	admit_storage_lowering
 edge	admit_native_pipeline	admit_target_supply	admit_target_supply
+edge	admit_native_pipeline	backend_numeric_intrinsics	backend_numeric_intrinsics
 edge	admit_native_pipeline	backend_runtime_abi	backend_runtime_abi
 edge	admit_native_pipeline	backend_target	backend_target
+edge	admit_native_pipeline	compiler_foundation	compiler_foundation
 edge	admit_native_pipeline	function_identity	function_identity
 edge	admit_native_pipeline	native_abstract_operations	native_abstract_operations
 edge	admit_native_pipeline	native_execution_scope	native_execution_scope
@@ -162,6 +164,7 @@ edge	backend_native_artifact	native_artifact_provider_custody	native_artifact_pr
 edge	backend_native_artifact	native_artifact_provider_replay_and_scope	native_artifact_provider_replay_and_scope
 edge	backend_native_artifact	native_artifact_provisions_and_fragments	native_artifact_provisions_and_fragments
 edge	backend_native_artifact	wire	wire
+edge	backend_numeric_intrinsics	compiler_foundation	compiler_foundation
 edge	backend_register_environment	backend_register_model	backend_register_model
 edge	backend_register_environment	backend_target	backend_target
 edge	backend_register_environment	wire	wire
@@ -1776,6 +1779,7 @@ package	backend_isa_alpha	source/subsystems/compiler/psi-to-code/targets/isa-alp
 package	backend_isa_riscv64	source/subsystems/compiler/psi-to-code/targets/isa-riscv64
 package	backend_isa_x86_64	source/subsystems/compiler/psi-to-code/targets/isa-x86_64
 package	backend_native_artifact	source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact
+package	backend_numeric_intrinsics	source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics
 package	backend_register_environment	source/subsystems/compiler/psi-to-code/targets/register-environment
 package	backend_register_model	source/subsystems/compiler/psi-to-code/targets/register-model
 package	backend_runtime_abi	source/subsystems/compiler/psi-to-code/targets/runtime-abi

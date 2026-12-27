@@ -1436,3 +1436,102 @@ public machine test_admit_scalar_float_and_refusals(
     bufs.ad_ops[1].immediate_magnitude = 0x0000_0001_3f80_0000u64;
     require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE);
 }
+
+machine verify_scalar_float_sub_op_twins(
+    bufs: @mutable AdmitTestBufs,
+    sub_op: u8
+)
+    requires sub_op <= |abstract_ir|::FLOAT_OP_COUNT
+    terminates by |abstract_ir|::FLOAT_OP_COUNT - sub_op
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match sub_op < |abstract_ir|::FLOAT_OP_COUNT {
+        false -> {},
+        true -> {
+            let expected_result: u8 = |abstract_ir|::float_op_result_type(sub_op);
+            let is_binary: bool8 = |abstract_ir|::float_op_is_binary(sub_op);
+            let wrong_result: u8 = match expected_result == |abstract_ir|::SCALAR_TYPE_F64 {
+                true -> |abstract_ir|::SCALAR_TYPE_F32,
+                false -> |abstract_ir|::SCALAR_TYPE_F64
+            };
+            let right_id: u64 = match is_binary {
+                true -> 2u64,
+                false -> 0u64
+            };
+            let wrong_right_id: u64 = match is_binary {
+                true -> 0u64,
+                false -> 2u64
+            };
+
+            // Positive twin: canonical catalog entry admits expected result and arity.
+            bufs.ad_fns[0].result_scalar_type = expected_result;
+            bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
+                operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+                result_value_id: 3u64,
+                result_scalar_type: expected_result,
+                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                left_value_id: 1u64,
+                right_value_id: right_id,
+                immediate_magnitude: sub_op as u64,
+                ..
+            };
+            require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+            require_ok(bufs.ab_operations[2].operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_FLOAT && bufs.ab_operations[2].immediate_magnitude == (sub_op as u64)
+                && bufs.ab_operations[2].result_scalar_type == expected_result);
+
+            // Negative twin 1: mismatched result scalar type fails closed via catalog signature check.
+            bufs.ad_fns[0].result_scalar_type = wrong_result;
+            bufs.ad_ops[2].result_scalar_type = wrong_result;
+            require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+            // Negative twin 2: wrong operand arity fails closed via catalog parameter count check.
+            bufs.ad_fns[0].result_scalar_type = expected_result;
+            bufs.ad_ops[2].result_scalar_type = expected_result;
+            bufs.ad_ops[2].right_value_id = wrong_right_id;
+            require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+            // Negative twin 3: unsupported integer result type fails closed.
+            bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
+            bufs.ad_ops[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
+            bufs.ad_ops[2].right_value_id = right_id;
+            require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+            verify_scalar_float_sub_op_twins(bufs, sub_op + 1u8);
+        }
+    };
+}
+
+// Every `FLOAT_OP_*` sub-opcode (0..29) resolves through `backend_numeric_intrinsics`
+// with exact result type and arity, and refuses mismatched result types or arities.
+public machine test_admit_scalar_float_catalog_twins(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operation_count = 3u64;
+    bufs.ad_blks[0].operations_len = 3u32;
+    bufs.ad_blks[0].terminator_value_id = 3u32;
+    bufs.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 1u64,
+        ..
+    };
+    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 2u64,
+        ..
+    };
+    verify_scalar_float_sub_op_twins(bufs, 0u8);
+}
