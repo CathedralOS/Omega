@@ -2,6 +2,8 @@ use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
 use expressions/calls/const_implementation_arguments.omg as static_values;
 use declarations/proof_applications.omg as proofs;
 use expressions/walk/work_stack.omg as work;
+use types/domains/closed_extents.omg as extents;
+use types/values/value_destinations.omg as destinations;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -2209,5 +2211,192 @@ public machine test_proof_application_and_width_zero_carrier_twins()
         run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_u64, 1u32, false);
         run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_8_u, 3u32, false);
         run_proof_case(tables, resolved, core_strict, pred_sym, pred_binder, lit_large, 0u32, false);
+
+        // Live `closed_extents::unsigned_extent` exact-domain twins.
+        check(|extents|::unsigned_extent(lit_8_u64));
+        check(|extents|::unsigned_extent(lit_8_plain));
+        check(!|extents|::unsigned_extent(lit_8_u64_none));
+        check(!|extents|::unsigned_extent(lit_8_u64_wrap));
+        check(!|extents|::unsigned_extent(lit_8_addr));
+        check(!|extents|::unsigned_extent(lit_8_u));
+        check(!|extents|::unsigned_extent(lit_large));
+
+        // Live `value_destinations::integer_literal_type` range, width-0, large, and unknown-kind twins.
+        let lit_256_u8: |numbers|::IntegerLiteral = landed_literal(
+            256u64,
+            false,
+            |numbers|::LANDED_FIXED,
+            |carriers|::SIGN_UNSIGNED,
+            8u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_neg1_u8: |numbers|::IntegerLiteral = landed_literal(
+            1u64,
+            true,
+            |numbers|::LANDED_FIXED,
+            |carriers|::SIGN_UNSIGNED,
+            8u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_neg1_addr: |numbers|::IntegerLiteral = landed_literal(
+            1u64,
+            true,
+            |numbers|::LANDED_ADDR,
+            |carriers|::SIGN_UNSIGNED,
+            64u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_neg1_u: |numbers|::IntegerLiteral = landed_literal(
+            1u64,
+            true,
+            |numbers|::LANDED_UNBOUNDED_UNSIGNED,
+            |carriers|::SIGN_UNSIGNED,
+            0u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_width0_fixed: |numbers|::IntegerLiteral = landed_literal(
+            0u64,
+            false,
+            |numbers|::LANDED_FIXED,
+            |carriers|::SIGN_UNSIGNED,
+            0u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_unknown_kind: |numbers|::IntegerLiteral = landed_literal(
+            1u64,
+            false,
+            |numbers|::LANDED_NONE,
+            |carriers|::SIGN_UNSIGNED,
+            64u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_large_u128: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+            magnitude: 0u64,
+            negative: false,
+            is_large: true,
+            has_landing: true,
+            landing: |numbers|::IntegerLanding {
+                landed_type: |numbers|::LandedIntegerType {
+                    kind: |numbers|::LANDED_FIXED,
+                    carrier: |carriers|::FixedInteger { sign: |carriers|::SIGN_UNSIGNED, width: 128u64 }
+                },
+                domain: |numeric|::ARITH_EXACT
+            },
+            ..
+        };
+        let lit_large_u64: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+            magnitude: 0u64,
+            negative: false,
+            is_large: true,
+            has_landing: true,
+            landing: |numbers|::IntegerLanding {
+                landed_type: |numbers|::LandedIntegerType {
+                    kind: |numbers|::LANDED_FIXED,
+                    carrier: |carriers|::FixedInteger { sign: |carriers|::SIGN_UNSIGNED, width: 64u64 }
+                },
+                domain: |numeric|::ARITH_EXACT
+            },
+            ..
+        };
+        let lit_large_addr: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+            magnitude: 0u64,
+            negative: false,
+            is_large: true,
+            has_landing: true,
+            landing: |numbers|::IntegerLanding {
+                landed_type: |numbers|::LandedIntegerType {
+                    kind: |numbers|::LANDED_ADDR,
+                    carrier: |carriers|::FixedInteger { sign: |carriers|::SIGN_UNSIGNED, width: 64u64 }
+                },
+                domain: |numeric|::ARITH_EXACT
+            },
+            ..
+        };
+        let lit_large_i65_neg: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+            magnitude: 0u64,
+            negative: true,
+            is_large: true,
+            has_landing: true,
+            landing: |numbers|::IntegerLanding {
+                landed_type: |numbers|::LandedIntegerType {
+                    kind: |numbers|::LANDED_FIXED,
+                    carrier: |carriers|::FixedInteger { sign: |carriers|::SIGN_SIGNED, width: 65u64 }
+                },
+                domain: |numeric|::ARITH_EXACT
+            },
+            ..
+        };
+        let lit_large_i65_pos: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+            magnitude: 0u64,
+            negative: false,
+            is_large: true,
+            has_landing: true,
+            landing: |numbers|::IntegerLanding {
+                landed_type: |numbers|::LandedIntegerType {
+                    kind: |numbers|::LANDED_FIXED,
+                    carrier: |carriers|::FixedInteger { sign: |carriers|::SIGN_SIGNED, width: 65u64 }
+                },
+                domain: |numeric|::ARITH_EXACT
+            },
+            ..
+        };
+
+        match |types|::typed_syntax_side_table_create() {
+            |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                |declarations|::init_typed_side_table(resolved, @mutable typed);
+                let unbounded_u_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 0u32, 0u32, 1u32);
+                let unbounded_i_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 1u32, 0u32, 1u32);
+                let u128_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 0u32, 128u32, 0u32);
+                let i65_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 1u32, 65u32, 0u32);
+
+                run_literal_case(@mutable typed, lit_8_u64, 0u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_8_addr, 1u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_8_u, 2u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_neg8_i, 3u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_8_plain, 4u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_large_u128, 5u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_large_i65_neg, 6u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+
+                run_literal_case(@mutable typed, lit_256_u8, 7u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_neg1_u8, 7u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_neg1_addr, 7u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_neg1_u, 7u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_width0_fixed, 7u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_unknown_kind, 7u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_large_u64, 7u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_large_addr, 7u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                run_literal_case(@mutable typed, lit_large_i65_pos, 7u32, unbounded_u_ty, unbounded_i_ty, u128_ty, i65_ty);
+                |types|::typed_syntax_side_table_release(move typed);
+            }
+        };
+    }
+
+    machine run_literal_case(
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        literal: |numbers|::IntegerLiteral,
+        expected_mode: u32,
+        unbounded_u_ty: u32,
+        unbounded_i_ty: u32,
+        u128_ty: u32,
+        i65_ty: u32
+    )
+        crashes? Trap
+    {
+        typed.refusal = |types|::TypeRefusal { .. };
+        let result_ty: u32 = |destinations|::integer_literal_type(literal, typed);
+        match expected_mode {
+            0u32 -> check(|types|::is_ok(typed) && result_ty == |types|::TYPE_U64),
+            1u32 -> check(|types|::is_ok(typed) && result_ty == |types|::TYPE_ADDRESS),
+            2u32 -> check(|types|::is_ok(typed) && result_ty == unbounded_u_ty),
+            3u32 -> check(|types|::is_ok(typed) && result_ty == unbounded_i_ty),
+            4u32 -> check(|types|::is_ok(typed) && result_ty == |types|::TYPE_UNTYPED_INT),
+            5u32 -> check(|types|::is_ok(typed) && result_ty == u128_ty),
+            6u32 -> check(|types|::is_ok(typed) && result_ty == i65_ty),
+            _ -> check(result_ty == |types|::TYPE_NONE && typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH)
+        };
     }
 }

@@ -9509,3 +9509,227 @@ public machine test_prepare_runtime_invoke_expression_callee_and_reject_static_i
         }
     };
 }
+
+public trait ConstLiteralCarrierTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_const_literal_value_arguments_enforce_exact_carrier()
+    satisfies ConstLiteralCarrierTests::run
+    crashes? Trap
+{
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+            |trees|::clear(@mutable tables);
+            tables.text.sources[0].generation = 1u32;
+            match |rside|::resolved_syntax_side_table_create() {
+                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables);
+                    crash Trap;
+                },
+                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                    mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+                    init_test_resolved(@mutable resolved);
+                    match |tside|::typed_syntax_side_table_create() {
+                        |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |rside|::resolved_syntax_side_table_release(move resolved);
+                            |trees|::syntax_tree_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                            mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
+                            init_test_typed(@mutable typed);
+                            match |pside|::prepared_syntax_side_table_create() {
+                                |pside|::PreparedCreateOutcome::Failed -> {
+                                    |tside|::typed_syntax_side_table_release(move typed);
+                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    crash Trap;
+                                },
+                                |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
+                                    mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
+                                    run_carrier_cases(@mutable tables, @mutable resolved, @mutable typed, @mutable prepared);
+                                    |pside|::prepared_syntax_side_table_release(move prepared);
+                                    |tside|::typed_syntax_side_table_release(move typed);
+                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+
+    machine make_landed(
+        magnitude: u64,
+        negative: bool8,
+        kind: u8,
+        sign: u8,
+        width: u64,
+        domain: u8
+    ) -> |numbers|::IntegerLiteral {
+        |numbers|::IntegerLiteral {
+            magnitude: magnitude,
+            negative: negative,
+            is_large: false,
+            has_landing: true,
+            landing: |numbers|::IntegerLanding {
+                landed_type: |numbers|::LandedIntegerType {
+                    kind: kind,
+                    carrier: |carrier|::FixedInteger { sign: sign, width: width }
+                },
+                domain: domain
+            },
+            ..
+        }
+    }
+
+    machine check_case(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        target_sym: u32,
+        literal: |numbers|::IntegerLiteral,
+        expect_ok: bool8
+    )
+        crashes? Trap
+    {
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            0u64,
+            |exprs|::StaticMachineArgument::ConstLiteral { value: literal, digits: |rel|::SyntaxSpan { .. } }
+        );
+        tables.expressions.static_count = 1u32;
+        prepared.refusal = |pside|::PrepareRefusal { .. };
+        |pside|::calls_set(prepared, 0u64, |pside|::PreparedCall { .. });
+        let supplied: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: make_handle(0u64), count: 1u32 };
+        |ps_cc|::value_arguments(tables, resolved, typed, target_sym, supplied, 0u64, 0u64, 0u64, prepared);
+        match expect_ok {
+            true -> require_ok(|prep|::is_ok(prepared) && |pside|::calls_get(prepared, 0u64).value_count == 1u32),
+            false -> require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_BINDER_CONTRACT)
+        };
+    }
+
+    machine run_carrier_cases(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        crashes? Trap
+    {
+        let target_name: u32 = |rside|::intern_name(@mutable resolved.names, "target");
+        let binder_name: u32 = |rside|::intern_name(@mutable resolved.names, "N");
+        let target_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, target_name, true, 0u32, 0u64, 6u64);
+        let binder_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_GENERIC_PARAM, target_sym, binder_name, false, 0u32, 7u64, 8u64);
+        let target_slot: u64 = symbol_slot(target_sym);
+        let binder_slot: u64 = symbol_slot(binder_sym);
+        let unbounded_u_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 0u32, 1u32);
+        let unbounded_i_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 0u32, 1u32);
+        require_ok(target_slot < resolved.type_parameters.length && binder_slot < resolved.parameter_role.length && binder_slot < typed.sym_types.length);
+        |rside|::parameter_role_set(resolved, binder_slot, |rside|::PARAMETER_VALUE);
+        |rside|::type_parameters_set(resolved, target_slot, |rel|::PageHandleSpan { start: make_handle(0u64), count: 1u32 });
+        |prep|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
+        require_ok(|pside|::ensure_expr_len(prepared, 16u64));
+        let target_decl: |machines|::Machine = |machines|::Machine { .. };
+        |prep|::prepare_machine_spec(tables, resolved, typed, target_decl, target_sym, 0u32, prepared);
+        require_ok(target_slot < prepared.runtime_formals.length);
+        |pside|::runtime_formals_set(prepared, target_slot, 1u32);
+
+        let lit_8_plain: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+            magnitude: 8u64,
+            negative: false,
+            is_large: false,
+            has_landing: false,
+            ..
+        };
+        let lit_neg1_plain: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+            magnitude: 1u64,
+            negative: true,
+            is_large: false,
+            has_landing: false,
+            ..
+        };
+        let lit_large_u64: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+            magnitude: 8u64,
+            negative: false,
+            is_large: true,
+            has_landing: false,
+            ..
+        };
+        let lit_8_u64: |numbers|::IntegerLiteral = make_landed(8u64, false, |numbers|::LANDED_FIXED, |carrier|::SIGN_UNSIGNED, 64u64, |numeric|::ARITH_EXACT);
+        let lit_8_u8: |numbers|::IntegerLiteral = make_landed(8u64, false, |numbers|::LANDED_FIXED, |carrier|::SIGN_UNSIGNED, 8u64, |numeric|::ARITH_EXACT);
+        let lit_8_i64: |numbers|::IntegerLiteral = make_landed(8u64, false, |numbers|::LANDED_FIXED, |carrier|::SIGN_SIGNED, 64u64, |numeric|::ARITH_EXACT);
+        let lit_8_u64_none: |numbers|::IntegerLiteral = make_landed(
+            8u64,
+            false,
+            |numbers|::LANDED_FIXED,
+            |carrier|::SIGN_UNSIGNED,
+            64u64,
+            |numeric|::ARITH_NONE
+        );
+        let lit_8_u64_wrap: |numbers|::IntegerLiteral = make_landed(
+            8u64,
+            false,
+            |numbers|::LANDED_FIXED,
+            |carrier|::SIGN_UNSIGNED,
+            64u64,
+            |numeric|::ARITH_WRAPPING
+        );
+        let lit_8_addr: |numbers|::IntegerLiteral = make_landed(8u64, false, |numbers|::LANDED_ADDR, |carrier|::SIGN_UNSIGNED, 64u64, |numeric|::ARITH_EXACT);
+        let lit_8_u: |numbers|::IntegerLiteral = make_landed(
+            8u64,
+            false,
+            |numbers|::LANDED_UNBOUNDED_UNSIGNED,
+            |carrier|::SIGN_UNSIGNED,
+            0u64,
+            |numeric|::ARITH_EXACT
+        );
+        let lit_8_i: |numbers|::IntegerLiteral = make_landed(
+            8u64,
+            false,
+            |numbers|::LANDED_UNBOUNDED_SIGNED,
+            |carrier|::SIGN_SIGNED,
+            0u64,
+            |numeric|::ARITH_EXACT
+        );
+
+        // Binder type u64: positive twins and negative carrier/domain twins.
+        |tside|::sym_types_set(typed, binder_slot, |tside|::TYPE_U64);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_plain, true);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_u64, true);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_u8, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_i64, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_addr, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_u, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_u64_none, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_u64_wrap, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_neg1_plain, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_large_u64, false);
+
+        // Binder type address (width 0, unsigned, non-unbounded).
+        |tside|::sym_types_set(typed, binder_slot, |tside|::TYPE_ADDRESS);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_addr, true);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_u64, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_u, false);
+
+        // Binder type u (width 0, unsigned, unbounded).
+        |tside|::sym_types_set(typed, binder_slot, unbounded_u_ty);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_u, true);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_addr, false);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_u64, false);
+
+        // Binder type i (width 0, signed, unbounded).
+        |tside|::sym_types_set(typed, binder_slot, unbounded_i_ty);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_i, true);
+        check_case(tables, resolved, typed, prepared, target_sym, lit_8_u, false);
+    }
+}

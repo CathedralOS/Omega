@@ -455,6 +455,32 @@ machine integer_fits(
     outcome
 }
 
+machine literal_admits_landing(
+    literal: |numbers|::IntegerLiteral
+) -> bool8 {
+    let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
+    let outcome: bool8 = match literal.is_large {
+        true ->
+            match {
+                landed.kind == |numbers|::LANDED_UNBOUNDED_SIGNED -> true,
+                landed.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED -> !literal.negative,
+                landed.kind == |numbers|::LANDED_FIXED ->
+                    (landed.carrier.sign == |carrier|::SIGN_UNSIGNED && !literal.negative && landed.carrier.width > 64u64) || (landed.carrier.sign == |carrier|::SIGN_SIGNED
+                        && ((literal.negative && landed.carrier.width >= 65u64) || (!literal.negative && landed.carrier.width > 65u64))),
+                _ -> false
+            },
+        false -> {
+            let magnitude: i128 = literal.magnitude as i128;
+            let signed_value: i128 = match literal.negative {
+                true -> -magnitude,
+                false -> magnitude
+            };
+            |numbers|::landed_admits_i128(landed, signed_value)
+        }
+    };
+    outcome
+}
+
 machine integer_literal_type(
     literal: |numbers|::IntegerLiteral,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -463,12 +489,27 @@ machine integer_literal_type(
         true -> |tside|::TYPE_UNTYPED_INT,
         false -> {
             let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
-            match {
-                landed.kind == |numbers|::LANDED_ADDR -> |tside|::TYPE_ADDRESS,
-                landed.kind == |numbers|::LANDED_FIXED -> |type_declarations|::fixed_integer_type(landed.carrier, typed),
-                landed.kind == |numbers|::LANDED_UNBOUNDED_SIGNED -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 0u32, 1u32),
-                landed.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 0u32, 1u32),
-                _ -> |tside|::TYPE_UNTYPED_INT
+            match !literal_admits_landing(literal) {
+                true -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0u64, 0u64, |tside|::TYPE_NONE, |tside|::TYPE_NONE);
+                    |tside|::TYPE_NONE
+                },
+                false -> {
+                    let resolved_type: u32 = match {
+                        landed.kind == |numbers|::LANDED_ADDR -> |tside|::TYPE_ADDRESS,
+                        landed.kind == |numbers|::LANDED_FIXED -> |type_declarations|::fixed_integer_type(landed.carrier, typed),
+                        landed.kind == |numbers|::LANDED_UNBOUNDED_SIGNED -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 0u32, 1u32),
+                        landed.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 0u32, 1u32),
+                        _ -> |tside|::TYPE_NONE
+                    };
+                    match resolved_type == |tside|::TYPE_NONE && |tside|::is_ok(typed) {
+                        true -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, |tside|::TYPE_NONE, |tside|::TYPE_NONE);
+                            |tside|::TYPE_NONE
+                        },
+                        false -> resolved_type
+                    }
+                }
             }
         }
     };
