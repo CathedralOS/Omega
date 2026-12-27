@@ -4,12 +4,13 @@
 // ELF64 executable via `native_image_elf/static_executable.omg`.
 // Supports LP64D scalar parameters/arguments (`a0..a7` / `fa0..fa7`, return in
 // `a0` / `fa0`), internal direct calls patched via `auipc+jalr`, `_start`
-// trampoline patching to `entry_machine_id`, local frame addresses, integer
-// widening/exact casts, base-RV64I scalar bit operations (`u32`/`u64`), and
-// trapping integer arithmetic/shifts/conversions.
+// trampoline patching to `entry_machine_id`, local frame addresses, literal
+// addresses (`.rodata`), integer widening/exact casts, base-RV64I scalar bit
+// operations (`u32`/`u64`), byte-sequence scanning/equality (incl. RFC 3629
+// UTF-8 validation), and trapping integer arithmetic/shifts/conversions.
 // Fails closed on target mismatches, external imports/calls, missing/duplicate
 // callees, arity/type mismatches, >8 args, unsupported operations, capacity
-// exhaustion, or out-of-range branches/calls/frames.
+// exhaustion, or out-of-range branches/calls/frames/literals.
 
 use {backend_isa_riscv64}/isa_riscv64.omg as rv;
 use {backend_isa_riscv64}/encoding.omg as rv_enc;
@@ -19,6 +20,7 @@ use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/literals.omg;
 use {emit_native_pipeline}/emit_pipeline.omg as stage04_emit;
 use canonical_native_pipeline.omg as pipeline;
 
@@ -29,6 +31,7 @@ const MAX_RV_BLOCKS: u64 = 64u64;
 const MAX_RV_STAGE: u64 = 48u64;
 const MAX_RV_CALL_ARGS: u64 = 8u64;
 const MAX_RV_LOCALS: u64 = 64u64;
+const MAX_RV_LITERAL_FIXUPS: u64 = 64u64;
 const MAX_RV_FRAME_BYTES: u64 = 2032u64;
 const LINUX_RISCV64_SYS_EXIT_GROUP: i64 = 94i64;
 const MAX_U64: u64 = 18446744073709551615u64;
@@ -49,6 +52,11 @@ data RvFixup [copy] {
 data RvCallFixup [copy] {
     word_index: u64;
     target_fn_index: u64;
+}
+
+data RvLiteralFixup [copy] {
+    word_index: u64;
+    literal_start: u64;
 }
 
 data RvStatus [copy] {
@@ -79,6 +87,8 @@ data RvState {
     function_count: u64;
     call_fixups: [RvCallFixup; 64];
     call_fixup_count: u64;
+    literal_fixups: [RvLiteralFixup; 64];
+    literal_fixup_count: u64;
     current_result_kind: u8;
     current_result_scalar_type: u8;
     op_count: u64;
@@ -304,6 +314,51 @@ machine andi_word(
     immediate: i64
 ) -> u32 {
     |rv_enc|::rv_immediate(|rv_enc|::rv_fields(19u32, 7u32, destination, source, 0u8), immediate)
+}
+
+machine sltu_word(
+    destination: u8,
+    left: u8,
+    right: u8
+) -> u32 {
+    |rv_enc|::rv_fields(51u32, 3u32, destination, left, right)
+}
+
+machine record_literal_fixup(
+    state: @mutable RvState,
+    word_index: u64,
+    literal_start: u64,
+    site: u64
+) -> bool8 {
+    transition state.literal_fixup_count >= MAX_RV_LITERAL_FIXUPS || state.literal_fixup_count >= state.literal_fixups.length {
+        true -> fail_literal_fixup_cap(state, site),
+        false -> insert_literal_fixup(state, word_index, literal_start)
+    }
+
+    machine fail_literal_fixup_cap(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
+        false
+    }
+
+    machine insert_literal_fixup(
+        state: @mutable RvState,
+        word_index: u64,
+        literal_start: u64
+    ) -> bool8 {
+        let index: u64 = state.literal_fixup_count;
+        let outcome: bool8 = match index < state.literal_fixups.length {
+            true -> {
+                state.literal_fixups[index] = RvLiteralFixup { word_index: word_index, literal_start: literal_start };
+                state.literal_fixup_count = index + 1u64;
+                true
+            },
+            false -> false
+        };
+        outcome
+    }
 }
 
 machine is_standard_int_type(
@@ -2511,8 +2566,421 @@ machine emit_trapping_integer_op(
     }
 }
 
+data RvFailBranches {
+    indices: [u64; 16];
+    conds: [u8; 16];
+    lefts: [u8; 16];
+    rights: [u8; 16];
+    count: u64;
+}
+
+machine emit_utf8_fail_branch(
+    state: @mutable RvState,
+    fails: @mutable RvFailBranches,
+    condition: u8,
+    left: u8,
+    right: u8,
+    site: u64
+) -> bool8 {
+    let idx: u64 = fails.count;
+    transition idx >= fails.indices.length || idx >= fails.conds.length || idx >= fails.lefts.length || idx >= fails.rights.length {
+        true -> fail_branch_capacity(state, site),
+        false -> record_and_emit_placeholder(state, fails, idx, condition, left, right, site)
+    }
+
+    machine fail_branch_capacity(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
+        false
+    }
+
+    machine record_and_emit_placeholder(
+        state: @mutable RvState,
+        fails: @mutable RvFailBranches,
+        idx: u64,
+        condition: u8,
+        left: u8,
+        right: u8,
+        site: u64
+    ) -> bool8
+        requires idx < fails.indices.length
+        requires idx < fails.conds.length
+        requires idx < fails.lefts.length
+        requires idx < fails.rights.length
+    {
+        fails.indices[idx] = state.word_count;
+        fails.conds[idx] = condition;
+        fails.lefts[idx] = left;
+        fails.rights[idx] = right;
+        fails.count = idx + 1u64;
+        emit_word(state, 0u32, site)
+    }
+}
+
+machine patch_utf8_fail_branches(
+    state: @mutable RvState,
+    fails: @RvFailBranches,
+    done_word: u64,
+    index: u64,
+    site: u64
+) -> bool8
+    requires index <= fails.indices.length
+    terminates by fails.indices.length - index
+{
+    transition index >= fails.count || index == fails.indices.length {
+        true -> true,
+        false -> apply_one_fail_branch(state, fails, done_word, index, site)
+    }
+
+    machine apply_one_fail_branch(
+        state: @mutable RvState,
+        fails: @RvFailBranches,
+        done_word: u64,
+        index: u64,
+        site: u64
+    ) -> bool8
+        requires index < fails.indices.length
+        requires index < fails.conds.length
+        requires index < fails.lefts.length
+        requires index < fails.rights.length
+        terminates by fails.indices.length - index
+    {
+        let ok: bool8 = patch_local_branch(state, fails.indices[index], fails.conds[index], fails.lefts[index], fails.rights[index], done_word, site);
+        transition ok {
+            false -> false,
+            true -> patch_utf8_fail_branches(state, fails, done_word, index + 1u64, site)
+        }
+    }
+}
+
+machine emit_literal_address_op(
+    state: @mutable RvState,
+    literals_pool: @|literals|::Pool,
+    op: |ir|::AdmittedOpInput,
+    site: u64
+) -> bool8 {
+    let valid_lit: bool8 = |literals|::valid(literals_pool, op.literal);
+    let operand_ok: bool8 = valid_lit && op.result_value_id != 0u64 && op.result_scalar_type == |ir|::SCALAR_TYPE_U64 && op.register_class == |ir|::REG_CLASS_GPR64
+        && !op.has_immediate && op.left_value_id == 0u64 && op.right_value_id == 0u64 && op.local_storage_bytes == 0u32;
+    transition !operand_ok {
+        true -> fail_lit_operand(state, site),
+        false -> emit_checked_literal_address(state, op, site)
+    }
+
+    machine fail_lit_operand(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, site);
+        false
+    }
+
+    machine emit_checked_literal_address(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let lit_word_index: u64 = state.word_count;
+        let p0_ok: bool8 = emit_word(state, 0u32, site);
+        let p1_ok: bool8 = p0_ok && emit_word(state, 0u32, site);
+        let fix_ok: bool8 = p1_ok && record_literal_fixup(state, lit_word_index, op.literal.start as u64, site);
+        let dest: RvSlotLookup = ensure_slot(state, op.result_value_id, site);
+        transition !fix_ok || !dest.found {
+            true -> false,
+            false -> store_slot(state, dest.slot, |rv_enc|::RV_T0, site)
+        }
+    }
+}
+
+machine emit_byte_sequence_equal_op(
+    state: @mutable RvState,
+    input_arg_count: u64,
+    ad_args: @[u32],
+    op: |ir|::AdmittedOpInput,
+    site: u64
+) -> bool8 {
+    let operand_ok: bool8 = op.result_scalar_type == |ir|::SCALAR_TYPE_BOOL && op.register_class == |ir|::REG_CLASS_GPR64 && !op.has_immediate
+        && op.left_value_id != 0u64 && op.right_value_id != 0u64 && op.result_value_id != 0u64 && op.arguments.count == 2u32 && op.obligation == 0u64;
+    let arg_start: u64 = op.arguments.start as u64;
+    let span_ok: bool8 = ad_args.length >= 2u64 && arg_start <= ad_args.length - 2u64 && input_arg_count <= ad_args.length && input_arg_count >= 2u64
+        && arg_start <= input_arg_count - 2u64;
+    transition {
+        !operand_ok -> fail_eq_operand(state, site),
+        !span_ok -> fail_eq_span(state, site),
+        _ -> emit_checked_byte_equal(state, ad_args, arg_start, op, site)
+    }
+
+    machine fail_eq_operand(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, site);
+        false
+    }
+
+    machine fail_eq_span(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, site);
+        false
+    }
+
+    machine emit_checked_byte_equal(
+        state: @mutable RvState,
+        ad_args: @[u32],
+        arg_start: u64,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8
+        requires ad_args.length >= 2u64
+        requires arg_start <= ad_args.length - 2u64
+    {
+        let left_len_id: u64 = ad_args[arg_start] as u64;
+        let right_len_id: u64 = ad_args[arg_start + 1u64] as u64;
+        let lp_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let rp_ok: bool8 = lp_ok && emit_load_value_or_fail(state, |rv_enc|::RV_T1, op.right_value_id, site);
+        let ll_ok: bool8 = rp_ok && emit_load_value_or_fail(state, |rv_enc|::RV_T3, left_len_id, site);
+        let rl_ok: bool8 = ll_ok && emit_load_value_or_fail(state, |rv_enc|::RV_T4, right_len_id, site);
+        let def_ok: bool8 = rl_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_ZERO, 0i64), site);
+        let bne_len_word: u64 = state.word_count;
+        let ph_len_ok: bool8 = def_ok && emit_word(state, 0u32, site);
+        let loop_head: u64 = state.word_count;
+        let ph_done_ok: bool8 = ph_len_ok && emit_word(state, 0u32, site);
+        let lb_ok: bool8 = ph_done_ok && emit_word(state, |rv_enc|::rv_load(|rv_enc|::ACCESS_BYTE, |rv_enc|::RV_T5, |rv_enc|::RV_T0, 0i64), site);
+        let rb_ok: bool8 = lb_ok && emit_word(state, |rv_enc|::rv_load(|rv_enc|::ACCESS_BYTE, |rv_enc|::RV_T4, |rv_enc|::RV_T1, 0i64), site);
+        let bne_byte_word: u64 = state.word_count;
+        let ph_byte_ok: bool8 = rb_ok && emit_word(state, 0u32, site);
+        let inc_l_ok: bool8 = ph_byte_ok && emit_word(state, addi_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 1i64), site);
+        let inc_r_ok: bool8 = inc_l_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_T1, 1i64), site);
+        let dec_ok: bool8 = inc_r_ok && emit_word(state, addi_word(|rv_enc|::RV_T3, |rv_enc|::RV_T3, -1i64), site);
+        let back_ok: bool8 = dec_ok && emit_local_jal(state, loop_head, site);
+        let match_ok_word: u64 = state.word_count;
+        let set_one_ok: bool8 = back_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_ZERO, 1i64), site);
+        let done_word: u64 = state.word_count;
+        let p0_ok: bool8 = set_one_ok && patch_local_branch(state, bne_len_word, |rv_enc|::COND_NE, |rv_enc|::RV_T3, |rv_enc|::RV_T4, done_word, site);
+        let p1_ok: bool8 = p0_ok && patch_local_branch(state, loop_head, |rv_enc|::COND_EQ, |rv_enc|::RV_T3, |rv_enc|::RV_ZERO, match_ok_word, site);
+        let p2_ok: bool8 = p1_ok && patch_local_branch(state, bne_byte_word, |rv_enc|::COND_NE, |rv_enc|::RV_T5, |rv_enc|::RV_T4, done_word, site);
+        transition p2_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, |ir|::SCALAR_TYPE_BOOL, site)
+        }
+    }
+}
+
+machine emit_scan_byte_sequence_op(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    site: u64
+) -> bool8 {
+    let operand_ok: bool8 = op.result_scalar_type == |ir|::SCALAR_TYPE_BOOL && op.register_class == |ir|::REG_CLASS_GPR64 && !op.has_immediate
+        && op.left_value_id != 0u64 && op.right_value_id != 0u64 && op.result_value_id != 0u64 && op.immediate_magnitude <= 3u64 && op.obligation == 0u64;
+    transition !operand_ok {
+        true -> fail_scan_operand(state, site),
+        false -> dispatch_scan_predicate(state, op, (op.immediate_magnitude & 255u64) as u8, site)
+    }
+
+    machine fail_scan_operand(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, site);
+        false
+    }
+
+    machine dispatch_scan_predicate(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        predicate: u8,
+        site: u64
+    ) -> bool8 {
+        let ptr_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let len_ok: bool8 = ptr_ok && emit_load_value_or_fail(state, |rv_enc|::RV_T1, op.right_value_id, site);
+        transition {
+            !len_ok -> false,
+            predicate == |ir|::SCAN_PRED_NON_EMPTY -> emit_scan_non_empty(state, op, site),
+            predicate == |ir|::SCAN_PRED_NO_NUL -> emit_scan_no_nul(state, op, site),
+            predicate == |ir|::SCAN_PRED_ASCII_ONLY -> emit_scan_ascii_only(state, op, site),
+            predicate == |ir|::SCAN_PRED_VALID_UTF8 -> emit_scan_valid_utf8(state, op, site),
+            _ -> fail_scan_operand(state, site)
+        }
+    }
+
+    machine emit_scan_non_empty(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let set_ok: bool8 = emit_word(state, sltu_word(|rv_enc|::RV_T2, |rv_enc|::RV_ZERO, |rv_enc|::RV_T1), site);
+        transition set_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, |ir|::SCALAR_TYPE_BOOL, site)
+        }
+    }
+
+    machine emit_scan_no_nul(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let def_ok: bool8 = emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_ZERO, 0i64), site);
+        let loop_head: u64 = state.word_count;
+        let ph_end_ok: bool8 = def_ok && emit_word(state, 0u32, site);
+        let ld_ok: bool8 = ph_end_ok && emit_word(state, |rv_enc|::rv_load(|rv_enc|::ACCESS_BYTE, |rv_enc|::RV_T3, |rv_enc|::RV_T0, 0i64), site);
+        let nul_br_word: u64 = state.word_count;
+        let ph_nul_ok: bool8 = ld_ok && emit_word(state, 0u32, site);
+        let inc_ok: bool8 = ph_nul_ok && emit_word(state, addi_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 1i64), site);
+        let dec_ok: bool8 = inc_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_T1, -1i64), site);
+        let back_ok: bool8 = dec_ok && emit_local_jal(state, loop_head, site);
+        let ok_word: u64 = state.word_count;
+        let set_one_ok: bool8 = back_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_ZERO, 1i64), site);
+        let done_word: u64 = state.word_count;
+        let p0_ok: bool8 = set_one_ok && patch_local_branch(state, loop_head, |rv_enc|::COND_EQ, |rv_enc|::RV_T1, |rv_enc|::RV_ZERO, ok_word, site);
+        let p1_ok: bool8 = p0_ok && patch_local_branch(state, nul_br_word, |rv_enc|::COND_EQ, |rv_enc|::RV_T3, |rv_enc|::RV_ZERO, done_word, site);
+        transition p1_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, |ir|::SCALAR_TYPE_BOOL, site)
+        }
+    }
+
+    machine emit_scan_ascii_only(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let def_ok: bool8 = emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_ZERO, 0i64), site);
+        let loop_head: u64 = state.word_count;
+        let ph_end_ok: bool8 = def_ok && emit_word(state, 0u32, site);
+        let ld_ok: bool8 = ph_end_ok && emit_word(state, |rv_enc|::rv_load(|rv_enc|::ACCESS_BYTE, |rv_enc|::RV_T3, |rv_enc|::RV_T0, 0i64), site);
+        let mask_ok: bool8 = ld_ok && emit_word(state, andi_word(|rv_enc|::RV_T3, |rv_enc|::RV_T3, 128i64), site);
+        let hi_br_word: u64 = state.word_count;
+        let ph_hi_ok: bool8 = mask_ok && emit_word(state, 0u32, site);
+        let inc_ok: bool8 = ph_hi_ok && emit_word(state, addi_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 1i64), site);
+        let dec_ok: bool8 = inc_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_T1, -1i64), site);
+        let back_ok: bool8 = dec_ok && emit_local_jal(state, loop_head, site);
+        let ok_word: u64 = state.word_count;
+        let set_one_ok: bool8 = back_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_ZERO, 1i64), site);
+        let done_word: u64 = state.word_count;
+        let p0_ok: bool8 = set_one_ok && patch_local_branch(state, loop_head, |rv_enc|::COND_EQ, |rv_enc|::RV_T1, |rv_enc|::RV_ZERO, ok_word, site);
+        let p1_ok: bool8 = p0_ok && patch_local_branch(state, hi_br_word, |rv_enc|::COND_NE, |rv_enc|::RV_T3, |rv_enc|::RV_ZERO, done_word, site);
+        transition p1_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, |ir|::SCALAR_TYPE_BOOL, site)
+        }
+    }
+
+    machine emit_utf8_consume_cont(
+        state: @mutable RvState,
+        fails: @mutable RvFailBranches,
+        site: u64
+    ) -> bool8 {
+        let trunc_ok: bool8 = emit_utf8_fail_branch(state, fails, |rv_enc|::COND_EQ, |rv_enc|::RV_T1, |rv_enc|::RV_ZERO, site);
+        let ld_ok: bool8 = trunc_ok && emit_word(state, |rv_enc|::rv_load(|rv_enc|::ACCESS_BYTE, |rv_enc|::RV_T4, |rv_enc|::RV_T0, 0i64), site);
+        let inc_ok: bool8 = ld_ok && emit_word(state, addi_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 1i64), site);
+        let dec_ok: bool8 = inc_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_T1, -1i64), site);
+        let mask_ok: bool8 = dec_ok && emit_word(state, andi_word(|rv_enc|::RV_T4, |rv_enc|::RV_T4, 192i64), site);
+        let tag_ok: bool8 = mask_ok && emit_word(state, addi_word(|rv_enc|::RV_T5, |rv_enc|::RV_ZERO, 128i64), site);
+        transition tag_ok {
+            false -> false,
+            true -> emit_utf8_fail_branch(state, fails, |rv_enc|::COND_NE, |rv_enc|::RV_T4, |rv_enc|::RV_T5, site)
+        }
+    }
+
+    machine emit_utf8_b1_with_bounds(
+        state: @mutable RvState,
+        fails: @mutable RvFailBranches,
+        neg_lo_lead: i64,
+        lo_special: i64,
+        hi_delta: i64,
+        hi_special: i64,
+        site: u64
+    ) -> bool8 {
+        let trunc_ok: bool8 = emit_utf8_fail_branch(state, fails, |rv_enc|::COND_EQ, |rv_enc|::RV_T1, |rv_enc|::RV_ZERO, site);
+        let ld_ok: bool8 = trunc_ok && emit_word(state, |rv_enc|::rv_load(|rv_enc|::ACCESS_BYTE, |rv_enc|::RV_T4, |rv_enc|::RV_T0, 0i64), site);
+        let inc_ok: bool8 = ld_ok && emit_word(state, addi_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 1i64), site);
+        let dec_ok: bool8 = inc_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_T1, -1i64), site);
+        let lo_def_ok: bool8 = dec_ok && emit_word(state, addi_word(|rv_enc|::RV_T5, |rv_enc|::RV_ZERO, 128i64), site);
+        let hi_def_ok: bool8 = lo_def_ok && emit_word(state, addi_word(|rv_enc|::RV_T6, |rv_enc|::RV_ZERO, 191i64), site);
+        let sub_lo_ok: bool8 = hi_def_ok && emit_word(state, addi_word(|rv_enc|::RV_T3, |rv_enc|::RV_T3, neg_lo_lead), site);
+        let skip_lo: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(|rv_enc|::COND_NE, |rv_enc|::RV_T3, |rv_enc|::RV_ZERO, 8i64);
+        let br_lo_ok: bool8 = sub_lo_ok && skip_lo.ok && emit_word(state, skip_lo.word, site);
+        let set_lo_ok: bool8 = br_lo_ok && emit_word(state, addi_word(|rv_enc|::RV_T5, |rv_enc|::RV_ZERO, lo_special), site);
+        let sub_hi_ok: bool8 = set_lo_ok && emit_word(state, addi_word(|rv_enc|::RV_T3, |rv_enc|::RV_T3, hi_delta), site);
+        let skip_hi: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(|rv_enc|::COND_NE, |rv_enc|::RV_T3, |rv_enc|::RV_ZERO, 8i64);
+        let br_hi_ok: bool8 = sub_hi_ok && skip_hi.ok && emit_word(state, skip_hi.word, site);
+        let set_hi_ok: bool8 = br_hi_ok && emit_word(state, addi_word(|rv_enc|::RV_T6, |rv_enc|::RV_ZERO, hi_special), site);
+        let chk_lo_ok: bool8 = set_hi_ok && emit_utf8_fail_branch(state, fails, |rv_enc|::COND_LTU, |rv_enc|::RV_T4, |rv_enc|::RV_T5, site);
+        transition chk_lo_ok {
+            false -> false,
+            true -> emit_utf8_fail_branch(state, fails, |rv_enc|::COND_LTU, |rv_enc|::RV_T6, |rv_enc|::RV_T4, site)
+        }
+    }
+
+    // Full RFC 3629 UTF-8 validator in base RV64I (`0x00..0x7F`, 2B `0xC2..0xDF`,
+    // 3B `0xE0..0xEF` with overlong `0xE0` and surrogate `0xED` rejection,
+    // 4B `0xF0..0xF4` with overlong `0xF0` and `> U+10FFFF` `0xF4` rejection).
+    machine emit_scan_valid_utf8(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        mutable fails: RvFailBranches = RvFailBranches { .. };
+        let def_ok: bool8 = emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_ZERO, 0i64), site);
+        let loop_head: u64 = state.word_count;
+        let ph_end_ok: bool8 = def_ok && emit_word(state, 0u32, site);
+        let ld_ok: bool8 = ph_end_ok && emit_word(state, |rv_enc|::rv_load(|rv_enc|::ACCESS_BYTE, |rv_enc|::RV_T3, |rv_enc|::RV_T0, 0i64), site);
+        let inc_ok: bool8 = ld_ok && emit_word(state, addi_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 1i64), site);
+        let dec_ok: bool8 = inc_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_T1, -1i64), site);
+        // ASCII fast path: b0 < 0x80
+        let c128_ok: bool8 = dec_ok && emit_word(state, addi_word(|rv_enc|::RV_T5, |rv_enc|::RV_ZERO, 128i64), site);
+        let ascii_br_word: u64 = state.word_count;
+        let ascii_ph_ok: bool8 = c128_ok && emit_word(state, 0u32, site);
+        // Reject lone continuations and overlong 2-byte leads: b0 < 0xC2 (194)
+        let c194_ok: bool8 = ascii_ph_ok && emit_word(state, addi_word(|rv_enc|::RV_T5, |rv_enc|::RV_ZERO, 194i64), site);
+        let bad_lo_ok: bool8 = c194_ok && emit_utf8_fail_branch(state, @mutable fails, |rv_enc|::COND_LTU, |rv_enc|::RV_T3, |rv_enc|::RV_T5, site);
+        // 2-byte path: 0xC2 <= b0 < 0xE0 (224)
+        let c224_ok: bool8 = bad_lo_ok && emit_word(state, addi_word(|rv_enc|::RV_T5, |rv_enc|::RV_ZERO, 224i64), site);
+        let to_3b_word: u64 = state.word_count;
+        let to_3b_ph_ok: bool8 = c224_ok && emit_word(state, 0u32, site);
+        let c2_ok: bool8 = to_3b_ph_ok && emit_utf8_consume_cont(state, @mutable fails, site);
+        let loop2_ok: bool8 = c2_ok && emit_local_jal(state, loop_head, site);
+        // 3-byte path: 0xE0 <= b0 < 0xF0 (240)
+        let check_3b_word: u64 = state.word_count;
+        let c240_ok: bool8 = loop2_ok && emit_word(state, addi_word(|rv_enc|::RV_T5, |rv_enc|::RV_ZERO, 240i64), site);
+        let to_4b_word: u64 = state.word_count;
+        let to_4b_ph_ok: bool8 = c240_ok && emit_word(state, 0u32, site);
+        let b1_3_ok: bool8 = to_4b_ph_ok && emit_utf8_b1_with_bounds(state, @mutable fails, -224i64, 160i64, -13i64, 159i64, site);
+        let c3_ok: bool8 = b1_3_ok && emit_utf8_consume_cont(state, @mutable fails, site);
+        let loop3_ok: bool8 = c3_ok && emit_local_jal(state, loop_head, site);
+        // 4-byte path: 0xF0 <= b0 < 0xF5 (245)
+        let check_4b_word: u64 = state.word_count;
+        let c245_ok: bool8 = loop3_ok && emit_word(state, addi_word(|rv_enc|::RV_T5, |rv_enc|::RV_ZERO, 245i64), site);
+        let bad_hi_ok: bool8 = c245_ok && emit_utf8_fail_branch(state, @mutable fails, |rv_enc|::COND_GEU, |rv_enc|::RV_T3, |rv_enc|::RV_T5, site);
+        let b1_4_ok: bool8 = bad_hi_ok && emit_utf8_b1_with_bounds(state, @mutable fails, -240i64, 144i64, -4i64, 143i64, site);
+        let c4a_ok: bool8 = b1_4_ok && emit_utf8_consume_cont(state, @mutable fails, site);
+        let c4b_ok: bool8 = c4a_ok && emit_utf8_consume_cont(state, @mutable fails, site);
+        let loop4_ok: bool8 = c4b_ok && emit_local_jal(state, loop_head, site);
+        // Success and shared failure exit
+        let ok_word: u64 = state.word_count;
+        let set_one_ok: bool8 = loop4_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_ZERO, 1i64), site);
+        let done_word: u64 = state.word_count;
+        let p_end: bool8 = set_one_ok && patch_local_branch(state, loop_head, |rv_enc|::COND_EQ, |rv_enc|::RV_T1, |rv_enc|::RV_ZERO, ok_word, site);
+        let p_ascii: bool8 = p_end && patch_local_branch(state, ascii_br_word, |rv_enc|::COND_LTU, |rv_enc|::RV_T3, |rv_enc|::RV_T5, loop_head, site);
+        let p_3b: bool8 = p_ascii && patch_local_branch(state, to_3b_word, |rv_enc|::COND_GEU, |rv_enc|::RV_T3, |rv_enc|::RV_T5, check_3b_word, site);
+        let p_4b: bool8 = p_3b && patch_local_branch(state, to_4b_word, |rv_enc|::COND_GEU, |rv_enc|::RV_T3, |rv_enc|::RV_T5, check_4b_word, site);
+        let p_fails: bool8 = p_4b && patch_utf8_fail_branches(state, @fails, done_word, 0u64, site);
+        transition p_fails {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, |ir|::SCALAR_TYPE_BOOL, site)
+        }
+    }
+}
+
 machine emit_op(
     state: @mutable RvState,
+    literals_pool: @|literals|::Pool,
     input_arg_count: u64,
     ad_types: @[u8],
     ad_args: @[u32],
@@ -2548,6 +3016,9 @@ machine emit_op(
         kind == |ir|::ADMIT_OP_COUNT_ONES -> emit_scalar_bit_op(state, op, site),
         kind == |ir|::ADMIT_OP_TRAPPING_INTEGER -> emit_trapping_integer_op(state, op, site),
         kind == |ir|::ADMIT_OP_FRAME_ADDRESS -> emit_frame_address_op(state, op, site),
+        kind == |ir|::ADMIT_OP_LITERAL_ADDRESS -> emit_literal_address_op(state, literals_pool, op, site),
+        kind == |ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE -> emit_scan_byte_sequence_op(state, op, site),
+        kind == |ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL -> emit_byte_sequence_equal_op(state, input_arg_count, ad_args, op, site),
         kind == |ir|::ADMIT_OP_MIN -> emit_minmax_op(state, op, true, site),
         kind == |ir|::ADMIT_OP_MAX -> emit_minmax_op(state, op, false, site),
         kind == |ir|::ADMIT_OP_SCALAR_FLOAT -> emit_scalar_float_op(state, op, site),
@@ -3226,6 +3697,7 @@ machine emit_terminator(
 
 machine emit_blocks(
     state: @mutable RvState,
+    literals_pool: @|literals|::Pool,
     input_arg_count: u64,
     ad_types: @[u8],
     ad_bindings: @[|ir|::ScalarBinding],
@@ -3247,11 +3719,26 @@ machine emit_blocks(
     transition block_offset == blocks_len {
         true -> true,
         false ->
-            emit_one_block(state, input_arg_count, ad_types, ad_bindings, ad_args, ad_fns, fn_count, ad_blks, ad_ops, blocks_start, blocks_len, block_offset)
+            emit_one_block(
+                state,
+                literals_pool,
+                input_arg_count,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_fns,
+                fn_count,
+                ad_blks,
+                ad_ops,
+                blocks_start,
+                blocks_len,
+                block_offset
+            )
     }
 
     machine emit_one_block(
         state: @mutable RvState,
+        literals_pool: @|literals|::Pool,
         input_arg_count: u64,
         ad_types: @[u8],
         ad_bindings: @[|ir|::ScalarBinding],
@@ -3278,6 +3765,7 @@ machine emit_blocks(
             false ->
                 run_block_body(
                     state,
+                    literals_pool,
                     input_arg_count,
                     ad_types,
                     ad_bindings,
@@ -3306,6 +3794,7 @@ machine emit_blocks(
 
     machine run_block_body(
         state: @mutable RvState,
+        literals_pool: @|literals|::Pool,
         input_arg_count: u64,
         ad_types: @[u8],
         ad_bindings: @[|ir|::ScalarBinding],
@@ -3331,13 +3820,14 @@ machine emit_blocks(
         terminates by blocks_len - block_offset
     {
         state.block_offsets[block_offset] = state.word_count;
-        let ops_ok: bool8 = emit_block_ops(state, input_arg_count, ad_types, ad_args, ad_fns, fn_count, ad_ops, op_start, op_len, 0u64);
+        let ops_ok: bool8 = emit_block_ops(state, literals_pool, input_arg_count, ad_types, ad_args, ad_fns, fn_count, ad_ops, op_start, op_len, 0u64);
         let term_ok: bool8 = ops_ok && emit_terminator(state, ad_bindings, ad_blks, blocks_start, blocks_len, blk, blk.block_id);
         transition term_ok {
             false -> false,
             true ->
                 emit_blocks(
                     state,
+                    literals_pool,
                     input_arg_count,
                     ad_types,
                     ad_bindings,
@@ -3355,6 +3845,7 @@ machine emit_blocks(
 
     machine emit_block_ops(
         state: @mutable RvState,
+        literals_pool: @|literals|::Pool,
         input_arg_count: u64,
         ad_types: @[u8],
         ad_args: @[u32],
@@ -3373,12 +3864,13 @@ machine emit_blocks(
     {
         transition offset == op_len {
             true -> true,
-            false -> emit_one_op_and_next(state, input_arg_count, ad_types, ad_args, ad_fns, fn_count, ad_ops, op_start, op_len, offset)
+            false -> emit_one_op_and_next(state, literals_pool, input_arg_count, ad_types, ad_args, ad_fns, fn_count, ad_ops, op_start, op_len, offset)
         }
     }
 
     machine emit_one_op_and_next(
         state: @mutable RvState,
+        literals_pool: @|literals|::Pool,
         input_arg_count: u64,
         ad_types: @[u8],
         ad_args: @[u32],
@@ -3395,10 +3887,10 @@ machine emit_blocks(
         requires offset < op_len
         terminates by op_len - offset
     {
-        let ok: bool8 = emit_op(state, input_arg_count, ad_types, ad_args, ad_fns, fn_count, ad_ops[op_start + offset], op_start + offset);
+        let ok: bool8 = emit_op(state, literals_pool, input_arg_count, ad_types, ad_args, ad_fns, fn_count, ad_ops[op_start + offset], op_start + offset);
         transition ok {
             false -> false,
-            true -> emit_block_ops(state, input_arg_count, ad_types, ad_args, ad_fns, fn_count, ad_ops, op_start, op_len, offset + 1u64)
+            true -> emit_block_ops(state, literals_pool, input_arg_count, ad_types, ad_args, ad_fns, fn_count, ad_ops, op_start, op_len, offset + 1u64)
         }
     }
 }
@@ -3979,8 +4471,136 @@ machine apply_call_fixups(
     }
 }
 
+machine apply_literal_fixups(
+    state: @mutable RvState,
+    literals_pool: @|literals|::Pool
+) -> bool8 {
+    transition {
+        state.literal_fixup_count == 0u64 -> true,
+        state.word_count > MAX_RV_WORDS || state.word_count > state.words.length || literals_pool.count > literals_pool.bytes.length ->
+            fail_literal_patch(state, 0u64),
+        _ -> plan_and_patch_literal_fixups(state, literals_pool.count)
+    }
+
+    machine fail_literal_patch(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION, site);
+        false
+    }
+
+    machine plan_and_patch_literal_fixups(
+        state: @mutable RvState,
+        data_len: u64
+    ) -> bool8
+        requires state.word_count <= MAX_RV_WORDS
+        requires state.word_count <= state.words.length
+    {
+        let text_len: u64 = state.word_count * 4u64;
+        let sections: |elf|::ElfSections = |elf|::plan_elf_sections(|target_profile_mod|::ARCH_RISCV64, text_len, data_len, 0u64, 1u64);
+        transition !sections.ok {
+            true -> fail_literal_patch(state, 0u64),
+            false -> patch_literal_fixups(state, sections.text_address, sections.data_address, data_len, 0u64)
+        }
+    }
+
+    machine patch_literal_fixups(
+        state: @mutable RvState,
+        text_address: u64,
+        data_address: u64,
+        data_len: u64,
+        index: u64
+    ) -> bool8
+        requires index <= state.literal_fixups.length
+        terminates by state.literal_fixups.length - index
+    {
+        transition index >= state.literal_fixup_count || index == state.literal_fixups.length {
+            true -> true,
+            false -> patch_one_literal_fixup(state, text_address, data_address, data_len, index)
+        }
+    }
+
+    machine patch_one_literal_fixup(
+        state: @mutable RvState,
+        text_address: u64,
+        data_address: u64,
+        data_len: u64,
+        index: u64
+    ) -> bool8
+        requires index < state.literal_fixups.length
+        terminates by state.literal_fixups.length - index
+    {
+        let fix: RvLiteralFixup = state.literal_fixups[index];
+        transition fix.literal_start > data_len || fix.word_index >= state.word_count || state.word_count - fix.word_index < 2u64 || state.words.length < 2u64
+                || fix.word_index > state.words.length - 2u64 || fix.word_index > MAX_RV_WORDS || fix.word_index * 4u64 > 18446744073709551615u64 - text_address
+                || fix.literal_start > 18446744073709551615u64 - data_address {
+            true -> fail_literal_patch(state, fix.word_index),
+            false -> write_literal_pair(state, text_address, data_address, data_len, index, fix)
+        }
+    }
+
+    machine write_literal_pair(
+        state: @mutable RvState,
+        text_address: u64,
+        data_address: u64,
+        data_len: u64,
+        index: u64,
+        fix: RvLiteralFixup
+    ) -> bool8
+        requires index < state.literal_fixups.length
+        requires state.words.length >= 2u64
+        requires fix.word_index <= state.words.length - 2u64
+        requires fix.word_index <= MAX_RV_WORDS
+        requires fix.word_index * 4u64 <= 18446744073709551615u64 - text_address
+        requires fix.literal_start <= 18446744073709551615u64 - data_address
+        terminates by state.literal_fixups.length - index
+    {
+        let pc_vaddr: u64 = text_address + fix.word_index * 4u64;
+        let target_vaddr: u64 = data_address + fix.literal_start;
+        let diff_ok: bool8 = match target_vaddr >= pc_vaddr {
+            true -> target_vaddr - pc_vaddr <= 2147483647u64,
+            false -> pc_vaddr - target_vaddr <= 2147483648u64
+        };
+        let byte_offset: i64 = match diff_ok {
+            false -> 0i64,
+            true ->
+                match target_vaddr >= pc_vaddr {
+                    true -> (target_vaddr - pc_vaddr) as i64,
+                    false -> 0i64 - ((pc_vaddr - target_vaddr) as i64)
+                }
+        };
+        let pair: |rv_enc|::EncodePairResult = |rv|::riscv64_patch_data_address_pair(|rv_enc|::RV_T0, byte_offset);
+        transition !diff_ok || !pair.ok {
+            true -> fail_literal_patch(state, fix.word_index),
+            false -> commit_literal_pair(state, text_address, data_address, data_len, index, fix.word_index, pair.word0, pair.word1)
+        }
+    }
+
+    machine commit_literal_pair(
+        state: @mutable RvState,
+        text_address: u64,
+        data_address: u64,
+        data_len: u64,
+        index: u64,
+        word_index: u64,
+        word0: u32,
+        word1: u32
+    ) -> bool8
+        requires index < state.literal_fixups.length
+        requires state.words.length >= 2u64
+        requires word_index <= state.words.length - 2u64
+        terminates by state.literal_fixups.length - index
+    {
+        state.words[word_index] = word0;
+        state.words[word_index + 1u64] = word1;
+        patch_literal_fixups(state, text_address, data_address, data_len, index + 1u64)
+    }
+}
+
 machine emit_all_functions(
     state: @mutable RvState,
+    literals_pool: @|literals|::Pool,
     input_arg_count: u64,
     ad_types: @[u8],
     ad_bindings: @[|ir|::ScalarBinding],
@@ -3997,7 +4617,7 @@ machine emit_all_functions(
 {
     transition fn_index == fn_count {
         true -> true,
-        false -> emit_one_function_checked(state, input_arg_count, ad_types, ad_bindings, ad_args, ad_fns, fn_count, ad_blks, ad_ops, fn_index)
+        false -> emit_one_function_checked(state, literals_pool, input_arg_count, ad_types, ad_bindings, ad_args, ad_fns, fn_count, ad_blks, ad_ops, fn_index)
     }
 
     machine fail_fn(
@@ -4012,6 +4632,7 @@ machine emit_all_functions(
 
     machine emit_one_function_checked(
         state: @mutable RvState,
+        literals_pool: @|literals|::Pool,
         input_arg_count: u64,
         ad_types: @[u8],
         ad_bindings: @[|ir|::ScalarBinding],
@@ -4039,6 +4660,7 @@ machine emit_all_functions(
             _ ->
                 emit_one_function_body(
                     state,
+                    literals_pool,
                     input_arg_count,
                     ad_types,
                     ad_bindings,
@@ -4059,6 +4681,7 @@ machine emit_all_functions(
 
     machine emit_one_function_body(
         state: @mutable RvState,
+        literals_pool: @|literals|::Pool,
         input_arg_count: u64,
         ad_types: @[u8],
         ad_bindings: @[|ir|::ScalarBinding],
@@ -4090,6 +4713,7 @@ machine emit_all_functions(
             false ->
                 precollect_and_emit_fn(
                     state,
+                    literals_pool,
                     input_arg_count,
                     ad_types,
                     ad_bindings,
@@ -4111,6 +4735,7 @@ machine emit_all_functions(
 
     machine precollect_and_emit_fn(
         state: @mutable RvState,
+        literals_pool: @|literals|::Pool,
         input_arg_count: u64,
         ad_types: @[u8],
         ad_bindings: @[|ir|::ScalarBinding],
@@ -4156,6 +4781,7 @@ machine emit_all_functions(
             _ ->
                 emit_fn_with_frame(
                     state,
+                    literals_pool,
                     total_slots,
                     input_arg_count,
                     ad_types,
@@ -4178,6 +4804,7 @@ machine emit_all_functions(
 
     machine emit_fn_with_frame(
         state: @mutable RvState,
+        literals_pool: @|literals|::Pool,
         total_slots: u64,
         input_arg_count: u64,
         ad_types: @[u8],
@@ -4216,6 +4843,7 @@ machine emit_all_functions(
             false ->
                 emit_fn_with_checked_frame(
                     state,
+                    literals_pool,
                     local_base_bytes,
                     aligned_bytes as i64,
                     input_arg_count,
@@ -4239,6 +4867,7 @@ machine emit_all_functions(
 
     machine emit_fn_with_checked_frame(
         state: @mutable RvState,
+        literals_pool: @|literals|::Pool,
         local_base_bytes: u64,
         frame_size: i64,
         input_arg_count: u64,
@@ -4290,6 +4919,7 @@ machine emit_all_functions(
         };
         let body_ok: bool8 = entry_ok && emit_blocks(
             state,
+            literals_pool,
             input_arg_count,
             ad_types,
             ad_bindings,
@@ -4305,7 +4935,8 @@ machine emit_all_functions(
         let fix_ok: bool8 = body_ok && apply_fixups(state, 0u64);
         transition fix_ok {
             false -> false,
-            true -> emit_all_functions(state, input_arg_count, ad_types, ad_bindings, ad_args, ad_fns, fn_count, ad_blks, ad_ops, fn_index + 1u64)
+            true ->
+                emit_all_functions(state, literals_pool, input_arg_count, ad_types, ad_bindings, ad_args, ad_fns, fn_count, ad_blks, ad_ops, fn_index + 1u64)
         }
     }
 }
@@ -4449,6 +5080,7 @@ machine compile_riscv64(
         let ok3: bool8 = ok2 && emit_word(@mutable state, |rv_enc|::rv_trap_word(), 0u64);
         let fns_ok: bool8 = ok3 && emit_all_functions(
             @mutable state,
+            @input.literals,
             input.arguments.count,
             ad_types,
             ad_bindings,
@@ -4461,7 +5093,8 @@ machine compile_riscv64(
         );
         let start_ok: bool8 = fns_ok && patch_start_jal(@mutable state, entry_fn_index);
         let calls_ok: bool8 = start_ok && apply_call_fixups(@mutable state, 0u64);
-        transition !calls_ok {
+        let lits_ok: bool8 = calls_ok && apply_literal_fixups(@mutable state, @input.literals);
+        transition !lits_ok {
             true -> fail_result(selected_profile, input.entry_machine_id, fn_count, fingerprint, state.status),
             false -> finish_elf(@state, input, selected_profile, fingerprint, image_output)
         }
@@ -4531,7 +5164,30 @@ machine compile_riscv64(
         requires text_bytes.length >= MAX_RV_TEXT_BYTES
     {
         let text_len: u64 = state.word_count * 4u64;
-        let emitted: |elf|::StaticEmitResult = |elf|::emit_riscv64_executable(image_output, @text_bytes[..text_len]);
+        let has_literals: bool8 = state.literal_fixup_count > 0u64 && input.literals.count > 0u64;
+        let emitted: |elf|::StaticEmitResult = match has_literals {
+            false -> |elf|::emit_riscv64_executable(image_output, @text_bytes[..text_len]),
+            true ->
+                match input.literals.count <= input.literals.bytes.length {
+                    false ->
+                        |elf|::StaticEmitResult {
+                            status: |elf|::ELF_ERR_OVERFLOW,
+                            total_bytes: 0u64,
+                            entry_address: 0u64,
+                            sections: |elf|::ElfSections { .. }
+                        },
+                    true ->
+                        |elf|::emit_static_elf_executable(
+                            image_output,
+                            |target_profile_mod|::ARCH_RISCV64,
+                            @text_bytes[..text_len],
+                            @input.literals.bytes[..input.literals.count],
+                            0u64,
+                            0u64,
+                            1u64
+                        )
+                }
+        };
         let emit_err_code: u32 = match emitted.status == |elf|::ELF_ERR_BUFFER_TOO_SMALL {
             true -> |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
             false -> |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION
