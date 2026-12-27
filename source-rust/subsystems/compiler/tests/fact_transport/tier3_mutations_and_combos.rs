@@ -705,17 +705,31 @@ fn mut_6_truncate_psioevd_rejected() {
         "expected Semantic(UnexpectedEnd) on truncated PSIOEVD, got: {truncated_error:?}"
     );
 
-    // Also test raw tail truncation without adjusting publication_len
-    let raw_truncated = &raw_bytes[..raw_bytes.len() - 10];
+    // Also test raw publication tail truncation without adjusting publication_len
+    let parsed = crate::harness::parse_psiart_v4(raw_bytes);
+    let raw_truncated = &raw_bytes[..parsed.publication_range.end - 10];
     let raw_truncated_error = CanonicalTerminalArtifact::from_bytes(raw_truncated)
-        .expect_err("truncated PSIART v4 tail must be rejected");
+        .expect_err("truncated PSIART v4 publication tail must be rejected");
     assert_eq!(
         raw_truncated_error,
         CanonicalTerminalArtifactError::Envelope(
             CanonicalTerminalArtifactEnvelopeError::UnexpectedEnd
         ),
-        "expected Envelope(UnexpectedEnd) on raw tail truncation, got: {raw_truncated_error:?}"
+        "expected Envelope(UnexpectedEnd) on raw publication tail truncation, got: {raw_truncated_error:?}"
     );
+    // When a Section 6 PSIALN proof ledger is appended, truncating its tail must also fail closed.
+    if parsed.publication_range.end < raw_bytes.len() {
+        let ledger_truncated = &raw_bytes[..raw_bytes.len() - 10];
+        let ledger_truncated_error = CanonicalTerminalArtifact::from_bytes(ledger_truncated)
+            .expect_err("truncated PSIART v4 Section 6 proof ledger must be rejected");
+        assert_eq!(
+            ledger_truncated_error,
+            CanonicalTerminalArtifactError::Envelope(
+                CanonicalTerminalArtifactEnvelopeError::NonCanonicalSections
+            ),
+            "expected Envelope(NonCanonicalSections) on truncated Section 6 ledger, got: {ledger_truncated_error:?}"
+        );
+    }
 }
 
 #[test]
