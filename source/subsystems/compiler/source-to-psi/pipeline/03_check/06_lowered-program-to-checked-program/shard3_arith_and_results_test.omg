@@ -1570,7 +1570,8 @@ machine run_lower_join_sub_case(
             param_local: helper_cur,
             allow_zero_param: false,
             has_zero_or_const: false,
-            zero_or_const_min: 0u64
+            zero_or_const_min: 0u64,
+            strict: false
         }
     );
     program.result_lower_bound_count = 1u64;
@@ -1706,7 +1707,8 @@ public machine test_lower_add_strict_twins()
                 param_local: helper_cur,
                 allow_zero_param: false,
                 has_zero_or_const: false,
-                zero_or_const_min: 0u64
+                zero_or_const_min: 0u64,
+                strict: false
             }
         );
         program.result_lower_bound_count = 1u64;

@@ -1023,7 +1023,8 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
             param_local: 2u32,
             allow_zero_param: true,
             has_zero_or_const: true,
-            zero_or_const_min: 5u64
+            zero_or_const_min: 5u64,
+            strict: false
         }
     ));
 

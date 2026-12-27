@@ -1,5 +1,6 @@
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use proofs/bounds/arithmetic/integer_bounds.omg;
+use proofs/bounds/structural/projection_bounds.omg as projections;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -147,10 +148,201 @@ machine call_param_field_bound_extra(
                 caller_machine_idx,
                 arg_val,
                 bound
-            ) || pfb_mut_param_slice_len_preserved(program, caller_machine_idx, arg_val, bound)
+            ) || pfb_mut_param_slice_len_preserved(program, caller_machine_idx, arg_val, bound) || pfb_linear_relation_upper_holds(
+                program,
+                facts,
+                caller_machine_idx,
+                block,
+                workspace,
+                root_loc,
+                bound,
+                req_max
+            )
         }
     };
     outcome
+
+    // Discharge `ParamFieldBound` upper bound (`p.f <= req_max`) when `p.f` is
+    // unchanged since caller entry, caller has `LinearRelation(p.f <= q + C)`,
+    // and immutable u64 parameter `q`'s entry range narrowed by dominating
+    // branches satisfies `q_max + C <= req_max`.
+    machine pfb_linear_relation_upper_holds(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        caller_machine_idx: u32,
+        block: u64,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        root_loc: u32,
+        bound: |lpir|::ParameterFieldBound,
+        req_max: i128
+    ) -> bool8 {
+        let outcome: bool8 = match caller_machine_idx == 0u32 || root_loc == 0u32 || bound.depth != 1u64 || bound.has_index || bound.is_length
+                || bound.lower || !bound.upper || block >= workspace.dominators.length {
+            true -> false,
+            false -> {
+                let field_one_based: u64 = (bound.offsets[0] as u64) +| 1u64;
+                let unchanged_field: bool8 = |projections|::unchanged_with_types(
+                    program,
+                    facts,
+                    @workspace.history,
+                    workspace.history.latest,
+                    0u32,
+                    root_loc,
+                    field_one_based,
+                    |lpir|::MAX_LOWERED_INSTS
+                );
+                let glim: u64 = match program.guard_count <= program.guards.length {
+                    true -> program.guard_count,
+                    false -> program.guards.length
+                };
+                unchanged_field && field_one_based < 65536u64 && scan_lr_guards(
+                    program,
+                    caller_machine_idx,
+                    block,
+                    workspace,
+                    root_loc,
+                    field_one_based as u32,
+                    req_max,
+                    0u64,
+                    glim
+                )
+            }
+        };
+        outcome
+    }
+
+    machine narrowed_param_u64_interval(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block: u64,
+        param_local: u32
+    ) -> |cverdict|::Interval
+        requires block < workspace.dominators.length
+    {
+        let pid: u64 = param_local as u64;
+        let outcome: |cverdict|::Interval = match pid == 0u64 || pid > program.locals.length || pid >(program.local_count as u64) {
+            true -> |cverdict|::Interval { .. },
+            false -> {
+                let loc: |lpir|::LoweredLocal = |lpir|::locals_at(program, pid - 1u64);
+                match !loc.is_param || loc.is_mutable || (loc.type_id as u32) != |lowered_types|::TYPE_U64 {
+                    true -> |cverdict|::Interval { .. },
+                    false -> {
+                        let base_iv: |cverdict|::Interval = match |lpir|::local_entry_range_at(program, pid - 1u64) {
+                            |lpir|::EntryRange::Bounded { minimum, maximum } ->
+                                |cverdict|::Interval {
+                                    known: true,
+                                    minimum: match minimum < 0i128 {
+                                        true -> 0i128,
+                                        false -> minimum
+                                    },
+                                    maximum: match maximum > 18446744073709551615i128 {
+                                        true -> 18446744073709551615i128,
+                                        false -> maximum
+                                    }
+                                },
+                            |lpir|::EntryRange::Unrestricted -> |cverdict|::Interval {
+                                    known: true,
+                                    minimum: 0i128,
+                                    maximum: 18446744073709551615i128
+                                }
+                        };
+                        let doms: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+                        let pos_lim: u64 = match doms.positive.limit <= workspace.branches.length {
+                            true -> doms.positive.limit,
+                            false -> workspace.branches.length
+                        };
+                        let after_pos: |cverdict|::Interval = fold_dom_branches(workspace, @doms.positive, true, pid, 0u64, pos_lim, base_iv);
+                        let neg_lim: u64 = match doms.negative.limit <= workspace.branches.length {
+                            true -> doms.negative.limit,
+                            false -> workspace.branches.length
+                        };
+                        fold_dom_branches(workspace, @doms.negative, false, pid, 0u64, neg_lim, after_pos)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine fold_dom_branches(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        set: @|branch_bounds|::BlockSet,
+        is_positive: bool8,
+        local_id: u64,
+        slot: u64,
+        limit: u64,
+        current: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires slot <= limit && limit <= workspace.branches.length
+        terminates by limit - slot
+    {
+        let outcome: |cverdict|::Interval = match slot == limit {
+            true -> current,
+            false -> {
+                let next_iv: |cverdict|::Interval = match |branch_bounds|::has_block(set, slot) {
+                    false -> current,
+                    true -> {
+                        let br: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, slot);
+                        let dest: u64 = match is_positive {
+                            true -> br.positive,
+                            false -> br.negative
+                        };
+                        |branch_bounds|::narrow(br, dest, local_id, current)
+                    }
+                };
+                fold_dom_branches(workspace, set, is_positive, local_id, slot + 1u64, limit, next_iv)
+            }
+        };
+        outcome
+    }
+
+    machine scan_lr_guards(
+        program: @|lpir|::LoweredProgram,
+        caller_machine_idx: u32,
+        block: u64,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        root_loc: u32,
+        field_one_based: u32,
+        req_max: i128,
+        idx: u64,
+        limit: u64
+    ) -> bool8
+        requires idx <= limit && limit <= program.guards.length && block < workspace.dominators.length
+        terminates by limit - idx
+    {
+        let outcome: bool8 = match idx == limit {
+            true -> false,
+            false -> {
+                let g: |lpir|::EntryGuard = |lpir|::guards_at(program, idx);
+                let hit: bool8 = g.machine_id == caller_machine_idx && g.carrier == |lowered_types|::TYPE_U64 && match g.predicate {
+                    |lpir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
+                        match left_b.local == 0u32 && !left_a.is_length && left_a.local == root_loc && left_a.field == field_one_based && !right.is_length
+                                && right.field == 0u32 && right.local != 0u32 {
+                            false -> false,
+                            true -> {
+                                let rhs_iv: |cverdict|::Interval = narrowed_param_u64_interval(program, workspace, block, right.local);
+                                rhs_iv.known && rhs_iv.maximum >= 0i128 && rhs_iv.maximum +% (right_const as i128) <= req_max
+                            }
+                        },
+                    |lpir|::ScalarGuard::Ordered { .. } -> false,
+                    |lpir|::ScalarGuard::Alternative { .. } -> false,
+                    |lpir|::ScalarGuard::Affine { .. } -> false,
+                    |lpir|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |lpir|::ScalarGuard::LengthBound { .. } -> false,
+                    |lpir|::ScalarGuard::Window { .. } -> false,
+                    |lpir|::ScalarGuard::DifferenceBound { .. } -> false,
+                    |lpir|::ScalarGuard::NotEqual { .. } -> false,
+                    |lpir|::ScalarGuard::NoWrap { .. } -> false,
+                    |lpir|::ScalarGuard::SubConstUpper { .. } -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_lr_guards(program, caller_machine_idx, block, workspace, root_loc, field_one_based, req_max, idx + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
 
     machine root_local_of_arg(
         program: @|lpir|::LoweredProgram,

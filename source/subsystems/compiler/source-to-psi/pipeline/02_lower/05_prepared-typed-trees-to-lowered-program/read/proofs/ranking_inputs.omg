@@ -340,9 +340,29 @@ machine component(
                                 // A clamped distance cannot borrow an affine proof for
                                 // the unclamped expression. Only exact wrappers can
                                 // contribute a scale or offset to an exact difference.
-                                match scl.inner_id != root_id && (distance.rank_upper_path.field != 0 || distance.bounded_distance) {
+                                let dist_ok: |lpir|::RankingComponent = match scl.inner_id != root_id && (distance.rank_upper_path.field != 0
+                                        || distance.bounded_distance) {
                                     true -> |lpir|::RankingComponent { .. },
                                     false -> distance
+                                };
+                                match dist_ok.rank_local != 0u32 {
+                                    true -> dist_ok,
+                                    false -> {
+                                        let left_id: u64 = expression.left.arena_index as u64;
+                                        let left_slot: u64 = left_id -| 1u64;
+                                        let left_local: u32 = match scl.inner_id == root_id && left_id > 0u64 && left_slot < typed.expr_types.length
+                                                && catalog_natural(@typed.pool, |tside|::expr_types_get(typed, left_slot)) && is_integer_literal(
+                                                tables,
+                                                expression.right
+                                            ) {
+                                            true -> name_local(tables, resolved, declaration, program, first_local, left_id),
+                                            false -> 0u32
+                                        };
+                                        match left_local != 0u32 {
+                                            true -> |lpir|::RankingComponent { rank_local: left_local, .. },
+                                            false -> |lpir|::RankingComponent { .. }
+                                        }
+                                    }
                                 }
                             },
                             _ -> |lpir|::RankingComponent { .. }

@@ -1,4 +1,7 @@
+use proofs/bounds/arithmetic/branch_bounds.omg;
+use proofs/bounds/structural/projection_bounds.omg;
 use proofs/bounds/structural/record_limits.omg as records;
+use {lowered_program_names}/lowered_types.omg;
 use engine/check_workspace.omg as flow;
 use proofs/bounds/ordering/value_origins.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
@@ -631,6 +634,218 @@ machine result_interval(
                     }
                 };
                 collect(program, workspace, verdict, block_local_slot, call, producer, owner, field, next, remaining - 1)
+            }
+        };
+        outcome
+    }
+}
+
+// Narrow a scalar `OP_FIELD_READ(receiver, field_off)` using any
+// `EnsuresFieldBound` on a mutable reference parameter from the latest
+// straight-line `OP_CALL` that touched `(local, field_off + 1)`.
+// Supports both constant bounds (`ef.endpoint`) and parameter-relative bounds
+// (`ef.value_param`, substituting the checked `Interval` of the caller argument).
+public machine mutable_param_field_interval(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    history: @|projection_bounds|::History,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    receiver: u32,
+    field_off: u32,
+    prior: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let peeled: u32 = peel_borrow(program, receiver);
+    let local_id: u32 = |branch_bounds|::loaded_local(program, peeled);
+    let call_id: u32 = match local_id != 0u32 && program.ensures_field_bound_count > 0u64 {
+        true -> |projection_bounds|::latest_mutating_call_for_field(program, facts, history, local_id, (field_off as u64) + 1u64),
+        false -> 0u32
+    };
+    let call_slot: u64 = (call_id as u64) -| 1u64;
+    let outcome: |cverdict|::Interval = match call_id == 0u32 || call_slot >= program.insts.length || call_slot >= program.inst_count {
+        true -> prior,
+        false -> {
+            let call_inst: |lpir|::LoweredInst = |lpir|::insts_at(program, call_slot);
+            let callee_id: u32 = |lpir|::find_machine_by_spec(program, call_inst.arg_a);
+            let callee_slot: u64 = (callee_id as u64) -| 1u64;
+            match call_inst.op != |lpir|::OP_CALL || callee_id == 0u32 || callee_slot >= program.machines.length || callee_slot >= program.machine_meta.length
+                    || |lpir|::residual_ensures_at(program, callee_slot) {
+                true -> prior,
+                false -> {
+                    let callee: |lpir|::LoweredMachine = |lpir|::machines_at(program, callee_slot);
+                    let canon_local: u32 = |branch_bounds|::canonical_local(program, local_id);
+                    let param_local: u32 = find_passed_param(program, call_inst, callee, canon_local, 0u64, callee.param_count as u64);
+                    let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                        true -> program.ensures_field_bound_count,
+                        false -> program.ensures_field_bounds.length
+                    };
+                    match param_local != 0u32 {
+                        true -> apply_bounds(program, verdict, call_inst, callee, callee_slot, param_local, field_off, prior, 0u64, limit),
+                        false -> prior
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine peel_borrow(
+        program: @|lpir|::LoweredProgram,
+        val: u32
+    ) -> u32 {
+        let slot: u64 = (val as u64) -| 1u64;
+        let outcome: u32 = match val > 0u32 && slot < program.insts.length && |lpir|::insts_at(program, slot).op == |lpir|::OP_BORROW {
+            true -> |lpir|::insts_at(program, slot).arg_a,
+            false -> val
+        };
+        outcome
+    }
+
+    machine find_passed_param(
+        program: @|lpir|::LoweredProgram,
+        call_inst: |lpir|::LoweredInst,
+        callee: |lpir|::LoweredMachine,
+        canon_local: u32,
+        pos: u64,
+        limit: u64
+    ) -> u32
+        requires pos <= limit
+        terminates by limit - pos
+    {
+        let outcome: u32 = match pos >= limit || canon_local == 0u32 {
+            true -> 0u32,
+            false -> {
+                let arg_pos: u64 = (call_inst.arg_b as u64) +| pos;
+                let matches_local: bool8 = match arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+                    false -> false,
+                    true -> {
+                        let arg_val: u32 = peel_borrow(program, |lpir|::args_at(program, arg_pos));
+                        let arg_loc: u32 = |branch_bounds|::loaded_local(program, arg_val);
+                        arg_loc != 0u32 && |branch_bounds|::canonical_local(program, arg_loc) == canon_local
+                    }
+                };
+                match matches_local {
+                    true -> {
+                        let out_id: u64 = (callee.param_start as u64) +| pos +| 1u64;
+                        match out_id <= 4294967295u64 {
+                            true -> out_id as u32,
+                            false -> 0u32
+                        }
+                    },
+                    false -> find_passed_param(program, call_inst, callee, canon_local, pos + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine apply_one(
+        program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        call_inst: |lpir|::LoweredInst,
+        callee: |lpir|::LoweredMachine,
+        ef: |lpir|::EnsuresFieldBound,
+        prior: |cverdict|::Interval
+    ) -> |cverdict|::Interval {
+        let row_iv: |cverdict|::Interval = match ef.value_param == 0u32 {
+            true -> {
+                let lo: i128 = match ef.lower {
+                    true ->
+                        match ef.strict {
+                            true -> (ef.endpoint as i128) +% 1i128,
+                            false -> ef.endpoint as i128
+                        },
+                    false -> 0i128
+                };
+                let hi: i128 = match ef.upper {
+                    true ->
+                        match ef.strict {
+                            true -> (ef.endpoint as i128) -% 1i128,
+                            false -> ef.endpoint as i128
+                        },
+                    false -> 18446744073709551615i128
+                };
+                match (ef.lower || ef.upper) && lo <= hi {
+                    true -> |cverdict|::Interval { known: true, minimum: lo, maximum: hi },
+                    false -> |cverdict|::Interval { .. }
+                }
+            },
+            false -> {
+                let p_start: u64 = callee.param_start as u64;
+                let p_id: u64 = ef.value_param as u64;
+                let arg_pos: u64 = (call_inst.arg_b as u64) +| ((p_id -| 1u64) -| p_start);
+                match ef.value_param_is_length || p_id <= p_start || p_id > p_start + (callee.param_count as u64) || arg_pos >= (program.arg_count as u64)
+                        || arg_pos >= program.args.length {
+                    true -> |cverdict|::Interval { .. },
+                    false -> {
+                        let actual_val: u32 = |lpir|::args_at(program, arg_pos);
+                        let actual_slot: u64 = (actual_val as u64) -| 1u64;
+                        match actual_val == 0u32 || actual_slot >= |cverdict|::MAX_CHECKED_VALUES || !|cverdict|::range_known_at(verdict, actual_slot) {
+                            true -> |cverdict|::Interval { .. },
+                            false -> {
+                                let arg_iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, actual_slot);
+                                let lo: i128 = match ef.lower {
+                                    true ->
+                                        match ef.strict {
+                                            true -> arg_iv.minimum +% 1i128,
+                                            false -> arg_iv.minimum
+                                        },
+                                    false -> 0i128
+                                };
+                                let hi: i128 = match ef.upper {
+                                    true ->
+                                        match ef.strict {
+                                            true -> arg_iv.maximum -% 1i128,
+                                            false -> arg_iv.maximum
+                                        },
+                                    false -> 18446744073709551615i128
+                                };
+                                match (ef.lower || ef.upper) && lo <= hi {
+                                    true -> |cverdict|::Interval { known: true, minimum: lo, maximum: hi },
+                                    false -> |cverdict|::Interval { .. }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        let outcome: |cverdict|::Interval = match row_iv.known {
+            false -> prior,
+            true ->
+                match prior.known {
+                    true -> |scalar_facts|::intersect_intervals(prior, row_iv),
+                    false -> row_iv
+                }
+        };
+        outcome
+    }
+
+    machine apply_bounds(
+        program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        call_inst: |lpir|::LoweredInst,
+        callee: |lpir|::LoweredMachine,
+        callee_slot: u64,
+        param_local: u32,
+        field_off: u32,
+        current: |cverdict|::Interval,
+        index: u64,
+        limit: u64
+    ) -> |cverdict|::Interval
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index
+    {
+        let outcome: |cverdict|::Interval = match index >= limit {
+            true -> current,
+            false -> {
+                let ef: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
+                let matches_row: bool8 = !ef.is_length && ef.byte_domain_mask == 0u8 && ef.guard_field == 0u32 && ef.result_peer == 0u32 && ef.owner == callee_slot
+                    && ef.param_local == param_local && ef.prefix_depth == 1u64 && ef.prefix_offsets[0] == field_off && !ef.has_index && ef.suffix_depth == 0u64;
+                let next_iv: |cverdict|::Interval = match matches_row {
+                    true -> apply_one(program, verdict, call_inst, callee, ef, current),
+                    false -> current
+                };
+                apply_bounds(program, verdict, call_inst, callee, callee_slot, param_local, field_off, next_iv, index + 1u64, limit)
             }
         };
         outcome

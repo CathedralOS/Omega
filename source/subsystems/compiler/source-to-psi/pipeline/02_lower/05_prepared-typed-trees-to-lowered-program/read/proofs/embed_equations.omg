@@ -8,6 +8,7 @@
 // guarded boolean/zero disjunctions (`!result.ok || ...`, `self.tail_length == 0 || ...`).
 // Fails closed on any unsupported operand, higher degree, or term overflow.
 
+use read/binary_operators.omg as binary;
 use read/proofs/data_bounds.omg;
 use read/proofs/integer_carrier.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -1500,6 +1501,234 @@ public machine retain_plain_field_equality(
         right_slot,
         program
     )
+}
+
+// Lower plain unsigned postcondition comparisons involving an exact subtraction
+// (`A - B < C`, `A - B <= C`, `C > A - B`, `C >= A - B`, `A - B == C`, `C == A - B`)
+// into exact `EmbedEquation` postconditions:
+//   1. Non-underflow of `A - B`: `B - A <= 0`
+//   2. Comparison: `A - B - C (+1 if strict) <= 0` (or `== 0`).
+public machine retain_plain_ensures_sub_bound(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_index: u64,
+    generation: u32,
+    operator: |exprs|::BinaryOperator,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
+    let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
+    let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
+    let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    let is_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
+    let outcome: bool8 = match !is_eq && !is_le && !is_lt && !is_ge && !is_gt {
+        true -> false,
+        false ->
+            match {
+                is_eq ->
+                    try_sub_bound(tables, resolved, typed, prepared, machine_index, generation, left_slot, right_slot, true, false, program) || try_sub_bound(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        machine_index,
+                        generation,
+                        right_slot,
+                        left_slot,
+                        true,
+                        false,
+                        program
+                    ),
+                is_le || is_lt -> try_sub_bound(tables, resolved, typed, prepared, machine_index, generation, left_slot, right_slot, false, is_lt, program),
+                _ -> try_sub_bound(tables, resolved, typed, prepared, machine_index, generation, right_slot, left_slot, false, is_gt, program)
+            }
+    };
+    outcome
+
+    machine is_unsigned_int_type(
+        typed: @|tside|::TypedSyntaxSideTable,
+        ty: u32
+    ) -> bool8 {
+        |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, ty) == 0u32 && |tside|::type_data_b(@typed.pool, ty) > 0u32
+            && |tside|::type_data_b(@typed.pool, ty) <= 64u32
+    }
+
+    machine try_sub_bound(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        machine_index: u64,
+        generation: u32,
+        sub_slot: u64,
+        bound_slot: u64,
+        is_eq: bool8,
+        strict: bool8,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        let outcome: bool8 = match sub_slot >= tables.expressions.nodes.length || sub_slot >= typed.expr_types.length || bound_slot >= tables.expressions.nodes.length
+                || bound_slot >= typed.expr_types.length {
+            true -> false,
+            false -> {
+                let sub_ty: u32 = |tside|::runtime_carrier(typed, |tside|::expr_types_get(typed, sub_slot));
+                let bound_ty: u32 = |tside|::runtime_carrier(typed, |tside|::expr_types_get(typed, bound_slot));
+                match !is_unsigned_int_type(typed, sub_ty) || (bound_ty != sub_ty && natural_const(prepared, bound_slot) < 0i128) {
+                    true -> false,
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, sub_slot) {
+                            |exprs|::ExpressionNode::Binary { expression as bin } -> {
+                                let a_idx: u64 = bin.left.arena_index as u64;
+                                let b_idx: u64 = bin.right.arena_index as u64;
+                                match bin.negation || !(bin.operator in |exprs|::BinaryOperator::Subtract) || |binary|::written_suffix(bin.policy) != 0u64
+                                        || bin.left.generation != generation || bin.right.generation != generation || a_idx == 0u64 || b_idx == 0u64
+                                        || a_idx > tables.expressions.nodes.length || b_idx > tables.expressions.nodes.length || a_idx > typed.expr_types.length
+                                        || b_idx > typed.expr_types.length {
+                                    true -> false,
+                                    false -> {
+                                        let a_slot: u64 = a_idx - 1u64;
+                                        let b_slot: u64 = b_idx - 1u64;
+                                        let a_ty: u32 = |tside|::runtime_carrier(typed, |tside|::expr_types_get(typed, a_slot));
+                                        let b_ty: u32 = |tside|::runtime_carrier(typed, |tside|::expr_types_get(typed, b_slot));
+                                        match a_ty != sub_ty || b_ty != sub_ty {
+                                            true -> false,
+                                            false -> {
+                                                let a_atom: |ir|::EmbedAtom = parse_embed_arg_atom(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    true,
+                                                    machine_index,
+                                                    true,
+                                                    0u32,
+                                                    0u32,
+                                                    generation,
+                                                    a_slot,
+                                                    program
+                                                );
+                                                let b_atom: |ir|::EmbedAtom = parse_embed_arg_atom(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    true,
+                                                    machine_index,
+                                                    true,
+                                                    0u32,
+                                                    0u32,
+                                                    generation,
+                                                    b_slot,
+                                                    program
+                                                );
+                                                match a_atom.kind == |ir|::EMBED_ATOM_NONE || b_atom.kind == |ir|::EMBED_ATOM_NONE {
+                                                    true -> false,
+                                                    false -> {
+                                                        let empty_atom: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+                                                        let c_nat: i128 = natural_const(prepared, bound_slot);
+                                                        let c_poly: ParsedPoly = match c_nat >= 0i128 && c_nat <= 4611686018427387904i128 {
+                                                            true ->
+                                                                match strict && c_nat == 0i128 {
+                                                                    true -> ParsedPoly { valid: false, .. },
+                                                                    false ->
+                                                                        poly_add_term(
+                                                                            ParsedPoly { valid: true, .. },
+                                                                            |ir|::EmbedMonomial { coeff: c_nat as i64, first: empty_atom, second: empty_atom }
+                                                                        )
+                                                                },
+                                                            false -> {
+                                                                let c_atom: |ir|::EmbedAtom = parse_embed_arg_atom(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    true,
+                                                                    machine_index,
+                                                                    true,
+                                                                    0u32,
+                                                                    0u32,
+                                                                    generation,
+                                                                    bound_slot,
+                                                                    program
+                                                                );
+                                                                match bound_ty == sub_ty && c_atom.kind != |ir|::EMBED_ATOM_NONE {
+                                                                    true ->
+                                                                        poly_add_term(
+                                                                            ParsedPoly { valid: true, .. },
+                                                                            canonical_monomial(1i64, empty_atom, c_atom)
+                                                                        ),
+                                                                    false -> ParsedPoly { valid: false, .. }
+                                                                }
+                                                            }
+                                                        };
+                                                        match !c_poly.valid {
+                                                            true -> false,
+                                                            false -> {
+                                                                let a_poly: ParsedPoly = poly_add_term(
+                                                                    ParsedPoly { valid: true, .. },
+                                                                    canonical_monomial(1i64, empty_atom, a_atom)
+                                                                );
+                                                                let b_poly: ParsedPoly = poly_add_term(
+                                                                    ParsedPoly { valid: true, .. },
+                                                                    canonical_monomial(1i64, empty_atom, b_atom)
+                                                                );
+                                                                let no_underflow: ParsedPoly = poly_combine(b_poly, a_poly, -1i64);
+                                                                let sub_poly: ParsedPoly = poly_combine(a_poly, b_poly, -1i64);
+                                                                let base_diff: ParsedPoly = poly_combine(sub_poly, c_poly, -1i64);
+                                                                let cmp_diff: ParsedPoly = match strict {
+                                                                    true ->
+                                                                        poly_add_term(
+                                                                            base_diff,
+                                                                            |ir|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: empty_atom }
+                                                                        ),
+                                                                    false -> base_diff
+                                                                };
+                                                                let rel: u8 = match is_eq {
+                                                                    true -> |ir|::EMBED_REL_EQ,
+                                                                    false -> |ir|::EMBED_REL_LE
+                                                                };
+                                                                let ok_nu: bool8 = (no_underflow.valid && no_underflow.term_count == 0u8) || emit_equation(
+                                                                    true,
+                                                                    machine_index,
+                                                                    true,
+                                                                    0u32,
+                                                                    |ir|::EMBED_REL_LE,
+                                                                    |ir|::EMBED_GUARD_NONE,
+                                                                    0u32,
+                                                                    no_underflow,
+                                                                    program
+                                                                );
+                                                                let ok_cmp: bool8 = ok_nu && emit_equation(
+                                                                    true,
+                                                                    machine_index,
+                                                                    true,
+                                                                    0u32,
+                                                                    rel,
+                                                                    |ir|::EMBED_GUARD_NONE,
+                                                                    0u32,
+                                                                    cmp_diff,
+                                                                    program
+                                                                );
+                                                                ok_cmp
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 public machine retain_embed_comparison(

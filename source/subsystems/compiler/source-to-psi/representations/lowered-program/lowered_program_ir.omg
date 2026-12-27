@@ -675,6 +675,7 @@ public data ResultLowerBound [copy] {
     allow_zero_param: bool8;
     has_zero_or_const: bool8;
     zero_or_const_min: u64;
+    strict: bool8;
 }
 
 public const MAX_PARAMETER_FIELD_BOUNDS: u64 = 32768u64;

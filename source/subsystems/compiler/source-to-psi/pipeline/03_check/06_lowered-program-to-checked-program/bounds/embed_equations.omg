@@ -2702,7 +2702,18 @@ machine proves_poly_le(
             eq_limit,
             diff,
             active
-        ) || scan_est_le(program, facts, workspace, block_local_slot, diff, 0u64, est_limit, active)
+        ) || scan_est_le(program, facts, workspace, block_local_slot, diff, 0u64, est_limit, active) || scan_param_comparisons(
+            program,
+            facts,
+            machine_idx,
+            diff,
+            0u64,
+            match program.comparison_count <= program.comparisons.length {
+                true -> program.comparison_count,
+                false -> program.comparisons.length
+            },
+            active
+        )
     }
 
     machine matches_le_hypotheses(
@@ -3091,6 +3102,69 @@ machine proves_poly_le(
         outcome
     }
 
+    machine scan_param_comparisons(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        machine_idx: u32,
+        diff: ValPoly,
+        index: u64,
+        limit: u64,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires index <= limit && limit <= program.comparisons.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit || machine_idx == 0u32 {
+            true -> false,
+            false -> {
+                let cmp: |ir|::ParameterComparison = |ir|::comparisons_at(program, index);
+                let owner_slot: u64 = (machine_idx as u64) - 1u64;
+                let hit: bool8 = match cmp.owner == owner_slot && cmp.left != 0u32 && cmp.right != 0u32 {
+                    false -> false,
+                    true -> {
+                        let left_p: ValPoly = match cmp.left_length {
+                            true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_PARAM_LENGTH, id: cmp.left, field: 0u32 }),
+                            false -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: cmp.left, field: 0u32 })
+                        };
+                        let right_p: ValPoly = match cmp.right_length {
+                            true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_PARAM_LENGTH, id: cmp.right, field: 0u32 }),
+                            false -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: cmp.right, field: 0u32 })
+                        };
+                        match cmp.relation {
+                            |ir|::ParameterRelation::LessOrEqual -> {
+                                let g_diff: ValPoly = val_poly_combine(left_p, right_p, -1i128);
+                                let residual: ValPoly = val_poly_combine(diff, g_diff, -1i128);
+                                g_diff.valid && residual_le_zero(program, facts, residual, active)
+                            },
+                            |ir|::ParameterRelation::Less -> {
+                                let g_diff: ValPoly = val_poly_combine(val_poly_combine(left_p, right_p, -1i128), val_poly_const(1i128), 1i128);
+                                let residual: ValPoly = val_poly_combine(diff, g_diff, -1i128);
+                                g_diff.valid && residual_le_zero(program, facts, residual, active)
+                            },
+                            |ir|::ParameterRelation::Equal -> {
+                                let g_fwd: ValPoly = val_poly_combine(left_p, right_p, -1i128);
+                                let g_rev: ValPoly = val_poly_combine(right_p, left_p, -1i128);
+                                let res_fwd: ValPoly = val_poly_combine(diff, g_fwd, -1i128);
+                                let res_rev: ValPoly = val_poly_combine(diff, g_rev, -1i128);
+                                (g_fwd.valid && residual_le_zero(program, facts, res_fwd, active)) || (g_rev.valid && residual_le_zero(
+                                    program,
+                                    facts,
+                                    res_rev,
+                                    active
+                                ))
+                            }
+                        }
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_param_comparisons(program, facts, machine_idx, diff, index + 1u64, limit, active)
+                }
+            }
+        };
+        outcome
+    }
+
     machine scan_nowrap_guards(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -3151,6 +3225,91 @@ machine proves_poly_le(
                                     indexed,
                                     ordered_first,
                                     ordered_budget,
+                                    active
+                                ))
+                            },
+                            |ir|::ScalarGuard::LengthBound { value, collection, strict } -> {
+                                let val_p: ValPoly = guard_subject_to_poly(value);
+                                let len_p: ValPoly = match collection.local != 0u32 && collection.field == 0u32 {
+                                    true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_PARAM_LENGTH, id: collection.local, field: 0u32 }),
+                                    false -> ValPoly { valid: false, .. }
+                                };
+                                let raw_diff: ValPoly = val_poly_combine(val_p, len_p, -1i128);
+                                let g_diff: ValPoly = match strict {
+                                    true -> val_poly_combine(raw_diff, val_poly_const(1i128), 1i128),
+                                    false -> raw_diff
+                                };
+                                let residual: ValPoly = val_poly_combine(diff, g_diff, -1i128);
+                                g_diff.valid && (residual_le_zero(program, facts, residual, active) || matches_le_base_sources(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    workspace,
+                                    machine_idx,
+                                    block_local_slot,
+                                    eq_limit,
+                                    est_limit,
+                                    residual,
+                                    active
+                                ))
+                            },
+                            |ir|::ScalarGuard::Window { start, buffer, count } -> {
+                                let start_p: ValPoly = match start != 0u32 {
+                                    true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: start, field: 0u32 }),
+                                    false -> ValPoly { valid: false, .. }
+                                };
+                                let buf_p: ValPoly = match buffer != 0u32 {
+                                    true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_PARAM_LENGTH, id: buffer, field: 0u32 }),
+                                    false -> ValPoly { valid: false, .. }
+                                };
+                                let g_diff: ValPoly = val_poly_combine(val_poly_combine(start_p, buf_p, -1i128), val_poly_const(count as i128), 1i128);
+                                let residual: ValPoly = val_poly_combine(diff, g_diff, -1i128);
+                                g_diff.valid && (residual_le_zero(program, facts, residual, active) || matches_le_base_sources(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    workspace,
+                                    machine_idx,
+                                    block_local_slot,
+                                    eq_limit,
+                                    est_limit,
+                                    residual,
+                                    active
+                                ))
+                            },
+                            |ir|::ScalarGuard::SubConstUpper { value, upper, delta } -> {
+                                let val_p: ValPoly = guard_subject_to_poly(value);
+                                let up_p: ValPoly = guard_subject_to_poly(upper);
+                                let g_diff: ValPoly = val_poly_combine(val_poly_combine(val_p, up_p, -1i128), val_poly_const(delta as i128), 1i128);
+                                let residual: ValPoly = val_poly_combine(diff, g_diff, -1i128);
+                                g_diff.valid && (residual_le_zero(program, facts, residual, active) || matches_le_base_sources(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    workspace,
+                                    machine_idx,
+                                    block_local_slot,
+                                    eq_limit,
+                                    est_limit,
+                                    residual,
+                                    active
+                                ))
+                            },
+                            |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } if upper_prefix == 0u32 -> {
+                                let lo_p: ValPoly = guard_subject_to_poly(lower);
+                                let hi_p: ValPoly = guard_subject_to_poly(upper);
+                                let g_diff: ValPoly = val_poly_combine(lo_p, hi_p, -1i128);
+                                let residual: ValPoly = val_poly_combine(diff, g_diff, -1i128);
+                                g_diff.valid && (residual_le_zero(program, facts, residual, active) || matches_le_base_sources(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    workspace,
+                                    machine_idx,
+                                    block_local_slot,
+                                    eq_limit,
+                                    est_limit,
+                                    residual,
                                     active
                                 ))
                             },

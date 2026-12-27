@@ -3573,6 +3573,75 @@ machine sum_sub_cancellation_fits(
     }
 }
 
+data ConstU64Addend [copy] {
+    known: bool8;
+    value: u64;
+}
+
+machine const_u64_addend(
+    program: @|ir|::LoweredProgram,
+    val: u32
+) -> ConstU64Addend {
+    let peeled: u32 = |bounds|::unique_immutable_init(program, val);
+    let pid: u64 = peeled as u64;
+    let outcome: ConstU64Addend = match pid > 0u64 && pid <= program.insts.length && pid <= (program.inst_count as u64) && |ir|::insts_at(program, pid - 1u64).op == |ir|::OP_CONST_UINT {
+        true -> ConstU64Addend {
+                known: true,
+                value: |ir|::insts_at(program, pid - 1u64).imm_u64
+            },
+        false -> ConstU64Addend { .. }
+    };
+    outcome
+}
+
+machine scan_sub_const_upper_guard(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    subj: |ir|::GuardSubject,
+    addend: u64,
+    remaining: u64
+) -> |ir|::GuardSubject
+    requires remaining <= program.guards.length
+    terminates by remaining
+{
+    let outcome: |ir|::GuardSubject = match remaining == 0u64 {
+        true -> |ir|::GuardSubject { .. },
+        false -> {
+            let guard: |ir|::EntryGuard = |ir|::guards_at(program, remaining - 1u64);
+            let found: |ir|::GuardSubject = match guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 {
+                false -> |ir|::GuardSubject { .. },
+                true ->
+                    match guard.predicate {
+                        |ir|::ScalarGuard::SubConstUpper { value, upper, delta } ->
+                            match upper.field == 0u32 && addend <= delta && value.local == subj.local && value.field == subj.field && value.is_length == subj.is_length {
+                                true -> upper,
+                                false -> |ir|::GuardSubject { .. }
+                            },
+                        |ir|::ScalarGuard::Window { start, buffer, count } ->
+                            match !subj.is_length && subj.field == 0u32 && start == subj.local && addend <= count {
+                                true -> |ir|::GuardSubject { local: buffer, field: 0u32, is_length: true },
+                                false -> |ir|::GuardSubject { .. }
+                            },
+                        |ir|::ScalarGuard::Ordered { .. } -> |ir|::GuardSubject { .. },
+                        |ir|::ScalarGuard::Alternative { .. } -> |ir|::GuardSubject { .. },
+                        |ir|::ScalarGuard::Affine { .. } -> |ir|::GuardSubject { .. },
+                        |ir|::ScalarGuard::EmbeddedSum { .. } -> |ir|::GuardSubject { .. },
+                        |ir|::ScalarGuard::LengthBound { .. } -> |ir|::GuardSubject { .. },
+                        |ir|::ScalarGuard::DifferenceBound { .. } -> |ir|::GuardSubject { .. },
+                        |ir|::ScalarGuard::NotEqual { .. } -> |ir|::GuardSubject { .. },
+                        |ir|::ScalarGuard::NoWrap { .. } -> |ir|::GuardSubject { .. },
+                        |ir|::ScalarGuard::LinearRelation { .. } -> |ir|::GuardSubject { .. }
+                    }
+            };
+            match found.local != 0u32 {
+                true -> found,
+                false -> scan_sub_const_upper_guard(program, machine_idx, subj, addend, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
 machine difference_bound_upper(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -3582,10 +3651,19 @@ machine difference_bound_upper(
 ) -> |ir|::GuardSubject {
     let a_subj: |ir|::GuardSubject = difference_bound_subject(program, facts, a_val);
     let b_subj: |ir|::GuardSubject = difference_bound_subject(program, facts, b_val);
-    transition machine_idx == 0u32 || a_subj.local == 0u32 || b_subj.local == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length {
+    let a_const: ConstU64Addend = const_u64_addend(program, a_val);
+    let b_const: ConstU64Addend = const_u64_addend(program, b_val);
+    let outcome: |ir|::GuardSubject = match machine_idx == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length {
         true -> |ir|::GuardSubject { .. },
-        false -> scan(program, machine_idx, a_subj, b_subj, program.guard_count)
-    }
+        false ->
+            match {
+                a_subj.local != 0u32 && b_subj.local != 0u32 -> scan(program, machine_idx, a_subj, b_subj, program.guard_count),
+                a_subj.local != 0u32 && b_const.known -> scan_sub_const_upper_guard(program, machine_idx, a_subj, b_const.value, program.guard_count),
+                b_subj.local != 0u32 && a_const.known -> scan_sub_const_upper_guard(program, machine_idx, b_subj, a_const.value, program.guard_count),
+                _ -> |ir|::GuardSubject { .. }
+            }
+    };
+    outcome
 
     machine scan(
         program: @|ir|::LoweredProgram,

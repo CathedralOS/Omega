@@ -791,6 +791,124 @@ public machine unchanged_with_types(
     outcome
 }
 
+// Return the SSA value stored by the latest `OP_FIELD_WRITE` to `(local, field)`
+// along the straight-line effect chain from `history.latest`, provided every
+// subsequent effect preserves `(local, field)`. Returns `0` on joins or any
+// non-preserving effect (fail-closed).
+public machine latest_field_write_value(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    local: u32,
+    field: u64
+) -> u32 {
+    latest_field_write_value_from(program, facts, history, history.latest, local, field)
+}
+
+public machine latest_field_write_value_from(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    start_effect: u32,
+    local: u32,
+    field: u64
+) -> u32 {
+    transition local == 0u32 || field == 0u64 {
+        true -> 0u32,
+        false -> walk(program, facts, history, start_effect, local, field, |ir|::MAX_LOWERED_INSTS)
+    }
+
+    machine walk(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @History,
+        effect: u32,
+        local: u32,
+        field: u64,
+        remaining: u64
+    ) -> u32
+        requires field > 0u64
+        terminates by remaining
+    {
+        let id: u64 = effect as u64;
+        let outcome: u32 = match remaining == 0u64 || id == 0u64 || id > |ir|::MAX_LOWERED_INSTS || id > program.insts.length || id > program.inst_count {
+            true -> 0u32,
+            false -> {
+                let write: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
+                let canon_target: u32 = |bounds|::canonical_local(program, local_subject(program, write.arg_a));
+                let canon_local: u32 = |bounds|::canonical_local(program, local);
+                match write.op == |ir|::OP_FIELD_WRITE && write.imm_u64 == field - 1u64 && canon_target != 0u32 && canon_target == canon_local {
+                    true -> write.arg_b,
+                    false ->
+                        match effect_preserves_field(program, facts, write, local, field) {
+                            true -> walk(program, facts, history, previous_at(history, id), local, field, remaining - 1u64),
+                            false -> 0u32
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Return the instruction id of the latest `OP_CALL` along the straight-line
+// effect chain from `history.latest` that did not preserve `(local, field)`,
+// provided every later effect preserved `(local, field)`. Returns `0` on joins
+// or if the latest non-preserving effect is not an `OP_CALL` (fail-closed).
+public machine latest_mutating_call_for_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    local: u32,
+    field: u64
+) -> u32 {
+    latest_mutating_call_for_field_from(program, facts, history, history.latest, local, field)
+}
+
+public machine latest_mutating_call_for_field_from(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    start_effect: u32,
+    local: u32,
+    field: u64
+) -> u32 {
+    transition local == 0u32 || field == 0u64 {
+        true -> 0u32,
+        false -> walk(program, facts, history, start_effect, local, field, |ir|::MAX_LOWERED_INSTS)
+    }
+
+    machine walk(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @History,
+        effect: u32,
+        local: u32,
+        field: u64,
+        remaining: u64
+    ) -> u32
+        requires field > 0u64
+        terminates by remaining
+    {
+        let id: u64 = effect as u64;
+        let outcome: u32 = match remaining == 0u64 || id == 0u64 || id > |ir|::MAX_LOWERED_INSTS || id > program.insts.length || id > program.inst_count {
+            true -> 0u32,
+            false -> {
+                let eff: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
+                match effect_preserves_field(program, facts, eff, local, field) {
+                    true -> walk(program, facts, history, previous_at(history, id), local, field, remaining - 1u64),
+                    false ->
+                        match eff.op == |ir|::OP_CALL {
+                            true -> effect,
+                            false -> 0u32
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine unchanged(
     program: @|ir|::LoweredProgram,
     history: @History,

@@ -7631,6 +7631,25 @@ machine shard2_guarded_index_rules(
                                     start
                                 ))
                             },
+                            |lpir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } -> {
+                                let mode: u8 = match delta == right_const {
+                                    true -> 3u8,
+                                    false -> 4u8
+                                };
+                                let direct: bool8 = delta < right_const && |branch_bounds|::stable_local(program, base_val) == right.local;
+                                equal && left_b.local == 0u32 && left_a.local == receiver && left_a.is_length && left_a.field == 0u32 && right.local != 0u32
+                                    && right.field == 0u32 && !right.is_length && right_const >= 1u64 && delta <= right_const && (direct || shard2_param_cmp_holds(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    machine_idx,
+                                    block,
+                                    mode,
+                                    base_val,
+                                    receiver,
+                                    right.local
+                                ))
+                            },
                             |lpir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
                                 delta == 0u64 && upper.local == receiver && upper.is_length && lower.field == 0u32 && value.field == 0u32 && !lower.is_length
                                     && lower.local != 0u32 && value.local != 0u32 && shard2_diff_sum_fits(
