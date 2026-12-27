@@ -1740,7 +1740,7 @@ public machine test_selected_sources_share_installed_pages(
     };
     imports.count = 1;
     require_true(|selected_sources|::count(false, 28, 1, @imports.edges[..], imports.count, @entries) == 47);
-    require_true(|selected_sources|::count(true, 0, 1, @imports.edges[..], imports.count, @entries) == 84);
+    require_true(|selected_sources|::count(true, 0, 1, @imports.edges[..], imports.count, @entries) == 85);
 }
 
 public trait PhysicalArrivalStorageTests {
