@@ -3,6 +3,7 @@
 use installed/installed_core.omg as core;
 use installed/installed_math.omg;
 use installed/installed_wire_and_crypto.omg;
+use installed/installed_blake3.omg;
 use installed/installed_prelude.omg as installed;
 
 public const FILE_COUNT: u64 = 70;
@@ -195,7 +196,7 @@ public machine source(
             "// Shared wait/wake boundary (see the task-runtime contract and language guide\n// section on waitable contracts).\n//\n// This module defines a minimal word-based wait and wake-one/wake-many\n// interface. Higher-level libraries build locks, barriers, queues, completion\n// waits, and I/O waits on top of it wherever the target supports it, without\n// pretending unlike host mechanisms share guarantees they do not have.\n//\n// `wait` reads the caller's word at its address and may block until notified.\n// An interrupted or spurious return is allowed. If the word already differs from `expected`,\n// `wait` returns immediately without blocking. This interface is blocking, not\n// suspending: a suspending wait would require pinning and tracking live borrows\n// across suspension points, which belongs to the task runtime instead.\n// Suspension, blocking, and progress guarantees remain separate explicit\n// contracts; this trait declares blocking and promises no bounded wait time.\n// `wake_one` and `wake_many` never block. A provider must support waiting\n// on a valid word without trapping or aborting. A wake is a reason to\n// recheck the predicate, not proof that the word changed.\n//\n// The waited word is ordinary caller memory passed by shared borrow. The\n// provider manages only wait and wake operations; callers that modify the word\n// between waits must use atomic operations for ordering and visibility.\n// Result of a `WaitWake::wait` call. `Woken` means the waiter should recheck\n// the word. `Mismatched` means the initial read already differed from\n// `expected`, so `wait` returned without waiting (the caller saw a stale value,\n// not a lost wakeup).\npublic data WaitOutcome {\n    case Woken;\n    case Mismatched;\n}\n\n// A notification is not evidence that a waiter was present. Only report\n// a count observed by the provider; an unmeasured wake is not a zero.\npublic data WakeCount {\n    case Known(count: u64);\n    case Unreported;\n}\n\n// Shared wait/wake provider capability. Providers implement this trait under\n// `reaches WaitWake`; choosing which provider is available remains a per-target\n// build decision.\npublic boundary trait WaitWake {\n    // Block until a wake arrives on `word`, or return `Mismatched` immediately\n    // if the initial read differs from `expected`. Declares blocking with no\n    // upper bound on wait time.\n    machine wait(\n        word: @u64,\n        expected: u64\n    ) -> WaitOutcome\n        reaches WaitWake\n        blocks?;\n\n    // Notify at most one waiter.\n    machine wake_one(\n        word: @u64\n    ) -> WakeCount\n        reaches WaitWake;\n\n    // Notify at most limit waiters. Zero is a no-op with known count zero.\n    machine wake_many(\n        word: @u64,\n        limit: u64\n    ) -> WakeCount\n        reaches WaitWake;\n}\n",
         63 ->
             "use concurrency/wait_wake.omg as core_wait;\n\n// Target-sealed WebAssembly linear memory and threads primitives.\n// Admitted only on WebAssembly deployment profiles (`wasm32_*`, `wasm64_*`).\npublic boundary trait WasmMemory {\n    machine grow_pages(\n        delta_pages: u64\n    ) -> i64\n        reaches none;\n}\n\npublic WasmMemoryNativeProvider satisfies WasmMemory {\n    boundary machine grow_pages(\n        delta_pages: u64\n    ) -> i64 satisfies WasmMemory::grow_pages\n        reaches none;\n}\n\n// Select only with shared memory and a host context that permits waiting.\npublic boundary trait WasmThreads {\n    machine wait32(\n        word: @u32,\n        expected: u32,\n        timeout_ns: i64\n    ) -> i32\n        reaches |core_wait|::WaitWake\n        blocks?;\n\n    machine wait64(\n        word: @u64,\n        expected: u64,\n        timeout_ns: i64\n    ) -> i32\n        reaches |core_wait|::WaitWake\n        blocks?;\n\n    machine notify(\n        word: @u64,\n        count: u32\n    ) -> i32\n        reaches |core_wait|::WaitWake;\n\n    machine atomic_wait64(\n        word: @AtomicU64,\n        expected: u64,\n        timeout_ns: i64\n    ) -> i32\n        reaches |core_wait|::WaitWake\n        blocks?;\n\n    machine atomic_notify(\n        word: @AtomicU64,\n        count: u32\n    ) -> i32\n        reaches |core_wait|::WaitWake;\n}\n\npublic WasmThreadsNativeProvider satisfies WasmThreads {\n    boundary machine wait32(\n        word: @u32,\n        expected: u32,\n        timeout_ns: i64\n    ) -> i32 satisfies WasmThreads::wait32\n        reaches |core_wait|::WaitWake\n        blocks?;\n\n    boundary machine wait64(\n        word: @u64,\n        expected: u64,\n        timeout_ns: i64\n    ) -> i32 satisfies WasmThreads::wait64\n        reaches |core_wait|::WaitWake\n        blocks?;\n\n    boundary machine notify(\n        word: @u64,\n        count: u32\n    ) -> i32 satisfies WasmThreads::notify\n        reaches |core_wait|::WaitWake;\n\n    boundary machine atomic_wait64(\n        word: @AtomicU64,\n        expected: u64,\n        timeout_ns: i64\n    ) -> i32 satisfies WasmThreads::atomic_wait64\n        reaches |core_wait|::WaitWake\n        blocks?;\n\n    boundary machine atomic_notify(\n        word: @AtomicU64,\n        count: u32\n    ) -> i32 satisfies WasmThreads::atomic_notify\n        reaches |core_wait|::WaitWake;\n}\n",
-        64 -> |installed_wire_and_crypto|::blake3_bytes(),
+        64 -> |installed_blake3|::blake3_bytes(),
         65 -> |installed_wire_and_crypto|::sha256_bytes(),
         66 ->
             "public machine store_stream_u8x16<'into, 'from>(\n    destination: @'into mutable [u8; 16],\n    value: @'from [u8; 16]\n)\n    reaches none;\n\npublic machine store_stream_f32x8<'into, 'from>(\n    destination: @'into mutable [f32; 8],\n    value: @'from [f32; 8]\n)\n    reaches none;\n\npublic machine prefetch_read_t0<'from>(\n    source: @'from [u8]\n)\n    reaches none;\n\npublic machine prefetch_read_nta<'from>(\n    source: @'from [u8]\n)\n    reaches none;\n\npublic machine cpu_pause()\n    reaches none;\n",
@@ -210,7 +211,7 @@ public machine source(
 
 const CORE: u64 = |installed|::UNIT_COUNT;
 const OPTIONAL: u64 = CORE + |core|::FILE_COUNT;
-public const IMPORT_COUNT: u64 = 104;
+public const IMPORT_COUNT: u64 = 109;
 
 public machine library_import(
     index: u64
@@ -655,79 +656,104 @@ public machine library_import(
         87 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 60,
                 ordinal: 1,
-                target_slot: OPTIONAL + 56
+                target_slot: OPTIONAL + 67
             },
         88 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 60,
                 ordinal: 2,
-                target_slot: CORE + 2
+                target_slot: CORE + 13
             },
         89 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 60,
                 ordinal: 3,
-                target_slot: OPTIONAL + 61
+                target_slot: OPTIONAL + 56
             },
         90 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 60,
                 ordinal: 4,
-                target_slot: CORE + 7
+                target_slot: CORE + 2
             },
         91 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 60,
+                ordinal: 5,
+                target_slot: OPTIONAL + 61
+            },
+        92 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 60,
+                ordinal: 6,
+                target_slot: CORE + 7
+            },
+        93 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 63,
                 ordinal: 0,
                 target_slot: OPTIONAL + 62
             },
-        92 -> |core|::InstalledImport {
+        94 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 64,
                 ordinal: 0,
-                target_slot: OPTIONAL + 29
+                target_slot: CORE + 3
             },
-        93 -> |core|::InstalledImport {
+        95 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 64,
                 ordinal: 1,
+                target_slot: OPTIONAL + 56
+            },
+        96 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 64,
+                ordinal: 2,
+                target_slot: OPTIONAL + 29
+            },
+        97 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 64,
+                ordinal: 3,
                 target_slot: CORE + 11
             },
-        94 -> |core|::InstalledImport {
+        98 -> |core|::InstalledImport {
+                importer_slot: OPTIONAL + 64,
+                ordinal: 4,
+                target_slot: OPTIONAL + 67
+            },
+        99 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 65,
                 ordinal: 0,
                 target_slot: OPTIONAL + 29
             },
-        95 -> |core|::InstalledImport {
+        100 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 65,
                 ordinal: 1,
                 target_slot: OPTIONAL + 67
             },
-        96 -> |core|::InstalledImport {
+        101 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 65,
                 ordinal: 2,
-                target_slot: OPTIONAL + 56
+                target_slot: CORE + 13
             },
-        97 -> |core|::InstalledImport {
+        102 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 65,
                 ordinal: 3,
                 target_slot: CORE + 7
             },
-        98 -> |core|::InstalledImport {
+        103 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 67,
                 ordinal: 0,
                 target_slot: OPTIONAL + 29
             },
-        99 -> |core|::InstalledImport {
+        104 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 67,
                 ordinal: 1,
                 target_slot: CORE + 13
             },
-        100 -> |core|::InstalledImport {
+        105 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 68,
                 ordinal: 0,
                 target_slot: CORE + 1
             },
-        101 -> |core|::InstalledImport {
+        106 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 68,
                 ordinal: 1,
                 target_slot: CORE + 6
             },
-        102 -> |core|::InstalledImport {
+        107 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 69,
                 ordinal: 0,
                 target_slot: OPTIONAL + 29
