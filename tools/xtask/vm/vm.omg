@@ -481,40 +481,9 @@ public machine parse_vm_arguments(
                                 make_usage_error("unknown vm subcommand")
                             },
                             false -> {
-                                let VmCliOptions {
-                                    subcommand_tag as _old_subcommand,
-                                    host,
-                                    job_name,
-                                    remote_relative,
-                                    output_directory,
-                                    script_file,
-                                    lines_limit,
-                                    has_lines_limit,
-                                    show_all_lines,
-                                    has_job_name,
-                                    use_command_mode,
-                                    command_arguments
-                                } = move options;
-                                parse_subcommand_details(
-                                    subcommand,
-                                    arguments,
-                                    1u64,
-                                    total,
-                                    VmCliOptions {
-                                        subcommand_tag: subcommand_to_tag(subcommand),
-                                        host: move host,
-                                        job_name: move job_name,
-                                        remote_relative: move remote_relative,
-                                        output_directory: move output_directory,
-                                        script_file: move script_file,
-                                        lines_limit: lines_limit,
-                                        has_lines_limit: has_lines_limit,
-                                        show_all_lines: show_all_lines,
-                                        has_job_name: has_job_name,
-                                        use_command_mode: use_command_mode,
-                                        command_arguments: move command_arguments
-                                    }
-                                )
+                                mutable updated: VmCliOptions = move options;
+                                updated.subcommand_tag = subcommand_to_tag(subcommand);
+                                parse_subcommand_details(subcommand, arguments, 1u64, total, move updated)
                             }
                         }
                     }
@@ -576,47 +545,17 @@ public machine parse_vm_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let VmCliOptions {
-            subcommand_tag,
-            host,
-            job_name,
-            remote_relative,
-            output_directory,
-            script_file,
-            lines_limit,
-            has_lines_limit,
-            show_all_lines,
-            has_job_name,
-            use_command_mode,
-            command_arguments
-        } = move options;
-        match copy_tail_arguments(arguments, position, total, move command_arguments) {
+        mutable updated: VmCliOptions = move options;
+        match copy_tail_arguments(arguments, position, total, move updated.command_arguments) {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                |page_arena|::arena_close(move host);
-                |page_arena|::arena_close(move job_name);
-                |page_arena|::arena_close(move remote_relative);
-                |page_arena|::arena_close(move output_directory);
-                |page_arena|::arena_close(move script_file);
-                |page_arena|::text_list_close(move kept);
+                updated.command_arguments = move kept;
+                vm_options_close(move updated);
                 VmParseOutcome::OutOfMemory
             },
-            |page_arena|::TextListOutcome::Ready { list as ready_commands } ->
-                VmParseOutcome::Ready {
-                    options: VmCliOptions {
-                        subcommand_tag: subcommand_tag,
-                        host: move host,
-                        job_name: move job_name,
-                        remote_relative: move remote_relative,
-                        output_directory: move output_directory,
-                        script_file: move script_file,
-                        lines_limit: lines_limit,
-                        has_lines_limit: has_lines_limit,
-                        show_all_lines: show_all_lines,
-                        has_job_name: has_job_name,
-                        use_command_mode: use_command_mode,
-                        command_arguments: move ready_commands
-                    }
-                }
+            |page_arena|::TextListOutcome::Ready { list as ready_commands } -> {
+                updated.command_arguments = move ready_commands;
+                VmParseOutcome::Ready { options: move updated }
+            }
         }
     }
 
@@ -671,71 +610,50 @@ public machine parse_vm_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let VmCliOptions {
-            subcommand_tag,
-            host,
-            job_name,
-            remote_relative,
-            output_directory,
-            script_file,
-            lines_limit,
-            has_lines_limit,
-            show_all_lines,
-            has_job_name,
-            use_command_mode as _old_command_mode,
-            command_arguments
-        } = move options;
-        let next_host: |page_arena|::ArenaOpenOutcome = replace_arena_text(move host, host_slice);
-        let next_job: |page_arena|::ArenaOpenOutcome = replace_arena_text(move job_name, label_slice);
-        let next_script: |page_arena|::ArenaOpenOutcome = replace_arena_text(move script_file, script_slice);
+        mutable updated: VmCliOptions = move options;
+        let next_host: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.host, host_slice);
+        let next_job: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.job_name, label_slice);
+        let next_script: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.script_file, script_slice);
         match next_host {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_optional_arena(move next_job);
                 close_optional_arena(move next_script);
-                |page_arena|::arena_close(move remote_relative);
-                |page_arena|::arena_close(move output_directory);
-                |page_arena|::text_list_close(move command_arguments);
+                |page_arena|::arena_close(move updated.remote_relative);
+                |page_arena|::arena_close(move updated.output_directory);
+                |page_arena|::text_list_close(move updated.command_arguments);
                 VmParseOutcome::OutOfMemory
             },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_host } ->
+            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_host } -> {
+                updated.host = move ready_host;
                 match next_job {
                     |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move ready_host);
                         close_optional_arena(move next_script);
-                        |page_arena|::arena_close(move remote_relative);
-                        |page_arena|::arena_close(move output_directory);
-                        |page_arena|::text_list_close(move command_arguments);
+                        |page_arena|::arena_close(move updated.host);
+                        |page_arena|::arena_close(move updated.remote_relative);
+                        |page_arena|::arena_close(move updated.output_directory);
+                        |page_arena|::text_list_close(move updated.command_arguments);
                         VmParseOutcome::OutOfMemory
                     },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready_job } ->
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready_job } -> {
+                        updated.job_name = move ready_job;
                         match next_script {
                             |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move ready_host);
-                                |page_arena|::arena_close(move ready_job);
-                                |page_arena|::arena_close(move remote_relative);
-                                |page_arena|::arena_close(move output_directory);
-                                |page_arena|::text_list_close(move command_arguments);
+                                |page_arena|::arena_close(move updated.host);
+                                |page_arena|::arena_close(move updated.job_name);
+                                |page_arena|::arena_close(move updated.remote_relative);
+                                |page_arena|::arena_close(move updated.output_directory);
+                                |page_arena|::text_list_close(move updated.command_arguments);
                                 VmParseOutcome::OutOfMemory
                             },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_script } ->
-                                VmParseOutcome::Ready {
-                                    options: VmCliOptions {
-                                        subcommand_tag: subcommand_tag,
-                                        host: move ready_host,
-                                        job_name: move ready_job,
-                                        remote_relative: move remote_relative,
-                                        output_directory: move output_directory,
-                                        script_file: move ready_script,
-                                        lines_limit: lines_limit,
-                                        has_lines_limit: has_lines_limit,
-                                        show_all_lines: show_all_lines,
-                                        has_job_name: has_job_name,
-                                        use_command_mode: false,
-                                        command_arguments: move command_arguments
-                                    }
-                                }
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_script } -> {
+                                updated.script_file = move ready_script;
+                                updated.use_command_mode = false;
+                                VmParseOutcome::Ready { options: move updated }
+                            }
                         }
+                    }
                 }
+            }
         }
     }
 
@@ -752,78 +670,53 @@ public machine parse_vm_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let VmCliOptions {
-            subcommand_tag,
-            host,
-            job_name,
-            remote_relative,
-            output_directory,
-            script_file,
-            lines_limit,
-            has_lines_limit,
-            show_all_lines,
-            has_job_name,
-            use_command_mode as _old_command_mode,
-            command_arguments
-        } = move options;
-        let next_host: |page_arena|::ArenaOpenOutcome = replace_arena_text(move host, host_slice);
-        let next_job: |page_arena|::ArenaOpenOutcome = replace_arena_text(move job_name, label_slice);
-        let copied_commands: |page_arena|::TextListOutcome = copy_tail_arguments(arguments, command_start, total, move command_arguments);
+        mutable updated: VmCliOptions = move options;
+        let next_host: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.host, host_slice);
+        let next_job: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.job_name, label_slice);
+        let copied_commands: |page_arena|::TextListOutcome = copy_tail_arguments(arguments, command_start, total, move updated.command_arguments);
         match next_host {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_optional_arena(move next_job);
-                |page_arena|::arena_close(move remote_relative);
-                |page_arena|::arena_close(move output_directory);
-                |page_arena|::arena_close(move script_file);
+                |page_arena|::arena_close(move updated.remote_relative);
+                |page_arena|::arena_close(move updated.output_directory);
+                |page_arena|::arena_close(move updated.script_file);
                 match copied_commands {
                     |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::text_list_close(move kept),
                     |page_arena|::TextListOutcome::Ready { list as kept } -> |page_arena|::text_list_close(move kept)
                 };
                 VmParseOutcome::OutOfMemory
             },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_host } ->
+            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_host } -> {
+                updated.host = move ready_host;
                 match next_job {
                     |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move ready_host);
-                        |page_arena|::arena_close(move remote_relative);
-                        |page_arena|::arena_close(move output_directory);
-                        |page_arena|::arena_close(move script_file);
+                        |page_arena|::arena_close(move updated.host);
+                        |page_arena|::arena_close(move updated.remote_relative);
+                        |page_arena|::arena_close(move updated.output_directory);
+                        |page_arena|::arena_close(move updated.script_file);
                         match copied_commands {
                             |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::text_list_close(move kept),
                             |page_arena|::TextListOutcome::Ready { list as kept } -> |page_arena|::text_list_close(move kept)
                         };
                         VmParseOutcome::OutOfMemory
                     },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready_job } ->
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready_job } -> {
+                        updated.job_name = move ready_job;
                         match copied_commands {
                             |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                |page_arena|::arena_close(move ready_host);
-                                |page_arena|::arena_close(move ready_job);
-                                |page_arena|::arena_close(move remote_relative);
-                                |page_arena|::arena_close(move output_directory);
-                                |page_arena|::arena_close(move script_file);
-                                |page_arena|::text_list_close(move kept);
+                                updated.command_arguments = move kept;
+                                vm_options_close(move updated);
                                 VmParseOutcome::OutOfMemory
                             },
-                            |page_arena|::TextListOutcome::Ready { list as ready_commands } ->
-                                VmParseOutcome::Ready {
-                                    options: VmCliOptions {
-                                        subcommand_tag: subcommand_tag,
-                                        host: move ready_host,
-                                        job_name: move ready_job,
-                                        remote_relative: move remote_relative,
-                                        output_directory: move output_directory,
-                                        script_file: move script_file,
-                                        lines_limit: lines_limit,
-                                        has_lines_limit: has_lines_limit,
-                                        show_all_lines: show_all_lines,
-                                        has_job_name: has_job_name,
-                                        use_command_mode: true,
-                                        command_arguments: move ready_commands
-                                    }
-                                }
+                            |page_arena|::TextListOutcome::Ready { list as ready_commands } -> {
+                                updated.use_command_mode = true;
+                                updated.command_arguments = move ready_commands;
+                                VmParseOutcome::Ready { options: move updated }
+                            }
                         }
+                    }
                 }
+            }
         }
     }
 
@@ -879,82 +772,20 @@ public machine parse_vm_arguments(
                                             make_usage_error("invalid integer for --lines")
                                         },
                                         |byte_text|::ParsedU64::Ok { value } -> {
-                                            let VmCliOptions {
-                                                subcommand_tag,
-                                                host,
-                                                job_name,
-                                                remote_relative,
-                                                output_directory,
-                                                script_file,
-                                                lines_limit as _old_limit,
-                                                has_lines_limit as _old_has_limit,
-                                                show_all_lines as _old_show_all,
-                                                has_job_name,
-                                                use_command_mode,
-                                                command_arguments
-                                            } = move options;
-                                            scan_view(
-                                                arguments,
-                                                position + 2u64,
-                                                total,
-                                                require_job,
-                                                positional_count,
-                                                VmCliOptions {
-                                                    subcommand_tag: subcommand_tag,
-                                                    host: move host,
-                                                    job_name: move job_name,
-                                                    remote_relative: move remote_relative,
-                                                    output_directory: move output_directory,
-                                                    script_file: move script_file,
-                                                    lines_limit: value,
-                                                    has_lines_limit: true,
-                                                    show_all_lines: false,
-                                                    has_job_name: has_job_name,
-                                                    use_command_mode: use_command_mode,
-                                                    command_arguments: move command_arguments
-                                                }
-                                            )
+                                            mutable updated: VmCliOptions = move options;
+                                            updated.lines_limit = value;
+                                            updated.has_lines_limit = true;
+                                            updated.show_all_lines = false;
+                                            scan_view(arguments, position + 2u64, total, require_job, positional_count, move updated)
                                         }
                                     }
                             },
                         false ->
                             match require_job && |byte_text|::bytes_equal(argument_slice, "--all") {
                                 true -> {
-                                    let VmCliOptions {
-                                        subcommand_tag,
-                                        host,
-                                        job_name,
-                                        remote_relative,
-                                        output_directory,
-                                        script_file,
-                                        lines_limit,
-                                        has_lines_limit,
-                                        show_all_lines as _old_all,
-                                        has_job_name,
-                                        use_command_mode,
-                                        command_arguments
-                                    } = move options;
-                                    scan_view(
-                                        arguments,
-                                        position + 1u64,
-                                        total,
-                                        require_job,
-                                        positional_count,
-                                        VmCliOptions {
-                                            subcommand_tag: subcommand_tag,
-                                            host: move host,
-                                            job_name: move job_name,
-                                            remote_relative: move remote_relative,
-                                            output_directory: move output_directory,
-                                            script_file: move script_file,
-                                            lines_limit: lines_limit,
-                                            has_lines_limit: has_lines_limit,
-                                            show_all_lines: true,
-                                            has_job_name: has_job_name,
-                                            use_command_mode: use_command_mode,
-                                            command_arguments: move command_arguments
-                                        }
-                                    )
+                                    mutable updated: VmCliOptions = move options;
+                                    updated.show_all_lines = true;
+                                    scan_view(arguments, position + 1u64, total, require_job, positional_count, move updated)
                                 },
                                 false ->
                                     match argument_slice.length > 0u64 && argument_slice[0] == 45u8 {
@@ -1000,86 +831,38 @@ public machine parse_vm_arguments(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let VmCliOptions {
-                subcommand_tag,
-                host,
-                job_name,
-                remote_relative,
-                output_directory,
-                script_file,
-                lines_limit,
-                has_lines_limit,
-                show_all_lines,
-                has_job_name,
-                use_command_mode,
-                command_arguments
-            } = move options;
+            mutable updated: VmCliOptions = move options;
             match positional_count == 0u64 {
                 true ->
-                    match replace_arena_text(move host, text) {
+                    match replace_arena_text(move updated.host, text) {
                         |page_arena|::ArenaOpenOutcome::Failed -> {
-                            |page_arena|::arena_close(move job_name);
-                            |page_arena|::arena_close(move remote_relative);
-                            |page_arena|::arena_close(move output_directory);
-                            |page_arena|::arena_close(move script_file);
-                            |page_arena|::text_list_close(move command_arguments);
+                            |page_arena|::arena_close(move updated.job_name);
+                            |page_arena|::arena_close(move updated.remote_relative);
+                            |page_arena|::arena_close(move updated.output_directory);
+                            |page_arena|::arena_close(move updated.script_file);
+                            |page_arena|::text_list_close(move updated.command_arguments);
                             VmParseOutcome::OutOfMemory
                         },
-                        |page_arena|::ArenaOpenOutcome::Ready { arena as ready_host } ->
-                            scan_view(
-                                arguments,
-                                position + 1u64,
-                                total,
-                                require_job,
-                                1u64,
-                                VmCliOptions {
-                                    subcommand_tag: subcommand_tag,
-                                    host: move ready_host,
-                                    job_name: move job_name,
-                                    remote_relative: move remote_relative,
-                                    output_directory: move output_directory,
-                                    script_file: move script_file,
-                                    lines_limit: lines_limit,
-                                    has_lines_limit: has_lines_limit,
-                                    show_all_lines: show_all_lines,
-                                    has_job_name: has_job_name,
-                                    use_command_mode: use_command_mode,
-                                    command_arguments: move command_arguments
-                                }
-                            )
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as ready_host } -> {
+                            updated.host = move ready_host;
+                            scan_view(arguments, position + 1u64, total, require_job, 1u64, move updated)
+                        }
                     },
                 false ->
-                    match replace_arena_text(move job_name, text) {
+                    match replace_arena_text(move updated.job_name, text) {
                         |page_arena|::ArenaOpenOutcome::Failed -> {
-                            |page_arena|::arena_close(move host);
-                            |page_arena|::arena_close(move remote_relative);
-                            |page_arena|::arena_close(move output_directory);
-                            |page_arena|::arena_close(move script_file);
-                            |page_arena|::text_list_close(move command_arguments);
+                            |page_arena|::arena_close(move updated.host);
+                            |page_arena|::arena_close(move updated.remote_relative);
+                            |page_arena|::arena_close(move updated.output_directory);
+                            |page_arena|::arena_close(move updated.script_file);
+                            |page_arena|::text_list_close(move updated.command_arguments);
                             VmParseOutcome::OutOfMemory
                         },
-                        |page_arena|::ArenaOpenOutcome::Ready { arena as ready_job } ->
-                            scan_view(
-                                arguments,
-                                position + 1u64,
-                                total,
-                                require_job,
-                                2u64,
-                                VmCliOptions {
-                                    subcommand_tag: subcommand_tag,
-                                    host: move host,
-                                    job_name: move ready_job,
-                                    remote_relative: move remote_relative,
-                                    output_directory: move output_directory,
-                                    script_file: move script_file,
-                                    lines_limit: lines_limit,
-                                    has_lines_limit: has_lines_limit,
-                                    show_all_lines: show_all_lines,
-                                    has_job_name: true,
-                                    use_command_mode: use_command_mode,
-                                    command_arguments: move command_arguments
-                                }
-                            )
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as ready_job } -> {
+                            updated.job_name = move ready_job;
+                            updated.has_job_name = true;
+                            scan_view(arguments, position + 1u64, total, require_job, 2u64, move updated)
+                        }
                     }
             }
         }
@@ -1120,83 +903,63 @@ public machine parse_vm_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let VmCliOptions {
-            subcommand_tag,
-            host,
-            job_name,
-            remote_relative,
-            output_directory,
-            script_file,
-            lines_limit,
-            has_lines_limit,
-            show_all_lines,
-            has_job_name,
-            use_command_mode,
-            command_arguments
-        } = move options;
-        let next_host: |page_arena|::ArenaOpenOutcome = replace_arena_text(move host, host_slice);
-        let next_job: |page_arena|::ArenaOpenOutcome = replace_arena_text(move job_name, job_slice);
-        let next_relative: |page_arena|::ArenaOpenOutcome = replace_arena_text(move remote_relative, relative_slice);
-        let next_output: |page_arena|::ArenaOpenOutcome = replace_arena_text(move output_directory, local_slice);
+        mutable updated: VmCliOptions = move options;
+        let next_host: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.host, host_slice);
+        let next_job: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.job_name, job_slice);
+        let next_relative: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.remote_relative, relative_slice);
+        let next_output: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.output_directory, local_slice);
         match next_host {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_optional_arena(move next_job);
                 close_optional_arena(move next_relative);
                 close_optional_arena(move next_output);
-                |page_arena|::arena_close(move script_file);
-                |page_arena|::text_list_close(move command_arguments);
+                |page_arena|::arena_close(move updated.script_file);
+                |page_arena|::text_list_close(move updated.command_arguments);
                 VmParseOutcome::OutOfMemory
             },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_host } ->
+            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_host } -> {
+                updated.host = move ready_host;
                 match next_job {
                     |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move ready_host);
                         close_optional_arena(move next_relative);
                         close_optional_arena(move next_output);
-                        |page_arena|::arena_close(move script_file);
-                        |page_arena|::text_list_close(move command_arguments);
+                        |page_arena|::arena_close(move updated.host);
+                        |page_arena|::arena_close(move updated.script_file);
+                        |page_arena|::text_list_close(move updated.command_arguments);
                         VmParseOutcome::OutOfMemory
                     },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready_job } ->
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready_job } -> {
+                        updated.job_name = move ready_job;
                         match next_relative {
                             |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move ready_host);
-                                |page_arena|::arena_close(move ready_job);
                                 close_optional_arena(move next_output);
-                                |page_arena|::arena_close(move script_file);
-                                |page_arena|::text_list_close(move command_arguments);
+                                |page_arena|::arena_close(move updated.host);
+                                |page_arena|::arena_close(move updated.job_name);
+                                |page_arena|::arena_close(move updated.script_file);
+                                |page_arena|::text_list_close(move updated.command_arguments);
                                 VmParseOutcome::OutOfMemory
                             },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_relative } ->
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_relative } -> {
+                                updated.remote_relative = move ready_relative;
                                 match next_output {
                                     |page_arena|::ArenaOpenOutcome::Failed -> {
-                                        |page_arena|::arena_close(move ready_host);
-                                        |page_arena|::arena_close(move ready_job);
-                                        |page_arena|::arena_close(move ready_relative);
-                                        |page_arena|::arena_close(move script_file);
-                                        |page_arena|::text_list_close(move command_arguments);
+                                        |page_arena|::arena_close(move updated.host);
+                                        |page_arena|::arena_close(move updated.job_name);
+                                        |page_arena|::arena_close(move updated.remote_relative);
+                                        |page_arena|::arena_close(move updated.script_file);
+                                        |page_arena|::text_list_close(move updated.command_arguments);
                                         VmParseOutcome::OutOfMemory
                                     },
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready_output } ->
-                                        VmParseOutcome::Ready {
-                                            options: VmCliOptions {
-                                                subcommand_tag: subcommand_tag,
-                                                host: move ready_host,
-                                                job_name: move ready_job,
-                                                remote_relative: move ready_relative,
-                                                output_directory: move ready_output,
-                                                script_file: move script_file,
-                                                lines_limit: lines_limit,
-                                                has_lines_limit: has_lines_limit,
-                                                show_all_lines: show_all_lines,
-                                                has_job_name: has_job_name,
-                                                use_command_mode: use_command_mode,
-                                                command_arguments: move command_arguments
-                                            }
-                                        }
+                                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready_output } -> {
+                                        updated.output_directory = move ready_output;
+                                        VmParseOutcome::Ready { options: move updated }
+                                    }
                                 }
+                            }
                         }
+                    }
                 }
+            }
         }
     }
 }

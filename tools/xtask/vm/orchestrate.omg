@@ -660,91 +660,17 @@ public machine parse_complexity_arguments(
                 let flag: @[u8] = item_slice(arguments, position);
                 match |byte_text|::bytes_equal(flag, "-h") || |byte_text|::bytes_equal(flag, "--help") {
                     true -> {
-                        let ComplexityOptions {
-                            host,
-                            pr_number,
-                            has_pr,
-                            base_revision,
-                            head_revision,
-                            fetch_ref,
-                            post_comment,
-                            no_follow,
-                            target_name,
-                            analysis_limit,
-                            entry_timeout_seconds,
-                            output_directory,
-                            label,
-                            has_label,
-                            repo_path,
-                            show_help as _unused_prev_help
-                        } = move options;
-                        ComplexityParseOutcome::Ready {
-                            options: ComplexityOptions {
-                                host: move host,
-                                pr_number: pr_number,
-                                has_pr: has_pr,
-                                base_revision: move base_revision,
-                                head_revision: move head_revision,
-                                fetch_ref: move fetch_ref,
-                                post_comment: post_comment,
-                                no_follow: no_follow,
-                                target_name: move target_name,
-                                analysis_limit: analysis_limit,
-                                entry_timeout_seconds: entry_timeout_seconds,
-                                output_directory: move output_directory,
-                                label: move label,
-                                has_label: has_label,
-                                repo_path: move repo_path,
-                                show_help: true
-                            }
-                        }
+                        mutable updated: ComplexityOptions = move options;
+                        updated.show_help = true;
+                        ComplexityParseOutcome::Ready { options: move updated }
                     },
                     false ->
                         match |byte_text|::bytes_equal(flag, "--post-comment") || |byte_text|::bytes_equal(flag, "--no-follow") {
                             true -> {
-                                let next_post_comment: bool8 = options.post_comment || |byte_text|::bytes_equal(flag, "--post-comment");
-                                let next_no_follow: bool8 = options.no_follow || |byte_text|::bytes_equal(flag, "--no-follow");
-                                let ComplexityOptions {
-                                    host,
-                                    pr_number,
-                                    has_pr,
-                                    base_revision,
-                                    head_revision,
-                                    fetch_ref,
-                                    post_comment as _old_post_comment,
-                                    no_follow as _old_no_follow,
-                                    target_name,
-                                    analysis_limit,
-                                    entry_timeout_seconds,
-                                    output_directory,
-                                    label,
-                                    has_label,
-                                    repo_path,
-                                    show_help
-                                } = move options;
-                                scan_complexity_arguments(
-                                    arguments,
-                                    position + 1u64,
-                                    total,
-                                    ComplexityOptions {
-                                        host: move host,
-                                        pr_number: pr_number,
-                                        has_pr: has_pr,
-                                        base_revision: move base_revision,
-                                        head_revision: move head_revision,
-                                        fetch_ref: move fetch_ref,
-                                        post_comment: next_post_comment,
-                                        no_follow: next_no_follow,
-                                        target_name: move target_name,
-                                        analysis_limit: analysis_limit,
-                                        entry_timeout_seconds: entry_timeout_seconds,
-                                        output_directory: move output_directory,
-                                        label: move label,
-                                        has_label: has_label,
-                                        repo_path: move repo_path,
-                                        show_help: show_help
-                                    }
-                                )
+                                mutable updated: ComplexityOptions = move options;
+                                updated.post_comment = updated.post_comment || |byte_text|::bytes_equal(flag, "--post-comment");
+                                updated.no_follow = updated.no_follow || |byte_text|::bytes_equal(flag, "--no-follow");
+                                scan_complexity_arguments(arguments, position + 1u64, total, move updated)
                             },
                             false -> {
                                 let is_known_value_flag: bool8 = complexity_string_slot(flag) < 8u64 || |byte_text|::bytes_equal(flag, "--pr")
@@ -838,238 +764,62 @@ public machine parse_complexity_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let ComplexityOptions {
-            host,
-            pr_number,
-            has_pr,
-            base_revision,
-            head_revision,
-            fetch_ref,
-            post_comment,
-            no_follow,
-            target_name,
-            analysis_limit,
-            entry_timeout_seconds,
-            output_directory,
-            label,
-            has_label,
-            repo_path,
-            show_help
-        } = move options;
-        let next_host: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 0u64, move host, value_slice);
-        let next_base: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 1u64, move base_revision, value_slice);
-        let next_head: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 2u64, move head_revision, value_slice);
-        let next_fetch: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 3u64, move fetch_ref, value_slice);
-        let next_target: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 4u64, move target_name, value_slice);
-        let next_output: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 5u64, move output_directory, value_slice);
-        let next_label: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 6u64, move label, value_slice);
-        let next_has_label: bool8 = has_label || slot_tag == 6u64;
-        let next_repo: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 7u64, move repo_path, value_slice);
-        assemble_complexity_first(
-            move next_host,
-            pr_number,
-            has_pr,
-            move next_base,
-            move next_head,
-            move next_fetch,
-            post_comment,
-            no_follow,
-            move next_target,
-            analysis_limit,
-            entry_timeout_seconds,
-            move next_output,
-            move next_label,
-            next_has_label,
-            move next_repo,
-            show_help
-        )
-    }
-
-    machine assemble_complexity_first(
-        host_open: |page_arena|::ArenaOpenOutcome,
-        pr_number: u64,
-        has_pr: bool8,
-        baseline_open: |page_arena|::ArenaOpenOutcome,
-        head_open: |page_arena|::ArenaOpenOutcome,
-        fetch_open: |page_arena|::ArenaOpenOutcome,
-        post_comment: bool8,
-        no_follow: bool8,
-        target_open: |page_arena|::ArenaOpenOutcome,
-        analysis_limit: u64,
-        entry_timeout_seconds: u64,
-        output_arena_open: |page_arena|::ArenaOpenOutcome,
-        label_open: |page_arena|::ArenaOpenOutcome,
-        has_label: bool8,
-        repo_open: |page_arena|::ArenaOpenOutcome,
-        show_help: bool8
-    ) -> ComplexityParseOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        match host_open {
+        transition allocate_arena_text(value_slice) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
-                close_optional_arena(move baseline_open);
-                close_optional_arena(move head_open);
-                close_optional_arena(move fetch_open);
-                close_optional_arena(move target_open);
-                close_optional_arena(move output_arena_open);
-                close_optional_arena(move label_open);
-                close_optional_arena(move repo_open);
+                complexity_options_close(move options);
                 ComplexityParseOutcome::OutOfMemory
             },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as host } ->
-                match baseline_open {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move host);
-                        close_optional_arena(move head_open);
-                        close_optional_arena(move fetch_open);
-                        close_optional_arena(move target_open);
-                        close_optional_arena(move output_arena_open);
-                        close_optional_arena(move label_open);
-                        close_optional_arena(move repo_open);
-                        ComplexityParseOutcome::OutOfMemory
+            |page_arena|::ArenaOpenOutcome::Ready { arena as fresh } -> {
+                mutable updated: ComplexityOptions = move options;
+                match slot_tag {
+                    0u64 -> {
+                        |page_arena|::arena_close(move updated.host);
+                        updated.host = move fresh;
+                        ComplexityParseOutcome::Ready { options: move updated }
                     },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as base_revision } ->
-                        match head_open {
-                            |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move host);
-                                |page_arena|::arena_close(move base_revision);
-                                close_optional_arena(move fetch_open);
-                                close_optional_arena(move target_open);
-                                close_optional_arena(move output_arena_open);
-                                close_optional_arena(move label_open);
-                                close_optional_arena(move repo_open);
-                                ComplexityParseOutcome::OutOfMemory
-                            },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as head_revision } ->
-                                match fetch_open {
-                                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                                        |page_arena|::arena_close(move host);
-                                        |page_arena|::arena_close(move base_revision);
-                                        |page_arena|::arena_close(move head_revision);
-                                        close_optional_arena(move target_open);
-                                        close_optional_arena(move output_arena_open);
-                                        close_optional_arena(move label_open);
-                                        close_optional_arena(move repo_open);
-                                        ComplexityParseOutcome::OutOfMemory
-                                    },
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as fetch_ref } ->
-                                        assemble_complexity_second(
-                                            move host,
-                                            pr_number,
-                                            has_pr,
-                                            move base_revision,
-                                            move head_revision,
-                                            move fetch_ref,
-                                            post_comment,
-                                            no_follow,
-                                            move target_open,
-                                            analysis_limit,
-                                            entry_timeout_seconds,
-                                            move output_arena_open,
-                                            move label_open,
-                                            has_label,
-                                            move repo_open,
-                                            show_help
-                                        )
-                                }
-                        }
-                }
-        }
-    }
-
-    machine assemble_complexity_second(
-        host: |page_arena|::PageArena,
-        pr_number: u64,
-        has_pr: bool8,
-        base_revision: |page_arena|::PageArena,
-        head_revision: |page_arena|::PageArena,
-        fetch_ref: |page_arena|::PageArena,
-        post_comment: bool8,
-        no_follow: bool8,
-        target_open: |page_arena|::ArenaOpenOutcome,
-        analysis_limit: u64,
-        entry_timeout_seconds: u64,
-        output_arena_open: |page_arena|::ArenaOpenOutcome,
-        label_open: |page_arena|::ArenaOpenOutcome,
-        has_label: bool8,
-        repo_open: |page_arena|::ArenaOpenOutcome,
-        show_help: bool8
-    ) -> ComplexityParseOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        match target_open {
-            |page_arena|::ArenaOpenOutcome::Failed -> {
-                |page_arena|::arena_close(move host);
-                |page_arena|::arena_close(move base_revision);
-                |page_arena|::arena_close(move head_revision);
-                |page_arena|::arena_close(move fetch_ref);
-                close_optional_arena(move output_arena_open);
-                close_optional_arena(move label_open);
-                close_optional_arena(move repo_open);
-                ComplexityParseOutcome::OutOfMemory
-            },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as target_name } ->
-                match output_arena_open {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move host);
-                        |page_arena|::arena_close(move base_revision);
-                        |page_arena|::arena_close(move head_revision);
-                        |page_arena|::arena_close(move fetch_ref);
-                        |page_arena|::arena_close(move target_name);
-                        close_optional_arena(move label_open);
-                        close_optional_arena(move repo_open);
-                        ComplexityParseOutcome::OutOfMemory
+                    1u64 -> {
+                        |page_arena|::arena_close(move updated.base_revision);
+                        updated.base_revision = move fresh;
+                        ComplexityParseOutcome::Ready { options: move updated }
                     },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as output_directory } ->
-                        match label_open {
-                            |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move host);
-                                |page_arena|::arena_close(move base_revision);
-                                |page_arena|::arena_close(move head_revision);
-                                |page_arena|::arena_close(move fetch_ref);
-                                |page_arena|::arena_close(move target_name);
-                                |page_arena|::arena_close(move output_directory);
-                                close_optional_arena(move repo_open);
-                                ComplexityParseOutcome::OutOfMemory
-                            },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as label } ->
-                                match repo_open {
-                                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                                        |page_arena|::arena_close(move host);
-                                        |page_arena|::arena_close(move base_revision);
-                                        |page_arena|::arena_close(move head_revision);
-                                        |page_arena|::arena_close(move fetch_ref);
-                                        |page_arena|::arena_close(move target_name);
-                                        |page_arena|::arena_close(move output_directory);
-                                        |page_arena|::arena_close(move label);
-                                        ComplexityParseOutcome::OutOfMemory
-                                    },
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as repo_path } ->
-                                        ComplexityParseOutcome::Ready {
-                                            options: ComplexityOptions {
-                                                host: move host,
-                                                pr_number: pr_number,
-                                                has_pr: has_pr,
-                                                base_revision: move base_revision,
-                                                head_revision: move head_revision,
-                                                fetch_ref: move fetch_ref,
-                                                post_comment: post_comment,
-                                                no_follow: no_follow,
-                                                target_name: move target_name,
-                                                analysis_limit: analysis_limit,
-                                                entry_timeout_seconds: entry_timeout_seconds,
-                                                output_directory: move output_directory,
-                                                label: move label,
-                                                has_label: has_label,
-                                                repo_path: move repo_path,
-                                                show_help: show_help
-                                            }
-                                        }
-                                }
-                        }
+                    2u64 -> {
+                        |page_arena|::arena_close(move updated.head_revision);
+                        updated.head_revision = move fresh;
+                        ComplexityParseOutcome::Ready { options: move updated }
+                    },
+                    3u64 -> {
+                        |page_arena|::arena_close(move updated.fetch_ref);
+                        updated.fetch_ref = move fresh;
+                        ComplexityParseOutcome::Ready { options: move updated }
+                    },
+                    4u64 -> {
+                        |page_arena|::arena_close(move updated.target_name);
+                        updated.target_name = move fresh;
+                        ComplexityParseOutcome::Ready { options: move updated }
+                    },
+                    5u64 -> {
+                        |page_arena|::arena_close(move updated.output_directory);
+                        updated.output_directory = move fresh;
+                        ComplexityParseOutcome::Ready { options: move updated }
+                    },
+                    6u64 -> {
+                        |page_arena|::arena_close(move updated.label);
+                        updated.label = move fresh;
+                        updated.has_label = true;
+                        ComplexityParseOutcome::Ready { options: move updated }
+                    },
+                    7u64 -> {
+                        |page_arena|::arena_close(move updated.repo_path);
+                        updated.repo_path = move fresh;
+                        ComplexityParseOutcome::Ready { options: move updated }
+                    },
+                    unexpected_slot -> {
+                        |page_arena|::arena_close(move fresh);
+                        complexity_options_close(move updated);
+                        ComplexityParseOutcome::OutOfMemory
+                    }
                 }
+            }
         }
     }
 
@@ -1114,57 +864,21 @@ public machine parse_complexity_arguments(
                         make_complexity_wrapped_error(prefix, value_slice, "`", "")
                     },
                     false -> {
-                        let next_pr: u64 = match is_pr {
+                        mutable updated: ComplexityOptions = move options;
+                        updated.pr_number = match is_pr {
                             true -> parsed_value,
-                            false -> options.pr_number
+                            false -> updated.pr_number
                         };
-                        let next_has_pr: bool8 = options.has_pr || is_pr;
-                        let next_limit: u64 = match is_limit {
+                        updated.has_pr = updated.has_pr || is_pr;
+                        updated.analysis_limit = match is_limit {
                             true -> parsed_value,
-                            false -> options.analysis_limit
+                            false -> updated.analysis_limit
                         };
-                        let next_timeout: u64 = match is_timeout {
+                        updated.entry_timeout_seconds = match is_timeout {
                             true -> parsed_value,
-                            false -> options.entry_timeout_seconds
+                            false -> updated.entry_timeout_seconds
                         };
-                        let ComplexityOptions {
-                            host,
-                            pr_number as _old_pr,
-                            has_pr as _old_has_pr,
-                            base_revision,
-                            head_revision,
-                            fetch_ref,
-                            post_comment,
-                            no_follow,
-                            target_name,
-                            analysis_limit as _old_limit,
-                            entry_timeout_seconds as _old_timeout,
-                            output_directory,
-                            label,
-                            has_label,
-                            repo_path,
-                            show_help
-                        } = move options;
-                        ComplexityParseOutcome::Ready {
-                            options: ComplexityOptions {
-                                host: move host,
-                                pr_number: next_pr,
-                                has_pr: next_has_pr,
-                                base_revision: move base_revision,
-                                head_revision: move head_revision,
-                                fetch_ref: move fetch_ref,
-                                post_comment: post_comment,
-                                no_follow: no_follow,
-                                target_name: move target_name,
-                                analysis_limit: next_limit,
-                                entry_timeout_seconds: next_timeout,
-                                output_directory: move output_directory,
-                                label: move label,
-                                has_label: has_label,
-                                repo_path: move repo_path,
-                                show_help: show_help
-                            }
-                        }
+                        ComplexityParseOutcome::Ready { options: move updated }
                     }
                 }
         }
@@ -1728,86 +1442,9 @@ public machine parse_refresh_arguments(
                 let flag: @[u8] = item_slice(arguments, position);
                 match |byte_text|::bytes_equal(flag, "-h") || |byte_text|::bytes_equal(flag, "--help") {
                     true -> {
-                        let RefreshOptions {
-                            hosts,
-                            commit_revision,
-                            out_path,
-                            artifacts_directory,
-                            data_file,
-                            profile_name,
-                            filter_text,
-                            only_filter,
-                            target_name,
-                            samples_list,
-                            release_url,
-                            label_text,
-                            repo_overrides,
-                            jobs,
-                            runs,
-                            has_runs,
-                            runtime_runs,
-                            has_runtime_runs,
-                            build_wall_seconds,
-                            has_build_wall_seconds,
-                            check_only,
-                            source_only,
-                            repo_checks_passed,
-                            allow_dirty,
-                            no_pack,
-                            no_follow,
-                            skip_pillars,
-                            build_rust_lexer,
-                            has_explicit_build_rust_lexer,
-                            skip_rust_lexer,
-                            skip_build,
-                            no_validate,
-                            wasm_suite,
-                            skip_wasm_suite,
-                            full_evidence,
-                            has_label,
-                            show_help as _unused_help
-                        } = move options;
-                        RefreshParseOutcome::Ready {
-                            options: RefreshOptions {
-                                hosts: move hosts,
-                                commit_revision: move commit_revision,
-                                out_path: move out_path,
-                                artifacts_directory: move artifacts_directory,
-                                data_file: move data_file,
-                                profile_name: move profile_name,
-                                filter_text: move filter_text,
-                                only_filter: move only_filter,
-                                target_name: move target_name,
-                                samples_list: move samples_list,
-                                release_url: move release_url,
-                                label_text: move label_text,
-                                repo_overrides: move repo_overrides,
-                                jobs: jobs,
-                                runs: runs,
-                                has_runs: has_runs,
-                                runtime_runs: runtime_runs,
-                                has_runtime_runs: has_runtime_runs,
-                                build_wall_seconds: move build_wall_seconds,
-                                has_build_wall_seconds: has_build_wall_seconds,
-                                check_only: check_only,
-                                source_only: source_only,
-                                repo_checks_passed: repo_checks_passed,
-                                allow_dirty: allow_dirty,
-                                no_pack: no_pack,
-                                no_follow: no_follow,
-                                skip_pillars: skip_pillars,
-                                build_rust_lexer: build_rust_lexer,
-                                has_explicit_build_rust_lexer: has_explicit_build_rust_lexer,
-                                skip_rust_lexer: skip_rust_lexer,
-                                skip_build: skip_build,
-                                no_validate: no_validate,
-                                wasm_suite: wasm_suite,
-                                skip_wasm_suite: skip_wasm_suite,
-                                full_evidence: full_evidence,
-                                has_label: has_label,
-                                show_help: true
-                            }
-                        }
+                        mutable updated: RefreshOptions = move options;
+                        updated.show_help = true;
+                        RefreshParseOutcome::Ready { options: move updated }
                     },
                     false ->
                         match is_refresh_bool_flag(mode, flag) {
@@ -1897,116 +1534,40 @@ public machine parse_refresh_arguments(
         options: RefreshOptions
     ) -> RefreshOptions
         reaches none {
-        let next_check_only: bool8 = options.check_only || |byte_text|::bytes_equal(flag, "--check-only");
-        let next_source_only: bool8 = options.source_only || |byte_text|::bytes_equal(flag, "--source-only");
-        let next_repo_checks: bool8 = options.repo_checks_passed || |byte_text|::bytes_equal(flag, "--repo-checks-passed");
-        let next_allow_dirty: bool8 = options.allow_dirty || |byte_text|::bytes_equal(flag, "--allow-dirty");
-        let next_no_pack: bool8 = options.no_pack || |byte_text|::bytes_equal(flag, "--no-pack");
-        let next_no_follow: bool8 = options.no_follow || |byte_text|::bytes_equal(flag, "--no-follow");
-        let next_skip_pillars: bool8 = options.skip_pillars || |byte_text|::bytes_equal(flag, "--skip-pillars");
+        mutable updated: RefreshOptions = move options;
         let hit_build_lexer: bool8 = |byte_text|::bytes_equal(flag, "--build-rust-lexer");
-        let next_build_lexer: bool8 = options.build_rust_lexer || hit_build_lexer;
-        let next_explicit_lexer: bool8 = options.has_explicit_build_rust_lexer || hit_build_lexer;
-        let next_skip_lexer: bool8 = options.skip_rust_lexer || |byte_text|::bytes_equal(flag, "--skip-rust-lexer");
-        let next_skip_build: bool8 = options.skip_build || |byte_text|::bytes_equal(flag, "--skip-build");
-        let next_no_validate: bool8 = options.no_validate || |byte_text|::bytes_equal(flag, "--no-validate");
         let hit_wasm_suite: bool8 = |byte_text|::bytes_equal(flag, "--wasm-suite");
         let hit_skip_wasm: bool8 = |byte_text|::bytes_equal(flag, "--skip-wasm-suite");
-        let next_wasm_suite: bool8 = match hit_wasm_suite {
+        updated.check_only = updated.check_only || |byte_text|::bytes_equal(flag, "--check-only");
+        updated.source_only = updated.source_only || |byte_text|::bytes_equal(flag, "--source-only");
+        updated.repo_checks_passed = updated.repo_checks_passed || |byte_text|::bytes_equal(flag, "--repo-checks-passed");
+        updated.allow_dirty = updated.allow_dirty || |byte_text|::bytes_equal(flag, "--allow-dirty");
+        updated.no_pack = updated.no_pack || |byte_text|::bytes_equal(flag, "--no-pack");
+        updated.no_follow = updated.no_follow || |byte_text|::bytes_equal(flag, "--no-follow");
+        updated.skip_pillars = updated.skip_pillars || |byte_text|::bytes_equal(flag, "--skip-pillars");
+        updated.build_rust_lexer = updated.build_rust_lexer || hit_build_lexer;
+        updated.has_explicit_build_rust_lexer = updated.has_explicit_build_rust_lexer || hit_build_lexer;
+        updated.skip_rust_lexer = updated.skip_rust_lexer || |byte_text|::bytes_equal(flag, "--skip-rust-lexer");
+        updated.skip_build = updated.skip_build || |byte_text|::bytes_equal(flag, "--skip-build");
+        updated.no_validate = updated.no_validate || |byte_text|::bytes_equal(flag, "--no-validate");
+        updated.wasm_suite = match hit_wasm_suite {
             true -> true,
             false ->
                 match hit_skip_wasm {
                     true -> false,
-                    false -> options.wasm_suite
+                    false -> updated.wasm_suite
                 }
         };
-        let next_skip_wasm: bool8 = match hit_skip_wasm {
+        updated.skip_wasm_suite = match hit_skip_wasm {
             true -> true,
             false ->
                 match hit_wasm_suite {
                     true -> false,
-                    false -> options.skip_wasm_suite
+                    false -> updated.skip_wasm_suite
                 }
         };
-        let next_full_evidence: bool8 = options.full_evidence || |byte_text|::bytes_equal(flag, "--full-evidence");
-        let RefreshOptions {
-            hosts,
-            commit_revision,
-            out_path,
-            artifacts_directory,
-            data_file,
-            profile_name,
-            filter_text,
-            only_filter,
-            target_name,
-            samples_list,
-            release_url,
-            label_text,
-            repo_overrides,
-            jobs,
-            runs,
-            has_runs,
-            runtime_runs,
-            has_runtime_runs,
-            build_wall_seconds,
-            has_build_wall_seconds,
-            check_only as _old_check,
-            source_only as _old_source,
-            repo_checks_passed as _old_repo_checks,
-            allow_dirty as _old_allow_dirty,
-            no_pack as _old_no_pack,
-            no_follow as _old_no_follow,
-            skip_pillars as _old_skip_pillars,
-            build_rust_lexer as _old_build_lexer,
-            has_explicit_build_rust_lexer as _old_explicit_lexer,
-            skip_rust_lexer as _old_skip_lexer,
-            skip_build as _old_skip_build,
-            no_validate as _old_no_validate,
-            wasm_suite as _old_wasm,
-            skip_wasm_suite as _old_skip_wasm,
-            full_evidence as _old_full,
-            has_label,
-            show_help
-        } = move options;
-        RefreshOptions {
-            hosts: move hosts,
-            commit_revision: move commit_revision,
-            out_path: move out_path,
-            artifacts_directory: move artifacts_directory,
-            data_file: move data_file,
-            profile_name: move profile_name,
-            filter_text: move filter_text,
-            only_filter: move only_filter,
-            target_name: move target_name,
-            samples_list: move samples_list,
-            release_url: move release_url,
-            label_text: move label_text,
-            repo_overrides: move repo_overrides,
-            jobs: jobs,
-            runs: runs,
-            has_runs: has_runs,
-            runtime_runs: runtime_runs,
-            has_runtime_runs: has_runtime_runs,
-            build_wall_seconds: move build_wall_seconds,
-            has_build_wall_seconds: has_build_wall_seconds,
-            check_only: next_check_only,
-            source_only: next_source_only,
-            repo_checks_passed: next_repo_checks,
-            allow_dirty: next_allow_dirty,
-            no_pack: next_no_pack,
-            no_follow: next_no_follow,
-            skip_pillars: next_skip_pillars,
-            build_rust_lexer: next_build_lexer,
-            has_explicit_build_rust_lexer: next_explicit_lexer,
-            skip_rust_lexer: next_skip_lexer,
-            skip_build: next_skip_build,
-            no_validate: next_no_validate,
-            wasm_suite: next_wasm_suite,
-            skip_wasm_suite: next_skip_wasm,
-            full_evidence: next_full_evidence,
-            has_label: has_label,
-            show_help: show_help
-        }
+        updated.full_evidence = updated.full_evidence || |byte_text|::bytes_equal(flag, "--full-evidence");
+        move updated
     }
 
     machine apply_refresh_flag_value(
@@ -2072,105 +1633,17 @@ public machine parse_refresh_arguments(
         crashes? Trap
         crashes? Abort {
         let is_status: bool8 = |byte_text|::bytes_equal(mode, "status-refresh");
-        let RefreshOptions {
-            hosts,
-            commit_revision,
-            out_path,
-            artifacts_directory,
-            data_file,
-            profile_name,
-            filter_text,
-            only_filter,
-            target_name,
-            samples_list,
-            release_url,
-            label_text,
-            repo_overrides,
-            jobs,
-            runs,
-            has_runs,
-            runtime_runs,
-            has_runtime_runs,
-            build_wall_seconds,
-            has_build_wall_seconds,
-            check_only,
-            source_only,
-            repo_checks_passed,
-            allow_dirty,
-            no_pack,
-            no_follow,
-            skip_pillars,
-            build_rust_lexer,
-            has_explicit_build_rust_lexer,
-            skip_rust_lexer,
-            skip_build,
-            no_validate,
-            wasm_suite,
-            skip_wasm_suite,
-            full_evidence,
-            has_label,
-            show_help
-        } = move options;
-        match replace_or_push_list_item(is_status, move hosts, host_slice) {
+        mutable updated: RefreshOptions = move options;
+        match replace_or_push_list_item(is_status, move updated.hosts, host_slice) {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                |page_arena|::text_list_close(move kept);
-                |page_arena|::arena_close(move commit_revision);
-                |page_arena|::arena_close(move out_path);
-                |page_arena|::arena_close(move artifacts_directory);
-                |page_arena|::arena_close(move data_file);
-                |page_arena|::arena_close(move profile_name);
-                |page_arena|::arena_close(move filter_text);
-                |page_arena|::arena_close(move only_filter);
-                |page_arena|::arena_close(move target_name);
-                |page_arena|::text_list_close(move samples_list);
-                |page_arena|::arena_close(move release_url);
-                |page_arena|::arena_close(move label_text);
-                |page_arena|::text_list_close(move repo_overrides);
-                |page_arena|::arena_close(move build_wall_seconds);
+                updated.hosts = move kept;
+                refresh_options_close(move updated);
                 RefreshParseOutcome::OutOfMemory
             },
-            |page_arena|::TextListOutcome::Ready { list as next_hosts } ->
-                RefreshParseOutcome::Ready {
-                    options: RefreshOptions {
-                        hosts: move next_hosts,
-                        commit_revision: move commit_revision,
-                        out_path: move out_path,
-                        artifacts_directory: move artifacts_directory,
-                        data_file: move data_file,
-                        profile_name: move profile_name,
-                        filter_text: move filter_text,
-                        only_filter: move only_filter,
-                        target_name: move target_name,
-                        samples_list: move samples_list,
-                        release_url: move release_url,
-                        label_text: move label_text,
-                        repo_overrides: move repo_overrides,
-                        jobs: jobs,
-                        runs: runs,
-                        has_runs: has_runs,
-                        runtime_runs: runtime_runs,
-                        has_runtime_runs: has_runtime_runs,
-                        build_wall_seconds: move build_wall_seconds,
-                        has_build_wall_seconds: has_build_wall_seconds,
-                        check_only: check_only,
-                        source_only: source_only,
-                        repo_checks_passed: repo_checks_passed,
-                        allow_dirty: allow_dirty,
-                        no_pack: no_pack,
-                        no_follow: no_follow,
-                        skip_pillars: skip_pillars,
-                        build_rust_lexer: build_rust_lexer,
-                        has_explicit_build_rust_lexer: has_explicit_build_rust_lexer,
-                        skip_rust_lexer: skip_rust_lexer,
-                        skip_build: skip_build,
-                        no_validate: no_validate,
-                        wasm_suite: wasm_suite,
-                        skip_wasm_suite: skip_wasm_suite,
-                        full_evidence: full_evidence,
-                        has_label: has_label,
-                        show_help: show_help
-                    }
-                }
+            |page_arena|::TextListOutcome::Ready { list as next_hosts } -> {
+                updated.hosts = move next_hosts;
+                RefreshParseOutcome::Ready { options: move updated }
+            }
         }
     }
 
@@ -2201,105 +1674,17 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let RefreshOptions {
-            hosts,
-            commit_revision,
-            out_path,
-            artifacts_directory,
-            data_file,
-            profile_name,
-            filter_text,
-            only_filter,
-            target_name,
-            samples_list,
-            release_url,
-            label_text,
-            repo_overrides,
-            jobs,
-            runs,
-            has_runs,
-            runtime_runs,
-            has_runtime_runs,
-            build_wall_seconds,
-            has_build_wall_seconds,
-            check_only,
-            source_only,
-            repo_checks_passed,
-            allow_dirty,
-            no_pack,
-            no_follow,
-            skip_pillars,
-            build_rust_lexer,
-            has_explicit_build_rust_lexer,
-            skip_rust_lexer,
-            skip_build,
-            no_validate,
-            wasm_suite,
-            skip_wasm_suite,
-            full_evidence,
-            has_label,
-            show_help
-        } = move options;
-        match |page_arena|::text_list_push(move repo_overrides, repo_slice) {
+        mutable updated: RefreshOptions = move options;
+        match |page_arena|::text_list_push(move updated.repo_overrides, repo_slice) {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                |page_arena|::text_list_close(move hosts);
-                |page_arena|::arena_close(move commit_revision);
-                |page_arena|::arena_close(move out_path);
-                |page_arena|::arena_close(move artifacts_directory);
-                |page_arena|::arena_close(move data_file);
-                |page_arena|::arena_close(move profile_name);
-                |page_arena|::arena_close(move filter_text);
-                |page_arena|::arena_close(move only_filter);
-                |page_arena|::arena_close(move target_name);
-                |page_arena|::text_list_close(move samples_list);
-                |page_arena|::arena_close(move release_url);
-                |page_arena|::arena_close(move label_text);
-                |page_arena|::text_list_close(move kept);
-                |page_arena|::arena_close(move build_wall_seconds);
+                updated.repo_overrides = move kept;
+                refresh_options_close(move updated);
                 RefreshParseOutcome::OutOfMemory
             },
-            |page_arena|::TextListOutcome::Ready { list as next_repos } ->
-                RefreshParseOutcome::Ready {
-                    options: RefreshOptions {
-                        hosts: move hosts,
-                        commit_revision: move commit_revision,
-                        out_path: move out_path,
-                        artifacts_directory: move artifacts_directory,
-                        data_file: move data_file,
-                        profile_name: move profile_name,
-                        filter_text: move filter_text,
-                        only_filter: move only_filter,
-                        target_name: move target_name,
-                        samples_list: move samples_list,
-                        release_url: move release_url,
-                        label_text: move label_text,
-                        repo_overrides: move next_repos,
-                        jobs: jobs,
-                        runs: runs,
-                        has_runs: has_runs,
-                        runtime_runs: runtime_runs,
-                        has_runtime_runs: has_runtime_runs,
-                        build_wall_seconds: move build_wall_seconds,
-                        has_build_wall_seconds: has_build_wall_seconds,
-                        check_only: check_only,
-                        source_only: source_only,
-                        repo_checks_passed: repo_checks_passed,
-                        allow_dirty: allow_dirty,
-                        no_pack: no_pack,
-                        no_follow: no_follow,
-                        skip_pillars: skip_pillars,
-                        build_rust_lexer: build_rust_lexer,
-                        has_explicit_build_rust_lexer: has_explicit_build_rust_lexer,
-                        skip_rust_lexer: skip_rust_lexer,
-                        skip_build: skip_build,
-                        no_validate: no_validate,
-                        wasm_suite: wasm_suite,
-                        skip_wasm_suite: skip_wasm_suite,
-                        full_evidence: full_evidence,
-                        has_label: has_label,
-                        show_help: show_help
-                    }
-                }
+            |page_arena|::TextListOutcome::Ready { list as next_repos } -> {
+                updated.repo_overrides = move next_repos;
+                RefreshParseOutcome::Ready { options: move updated }
+            }
         }
     }
 
@@ -2310,105 +1695,17 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let RefreshOptions {
-            hosts,
-            commit_revision,
-            out_path,
-            artifacts_directory,
-            data_file,
-            profile_name,
-            filter_text,
-            only_filter,
-            target_name,
-            samples_list,
-            release_url,
-            label_text,
-            repo_overrides,
-            jobs,
-            runs,
-            has_runs,
-            runtime_runs,
-            has_runtime_runs,
-            build_wall_seconds,
-            has_build_wall_seconds,
-            check_only,
-            source_only,
-            repo_checks_passed,
-            allow_dirty,
-            no_pack,
-            no_follow,
-            skip_pillars,
-            build_rust_lexer,
-            has_explicit_build_rust_lexer,
-            skip_rust_lexer,
-            skip_build,
-            no_validate,
-            wasm_suite,
-            skip_wasm_suite,
-            full_evidence,
-            has_label,
-            show_help
-        } = move options;
-        match replace_or_push_list_item(false, move samples_list, sample_slice) {
+        mutable updated: RefreshOptions = move options;
+        match replace_or_push_list_item(false, move updated.samples_list, sample_slice) {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                |page_arena|::text_list_close(move hosts);
-                |page_arena|::arena_close(move commit_revision);
-                |page_arena|::arena_close(move out_path);
-                |page_arena|::arena_close(move artifacts_directory);
-                |page_arena|::arena_close(move data_file);
-                |page_arena|::arena_close(move profile_name);
-                |page_arena|::arena_close(move filter_text);
-                |page_arena|::arena_close(move only_filter);
-                |page_arena|::arena_close(move target_name);
-                |page_arena|::text_list_close(move kept);
-                |page_arena|::arena_close(move release_url);
-                |page_arena|::arena_close(move label_text);
-                |page_arena|::text_list_close(move repo_overrides);
-                |page_arena|::arena_close(move build_wall_seconds);
+                updated.samples_list = move kept;
+                refresh_options_close(move updated);
                 RefreshParseOutcome::OutOfMemory
             },
-            |page_arena|::TextListOutcome::Ready { list as next_samples } ->
-                RefreshParseOutcome::Ready {
-                    options: RefreshOptions {
-                        hosts: move hosts,
-                        commit_revision: move commit_revision,
-                        out_path: move out_path,
-                        artifacts_directory: move artifacts_directory,
-                        data_file: move data_file,
-                        profile_name: move profile_name,
-                        filter_text: move filter_text,
-                        only_filter: move only_filter,
-                        target_name: move target_name,
-                        samples_list: move next_samples,
-                        release_url: move release_url,
-                        label_text: move label_text,
-                        repo_overrides: move repo_overrides,
-                        jobs: jobs,
-                        runs: runs,
-                        has_runs: has_runs,
-                        runtime_runs: runtime_runs,
-                        has_runtime_runs: has_runtime_runs,
-                        build_wall_seconds: move build_wall_seconds,
-                        has_build_wall_seconds: has_build_wall_seconds,
-                        check_only: check_only,
-                        source_only: source_only,
-                        repo_checks_passed: repo_checks_passed,
-                        allow_dirty: allow_dirty,
-                        no_pack: no_pack,
-                        no_follow: no_follow,
-                        skip_pillars: skip_pillars,
-                        build_rust_lexer: build_rust_lexer,
-                        has_explicit_build_rust_lexer: has_explicit_build_rust_lexer,
-                        skip_rust_lexer: skip_rust_lexer,
-                        skip_build: skip_build,
-                        no_validate: no_validate,
-                        wasm_suite: wasm_suite,
-                        skip_wasm_suite: skip_wasm_suite,
-                        full_evidence: full_evidence,
-                        has_label: has_label,
-                        show_help: show_help
-                    }
-                }
+            |page_arena|::TextListOutcome::Ready { list as next_samples } -> {
+                updated.samples_list = move next_samples;
+                RefreshParseOutcome::Ready { options: move updated }
+            }
         }
     }
 
@@ -2448,101 +1745,23 @@ public machine parse_refresh_arguments(
                 }
             },
             false -> {
-                let next_jobs: u64 = match is_jobs {
-                    true -> parsed_value,
-                    false -> options.jobs
-                };
-                let next_runs: u64 = match is_runs {
-                    true -> parsed_value,
-                    false -> options.runs
-                };
-                let next_has_runs: bool8 = options.has_runs || is_runs;
+                mutable updated: RefreshOptions = move options;
                 let is_runtime_runs: bool8 = !is_jobs && !is_runs;
-                let next_runtime_runs: u64 = match is_runtime_runs {
+                updated.jobs = match is_jobs {
                     true -> parsed_value,
-                    false -> options.runtime_runs
+                    false -> updated.jobs
                 };
-                let next_has_runtime_runs: bool8 = options.has_runtime_runs || is_runtime_runs;
-                let RefreshOptions {
-                    hosts,
-                    commit_revision,
-                    out_path,
-                    artifacts_directory,
-                    data_file,
-                    profile_name,
-                    filter_text,
-                    only_filter,
-                    target_name,
-                    samples_list,
-                    release_url,
-                    label_text,
-                    repo_overrides,
-                    jobs as _old_jobs,
-                    runs as _old_runs,
-                    has_runs as _old_has_runs,
-                    runtime_runs as _old_runtime_runs,
-                    has_runtime_runs as _old_has_runtime_runs,
-                    build_wall_seconds,
-                    has_build_wall_seconds,
-                    check_only,
-                    source_only,
-                    repo_checks_passed,
-                    allow_dirty,
-                    no_pack,
-                    no_follow,
-                    skip_pillars,
-                    build_rust_lexer,
-                    has_explicit_build_rust_lexer,
-                    skip_rust_lexer,
-                    skip_build,
-                    no_validate,
-                    wasm_suite,
-                    skip_wasm_suite,
-                    full_evidence,
-                    has_label,
-                    show_help
-                } = move options;
-                RefreshParseOutcome::Ready {
-                    options: RefreshOptions {
-                        hosts: move hosts,
-                        commit_revision: move commit_revision,
-                        out_path: move out_path,
-                        artifacts_directory: move artifacts_directory,
-                        data_file: move data_file,
-                        profile_name: move profile_name,
-                        filter_text: move filter_text,
-                        only_filter: move only_filter,
-                        target_name: move target_name,
-                        samples_list: move samples_list,
-                        release_url: move release_url,
-                        label_text: move label_text,
-                        repo_overrides: move repo_overrides,
-                        jobs: next_jobs,
-                        runs: next_runs,
-                        has_runs: next_has_runs,
-                        runtime_runs: next_runtime_runs,
-                        has_runtime_runs: next_has_runtime_runs,
-                        build_wall_seconds: move build_wall_seconds,
-                        has_build_wall_seconds: has_build_wall_seconds,
-                        check_only: check_only,
-                        source_only: source_only,
-                        repo_checks_passed: repo_checks_passed,
-                        allow_dirty: allow_dirty,
-                        no_pack: no_pack,
-                        no_follow: no_follow,
-                        skip_pillars: skip_pillars,
-                        build_rust_lexer: build_rust_lexer,
-                        has_explicit_build_rust_lexer: has_explicit_build_rust_lexer,
-                        skip_rust_lexer: skip_rust_lexer,
-                        skip_build: skip_build,
-                        no_validate: no_validate,
-                        wasm_suite: wasm_suite,
-                        skip_wasm_suite: skip_wasm_suite,
-                        full_evidence: full_evidence,
-                        has_label: has_label,
-                        show_help: show_help
-                    }
-                }
+                updated.runs = match is_runs {
+                    true -> parsed_value,
+                    false -> updated.runs
+                };
+                updated.has_runs = updated.has_runs || is_runs;
+                updated.runtime_runs = match is_runtime_runs {
+                    true -> parsed_value,
+                    false -> updated.runtime_runs
+                };
+                updated.has_runtime_runs = updated.has_runtime_runs || is_runtime_runs;
+                RefreshParseOutcome::Ready { options: move updated }
             }
         }
     }
@@ -2643,556 +1862,78 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let RefreshOptions {
-            hosts,
-            commit_revision,
-            out_path,
-            artifacts_directory,
-            data_file,
-            profile_name,
-            filter_text,
-            only_filter,
-            target_name,
-            samples_list,
-            release_url,
-            label_text,
-            repo_overrides,
-            jobs,
-            runs,
-            has_runs,
-            runtime_runs,
-            has_runtime_runs,
-            build_wall_seconds,
-            has_build_wall_seconds,
-            check_only,
-            source_only,
-            repo_checks_passed,
-            allow_dirty,
-            no_pack,
-            no_follow,
-            skip_pillars,
-            build_rust_lexer,
-            has_explicit_build_rust_lexer,
-            skip_rust_lexer,
-            skip_build,
-            no_validate,
-            wasm_suite,
-            skip_wasm_suite,
-            full_evidence,
-            has_label,
-            show_help
-        } = move options;
-        let next_commit: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 0u64, move commit_revision, value_slice);
-        let next_output: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 1u64, move out_path, value_slice);
-        let next_artifacts: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 2u64, move artifacts_directory, value_slice);
-        let next_data: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 3u64, move data_file, value_slice);
-        let next_profile: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 4u64, move profile_name, value_slice);
-        let next_filter: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 5u64, move filter_text, value_slice);
-        let next_only: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 6u64, move only_filter, value_slice);
-        let next_target: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 7u64, move target_name, value_slice);
-        let next_label: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 8u64, move label_text, value_slice);
-        let next_has_label: bool8 = has_label || slot_tag == 8u64;
-        let next_release_url: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 9u64, move release_url, value_slice);
-        let next_wall: |page_arena|::ArenaOpenOutcome = replace_if_selected(slot_tag == 10u64, move build_wall_seconds, value_slice);
-        let next_has_wall: bool8 = has_build_wall_seconds || slot_tag == 10u64;
-        assemble_refresh_first(
-            move hosts,
-            move next_commit,
-            move next_output,
-            move next_artifacts,
-            move next_data,
-            move next_profile,
-            move next_filter,
-            move next_only,
-            move next_target,
-            move samples_list,
-            move next_release_url,
-            move next_label,
-            move repo_overrides,
-            jobs,
-            runs,
-            has_runs,
-            runtime_runs,
-            has_runtime_runs,
-            move next_wall,
-            next_has_wall,
-            check_only,
-            source_only,
-            repo_checks_passed,
-            allow_dirty,
-            no_pack,
-            no_follow,
-            skip_pillars,
-            build_rust_lexer,
-            has_explicit_build_rust_lexer,
-            skip_rust_lexer,
-            skip_build,
-            no_validate,
-            wasm_suite,
-            skip_wasm_suite,
-            full_evidence,
-            next_has_label,
-            show_help
-        )
-    }
-
-    machine assemble_refresh_first(
-        hosts: |page_arena|::TextList,
-        commit_open: |page_arena|::ArenaOpenOutcome,
-        output_arena_open: |page_arena|::ArenaOpenOutcome,
-        artifacts_open: |page_arena|::ArenaOpenOutcome,
-        data_open: |page_arena|::ArenaOpenOutcome,
-        profile_open: |page_arena|::ArenaOpenOutcome,
-        filter_open: |page_arena|::ArenaOpenOutcome,
-        only_open: |page_arena|::ArenaOpenOutcome,
-        target_open: |page_arena|::ArenaOpenOutcome,
-        samples_list: |page_arena|::TextList,
-        release_open: |page_arena|::ArenaOpenOutcome,
-        label_open: |page_arena|::ArenaOpenOutcome,
-        repo_overrides: |page_arena|::TextList,
-        jobs: u64,
-        runs: u64,
-        has_runs: bool8,
-        runtime_runs: u64,
-        has_runtime_runs: bool8,
-        wall_open: |page_arena|::ArenaOpenOutcome,
-        has_build_wall_seconds: bool8,
-        check_only: bool8,
-        source_only: bool8,
-        repo_checks_passed: bool8,
-        allow_dirty: bool8,
-        no_pack: bool8,
-        no_follow: bool8,
-        skip_pillars: bool8,
-        build_rust_lexer: bool8,
-        has_explicit_build_rust_lexer: bool8,
-        skip_rust_lexer: bool8,
-        skip_build: bool8,
-        no_validate: bool8,
-        wasm_suite: bool8,
-        skip_wasm_suite: bool8,
-        full_evidence: bool8,
-        has_label: bool8,
-        show_help: bool8
-    ) -> RefreshParseOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        match commit_open {
+        transition allocate_arena_text(value_slice) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
-                |page_arena|::text_list_close(move hosts);
-                close_optional_arena(move output_arena_open);
-                close_optional_arena(move artifacts_open);
-                close_optional_arena(move data_open);
-                close_optional_arena(move profile_open);
-                close_optional_arena(move filter_open);
-                close_optional_arena(move only_open);
-                close_optional_arena(move target_open);
-                |page_arena|::text_list_close(move samples_list);
-                close_optional_arena(move release_open);
-                close_optional_arena(move label_open);
-                |page_arena|::text_list_close(move repo_overrides);
-                close_optional_arena(move wall_open);
+                refresh_options_close(move options);
                 RefreshParseOutcome::OutOfMemory
             },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as commit_revision } ->
-                match output_arena_open {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::text_list_close(move hosts);
-                        |page_arena|::arena_close(move commit_revision);
-                        close_optional_arena(move artifacts_open);
-                        close_optional_arena(move data_open);
-                        close_optional_arena(move profile_open);
-                        close_optional_arena(move filter_open);
-                        close_optional_arena(move only_open);
-                        close_optional_arena(move target_open);
-                        |page_arena|::text_list_close(move samples_list);
-                        close_optional_arena(move release_open);
-                        close_optional_arena(move label_open);
-                        |page_arena|::text_list_close(move repo_overrides);
-                        close_optional_arena(move wall_open);
-                        RefreshParseOutcome::OutOfMemory
+            |page_arena|::ArenaOpenOutcome::Ready { arena as fresh } -> {
+                mutable updated: RefreshOptions = move options;
+                match slot_tag {
+                    0u64 -> {
+                        |page_arena|::arena_close(move updated.commit_revision);
+                        updated.commit_revision = move fresh;
+                        RefreshParseOutcome::Ready { options: move updated }
                     },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as out_path } ->
-                        match artifacts_open {
-                            |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::text_list_close(move hosts);
-                                |page_arena|::arena_close(move commit_revision);
-                                |page_arena|::arena_close(move out_path);
-                                close_optional_arena(move data_open);
-                                close_optional_arena(move profile_open);
-                                close_optional_arena(move filter_open);
-                                close_optional_arena(move only_open);
-                                close_optional_arena(move target_open);
-                                |page_arena|::text_list_close(move samples_list);
-                                close_optional_arena(move release_open);
-                                close_optional_arena(move label_open);
-                                |page_arena|::text_list_close(move repo_overrides);
-                                close_optional_arena(move wall_open);
-                                RefreshParseOutcome::OutOfMemory
-                            },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as artifacts_directory } ->
-                                match data_open {
-                                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                                        |page_arena|::text_list_close(move hosts);
-                                        |page_arena|::arena_close(move commit_revision);
-                                        |page_arena|::arena_close(move out_path);
-                                        |page_arena|::arena_close(move artifacts_directory);
-                                        close_optional_arena(move profile_open);
-                                        close_optional_arena(move filter_open);
-                                        close_optional_arena(move only_open);
-                                        close_optional_arena(move target_open);
-                                        |page_arena|::text_list_close(move samples_list);
-                                        close_optional_arena(move release_open);
-                                        close_optional_arena(move label_open);
-                                        |page_arena|::text_list_close(move repo_overrides);
-                                        close_optional_arena(move wall_open);
-                                        RefreshParseOutcome::OutOfMemory
-                                    },
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as data_file } ->
-                                        assemble_refresh_second(
-                                            move hosts,
-                                            move commit_revision,
-                                            move out_path,
-                                            move artifacts_directory,
-                                            move data_file,
-                                            move profile_open,
-                                            move filter_open,
-                                            move only_open,
-                                            move target_open,
-                                            move samples_list,
-                                            move release_open,
-                                            move label_open,
-                                            move repo_overrides,
-                                            jobs,
-                                            runs,
-                                            has_runs,
-                                            runtime_runs,
-                                            has_runtime_runs,
-                                            move wall_open,
-                                            has_build_wall_seconds,
-                                            check_only,
-                                            source_only,
-                                            repo_checks_passed,
-                                            allow_dirty,
-                                            no_pack,
-                                            no_follow,
-                                            skip_pillars,
-                                            build_rust_lexer,
-                                            has_explicit_build_rust_lexer,
-                                            skip_rust_lexer,
-                                            skip_build,
-                                            no_validate,
-                                            wasm_suite,
-                                            skip_wasm_suite,
-                                            full_evidence,
-                                            has_label,
-                                            show_help
-                                        )
-                                }
-                        }
-                }
-        }
-    }
-
-    machine assemble_refresh_second(
-        hosts: |page_arena|::TextList,
-        commit_revision: |page_arena|::PageArena,
-        out_path: |page_arena|::PageArena,
-        artifacts_directory: |page_arena|::PageArena,
-        data_file: |page_arena|::PageArena,
-        profile_open: |page_arena|::ArenaOpenOutcome,
-        filter_open: |page_arena|::ArenaOpenOutcome,
-        only_open: |page_arena|::ArenaOpenOutcome,
-        target_open: |page_arena|::ArenaOpenOutcome,
-        samples_list: |page_arena|::TextList,
-        release_open: |page_arena|::ArenaOpenOutcome,
-        label_open: |page_arena|::ArenaOpenOutcome,
-        repo_overrides: |page_arena|::TextList,
-        jobs: u64,
-        runs: u64,
-        has_runs: bool8,
-        runtime_runs: u64,
-        has_runtime_runs: bool8,
-        wall_open: |page_arena|::ArenaOpenOutcome,
-        has_build_wall_seconds: bool8,
-        check_only: bool8,
-        source_only: bool8,
-        repo_checks_passed: bool8,
-        allow_dirty: bool8,
-        no_pack: bool8,
-        no_follow: bool8,
-        skip_pillars: bool8,
-        build_rust_lexer: bool8,
-        has_explicit_build_rust_lexer: bool8,
-        skip_rust_lexer: bool8,
-        skip_build: bool8,
-        no_validate: bool8,
-        wasm_suite: bool8,
-        skip_wasm_suite: bool8,
-        full_evidence: bool8,
-        has_label: bool8,
-        show_help: bool8
-    ) -> RefreshParseOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        match profile_open {
-            |page_arena|::ArenaOpenOutcome::Failed -> {
-                |page_arena|::text_list_close(move hosts);
-                |page_arena|::arena_close(move commit_revision);
-                |page_arena|::arena_close(move out_path);
-                |page_arena|::arena_close(move artifacts_directory);
-                |page_arena|::arena_close(move data_file);
-                close_optional_arena(move filter_open);
-                close_optional_arena(move only_open);
-                close_optional_arena(move target_open);
-                |page_arena|::text_list_close(move samples_list);
-                close_optional_arena(move release_open);
-                close_optional_arena(move label_open);
-                |page_arena|::text_list_close(move repo_overrides);
-                close_optional_arena(move wall_open);
-                RefreshParseOutcome::OutOfMemory
-            },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as profile_name } ->
-                match filter_open {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::text_list_close(move hosts);
-                        |page_arena|::arena_close(move commit_revision);
-                        |page_arena|::arena_close(move out_path);
-                        |page_arena|::arena_close(move artifacts_directory);
-                        |page_arena|::arena_close(move data_file);
-                        |page_arena|::arena_close(move profile_name);
-                        close_optional_arena(move only_open);
-                        close_optional_arena(move target_open);
-                        |page_arena|::text_list_close(move samples_list);
-                        close_optional_arena(move release_open);
-                        close_optional_arena(move label_open);
-                        |page_arena|::text_list_close(move repo_overrides);
-                        close_optional_arena(move wall_open);
-                        RefreshParseOutcome::OutOfMemory
+                    1u64 -> {
+                        |page_arena|::arena_close(move updated.out_path);
+                        updated.out_path = move fresh;
+                        RefreshParseOutcome::Ready { options: move updated }
                     },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as filter_text } ->
-                        match only_open {
-                            |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::text_list_close(move hosts);
-                                |page_arena|::arena_close(move commit_revision);
-                                |page_arena|::arena_close(move out_path);
-                                |page_arena|::arena_close(move artifacts_directory);
-                                |page_arena|::arena_close(move data_file);
-                                |page_arena|::arena_close(move profile_name);
-                                |page_arena|::arena_close(move filter_text);
-                                close_optional_arena(move target_open);
-                                |page_arena|::text_list_close(move samples_list);
-                                close_optional_arena(move release_open);
-                                close_optional_arena(move label_open);
-                                |page_arena|::text_list_close(move repo_overrides);
-                                close_optional_arena(move wall_open);
-                                RefreshParseOutcome::OutOfMemory
-                            },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as only_filter } ->
-                                match target_open {
-                                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                                        |page_arena|::text_list_close(move hosts);
-                                        |page_arena|::arena_close(move commit_revision);
-                                        |page_arena|::arena_close(move out_path);
-                                        |page_arena|::arena_close(move artifacts_directory);
-                                        |page_arena|::arena_close(move data_file);
-                                        |page_arena|::arena_close(move profile_name);
-                                        |page_arena|::arena_close(move filter_text);
-                                        |page_arena|::arena_close(move only_filter);
-                                        |page_arena|::text_list_close(move samples_list);
-                                        close_optional_arena(move release_open);
-                                        close_optional_arena(move label_open);
-                                        |page_arena|::text_list_close(move repo_overrides);
-                                        close_optional_arena(move wall_open);
-                                        RefreshParseOutcome::OutOfMemory
-                                    },
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as target_name } ->
-                                        assemble_refresh_third(
-                                            move hosts,
-                                            move commit_revision,
-                                            move out_path,
-                                            move artifacts_directory,
-                                            move data_file,
-                                            move profile_name,
-                                            move filter_text,
-                                            move only_filter,
-                                            move target_name,
-                                            move samples_list,
-                                            move release_open,
-                                            move label_open,
-                                            move repo_overrides,
-                                            jobs,
-                                            runs,
-                                            has_runs,
-                                            runtime_runs,
-                                            has_runtime_runs,
-                                            move wall_open,
-                                            has_build_wall_seconds,
-                                            check_only,
-                                            source_only,
-                                            repo_checks_passed,
-                                            allow_dirty,
-                                            no_pack,
-                                            no_follow,
-                                            skip_pillars,
-                                            build_rust_lexer,
-                                            has_explicit_build_rust_lexer,
-                                            skip_rust_lexer,
-                                            skip_build,
-                                            no_validate,
-                                            wasm_suite,
-                                            skip_wasm_suite,
-                                            full_evidence,
-                                            has_label,
-                                            show_help
-                                        )
-                                }
-                        }
-                }
-        }
-    }
-
-    machine assemble_refresh_third(
-        hosts: |page_arena|::TextList,
-        commit_revision: |page_arena|::PageArena,
-        out_path: |page_arena|::PageArena,
-        artifacts_directory: |page_arena|::PageArena,
-        data_file: |page_arena|::PageArena,
-        profile_name: |page_arena|::PageArena,
-        filter_text: |page_arena|::PageArena,
-        only_filter: |page_arena|::PageArena,
-        target_name: |page_arena|::PageArena,
-        samples_list: |page_arena|::TextList,
-        release_open: |page_arena|::ArenaOpenOutcome,
-        label_open: |page_arena|::ArenaOpenOutcome,
-        repo_overrides: |page_arena|::TextList,
-        jobs: u64,
-        runs: u64,
-        has_runs: bool8,
-        runtime_runs: u64,
-        has_runtime_runs: bool8,
-        wall_open: |page_arena|::ArenaOpenOutcome,
-        has_build_wall_seconds: bool8,
-        check_only: bool8,
-        source_only: bool8,
-        repo_checks_passed: bool8,
-        allow_dirty: bool8,
-        no_pack: bool8,
-        no_follow: bool8,
-        skip_pillars: bool8,
-        build_rust_lexer: bool8,
-        has_explicit_build_rust_lexer: bool8,
-        skip_rust_lexer: bool8,
-        skip_build: bool8,
-        no_validate: bool8,
-        wasm_suite: bool8,
-        skip_wasm_suite: bool8,
-        full_evidence: bool8,
-        has_label: bool8,
-        show_help: bool8
-    ) -> RefreshParseOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        match release_open {
-            |page_arena|::ArenaOpenOutcome::Failed -> {
-                |page_arena|::text_list_close(move hosts);
-                |page_arena|::arena_close(move commit_revision);
-                |page_arena|::arena_close(move out_path);
-                |page_arena|::arena_close(move artifacts_directory);
-                |page_arena|::arena_close(move data_file);
-                |page_arena|::arena_close(move profile_name);
-                |page_arena|::arena_close(move filter_text);
-                |page_arena|::arena_close(move only_filter);
-                |page_arena|::arena_close(move target_name);
-                |page_arena|::text_list_close(move samples_list);
-                close_optional_arena(move label_open);
-                |page_arena|::text_list_close(move repo_overrides);
-                close_optional_arena(move wall_open);
-                RefreshParseOutcome::OutOfMemory
-            },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as release_url } ->
-                match label_open {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::text_list_close(move hosts);
-                        |page_arena|::arena_close(move commit_revision);
-                        |page_arena|::arena_close(move out_path);
-                        |page_arena|::arena_close(move artifacts_directory);
-                        |page_arena|::arena_close(move data_file);
-                        |page_arena|::arena_close(move profile_name);
-                        |page_arena|::arena_close(move filter_text);
-                        |page_arena|::arena_close(move only_filter);
-                        |page_arena|::arena_close(move target_name);
-                        |page_arena|::text_list_close(move samples_list);
-                        |page_arena|::arena_close(move release_url);
-                        |page_arena|::text_list_close(move repo_overrides);
-                        close_optional_arena(move wall_open);
-                        RefreshParseOutcome::OutOfMemory
+                    2u64 -> {
+                        |page_arena|::arena_close(move updated.artifacts_directory);
+                        updated.artifacts_directory = move fresh;
+                        RefreshParseOutcome::Ready { options: move updated }
                     },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as label_text } ->
-                        match wall_open {
-                            |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::text_list_close(move hosts);
-                                |page_arena|::arena_close(move commit_revision);
-                                |page_arena|::arena_close(move out_path);
-                                |page_arena|::arena_close(move artifacts_directory);
-                                |page_arena|::arena_close(move data_file);
-                                |page_arena|::arena_close(move profile_name);
-                                |page_arena|::arena_close(move filter_text);
-                                |page_arena|::arena_close(move only_filter);
-                                |page_arena|::arena_close(move target_name);
-                                |page_arena|::text_list_close(move samples_list);
-                                |page_arena|::arena_close(move release_url);
-                                |page_arena|::arena_close(move label_text);
-                                |page_arena|::text_list_close(move repo_overrides);
-                                RefreshParseOutcome::OutOfMemory
-                            },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as build_wall_seconds } ->
-                                RefreshParseOutcome::Ready {
-                                    options: RefreshOptions {
-                                        hosts: move hosts,
-                                        commit_revision: move commit_revision,
-                                        out_path: move out_path,
-                                        artifacts_directory: move artifacts_directory,
-                                        data_file: move data_file,
-                                        profile_name: move profile_name,
-                                        filter_text: move filter_text,
-                                        only_filter: move only_filter,
-                                        target_name: move target_name,
-                                        samples_list: move samples_list,
-                                        release_url: move release_url,
-                                        label_text: move label_text,
-                                        repo_overrides: move repo_overrides,
-                                        jobs: jobs,
-                                        runs: runs,
-                                        has_runs: has_runs,
-                                        runtime_runs: runtime_runs,
-                                        has_runtime_runs: has_runtime_runs,
-                                        build_wall_seconds: move build_wall_seconds,
-                                        has_build_wall_seconds: has_build_wall_seconds,
-                                        check_only: check_only,
-                                        source_only: source_only,
-                                        repo_checks_passed: repo_checks_passed,
-                                        allow_dirty: allow_dirty,
-                                        no_pack: no_pack,
-                                        no_follow: no_follow,
-                                        skip_pillars: skip_pillars,
-                                        build_rust_lexer: build_rust_lexer,
-                                        has_explicit_build_rust_lexer: has_explicit_build_rust_lexer,
-                                        skip_rust_lexer: skip_rust_lexer,
-                                        skip_build: skip_build,
-                                        no_validate: no_validate,
-                                        wasm_suite: wasm_suite,
-                                        skip_wasm_suite: skip_wasm_suite,
-                                        full_evidence: full_evidence,
-                                        has_label: has_label,
-                                        show_help: show_help
-                                    }
-                                }
-                        }
+                    3u64 -> {
+                        |page_arena|::arena_close(move updated.data_file);
+                        updated.data_file = move fresh;
+                        RefreshParseOutcome::Ready { options: move updated }
+                    },
+                    4u64 -> {
+                        |page_arena|::arena_close(move updated.profile_name);
+                        updated.profile_name = move fresh;
+                        RefreshParseOutcome::Ready { options: move updated }
+                    },
+                    5u64 -> {
+                        |page_arena|::arena_close(move updated.filter_text);
+                        updated.filter_text = move fresh;
+                        RefreshParseOutcome::Ready { options: move updated }
+                    },
+                    6u64 -> {
+                        |page_arena|::arena_close(move updated.only_filter);
+                        updated.only_filter = move fresh;
+                        RefreshParseOutcome::Ready { options: move updated }
+                    },
+                    7u64 -> {
+                        |page_arena|::arena_close(move updated.target_name);
+                        updated.target_name = move fresh;
+                        RefreshParseOutcome::Ready { options: move updated }
+                    },
+                    8u64 -> {
+                        |page_arena|::arena_close(move updated.label_text);
+                        updated.label_text = move fresh;
+                        updated.has_label = true;
+                        RefreshParseOutcome::Ready { options: move updated }
+                    },
+                    9u64 -> {
+                        |page_arena|::arena_close(move updated.release_url);
+                        updated.release_url = move fresh;
+                        RefreshParseOutcome::Ready { options: move updated }
+                    },
+                    10u64 -> {
+                        |page_arena|::arena_close(move updated.build_wall_seconds);
+                        updated.build_wall_seconds = move fresh;
+                        updated.has_build_wall_seconds = true;
+                        RefreshParseOutcome::Ready { options: move updated }
+                    },
+                    unexpected_slot -> {
+                        |page_arena|::arena_close(move fresh);
+                        refresh_options_close(move updated);
+                        RefreshParseOutcome::OutOfMemory
+                    }
                 }
+            }
         }
     }
 
@@ -3251,109 +1992,21 @@ public machine parse_refresh_arguments(
         transition host_count > 0u64 {
             true -> RefreshParseOutcome::Ready { options: move options },
             false -> {
-                let RefreshOptions {
-                    hosts,
-                    commit_revision,
-                    out_path,
-                    artifacts_directory,
-                    data_file,
-                    profile_name,
-                    filter_text,
-                    only_filter,
-                    target_name,
-                    samples_list,
-                    release_url,
-                    label_text,
-                    repo_overrides,
-                    jobs,
-                    runs,
-                    has_runs,
-                    runtime_runs,
-                    has_runtime_runs,
-                    build_wall_seconds,
-                    has_build_wall_seconds,
-                    check_only,
-                    source_only,
-                    repo_checks_passed,
-                    allow_dirty,
-                    no_pack,
-                    no_follow,
-                    skip_pillars,
-                    build_rust_lexer,
-                    has_explicit_build_rust_lexer,
-                    skip_rust_lexer,
-                    skip_build,
-                    no_validate,
-                    wasm_suite,
-                    skip_wasm_suite,
-                    full_evidence,
-                    has_label,
-                    show_help
-                } = move options;
+                mutable updated: RefreshOptions = move options;
                 let pushed: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                    |arithmetic|::push_list_step(|page_arena|::text_list_push(move hosts, "omega-linux"), "omega-win"),
+                    |arithmetic|::push_list_step(|page_arena|::text_list_push(move updated.hosts, "omega-linux"), "omega-win"),
                     "omega-mac"
                 );
                 match pushed {
                     |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                        |page_arena|::text_list_close(move kept);
-                        |page_arena|::arena_close(move commit_revision);
-                        |page_arena|::arena_close(move out_path);
-                        |page_arena|::arena_close(move artifacts_directory);
-                        |page_arena|::arena_close(move data_file);
-                        |page_arena|::arena_close(move profile_name);
-                        |page_arena|::arena_close(move filter_text);
-                        |page_arena|::arena_close(move only_filter);
-                        |page_arena|::arena_close(move target_name);
-                        |page_arena|::text_list_close(move samples_list);
-                        |page_arena|::arena_close(move release_url);
-                        |page_arena|::arena_close(move label_text);
-                        |page_arena|::text_list_close(move repo_overrides);
-                        |page_arena|::arena_close(move build_wall_seconds);
+                        updated.hosts = move kept;
+                        refresh_options_close(move updated);
                         RefreshParseOutcome::OutOfMemory
                     },
-                    |page_arena|::TextListOutcome::Ready { list as ready_hosts } ->
-                        RefreshParseOutcome::Ready {
-                            options: RefreshOptions {
-                                hosts: move ready_hosts,
-                                commit_revision: move commit_revision,
-                                out_path: move out_path,
-                                artifacts_directory: move artifacts_directory,
-                                data_file: move data_file,
-                                profile_name: move profile_name,
-                                filter_text: move filter_text,
-                                only_filter: move only_filter,
-                                target_name: move target_name,
-                                samples_list: move samples_list,
-                                release_url: move release_url,
-                                label_text: move label_text,
-                                repo_overrides: move repo_overrides,
-                                jobs: jobs,
-                                runs: runs,
-                                has_runs: has_runs,
-                                runtime_runs: runtime_runs,
-                                has_runtime_runs: has_runtime_runs,
-                                build_wall_seconds: move build_wall_seconds,
-                                has_build_wall_seconds: has_build_wall_seconds,
-                                check_only: check_only,
-                                source_only: source_only,
-                                repo_checks_passed: repo_checks_passed,
-                                allow_dirty: allow_dirty,
-                                no_pack: no_pack,
-                                no_follow: no_follow,
-                                skip_pillars: skip_pillars,
-                                build_rust_lexer: build_rust_lexer,
-                                has_explicit_build_rust_lexer: has_explicit_build_rust_lexer,
-                                skip_rust_lexer: skip_rust_lexer,
-                                skip_build: skip_build,
-                                no_validate: no_validate,
-                                wasm_suite: wasm_suite,
-                                skip_wasm_suite: skip_wasm_suite,
-                                full_evidence: full_evidence,
-                                has_label: has_label,
-                                show_help: show_help
-                            }
-                        }
+                    |page_arena|::TextListOutcome::Ready { list as ready_hosts } -> {
+                        updated.hosts = move ready_hosts;
+                        RefreshParseOutcome::Ready { options: move updated }
+                    }
                 }
             }
         }
@@ -3382,87 +2035,9 @@ public machine parse_refresh_arguments(
                         make_refresh_error("--skip-build requires --build-wall-s <sec>")
                     },
                     false -> {
-                        let effective_lexer: bool8 = !options.skip_rust_lexer;
-                        let RefreshOptions {
-                            hosts,
-                            commit_revision,
-                            out_path,
-                            artifacts_directory,
-                            data_file,
-                            profile_name,
-                            filter_text,
-                            only_filter,
-                            target_name,
-                            samples_list,
-                            release_url,
-                            label_text,
-                            repo_overrides,
-                            jobs,
-                            runs,
-                            has_runs,
-                            runtime_runs,
-                            has_runtime_runs,
-                            build_wall_seconds,
-                            has_build_wall_seconds,
-                            check_only,
-                            source_only,
-                            repo_checks_passed,
-                            allow_dirty,
-                            no_pack,
-                            no_follow,
-                            skip_pillars,
-                            build_rust_lexer as _old_lexer,
-                            has_explicit_build_rust_lexer,
-                            skip_rust_lexer,
-                            skip_build,
-                            no_validate,
-                            wasm_suite,
-                            skip_wasm_suite,
-                            full_evidence,
-                            has_label,
-                            show_help
-                        } = move options;
-                        RefreshParseOutcome::Ready {
-                            options: RefreshOptions {
-                                hosts: move hosts,
-                                commit_revision: move commit_revision,
-                                out_path: move out_path,
-                                artifacts_directory: move artifacts_directory,
-                                data_file: move data_file,
-                                profile_name: move profile_name,
-                                filter_text: move filter_text,
-                                only_filter: move only_filter,
-                                target_name: move target_name,
-                                samples_list: move samples_list,
-                                release_url: move release_url,
-                                label_text: move label_text,
-                                repo_overrides: move repo_overrides,
-                                jobs: jobs,
-                                runs: runs,
-                                has_runs: has_runs,
-                                runtime_runs: runtime_runs,
-                                has_runtime_runs: has_runtime_runs,
-                                build_wall_seconds: move build_wall_seconds,
-                                has_build_wall_seconds: has_build_wall_seconds,
-                                check_only: check_only,
-                                source_only: source_only,
-                                repo_checks_passed: repo_checks_passed,
-                                allow_dirty: allow_dirty,
-                                no_pack: no_pack,
-                                no_follow: no_follow,
-                                skip_pillars: skip_pillars,
-                                build_rust_lexer: effective_lexer,
-                                has_explicit_build_rust_lexer: has_explicit_build_rust_lexer,
-                                skip_rust_lexer: skip_rust_lexer,
-                                skip_build: skip_build,
-                                no_validate: no_validate,
-                                wasm_suite: wasm_suite,
-                                skip_wasm_suite: skip_wasm_suite,
-                                full_evidence: full_evidence,
-                                has_label: has_label,
-                                show_help: show_help
-                            }
-                        }
+                        mutable updated: RefreshOptions = move options;
+                        updated.build_rust_lexer = !updated.skip_rust_lexer;
+                        RefreshParseOutcome::Ready { options: move updated }
                     }
                 }
         }
@@ -3489,135 +2064,32 @@ public machine parse_refresh_arguments(
                         make_refresh_usage_error("--samples is required for non-Wasm qualification", qualify_usage_text())
                     },
                     false -> {
-                        let effective_wasm_suite: bool8 = match options.skip_wasm_suite {
+                        mutable updated: RefreshOptions = move options;
+                        updated.wasm_suite = match updated.skip_wasm_suite {
                             true -> false,
-                            false -> options.wasm_suite || is_wasm_target
+                            false -> updated.wasm_suite || is_wasm_target
                         };
-                        let RefreshOptions {
-                            hosts,
-                            commit_revision,
-                            out_path,
-                            artifacts_directory,
-                            data_file,
-                            profile_name,
-                            filter_text,
-                            only_filter,
-                            target_name,
-                            samples_list,
-                            release_url,
-                            label_text,
-                            repo_overrides,
-                            jobs,
-                            runs,
-                            has_runs,
-                            runtime_runs,
-                            has_runtime_runs,
-                            build_wall_seconds,
-                            has_build_wall_seconds,
-                            check_only,
-                            source_only,
-                            repo_checks_passed,
-                            allow_dirty,
-                            no_pack,
-                            no_follow,
-                            skip_pillars,
-                            build_rust_lexer,
-                            has_explicit_build_rust_lexer,
-                            skip_rust_lexer,
-                            skip_build,
-                            no_validate,
-                            wasm_suite as _old_wasm_suite,
-                            skip_wasm_suite,
-                            full_evidence,
-                            has_label,
-                            show_help
-                        } = move options;
-                        let is_wasi: bool8 = |byte_text|::bytes_equal(arena_slice(@target_name), "wasm32_wasi");
-                        let next_hosts: |page_arena|::TextListOutcome = push_default_host_if_empty(move hosts, host_count == 0u64);
-                        let next_samples: |page_arena|::TextListOutcome = push_default_wasm_samples_if_empty(move samples_list, samples_count == 0u64, is_wasi);
-                        match next_hosts {
+                        let is_wasi: bool8 = |byte_text|::bytes_equal(arena_slice(@updated.target_name), "wasm32_wasi");
+                        match push_default_host_if_empty(move updated.hosts, host_count == 0u64) {
                             |page_arena|::TextListOutcome::Failed { list as kept_hosts } -> {
-                                |page_arena|::text_list_close(move kept_hosts);
-                                |page_arena|::arena_close(move commit_revision);
-                                |page_arena|::arena_close(move out_path);
-                                |page_arena|::arena_close(move artifacts_directory);
-                                |page_arena|::arena_close(move data_file);
-                                |page_arena|::arena_close(move profile_name);
-                                |page_arena|::arena_close(move filter_text);
-                                |page_arena|::arena_close(move only_filter);
-                                |page_arena|::arena_close(move target_name);
-                                match next_samples {
-                                    |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::text_list_close(move kept),
-                                    |page_arena|::TextListOutcome::Ready { list as kept } -> |page_arena|::text_list_close(move kept)
-                                };
-                                |page_arena|::arena_close(move release_url);
-                                |page_arena|::arena_close(move label_text);
-                                |page_arena|::text_list_close(move repo_overrides);
-                                |page_arena|::arena_close(move build_wall_seconds);
+                                updated.hosts = move kept_hosts;
+                                refresh_options_close(move updated);
                                 RefreshParseOutcome::OutOfMemory
                             },
-                            |page_arena|::TextListOutcome::Ready { list as ready_hosts } ->
-                                match next_samples {
+                            |page_arena|::TextListOutcome::Ready { list as ready_hosts } -> {
+                                updated.hosts = move ready_hosts;
+                                match push_default_wasm_samples_if_empty(move updated.samples_list, samples_count == 0u64, is_wasi) {
                                     |page_arena|::TextListOutcome::Failed { list as kept_samples } -> {
-                                        |page_arena|::text_list_close(move ready_hosts);
-                                        |page_arena|::arena_close(move commit_revision);
-                                        |page_arena|::arena_close(move out_path);
-                                        |page_arena|::arena_close(move artifacts_directory);
-                                        |page_arena|::arena_close(move data_file);
-                                        |page_arena|::arena_close(move profile_name);
-                                        |page_arena|::arena_close(move filter_text);
-                                        |page_arena|::arena_close(move only_filter);
-                                        |page_arena|::arena_close(move target_name);
-                                        |page_arena|::text_list_close(move kept_samples);
-                                        |page_arena|::arena_close(move release_url);
-                                        |page_arena|::arena_close(move label_text);
-                                        |page_arena|::text_list_close(move repo_overrides);
-                                        |page_arena|::arena_close(move build_wall_seconds);
+                                        updated.samples_list = move kept_samples;
+                                        refresh_options_close(move updated);
                                         RefreshParseOutcome::OutOfMemory
                                     },
-                                    |page_arena|::TextListOutcome::Ready { list as ready_samples } ->
-                                        RefreshParseOutcome::Ready {
-                                            options: RefreshOptions {
-                                                hosts: move ready_hosts,
-                                                commit_revision: move commit_revision,
-                                                out_path: move out_path,
-                                                artifacts_directory: move artifacts_directory,
-                                                data_file: move data_file,
-                                                profile_name: move profile_name,
-                                                filter_text: move filter_text,
-                                                only_filter: move only_filter,
-                                                target_name: move target_name,
-                                                samples_list: move ready_samples,
-                                                release_url: move release_url,
-                                                label_text: move label_text,
-                                                repo_overrides: move repo_overrides,
-                                                jobs: jobs,
-                                                runs: runs,
-                                                has_runs: has_runs,
-                                                runtime_runs: runtime_runs,
-                                                has_runtime_runs: has_runtime_runs,
-                                                build_wall_seconds: move build_wall_seconds,
-                                                has_build_wall_seconds: has_build_wall_seconds,
-                                                check_only: check_only,
-                                                source_only: source_only,
-                                                repo_checks_passed: repo_checks_passed,
-                                                allow_dirty: allow_dirty,
-                                                no_pack: no_pack,
-                                                no_follow: no_follow,
-                                                skip_pillars: skip_pillars,
-                                                build_rust_lexer: build_rust_lexer,
-                                                has_explicit_build_rust_lexer: has_explicit_build_rust_lexer,
-                                                skip_rust_lexer: skip_rust_lexer,
-                                                skip_build: skip_build,
-                                                no_validate: no_validate,
-                                                wasm_suite: effective_wasm_suite,
-                                                skip_wasm_suite: skip_wasm_suite,
-                                                full_evidence: full_evidence,
-                                                has_label: has_label,
-                                                show_help: show_help
-                                            }
-                                        }
+                                    |page_arena|::TextListOutcome::Ready { list as ready_samples } -> {
+                                        updated.samples_list = move ready_samples;
+                                        RefreshParseOutcome::Ready { options: move updated }
+                                    }
                                 }
+                            }
                         }
                     }
                 }
