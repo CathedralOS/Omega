@@ -1,0 +1,14 @@
+use {omega}/language/core/authority/process_authority.omg as auth;
+use main.omg as app;
+use {omega}/build/dependency.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "nested_providers" };
+    let source: DependencyDescription = |dependency|::from_source(Source::Path { location: "services" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|auth|::StandardOutput>(builder)];
+    _ = |dependency|::add(builder, source, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+}
