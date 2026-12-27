@@ -5472,3 +5472,33 @@ public machine test_aarch64_repeated_test_redirect_fallthrough_twins()
     );
     require_true(!flags_live.redirect && flags_live.new_taken_block == 10u64);
 }
+
+public machine test_aarch64_escape_ranges_and_counter_append_twins()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. Sorted `A64EscapeRange` containment twins for `a64_range_non_escaping`.
+    let ranges: [|aa|::A64EscapeRange; 2] = [
+        |aa|::A64EscapeRange { lo: 0i64, hi: 32i64 },
+        |aa|::A64EscapeRange { lo: 64i64, hi: 96i64 }
+    ];
+    require_true(|aa|::a64_range_non_escaping(true, false, @ranges[..], 2u64, 0i64, 16u8));
+    require_true(|aa|::a64_range_non_escaping(true, false, @ranges[..], 2u64, 64i64, 32u8));
+    require_true(!|aa|::a64_range_non_escaping(true, false, @ranges[..], 2u64, 24i64, 16u8)); // crosses hi=32
+    require_true(!|aa|::a64_range_non_escaping(true, false, @ranges[..], 2u64, -8i64, 8u8)); // before lo=0
+    require_true(!|aa|::a64_range_non_escaping(true, false, @ranges[..], 2u64, 0i64, 0u8)); // zero size
+    require_true(!|aa|::a64_range_non_escaping(true, true, @ranges[..], 2u64, 0i64, 16u8)); // unknown escape
+
+    // 2. `control.omg::select_counter_test_append` positive and negative twins.
+    let cmp_x0_x1: u32 = 0xeb01_001fu32; // cmp x0, x1
+    let add_x0_4: u32 = 0x9100_1000u32; // add x0, x0, #4
+    let add_x2_x0_4: u32 = 0x9100_1042u32; // add x2, x0, #4 (rd != rn)
+    let inert_ok: |ldp|::OptWord = |actl|::select_counter_test_append(cmp_x0_x1, true, true, false, false, 0u32);
+    require_true(inert_ok.some && inert_ok.word == cmp_x0_x1);
+    require_true(!|actl|::select_counter_test_append(cmp_x0_x1, true, true, true, false, 0u32).some); // site conflict
+    let upd_ok: |ldp|::OptWord = |actl|::select_counter_test_append(cmp_x0_x1, true, false, false, true, add_x0_4);
+    require_true(upd_ok.some && upd_ok.word == cmp_x0_x1);
+    require_true(!|actl|::select_counter_test_append(cmp_x0_x1, true, false, false, false, add_x0_4).some); // ineligible
+    require_true(!|actl|::select_counter_test_append(cmp_x0_x1, true, false, false, true, add_x2_x0_4).some); // rd != rn
+    require_true(!|actl|::select_counter_test_append(cmp_x0_x1, false, true, false, false, 0u32).some); // header prefix not inert
+}
