@@ -171,6 +171,7 @@ pub(crate) fn rejudge_optimized_closure(
     changes: Vec<Recheck>,
     policy: crate::ProofWorkPolicy,
     fact_accounting: crate::FactAccountingMode,
+    proof_session: Option<&crate::ProofSession>,
 ) -> CompilationJudgment {
     let mut optimized = accepted.elaboration;
     // Conclusion publishes candidates and accepted callable headers.
@@ -410,7 +411,7 @@ pub(crate) fn rejudge_optimized_closure(
                     crate::PassOneDischargeReuse::None,
                     crate::PassOneDischargeReuse::Reuse,
                 ),
-                proof_session: None,
+                proof_session,
                 verified_prelude: None,
                 policy,
             },

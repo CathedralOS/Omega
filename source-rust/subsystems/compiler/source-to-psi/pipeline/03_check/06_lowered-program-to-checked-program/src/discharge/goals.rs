@@ -6,7 +6,10 @@ use super::knowledge_index::{
     search_proof_evidence_with_witnesses,
 };
 use super::substitution::{CollectionContractBindings, at_call_actuals, substitute_goal};
-use super::verification::{Hypotheses, verify_compacted, verify_compacted_only, verify_indexed};
+use super::verification::{
+    Hypotheses, verify_compacted, verify_compacted_only, verify_indexed,
+    verify_indexed_with_premises,
+};
 use super::{Discharged, Evidence, refusal};
 use crate::ProofSearchActivity;
 use crate::calls::call_contracts;
@@ -67,14 +70,16 @@ const VERIFIED_GOAL_SHARDS: usize = 16;
 /// query point's live dominating rows.
 pub(crate) struct VerifiedGoalTable {
     proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>,
-    shards: [std::sync::Mutex<arena::InlineProbeTable<VerifiedGoalEntry>>; VERIFIED_GOAL_SHARDS],
+    shards: std::sync::OnceLock<
+        Box<[std::sync::Mutex<arena::InlineProbeTable<VerifiedGoalEntry>>; VERIFIED_GOAL_SHARDS]>,
+    >,
 }
 
 impl Default for VerifiedGoalTable {
     fn default() -> Self {
         Self {
             proofs: None,
-            shards: std::array::from_fn(|_| std::sync::Mutex::default()),
+            shards: std::sync::OnceLock::new(),
         }
     }
 }
@@ -83,8 +88,19 @@ impl VerifiedGoalTable {
     pub(super) fn new(proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>) -> Self {
         Self {
             proofs,
-            ..Self::default()
+            shards: std::sync::OnceLock::new(),
         }
+    }
+
+    fn init_shards(
+        &self,
+    ) -> &[std::sync::Mutex<arena::InlineProbeTable<VerifiedGoalEntry>>; VERIFIED_GOAL_SHARDS] {
+        self.shards
+            .get_or_init(|| Box::new(std::array::from_fn(|_| std::sync::Mutex::default())))
+    }
+
+    pub(super) fn proofs(&self) -> Option<&std::sync::Arc<super::ledger::MachineProofs>> {
+        self.proofs.as_ref()
     }
 
     #[inline]
@@ -110,8 +126,9 @@ impl VerifiedGoalTable {
         hypotheses: &Hypotheses<&Proposition>,
         need_premises: bool,
     ) -> Option<Option<(Vec<Proposition>, Vec<Proposition>)>> {
+        let shards = self.shards.get()?;
         let goal_hash = Self::hash_prop(goal);
-        let shard = &self.shards[(goal_hash as usize) & (VERIFIED_GOAL_SHARDS - 1)];
+        let shard = &shards[(goal_hash as usize) & (VERIFIED_GOAL_SHARDS - 1)];
         let Ok(entries) = shard.lock() else {
             return None;
         };
@@ -149,7 +166,7 @@ impl VerifiedGoalTable {
         used_axioms: Vec<Proposition>,
     ) {
         let goal_hash = Self::hash_prop(&goal);
-        let shard = &self.shards[(goal_hash as usize) & (VERIFIED_GOAL_SHARDS - 1)];
+        let shard = &self.init_shards()[(goal_hash as usize) & (VERIFIED_GOAL_SHARDS - 1)];
         let Ok(mut entries) = shard.lock() else {
             return;
         };
@@ -698,7 +715,7 @@ const ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD: usize = 16;
 /// One live premise bucket at one query point. Small queries compare rows
 /// directly. Larger ones index the same rows in order, keeping the first
 /// occurrence. A hash alone never establishes a proposition.
-struct HypothesisRows<'a, Available> {
+pub(super) struct HypothesisRows<'a, Available> {
     knowledge: Option<&'a SharedKnowledgeIndex>,
     propositions: &'a [Available],
     rows: &'a [terminal_check_tables::KnowledgeId],
@@ -706,7 +723,7 @@ struct HypothesisRows<'a, Available> {
 }
 
 impl<'a, Available: std::borrow::Borrow<Proposition>> HypothesisRows<'a, Available> {
-    fn new(
+    pub(super) fn new(
         knowledge: Option<&'a SharedKnowledgeIndex>,
         propositions: &'a [Available],
         rows: &'a [terminal_check_tables::KnowledgeId],
@@ -745,21 +762,96 @@ impl<'a, Available: std::borrow::Borrow<Proposition>> HypothesisRows<'a, Availab
         }
     }
 
-    fn resolve(
+    pub(super) fn position(&self, needed: &Proposition, hash: u64) -> Option<usize> {
+        let matches = |position: usize| self.propositions[position].borrow() == needed;
+        if self.index.is_empty() {
+            (0..self.rows.len()).find(|&position| self.hash(position) == hash && matches(position))
+        } else {
+            self.index.get(hash, |&position| matches(position)).copied()
+        }
+    }
+
+    pub(super) fn resolve(
         &self,
         needed: &Proposition,
         hash: u64,
     ) -> Option<terminal_check_tables::KnowledgeId> {
-        let matches = |position: usize| self.propositions[position].borrow() == needed;
-        let position = if self.index.is_empty() {
-            (0..self.rows.len())
-                .find(|&position| self.hash(position) == hash && matches(position))?
-        } else {
-            *self.index.get(hash, |&position| matches(position))?
-        };
-        Some(self.rows[position])
+        Some(self.rows[self.position(needed, hash)?])
     }
 }
+pub(super) fn resolve_hypothesis_rows_for_certificate(
+    knowledge: Option<&SharedKnowledgeIndex>,
+    needed_assumptions: &[Proposition],
+    needed_axioms: &[Proposition],
+    live: &Hypotheses<&Proposition>,
+    needs_rows: bool,
+) -> Option<(
+    Vec<terminal_check_tables::KnowledgeId>,
+    Vec<terminal_check_tables::KnowledgeId>,
+)> {
+    fn resolve_slice<Available: std::borrow::Borrow<Proposition>>(
+        knowledge: Option<&SharedKnowledgeIndex>,
+        needed: &[Proposition],
+        available_propositions: &[Available],
+        available_rows: &[terminal_check_tables::KnowledgeId],
+        needs_rows: bool,
+    ) -> Option<Vec<terminal_check_tables::KnowledgeId>> {
+        if needed.is_empty() {
+            return Some(Vec::new());
+        }
+        if available_propositions.len() != available_rows.len() {
+            return None;
+        }
+        let mut resolved = if needs_rows {
+            Vec::with_capacity(needed.len())
+        } else {
+            Vec::new()
+        };
+        if available_rows.len() <= ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD {
+            for wanted in needed {
+                let position = available_propositions
+                    .iter()
+                    .position(|present| present.borrow() == wanted)?;
+                if needs_rows {
+                    resolved.push(available_rows[position]);
+                }
+            }
+            return Some(resolved);
+        }
+        use std::hash::BuildHasher;
+        let bucket = HypothesisRows::new(
+            knowledge,
+            available_propositions,
+            available_rows,
+            needed.len() > 2,
+        )?;
+        for wanted in needed {
+            let hash = arena::BuildIndexHasher.hash_one(wanted) | 1;
+            let row = bucket.resolve(wanted, hash)?;
+            if needs_rows {
+                resolved.push(row);
+            }
+        }
+        Some(resolved)
+    }
+
+    let assumption_rows = resolve_slice(
+        knowledge,
+        needed_assumptions,
+        &live.assumptions,
+        &live.assumption_rows,
+        needs_rows,
+    )?;
+    let axiom_rows = resolve_slice(
+        knowledge,
+        needed_axioms,
+        &live.axioms,
+        &live.axiom_rows,
+        needs_rows,
+    )?;
+    Some((assumption_rows, axiom_rows))
+}
+
 fn resolve_hypothesis_rows_hashed<Available: std::borrow::Borrow<Proposition>>(
     knowledge: Option<&SharedKnowledgeIndex>,
     needed_propositions: &[Proposition],
@@ -1275,13 +1367,141 @@ pub(crate) fn decide_indexed_discharged(
     {
         knowledge.check_bad_rows(graph, tables, id, concerns, point)?;
         let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));
-        if let Some(discharged) =
-            proofs.verify_candidate(context, id, obligation, &goal, seal, None, seal_mode, cache)
-        {
+        if let Some(discharged) = proofs.verify_candidate(
+            context, id, obligation, &goal, seal, None, None, seal_mode, cache, false,
+        ) {
             return Ok(discharged);
         }
     }
     let shared_index = knowledge.shared_handle();
+    let post_opt_seal = proofs.and_then(|proofs| proofs.candidate_post_opt(id, obligation, &goal));
+    if let Some(proofs) = proofs
+        && (candidate_seal.is_some() || post_opt_seal.is_some())
+    {
+        let mut try_full = false;
+        let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));
+        {
+            let available = knowledge.borrowed_cone(graph, tables, id, concerns, point, &goal)?;
+            let initial = match &available {
+                NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
+            };
+            if matches!(seal_mode, EvidenceMode::None)
+                && let Some(verified_goals) = verified_goals
+                && verified_goals
+                    .lookup(&shared_index, &goal, initial, false)
+                    .is_some()
+            {
+                return Ok(Discharged::Verified);
+            }
+            if let Some(seal) = candidate_seal
+                && let Some(discharged) = proofs.verify_candidate(
+                    context,
+                    id,
+                    obligation,
+                    &goal,
+                    seal,
+                    Some(initial),
+                    Some(&shared_index),
+                    seal_mode,
+                    cache,
+                    false,
+                )
+            {
+                return Ok(discharged);
+            }
+            if let Some(post_opt_seal) = post_opt_seal {
+                let live = if post_opt_seal.has_no_hypotheses() {
+                    None
+                } else {
+                    Some(initial)
+                };
+                if let Some(discharged) = proofs.verify_candidate(
+                    context,
+                    id,
+                    obligation,
+                    &goal,
+                    post_opt_seal,
+                    live,
+                    Some(&shared_index),
+                    seal_mode,
+                    cache,
+                    false,
+                ) {
+                    return Ok(discharged);
+                }
+            }
+            if matches!(available, NarrowedKnowledge::Narrowed(_)) {
+                try_full = true;
+            } else if !proofs.records_output()
+                && let Some(seal) = candidate_seal
+                && let Some(discharged) = proofs.verify_grafted_candidate(
+                    context,
+                    id,
+                    obligation,
+                    &goal,
+                    seal,
+                    initial,
+                    Some(&shared_index),
+                    seal_mode,
+                    cache,
+                )
+            {
+                return Ok(discharged);
+            }
+        }
+        if try_full {
+            let full = knowledge.full_borrowed(graph, tables, id, concerns, point)?;
+            if let Some(seal) = candidate_seal
+                && let Some(discharged) = proofs.verify_candidate(
+                    context,
+                    id,
+                    obligation,
+                    &goal,
+                    seal,
+                    Some(&full),
+                    Some(&shared_index),
+                    seal_mode,
+                    cache,
+                    false,
+                )
+            {
+                return Ok(discharged);
+            }
+            if let Some(post_opt_seal) = post_opt_seal
+                && let Some(discharged) = proofs.verify_candidate(
+                    context,
+                    id,
+                    obligation,
+                    &goal,
+                    post_opt_seal,
+                    Some(&full),
+                    Some(&shared_index),
+                    seal_mode,
+                    cache,
+                    false,
+                )
+            {
+                return Ok(discharged);
+            }
+            if !proofs.records_output()
+                && let Some(seal) = candidate_seal
+                && let Some(discharged) = proofs.verify_grafted_candidate(
+                    context,
+                    id,
+                    obligation,
+                    &goal,
+                    seal,
+                    &full,
+                    Some(&shared_index),
+                    seal_mode,
+                    cache,
+                )
+            {
+                return Ok(discharged);
+            }
+        }
+        proofs.search();
+    }
     let available = knowledge.borrowed_cone(graph, tables, id, concerns, point, &goal)?;
     if matches!(seal_mode, EvidenceMode::None)
         && let Some(verified_goals) = verified_goals
@@ -1296,25 +1516,10 @@ pub(crate) fn decide_indexed_discharged(
             return Ok(Discharged::Verified);
         }
     }
-    if let Some(proofs) = proofs {
-        if let Some(seal) = candidate_seal {
-            let initial = match &available {
-                NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
-            };
-            let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));
-            if let Some(discharged) = proofs.verify_candidate(
-                context,
-                id,
-                obligation,
-                &goal,
-                seal,
-                Some(initial),
-                seal_mode,
-                cache,
-            ) {
-                return Ok(discharged);
-            }
-        }
+    if let Some(proofs) = proofs
+        && candidate_seal.is_none()
+        && post_opt_seal.is_none()
+    {
         proofs.search();
     }
     let finish_verify = |goal: Proposition,
@@ -1423,9 +1628,32 @@ pub(crate) fn decide_indexed_discharged(
                 Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence)))
             }
             EvidenceMode::Retained => {
-                let evidence =
-                    verify_indexed(context, id, obligation, goal, selected, proof_evidence)?;
-                Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence)))
+                if let Some(proofs) = proofs
+                    && proofs.records_output()
+                {
+                    let (evidence, assumptions, axioms, compacted_proof) =
+                        verify_indexed_with_premises(
+                            context,
+                            id,
+                            obligation,
+                            goal,
+                            selected,
+                            proof_evidence,
+                        )?;
+                    proofs.record(
+                        id,
+                        obligation,
+                        &evidence.goal,
+                        &assumptions,
+                        &axioms,
+                        &compacted_proof,
+                    );
+                    Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence)))
+                } else {
+                    let evidence =
+                        verify_indexed(context, id, obligation, goal, selected, proof_evidence)?;
+                    Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence)))
+                }
             }
         }
     };

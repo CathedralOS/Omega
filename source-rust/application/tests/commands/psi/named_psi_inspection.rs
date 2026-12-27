@@ -1467,3 +1467,102 @@ fn modular_proofs_recheck_edits_and_reject_damaged_or_incompatible_products() {
         .unwrap();
     assert!(!refused.status.success());
 }
+
+#[test]
+fn modular_proofs_pass_two_reuses_certificates_and_rejects_tampered_publication_evidence() {
+    use std::fs;
+    let project = TemporaryDirectory::create("modular-proofs-pass2", false).unwrap();
+    let root = project.path();
+    let input = root.join("main.omg");
+    let output = root.join("out.psi");
+    let original = include_str!("../../fixtures/psi/run/modular_proofs/main.omg");
+    fs::write(&input, original).unwrap();
+
+    let emit = || {
+        let result = omega(root)
+            .args(["--emit-psi", "out.psi", "--timings", "main.omg"])
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&result.stderr).into_owned();
+        assert!(result.status.success(), "{report}");
+        let pass_one = report
+            .lines()
+            .rev()
+            .find(|line| line.contains("[tier6a]") && line.contains("pass=1"))
+            .unwrap_or_else(|| panic!("no pass=1 statistics in {report}"))
+            .to_owned();
+        let pass_two = report
+            .lines()
+            .rev()
+            .find(|line| line.contains("[tier6a]") && line.contains("pass=2"))
+            .unwrap_or_else(|| panic!("no pass=2 statistics in {report}"))
+            .to_owned();
+        (pass_one, pass_two)
+    };
+
+    // Cold build establishes the baseline artifact; Pass 2 already reuses Pass 1
+    // certificates in memory with zero rechecked machines.
+    let (cold_pass_one, cold_pass_two) = emit();
+    assert!(
+        cold_pass_one.contains("reused=0 ") && cold_pass_one.contains("decision=FULL_RECHECK"),
+        "{cold_pass_one}"
+    );
+    let baseline_bytes = fs::read(&output).unwrap();
+    let machine_count = CanonicalTerminalArtifact::from_bytes(&baseline_bytes)
+        .unwrap()
+        .proof_ledger()
+        .unwrap()
+        .index
+        .machines
+        .len();
+    assert!(
+        cold_pass_two.contains(&format!(
+            "reused={machine_count} rechecked=0 total={machine_count} decision=REUSE pass=2"
+        )),
+        "{cold_pass_two}"
+    );
+    assert!(
+        !cold_pass_two.contains("certificates=0 "),
+        "{cold_pass_two}"
+    );
+
+    // Warm 0-edit build reuses 100% of machines in both Pass 1 and Pass 2 and
+    // reproduces the cold artifact byte-for-byte.
+    let (warm_pass_one, warm_pass_two) = emit();
+    assert!(
+        warm_pass_one.contains(&format!(
+            "reused={machine_count} rechecked=0 total={machine_count} decision=REUSE pass=1"
+        )),
+        "{warm_pass_one}"
+    );
+    assert!(
+        warm_pass_two.contains(&format!(
+            "reused={machine_count} rechecked=0 total={machine_count} decision=REUSE pass=2"
+        )),
+        "{warm_pass_two}"
+    );
+    assert!(
+        !warm_pass_two.contains("certificates=0 "),
+        "{warm_pass_two}"
+    );
+    assert_eq!(fs::read(&output).unwrap(), baseline_bytes);
+
+    // Tampering with Section 4 `PSIOEVD\0` bytes — even after recomputing the
+    // outer Section 6 BLAKE3 commitment — must fail closed and republish the
+    // exact verified artifact without trusting damaged publication evidence.
+    let section_six = baseline_bytes
+        .windows(8)
+        .rposition(|window| window == b"PSIALN\0\0")
+        .unwrap();
+    let publication_evidence_offset = baseline_bytes[..section_six]
+        .windows(8)
+        .rposition(|window| window == b"PSIOEVD\0")
+        .expect("Section 4 publication evidence magic");
+    let mut tampered = baseline_bytes.clone();
+    tampered[publication_evidence_offset + 12] ^= 1;
+    let (payload, commitment) = tampered.split_at_mut(baseline_bytes.len() - 32);
+    commitment.copy_from_slice(wire::crypto::blake3::hash(payload).as_bytes());
+    fs::write(&output, tampered).unwrap();
+    let (_tampered_p1, _tampered_p2) = emit();
+    assert_eq!(fs::read(&output).unwrap(), baseline_bytes);
+}

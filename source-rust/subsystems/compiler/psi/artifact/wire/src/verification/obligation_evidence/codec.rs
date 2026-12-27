@@ -36,85 +36,90 @@ pub(super) fn write_operation_evidence_payload_parts(
 }
 
 pub(super) fn decode_operation_evidence_goal(bytes: &[u8]) -> Result<Proposition, CodecError> {
-    let mut prop_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
-    let mut scalar_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
-    let mut integer_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
-    let mut reader = Reader::new_untracked(bytes);
-    let goal = psi_declaration_encoding::terms::proposition::decode_proposition_with_scratch(
-        &mut reader,
-        &mut prop_scratch,
-        &mut scalar_scratch,
-        &mut integer_scratch,
-    )?;
-    if reader.remaining() != 0 {
-        return Err(CodecError::TrailingBytes(reader.remaining()));
-    }
-    Ok(goal)
+    with_seal_decode_scratch(|scratch| {
+        let mut reader = Reader::new_untracked(bytes);
+        let goal = psi_declaration_encoding::terms::proposition::decode_proposition_with_scratch(
+            &mut reader,
+            &mut scratch.prop_scratch,
+            &mut scratch.scalar_scratch,
+            &mut scratch.integer_scratch,
+        )?;
+        if reader.remaining() != 0 {
+            return Err(CodecError::TrailingBytes(reader.remaining()));
+        }
+        Ok(goal)
+    })
 }
 
 pub(super) fn decode_operation_evidence_payload_parts(
     payload: &[u8],
 ) -> Result<ObligationEvidenceParts, CodecError> {
-    let mut reader = Reader::new_untracked(payload);
-    let mut prop_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
-    let mut scalar_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
-    let mut integer_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
-    let mut proof_scratch = psi_callable_encoding::proof_evidence::ProofNodeScratch::new();
-    let mut assumption_spans = Vec::new();
-    let mut axiom_spans = Vec::new();
-    let goal_start = reader.offset();
-    let goal = psi_declaration_encoding::terms::proposition::decode_proposition_with_scratch(
-        &mut reader,
-        &mut prop_scratch,
-        &mut scalar_scratch,
-        &mut integer_scratch,
-    )?;
-    let goal_end = reader.offset();
-    let (assumptions, axioms) = if reader.consume_zeros::<8>() {
-        (Vec::new(), Vec::new())
-    } else {
-        (
-            read_operation_evidence_hypotheses(
-                &mut reader,
-                &mut prop_scratch,
-                &mut scalar_scratch,
-                &mut integer_scratch,
-                &mut assumption_spans,
-            )?,
-            read_operation_evidence_hypotheses(
-                &mut reader,
-                &mut prop_scratch,
-                &mut scalar_scratch,
-                &mut integer_scratch,
-                &mut axiom_spans,
-            )?,
-        )
-    };
-    let seal_slices = psi_callable_encoding::proof_evidence::SealPropositionSlices {
-        bytes: payload,
-        goal_span: (goal_start, goal_end),
-        goal: &goal,
-        assumption_spans: &assumption_spans,
-        assumptions: &assumptions,
-        axiom_spans: &axiom_spans,
-        axioms: &axioms,
-    };
-    let proof_evidence = ProofEvidence::read_in_with_seal_slices(
-        &mut reader,
-        &mut proof_scratch,
-        &mut prop_scratch,
-        &mut scalar_scratch,
-        &mut integer_scratch,
-        Some(&seal_slices),
-    )?;
-    if reader.remaining() != 0 {
-        return Err(CodecError::TrailingBytes(reader.remaining()));
-    }
-    Ok(ObligationEvidenceParts {
-        goal,
-        assumptions,
-        axioms,
-        proof_evidence,
+    with_seal_decode_scratch(|scratch| {
+        let SealDecodeScratch {
+            prop_scratch,
+            scalar_scratch,
+            integer_scratch,
+            proof_scratch,
+            assumption_spans,
+            axiom_spans,
+        } = scratch;
+        let mut reader = Reader::new_untracked(payload);
+        let goal_start = reader.offset();
+        let goal = psi_declaration_encoding::terms::proposition::decode_proposition_with_scratch(
+            &mut reader,
+            prop_scratch,
+            scalar_scratch,
+            integer_scratch,
+        )?;
+        let goal_end = reader.offset();
+        assumption_spans.clear();
+        axiom_spans.clear();
+        let (assumptions, axioms) = if reader.consume_zeros::<8>() {
+            (Vec::new(), Vec::new())
+        } else {
+            (
+                read_operation_evidence_hypotheses(
+                    &mut reader,
+                    prop_scratch,
+                    scalar_scratch,
+                    integer_scratch,
+                    assumption_spans,
+                )?,
+                read_operation_evidence_hypotheses(
+                    &mut reader,
+                    prop_scratch,
+                    scalar_scratch,
+                    integer_scratch,
+                    axiom_spans,
+                )?,
+            )
+        };
+        let seal_slices = psi_callable_encoding::proof_evidence::SealPropositionSlices {
+            bytes: payload,
+            goal_span: (goal_start, goal_end),
+            goal: &goal,
+            assumption_spans,
+            assumptions: &assumptions,
+            axiom_spans,
+            axioms: &axioms,
+        };
+        let proof_evidence = ProofEvidence::read_in_with_seal_slices(
+            &mut reader,
+            proof_scratch,
+            prop_scratch,
+            scalar_scratch,
+            integer_scratch,
+            Some(&seal_slices),
+        )?;
+        if reader.remaining() != 0 {
+            return Err(CodecError::TrailingBytes(reader.remaining()));
+        }
+        Ok(ObligationEvidenceParts {
+            goal,
+            assumptions,
+            axioms,
+            proof_evidence,
+        })
     })
 }
 
@@ -175,36 +180,77 @@ pub(crate) fn write_seal_chunks(
     module: crate::TerminalPsiIdentity,
     chunks: Vec<&[ObligationEvidenceSeal]>,
 ) -> Result<(), CodecError> {
+    let total_seals: usize = chunks.iter().map(|chunk| chunk.len()).sum();
     writer.bytes(OPERATION_EVIDENCE_MAGIC);
     writer.u16(OPERATION_EVIDENCE_FORMAT_MARKER);
     writer.u16(module.vocabulary_marker.get());
     writer.bytes(module.program_fingerprint.as_bytes());
-    writer.len(
-        "operation evidence seals",
-        chunks.iter().map(|chunk| chunk.len()).sum(),
-    )?;
+    writer.len("operation evidence seals", total_seals)?;
     let base_digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
-    // Fingerprints bind individual rows. Packing binds the concatenation,
-    // so chunk boundaries must disappear before the dictionary sees them.
-    let chunks = terminal_semantics::ordered_work::map_batches(chunks, |chunk| {
-        let estimated = chunk.iter().fold(0usize, |total, seal| {
-            total.saturating_add(estimate_seal_bytes(seal))
+    // Avoid worker-pool dispatch and intermediate chunk copies for small seal
+    // sets; coalesce tiny per-machine slices into balanced batches when large.
+    let single_threaded = total_seals < 256
+        || chunks.len() <= 1
+        || std::thread::available_parallelism().map_or(1, |count| count.get()) <= 1;
+    if single_threaded {
+        let estimated = chunks.iter().fold(0usize, |total, chunk| {
+            chunk.iter().fold(total, |acc, seal| {
+                acc.saturating_add(estimate_seal_bytes(seal))
+            })
         });
         let mut rows = Writer::with_capacity(estimated);
-        for seal in chunk {
-            encode_and_verify_seal(&mut rows, &base_digest, seal)?;
+        for chunk in chunks {
+            for seal in chunk {
+                encode_and_verify_seal(&mut rows, &base_digest, seal)?;
+            }
+        }
+        return crate::packed::write(writer, rows.as_bytes());
+    }
+    const TARGET_BATCH_SEALS: usize = 256;
+    let mut batches: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut batch_start = 0usize;
+    let mut batch_seals = 0usize;
+    for (chunk_index, chunk) in chunks.iter().enumerate() {
+        if chunk.is_empty() {
+            continue;
+        }
+        if batch_seals > 0 && batch_seals + chunk.len() > TARGET_BATCH_SEALS {
+            batches.push(batch_start..chunk_index);
+            batch_start = chunk_index;
+            batch_seals = 0;
+        }
+        batch_seals += chunk.len();
+    }
+    if batch_start < chunks.len() && batch_seals > 0 {
+        batches.push(batch_start..chunks.len());
+    }
+    let slice_batches: Vec<&[&[ObligationEvidenceSeal]]> =
+        batches.into_iter().map(|range| &chunks[range]).collect();
+    // Fingerprints bind individual rows. Packing binds the concatenation,
+    // so chunk boundaries must disappear before the dictionary sees them.
+    let encoded_batches = terminal_semantics::ordered_work::map_batches(slice_batches, |batch| {
+        let estimated = batch.iter().fold(0usize, |total, chunk| {
+            chunk.iter().fold(total, |acc, seal| {
+                acc.saturating_add(estimate_seal_bytes(seal))
+            })
+        });
+        let mut rows = Writer::with_capacity(estimated);
+        for chunk in batch {
+            for seal in *chunk {
+                encode_and_verify_seal(&mut rows, &base_digest, seal)?;
+            }
         }
         Ok::<_, CodecError>(rows.finish())
     });
     let mut rows = Vec::with_capacity(
-        chunks
+        encoded_batches
             .iter()
-            .filter_map(|chunk| chunk.as_ref().ok())
+            .filter_map(|batch| batch.as_ref().ok())
             .map(Vec::len)
             .sum(),
     );
-    for chunk in chunks {
-        rows.extend_from_slice(&chunk?);
+    for batch in encoded_batches {
+        rows.extend_from_slice(&batch?);
     }
     crate::packed::write(writer, &rows)
 }
@@ -224,6 +270,78 @@ pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecErr
         module,
         seals: EvidenceSealList::new(seals),
     })
+}
+
+struct SealDecodeScratch {
+    prop_scratch: psi_declaration_encoding::terms::table::TermTableScratch<Proposition>,
+    scalar_scratch:
+        psi_declaration_encoding::terms::table::TermTableScratch<semantic_vocabulary::ScalarTerm>,
+    integer_scratch: psi_declaration_encoding::terms::table::TermTableScratch<
+        semantic_vocabulary::IntegerMathTerm,
+    >,
+    proof_scratch: psi_callable_encoding::proof_evidence::ProofNodeScratch,
+    assumption_spans: Vec<(usize, usize)>,
+    axiom_spans: Vec<(usize, usize)>,
+}
+
+impl SealDecodeScratch {
+    fn new() -> Self {
+        Self {
+            prop_scratch: psi_declaration_encoding::terms::table::TermTableScratch::new(),
+            scalar_scratch: psi_declaration_encoding::terms::table::TermTableScratch::new(),
+            integer_scratch: psi_declaration_encoding::terms::table::TermTableScratch::new(),
+            proof_scratch: psi_callable_encoding::proof_evidence::ProofNodeScratch::new(),
+            assumption_spans: Vec::new(),
+            axiom_spans: Vec::new(),
+        }
+    }
+}
+
+thread_local! {
+    static SEAL_DECODE_SCRATCH: std::cell::RefCell<Option<SealDecodeScratch>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = SEAL_DECODE_SCRATCH.try_with(|slot| {
+        if let Ok(mut borrowed) = slot.try_borrow_mut() {
+            *borrowed = None;
+        }
+    });
+}
+
+fn with_seal_decode_scratch<ResultValue>(
+    run: impl FnOnce(&mut SealDecodeScratch) -> ResultValue,
+) -> ResultValue {
+    struct ScratchGuard {
+        scratch: Option<SealDecodeScratch>,
+    }
+
+    impl Drop for ScratchGuard {
+        fn drop(&mut self) {
+            if let Some(scratch) = self.scratch.take() {
+                let _ = SEAL_DECODE_SCRATCH.try_with(|slot| {
+                    if let Ok(mut borrowed) = slot.try_borrow_mut() {
+                        *borrowed = Some(scratch);
+                    }
+                });
+            }
+        }
+    }
+
+    let scratch = SEAL_DECODE_SCRATCH
+        .try_with(|slot| {
+            slot.try_borrow_mut()
+                .ok()
+                .and_then(|mut borrowed| borrowed.take())
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_else(SealDecodeScratch::new);
+    let mut guard = ScratchGuard {
+        scratch: Some(scratch),
+    };
+    run(guard.scratch.as_mut().expect("seal decode scratch"))
 }
 
 // Ledger rows have a final machine owner. Move each verified row into that
@@ -260,102 +378,109 @@ pub(crate) fn read_seals(
     if count > reader.remaining() / (8 + 8 + 32) {
         return Err(CodecError::UnexpectedEnd);
     }
-    let mut prop_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
-    let mut scalar_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
-    let mut integer_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
-    let mut proof_scratch = psi_callable_encoding::proof_evidence::ProofNodeScratch::new();
-    let mut assumption_spans = Vec::new();
-    let mut axiom_spans = Vec::new();
     let base_digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
-    for _ in 0..count {
-        let parts_start = reader.offset();
-        let (machine, obligation) = if let Some(chunk) = reader.peek_chunk::<16>()
-            && let Some(machine) = MachineId::new(u64::from_le_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]))
-            && let Some(obligation) = semantic_vocabulary::ObligationId::new(u64::from_le_bytes([
-                chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14],
-                chunk[15],
-            ])) {
-            reader.skip(16);
-            (machine, obligation)
-        } else {
-            (
-                reader.id("operation evidence machine")?,
-                reader.id("operation evidence obligation")?,
-            )
-        };
-        let goal_start = reader.offset();
-        let goal = psi_declaration_encoding::terms::proposition::decode_proposition_with_scratch(
-            &mut reader,
-            &mut prop_scratch,
-            &mut scalar_scratch,
-            &mut integer_scratch,
-        )?;
-        let goal_end = reader.offset();
-        assumption_spans.clear();
-        axiom_spans.clear();
-        let (assumptions, axioms) = if reader.consume_zeros::<8>() {
-            (Vec::new(), Vec::new())
-        } else {
-            (
-                read_operation_evidence_hypotheses(
+    with_seal_decode_scratch(|scratch| {
+        let SealDecodeScratch {
+            prop_scratch,
+            scalar_scratch,
+            integer_scratch,
+            proof_scratch,
+            assumption_spans,
+            axiom_spans,
+        } = scratch;
+        for _ in 0..count {
+            let parts_start = reader.offset();
+            let (machine, obligation) = if let Some(chunk) = reader.peek_chunk::<16>()
+                && let Some(machine) = MachineId::new(u64::from_le_bytes([
+                    chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+                ]))
+                && let Some(obligation) =
+                    semantic_vocabulary::ObligationId::new(u64::from_le_bytes([
+                        chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14],
+                        chunk[15],
+                    ])) {
+                reader.skip(16);
+                (machine, obligation)
+            } else {
+                (
+                    reader.id("operation evidence machine")?,
+                    reader.id("operation evidence obligation")?,
+                )
+            };
+            let goal_start = reader.offset();
+            let goal =
+                psi_declaration_encoding::terms::proposition::decode_proposition_with_scratch(
                     &mut reader,
-                    &mut prop_scratch,
-                    &mut scalar_scratch,
-                    &mut integer_scratch,
-                    &mut assumption_spans,
-                )?,
-                read_operation_evidence_hypotheses(
-                    &mut reader,
-                    &mut prop_scratch,
-                    &mut scalar_scratch,
-                    &mut integer_scratch,
-                    &mut axiom_spans,
-                )?,
-            )
-        };
-        let seal_slices = psi_callable_encoding::proof_evidence::SealPropositionSlices {
-            bytes: &rows,
-            goal_span: (goal_start, goal_end),
-            goal: &goal,
-            assumption_spans: &assumption_spans,
-            assumptions: &assumptions,
-            axiom_spans: &axiom_spans,
-            axioms: &axioms,
-        };
-        let _proof_evidence = ProofEvidence::read_in_with_seal_slices(
-            &mut reader,
-            &mut proof_scratch,
-            &mut prop_scratch,
-            &mut scalar_scratch,
-            &mut integer_scratch,
-            Some(&seal_slices),
-        )?;
-        let parts_end = reader.offset();
-        let fingerprint = reader.array()?;
-        let raw_parts = &rows[parts_start..parts_end];
-        let mut digest = base_digest.clone();
-        let length =
-            u64::try_from(raw_parts.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
-        digest.raw(&length.to_le_bytes());
-        digest.raw(raw_parts);
-        if digest.finish() != fingerprint {
-            return Err(CodecError::MalformedMathematicalProofEvidence(
-                "operation evidence seal fingerprint mismatch",
-            ));
+                    prop_scratch,
+                    scalar_scratch,
+                    integer_scratch,
+                )?;
+            let goal_end = reader.offset();
+            assumption_spans.clear();
+            axiom_spans.clear();
+            let (assumptions, axioms) = if reader.consume_zeros::<8>() {
+                (Vec::new(), Vec::new())
+            } else {
+                (
+                    read_operation_evidence_hypotheses(
+                        &mut reader,
+                        prop_scratch,
+                        scalar_scratch,
+                        integer_scratch,
+                        assumption_spans,
+                    )?,
+                    read_operation_evidence_hypotheses(
+                        &mut reader,
+                        prop_scratch,
+                        scalar_scratch,
+                        integer_scratch,
+                        axiom_spans,
+                    )?,
+                )
+            };
+            let seal_slices = psi_callable_encoding::proof_evidence::SealPropositionSlices {
+                bytes: &rows,
+                goal_span: (goal_start, goal_end),
+                goal: &goal,
+                assumption_spans,
+                assumptions: &assumptions,
+                axiom_spans,
+                axioms: &axioms,
+            };
+            let _proof_evidence = ProofEvidence::read_in_with_seal_slices(
+                &mut reader,
+                proof_scratch,
+                prop_scratch,
+                scalar_scratch,
+                integer_scratch,
+                Some(&seal_slices),
+            )?;
+            let parts_end = reader.offset();
+            let fingerprint = reader.array()?;
+            let raw_parts = &rows[parts_start..parts_end];
+            let mut digest = base_digest.clone();
+            let length =
+                u64::try_from(raw_parts.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
+            digest.raw(&length.to_le_bytes());
+            digest.raw(raw_parts);
+            if digest.finish() != fingerprint {
+                return Err(CodecError::MalformedMathematicalProofEvidence(
+                    "operation evidence seal fingerprint mismatch",
+                ));
+            }
+            let goal_end_offset = u32::try_from(goal_end - goal_start)
+                .map_err(|_| CodecError::NonCanonicalEncoding)?;
+            let payload = rows[goal_start..parts_end].to_vec().into_boxed_slice();
+            accept(ObligationEvidenceSeal {
+                machine,
+                obligation,
+                payload,
+                goal_end: goal_end_offset,
+                fingerprint,
+            })?;
         }
-        let goal_end_offset =
-            u32::try_from(goal_end - goal_start).map_err(|_| CodecError::NonCanonicalEncoding)?;
-        let payload = rows[goal_start..parts_end].to_vec().into_boxed_slice();
-        accept(ObligationEvidenceSeal {
-            machine,
-            obligation,
-            payload,
-            goal_end: goal_end_offset,
-            fingerprint,
-        })?;
-    }
+        Ok::<(), CodecError>(())
+    })?;
     if reader.remaining() != 0 {
         return Err(CodecError::TrailingBytes(reader.remaining()));
     }

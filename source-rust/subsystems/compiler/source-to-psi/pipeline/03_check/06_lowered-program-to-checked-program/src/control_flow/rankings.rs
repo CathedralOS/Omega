@@ -241,8 +241,23 @@ pub(crate) fn form(
     declarations: &[terminal_psi::StructuralTypeDeclaration],
 ) -> Checked<Plan> {
     let ranked = cycles(machine);
-    let actual = if machine.ranked_scc.is_some()
-        || machine.contract.termination == semantic_vocabulary::Termination::Terminates
+    let is_single_block_acyclic = machine.ranked_scc.is_none()
+        && machine.blocks.len() == 1
+        && machine.blocks[0].id == machine.entry
+        && matches!(
+            machine.blocks[0].terminator,
+            terminal_psi::Terminator::Return { .. }
+                | terminal_psi::Terminator::ReturnUnit { .. }
+                | terminal_psi::Terminator::ReturnStructural { .. }
+                | terminal_psi::Terminator::Crash { .. }
+                | terminal_psi::Terminator::EliminateEmpty { .. }
+                | terminal_psi::Terminator::InvokeNoNormal { .. }
+                | terminal_psi::Terminator::ExternalCompletion { .. }
+                | terminal_psi::Terminator::PrivilegeExit { .. }
+        );
+    let actual = if !is_single_block_acyclic
+        && (machine.ranked_scc.is_some()
+            || machine.contract.termination == semantic_vocabulary::Termination::Terminates)
     {
         terminal_semantics::control_graph::control_cycle_members(machine).map_err(|_| {
             foreign(
@@ -912,6 +927,24 @@ pub(crate) enum Comparison {
     Claimed,
     Preserving,
     Equal,
+}
+
+pub(crate) fn edge_is_strict(
+    machine: &TerminalMachine,
+    bindings: &Bindings,
+    obligation: ObligationId,
+    identity: CycleComponentId,
+    edge: EdgeId,
+) -> bool {
+    let Ok((binding, cycle)) = bindings.get(machine, obligation, identity) else {
+        return false;
+    };
+    binding
+        .comparison
+        .and_then(|index| cycle.edges.get(index))
+        .is_some_and(|claim| {
+            claim.edge == edge && claim.comparison == TerminalNaturalRankComparison::Strict
+        })
 }
 
 pub(crate) fn goal(

@@ -50,7 +50,7 @@ use codec::{
     decode_operation_evidence_goal, decode_operation_evidence_payload_parts,
     write_operation_evidence_payload_parts,
 };
-pub(crate) use codec::{read_seals, write_seal_chunks};
+pub(crate) use codec::{purge_thread_local_scratch, read_seals, write_seal_chunks};
 #[cfg(test)]
 use goals::WantedObligations;
 

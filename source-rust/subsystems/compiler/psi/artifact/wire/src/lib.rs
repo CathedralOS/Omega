@@ -193,5 +193,6 @@ pub use sections::semantic_module::module_wire::quotient_wire::{
 /// Release thread-local wire packing and declaration decoding scratch on this thread.
 pub fn purge_thread_local_scratch() {
     packed::purge_thread_local_scratch();
+    obligation_evidence::purge_thread_local_scratch();
     psi_declaration_encoding::purge_thread_local_scratch();
 }

@@ -1827,8 +1827,6 @@ pub(crate) fn finish_discharge_with_reuse(
         } if fact_accounting.accounts_boundary()
     )
     .then(checked_program::CheckedSemanticFacts::default);
-    let batch = proof_session
-        .and_then(|session| ledger::Batch::prepare(session, module, checking, activity));
     let timed = crate::reports::slow_check::timed();
     let discharge_start = timed.then(std::time::Instant::now);
     let pass_hits = std::sync::atomic::AtomicUsize::new(0);
@@ -1839,6 +1837,13 @@ pub(crate) fn finish_discharge_with_reuse(
         PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
         PassOneDischargeReuse::None | PassOneDischargeReuse::Capture(_) => None,
     };
+    let batch = proof_session.and_then(|session| {
+        if reuse_ref.is_some() {
+            ledger::Batch::prepare_pass_two(session, module, activity)
+        } else {
+            ledger::Batch::prepare_pass_one(session, module, checking, activity)
+        }
+    });
     let affected_by_cfg_change = reuse_ref.map(|reuse| {
         compute_affected_by_cfg_change(module, checking, &reuse.changed_cfg_or_non_scalar)
     });
@@ -2083,11 +2088,31 @@ pub(crate) fn finish_discharge_with_reuse(
             field_overlaps: &field_overlaps,
             type_clauses: &type_clauses,
         };
+        let active_machines = wave_entries
+            .iter()
+            .filter(|(id, _)| {
+                let slot = usize::try_from(id.get() - 1).unwrap_or(usize::MAX);
+                let skipped = prelude_plan
+                    .and_then(|plan| plan.hit_for_slot(slot))
+                    .is_some()
+                    || reuse_ref.is_some_and(|reuse| {
+                        reuse.machine_changed(slot) == Some(false)
+                            && affected_by_cfg_change
+                                .as_ref()
+                                .and_then(|flags| flags.get(slot).copied())
+                                == Some(false)
+                            && reuse.can_reuse_machine(slot)
+                    });
+                !skipped
+            })
+            .count();
+        let prefer_serial = active_machines < 2;
         let mut wave_out_pos = 0usize;
         let _ = machine_batch::check_wave_with_scratch(
             wave_entries,
             wave_formed,
             &mut lane_scratches,
+            prefer_serial,
             activity,
             |id, tables, owned_formed, activity| -> Checked<StreamedMachineOutcome> {
                 use std::sync::atomic::Ordering;
@@ -2112,6 +2137,12 @@ pub(crate) fn finish_discharge_with_reuse(
                 if let Some(plan) = prelude_plan
                     && let Some(entry) = plan.hit_for_slot(machine_slot)
                 {
+                    if let Some(machine_proofs) = batch
+                        .as_ref()
+                        .and_then(|batch| batch.machines.get(machine_slot))
+                    {
+                        machine_proofs.mark_pass_reused();
+                    }
                     drop(owned_formed);
                     let (reused_discharge, reused_seals) = entry.discharge_and_seals();
                     release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
@@ -2156,6 +2187,12 @@ pub(crate) fn finish_discharge_with_reuse(
                         && call_witnesses.as_slice() == entry.snapshot.call_witnesses.as_ref();
                     if analyses_match && let Some(reused) = pending_guard.entry.take() {
                         drop(pending_guard);
+                        if let Some(machine_proofs) = batch
+                            .as_ref()
+                            .and_then(|batch| batch.machines.get(machine_slot))
+                        {
+                            machine_proofs.mark_pass_reused();
+                        }
                         pass_hits.fetch_add(1, Ordering::Relaxed);
                         drop(owned_formed);
                         release_accepted_machine_tables(

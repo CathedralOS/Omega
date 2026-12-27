@@ -339,16 +339,24 @@ fn check_prepared_machine(
     } else {
         Vec::new()
     };
-    let return_conditions = terminal_semantics::layout_return_conditions_in(analyses, lowered)
-        .map_err(|detail| {
+    let return_conditions = if lowered.contract.ensures.is_empty() {
+        Vec::new()
+    } else {
+        terminal_semantics::layout_return_conditions_in(analyses, lowered).map_err(|detail| {
             refusal(
                 RefusalReason::ForeignIdentity,
                 id,
                 Construct::Machine,
                 detail,
             )
-        })?;
-    let content_returns =
+        })?
+    };
+    let content_returns = if lowered
+        .contract
+        .ensures
+        .iter()
+        .any(|clause| matches!(clause.proposition, Proposition::ContentConservation(_)))
+    {
         terminal_semantics::content_transformations::forwarding::checked_returns_in(
             analyses, lowered,
         )
@@ -360,10 +368,15 @@ fn check_prepared_machine(
                 Construct::Machine,
                 failure.detail,
             ),
-        })?;
+        })?
+    } else {
+        Vec::new()
+    };
     let mut layout_conditions = layout_calls_vec.iter().peekable();
-    let mut target_ranges = terminal_semantics::target_scalar_ranges_in(analyses, lowered, types)
-        .map_err(|detail| {
+    let mut target_ranges = if module.scalars.scalar_applications.declarations().is_empty() {
+        Vec::new()
+    } else {
+        terminal_semantics::target_scalar_ranges_in(analyses, lowered, types).map_err(|detail| {
             refusal(
                 RefusalReason::ForeignIdentity,
                 id,
@@ -371,8 +384,9 @@ fn check_prepared_machine(
                 detail,
             )
         })?
-        .into_iter()
-        .peekable();
+    }
+    .into_iter()
+    .peekable();
     let mut knowledge = match reusable_knowledge {
         Some(index) => index,
         None => KnowledgeIndex::checkout_from(&mut activity.scratch, graph, tables)?,
@@ -431,6 +445,13 @@ fn check_prepared_machine(
         usize,
         ObligationId,
         terminal_semantics::TargetScalarRange,
+    )> = Vec::new();
+    let mut deferred_strict_ranks: Vec<(
+        usize,
+        ObligationId,
+        ProgramPoint,
+        Proposition,
+        EvidenceMode,
     )> = Vec::new();
     monitor.set_subphase("obligations", tables.knowledge.len());
     for (index, (obligation, row)) in tables.obligations.iter().enumerate() {
@@ -648,6 +669,45 @@ fn check_prepared_machine(
             | ObligationKind::WellFoundedness { .. }
             | ObligationKind::RankComparison { .. } => row.created_at,
         };
+        // If a clean prior proof ledger already holds a `Preserving` certificate
+        // for a `Strict` rank comparison edge, defer it to `settle_comparisons`
+        // so we kernel-verify `Preserving` + acyclicity first instead of running
+        // a doomed `Strict` proof search. If `settle_comparisons` does not accept
+        // it, we fail closed below by discharging the original `Strict` goal.
+        if let ObligationKind::RankComparison { component, edge } = row.kind
+            && let Ok(strict_goal) = &formed_goal
+            && let Some(machine_proofs) = verified_goals.proofs()
+            && rankings::edge_is_strict(lowered, ranking_bindings, obligation, component, edge)
+            && machine_proofs
+                .candidate(id, obligation, strict_goal)
+                .is_none()
+            && let Ok(preserving_goal) = rankings::goal(
+                lowered,
+                ranking_bindings,
+                obligation,
+                component,
+                edge,
+                rankings::Comparison::Preserving,
+            )
+            && machine_proofs
+                .candidate(id, obligation, &preserving_goal)
+                .is_some()
+        {
+            deferred_strict_ranks.push((
+                index,
+                obligation,
+                discharge_point,
+                strict_goal.clone(),
+                evidence_mode(retention, tables, obligation, &row.kind),
+            ));
+            decided[index] = Some(Err(refusal(
+                RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
+                id,
+                Construct::Obligation(obligation),
+                "deferred strict rank comparison to preserving certificate check",
+            )));
+            continue;
+        }
         let formed_goal = match formed_goal {
             Ok(goal)
                 if can_defer
@@ -1248,6 +1308,67 @@ fn check_prepared_machine(
             )
         },
     )?;
+    if !deferred_strict_ranks.is_empty() {
+        let mut retried_any_unproved = false;
+        for (index, obligation, point, strict_goal, seal_mode) in deferred_strict_ranks {
+            if matches!(decided[index], Some(Ok(_))) {
+                continue;
+            }
+            counterexamples.retain(|(entry, _)| *entry != obligation);
+            let verdict = decide_indexed_discharged(
+                &mut super::goals::DecisionContext {
+                    context,
+                    graph,
+                    tables,
+                    knowledge: &mut knowledge,
+                    id,
+                    activity,
+                    verified_goals: Some(&verified_goals),
+                },
+                super::goals::ObligationTarget {
+                    obligation,
+                    point,
+                    goal: strict_goal,
+                    unreached,
+                },
+                call_witnesses,
+                Some(&mut counterexamples),
+                seal_mode,
+            );
+            if verdict.is_err() {
+                retried_any_unproved = true;
+            }
+            decided[index] = Some(verdict);
+        }
+        if retried_any_unproved {
+            rankings::settle_comparisons(
+                lowered,
+                ranking_bindings,
+                &mut decided,
+                |obligation, edge, goal| {
+                    decide_indexed(
+                        &mut super::goals::DecisionContext {
+                            context,
+                            graph,
+                            tables,
+                            knowledge: &mut knowledge,
+                            id,
+                            activity,
+                            verified_goals: Some(&verified_goals),
+                        },
+                        super::goals::ObligationTarget {
+                            obligation,
+                            point: ProgramPoint::Edge(edge),
+                            goal,
+                            unreached,
+                        },
+                        call_witnesses,
+                        Some(&mut counterexamples),
+                    )
+                },
+            )?;
+        }
+    }
     monitor.set_subphase("storage_checks", tables.knowledge.len());
     for (created_at, captured, operation_id, maybe_goal) in
         storage.proof_gated_boolean_view_goals(references, tables)?
