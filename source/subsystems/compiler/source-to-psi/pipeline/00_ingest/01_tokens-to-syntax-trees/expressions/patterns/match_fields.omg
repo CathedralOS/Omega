@@ -211,14 +211,9 @@ public machine append(
         true -> false,
         false -> {
             let items: @mutable [|values|::TableMatchField] = |dyn|::as_mut_slice::<|values|::TableMatchField>(@mutable pending.items);
-            match index < items.length {
-                false -> false,
-                true -> {
-                    items[index] = |values|::TableMatchField { member: member, action: action, .. };
-                    pending.used = index + 1;
-                    true
-                }
-            }
+            items[index] = |values|::TableMatchField { member: member, action: action, .. };
+            pending.used = index + 1;
+            true
         }
     };
     outcome

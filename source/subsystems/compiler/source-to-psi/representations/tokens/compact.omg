@@ -701,15 +701,10 @@ public machine stream_push_raw(
                 true -> {
                     let kinds_view: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable stream.kinds);
                     let starts_view: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable stream.starts);
-                    match token_count < kinds_view.length && token_count < starts_view.length {
-                        false -> false,
-                        true -> {
-                            kinds_view[token_count] = kind_code;
-                            starts_view[token_count] = start;
-                            stream.token_len = needed;
-                            true
-                        }
-                    }
+                    kinds_view[token_count] = kind_code;
+                    starts_view[token_count] = start;
+                    stream.token_len = needed;
+                    true
                 }
             }
         }

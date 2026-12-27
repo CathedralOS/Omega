@@ -119,19 +119,14 @@ public machine introduce(
         true -> false,
         false -> {
             let entries: @mutable [|bindings|::BoundFieldDescriptor] = |dyn|::as_mut_slice::<|bindings|::BoundFieldDescriptor>(@mutable pending.bindings);
-            match count < entries.length {
-                false -> false,
-                true -> {
-                    entries[count] = |bindings|::BoundFieldDescriptor {
-                        binding: name,
-                        subject_expression: subject,
-                        member_id: member_id,
-                        ..
-                    };
-                    pending.bound = count + 1;
-                    true
-                }
-            }
+            entries[count] = |bindings|::BoundFieldDescriptor {
+                binding: name,
+                subject_expression: subject,
+                member_id: member_id,
+                ..
+            };
+            pending.bound = count + 1;
+            true
         }
     };
     outcome
