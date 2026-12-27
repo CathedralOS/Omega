@@ -89,6 +89,34 @@ fn capture_argument(
     })
 }
 
+fn sort_and_dedup<T: Ord>(items: &mut Vec<T>) {
+    if items.len() > 1 && !items.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !items.is_sorted() {
+            items.sort_unstable();
+        }
+        items.dedup();
+    }
+}
+
+fn source_param_decl(
+    source: &StructuralArgument,
+    structural_type: StructuralTypeId,
+    qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
+    projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
+    access: StructuralAccess,
+) -> StructuralParameterDeclaration {
+    StructuralParameterDeclaration {
+        place: source.place,
+        position: 0,
+        structural_type,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        access,
+        qualifications,
+        projected_qualifications,
+        additional_input_qualifications: Vec::new(),
+    }
+}
+
 fn resident_array_cell_matches(
     backing: &TerminalStructuralValue,
     index: u64,
@@ -338,6 +366,19 @@ impl TerminalExecution<'_> {
             root_type,
             &source.path,
         );
+        let read_unsigned_offset = |id: semantic_vocabulary::ValueId| -> Result<
+            (semantic_vocabulary::IntegerType, u128),
+            TerminalInterpretError,
+        > {
+            let crate::boundary::values::TerminalScalarValue::Integer {
+                scalar_type,
+                value: semantic_vocabulary::IntegerValue::Unsigned(number),
+            } = self.scalar_value(id)?
+            else {
+                return Err(malformed());
+            };
+            Ok((scalar_type, number))
+        };
         let window = if let Some(terminal_psi::ReferenceStorageView {
             byte_offset,
             window_end: Some((end, _)),
@@ -345,13 +386,7 @@ impl TerminalExecution<'_> {
         }) = storage
         {
             let endpoint = |id| {
-                let crate::boundary::values::TerminalScalarValue::Integer {
-                    scalar_type,
-                    value: semantic_vocabulary::IntegerValue::Unsigned(number),
-                } = self.scalar_value(id)?
-                else {
-                    return Err(malformed());
-                };
+                let (scalar_type, number) = read_unsigned_offset(id)?;
                 if scalar_type.bits() != Some(64)
                     || scalar_type.is_address()
                     || scalar_type.sign() != semantic_vocabulary::IntegerSign::Unsigned
@@ -458,16 +493,13 @@ impl TerminalExecution<'_> {
                     projected_qualifications,
                     &[StructuralPathSegment::Referent],
                 );
-            let parameter = StructuralParameterDeclaration {
-                place: source.place,
-                position: 0,
-                structural_type: referent_type,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                access,
+            let parameter = source_param_decl(
+                source,
+                referent_type,
                 qualifications,
                 projected_qualifications,
-                additional_input_qualifications: Vec::new(),
-            };
+                access,
+            );
             Some(
                 self.prepare_byte_sequence_loan(
                     &parameter,
@@ -521,13 +553,7 @@ impl TerminalExecution<'_> {
                         &source.path,
                     ) {
                 let stored_scalar = storage.stored_scalar.ok_or(malformed())?;
-                let crate::boundary::values::TerminalScalarValue::Integer {
-                    scalar_type: offset_type,
-                    value: semantic_vocabulary::IntegerValue::Unsigned(byte_offset),
-                } = self.scalar_value(storage.byte_offset)?
-                else {
-                    return Err(malformed());
-                };
+                let (offset_type, byte_offset) = read_unsigned_offset(storage.byte_offset)?;
                 let StructuralTypeShape::PrimitiveScalar(logical_scalar) =
                     self.structural_declaration(referent_type)?.shape
                 else {
@@ -596,28 +622,14 @@ impl TerminalExecution<'_> {
                             .structural_type
                     }
                 };
-                let parameter = StructuralParameterDeclaration {
-                    place: source.place,
-                    position: 0,
-                    structural_type: original_type,
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    access: source.access,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                };
+                let parameter =
+                    source_param_decl(source, original_type, Vec::new(), Vec::new(), source.access);
                 let mut loan = self
                     .capture_primitive_loan(&parameter, source, identity_cursor)
                     .map_err(|error| error.in_reference_formation("capture scalar backing"))?;
                 if let Some(storage) = storage {
                     let stored_scalar = storage.stored_scalar.ok_or(malformed())?;
-                    let crate::boundary::values::TerminalScalarValue::Integer {
-                        scalar_type: offset_type,
-                        value: semantic_vocabulary::IntegerValue::Unsigned(byte_offset),
-                    } = self.scalar_value(storage.byte_offset)?
-                    else {
-                        return Err(malformed());
-                    };
+                    let (offset_type, byte_offset) = read_unsigned_offset(storage.byte_offset)?;
                     let StructuralTypeShape::PrimitiveScalar(logical_scalar) =
                         self.structural_declaration(referent_type)?.shape
                     else {
@@ -679,13 +691,7 @@ impl TerminalExecution<'_> {
                 if storage.stored_scalar.is_some() {
                     return Err(malformed());
                 }
-                let crate::boundary::values::TerminalScalarValue::Integer {
-                    scalar_type: offset_type,
-                    value: semantic_vocabulary::IntegerValue::Unsigned(byte_offset),
-                } = self.scalar_value(storage.byte_offset)?
-                else {
-                    return Err(malformed());
-                };
+                let (offset_type, byte_offset) = read_unsigned_offset(storage.byte_offset)?;
                 let geometry = crate::storage::provider_storage::value_image::geometry::ImageGeometry::for_execution(self);
                 let tip = terminal_semantics::runtime_structural_path_tip(
                     self.structural_types(),
@@ -743,16 +749,13 @@ impl TerminalExecution<'_> {
                     StructuralTypeShape::PrimitiveScalar(_)
                 );
                 let byte_loan = if byte_endpoint {
-                    let parameter = StructuralParameterDeclaration {
-                        place: source.place,
-                        position: 0,
-                        structural_type: original_type,
-                        multiplicity: StructuralMultiplicity::Unrestricted,
-                        access: source.access,
-                        qualifications: Vec::new(),
-                        projected_qualifications: Vec::new(),
-                        additional_input_qualifications: Vec::new(),
-                    };
+                    let parameter = source_param_decl(
+                        source,
+                        original_type,
+                        Vec::new(),
+                        Vec::new(),
+                        source.access,
+                    );
                     Some(
                         self.capture_primitive_loan(&parameter, source, identity_cursor)
                             .map_err(|error| {
@@ -1048,28 +1051,8 @@ impl TerminalExecution<'_> {
             }
         }
         drop(memberships);
-        if referent.qualifications.len() > 1
-            && !referent
-                .qualifications
-                .windows(2)
-                .all(|pair| pair[0] < pair[1])
-        {
-            if !referent.qualifications.is_sorted() {
-                referent.qualifications.sort_unstable();
-            }
-            referent.qualifications.dedup();
-        }
-        if referent.projected_qualifications.len() > 1
-            && !referent
-                .projected_qualifications
-                .windows(2)
-                .all(|pair| pair[0] < pair[1])
-        {
-            if !referent.projected_qualifications.is_sorted() {
-                referent.projected_qualifications.sort_unstable();
-            }
-            referent.projected_qualifications.dedup();
-        }
+        sort_and_dedup(&mut referent.qualifications);
+        sort_and_dedup(&mut referent.projected_qualifications);
         let mut required_projected = Vec::new();
         terminal_psi::StructuralPathQualification::append_under(
             &required_whole,
@@ -1089,12 +1072,7 @@ impl TerminalExecution<'_> {
             &[StructuralPathSegment::Referent],
             &mut projected,
         );
-        if projected.len() > 1 && !projected.windows(2).all(|pair| pair[0] < pair[1]) {
-            if !projected.is_sorted() {
-                projected.sort_unstable();
-            }
-            projected.dedup();
-        }
+        sort_and_dedup(&mut projected);
         if !access_covers(source.access, access)
             || projected_qualifications
                 .iter()
@@ -1214,14 +1192,15 @@ impl TerminalExecution<'_> {
                     }
                 }
             }
-            let runtime_source = self.structural_values.get(&source.place).map(|value| {
+            let describe_home = |home: &TerminalStructuralValue| {
                 (
-                    value.opaque_identity,
-                    value.structural_type,
-                    value.path.len(),
-                    summarize_memberships(&value.qualifications, &value.projected_qualifications),
+                    home.opaque_identity,
+                    home.structural_type,
+                    home.path.len(),
+                    summarize_memberships(&home.qualifications, &home.projected_qualifications),
                 )
-            });
+            };
+            let runtime_source = self.structural_values.get(&source.place).map(describe_home);
             let packed_source = self.scalar_array_values.get(&source.place).map(|array| {
                 (
                     array.structural_type,
@@ -1239,31 +1218,14 @@ impl TerminalExecution<'_> {
                 (
                     loan.len(),
                     loan.access(),
-                    loan.descriptor_home().map(|home| {
-                        (
-                            home.opaque_identity,
-                            home.structural_type,
-                            home.path.len(),
-                            summarize_memberships(
-                                &home.qualifications,
-                                &home.projected_qualifications,
-                            ),
-                        )
-                    }),
+                    loan.descriptor_home().map(describe_home),
                 )
             });
             let source_array_home = self
                 .element_view_values
                 .get(&source.place)
                 .and_then(|loan| loan.descriptor_home())
-                .map(|home| {
-                    (
-                        home.opaque_identity,
-                        home.structural_type,
-                        home.path.len(),
-                        summarize_memberships(&home.qualifications, &home.projected_qualifications),
-                    )
-                });
+                .map(describe_home);
             return Err(TerminalInterpretError::ReferenceFormation {
                 stage: "validate captured reference contract",
                 detail: format!(
@@ -1893,47 +1855,34 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
         let account = sponsor.begin_invocation(measurement, 100).unwrap();
         let mut program = empty_program();
         let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                id: scalar_ty,
-                identity: Default::default(),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: true,
-                descriptor_cleanup: true,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
-                    IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
-                )),
-                scalar_restriction: None,
-                requires: Vec::new(),
-            });
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                id: ref_ty,
-                identity: Default::default(),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: true,
-                descriptor_cleanup: true,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                shape: StructuralTypeShape::Reference {
-                    referent: scalar_ty,
-                    access: StructuralAccess::SharedBorrow,
-                },
-                scalar_restriction: None,
-                requires: Vec::new(),
-            });
+        let ty_decl = |id, shape| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id,
+            identity: Default::default(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        module.types.structural_types.push(ty_decl(
+            scalar_ty,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+            )),
+        ));
+        module.types.structural_types.push(ty_decl(
+            ref_ty,
+            StructuralTypeShape::Reference {
+                referent: scalar_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ));
         module.machines[0]
             .structural_places
             .push(StructuralPlaceDeclaration {
@@ -1981,6 +1930,14 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
             Vec::new(),
         )),
     };
+    let assert_rolled_back =
+        |execution: &TerminalExecution<'_>, sponsor: &BuildEvaluationSponsor, baseline, cursor| {
+            assert!(execution.reference_referents.is_empty());
+            assert!(execution.structural_values.is_empty());
+            assert!(execution.live_affine_frontier.is_empty());
+            assert_eq!(execution.local_structural_identities.cursor(), cursor);
+            assert_eq!(sponsor.live_storage_cells(), baseline);
+        };
 
     // Negative 1: wrong result multiplicity is rejected cleanly without mutating tables or cursor.
     let (sponsor, mut execution) = build(16);
@@ -1994,14 +1951,7 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
         ),
         Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
     ));
-    assert!(execution.reference_referents.is_empty());
-    assert!(execution.structural_values.is_empty());
-    assert!(execution.live_affine_frontier.is_empty());
-    assert_eq!(
-        execution.local_structural_identities.cursor(),
-        cursor_before
-    );
-    assert_eq!(sponsor.live_storage_cells(), baseline);
+    assert_rolled_back(&execution, &sponsor, baseline, cursor_before);
 
     // Negative 2: storage budget exhausted on the second row rolls back reference_referents,
     // identity cursor, and live_affine_frontier.
@@ -2016,14 +1966,7 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
             )
             .is_err()
     );
-    assert!(execution.reference_referents.is_empty());
-    assert!(execution.structural_values.is_empty());
-    assert!(execution.live_affine_frontier.is_empty());
-    assert_eq!(
-        execution.local_structural_identities.cursor(),
-        cursor_before
-    );
-    assert_eq!(sponsor.live_storage_cells(), baseline);
+    assert_rolled_back(&execution, &sponsor, baseline, cursor_before);
 
     // Positive: sufficient budget installs both reference_referents, structural_values, and frontier.
     let (sponsor, mut execution) = build(baseline + 2);
