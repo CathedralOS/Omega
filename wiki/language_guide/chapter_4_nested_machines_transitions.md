@@ -75,9 +75,30 @@ machine with_transition() -> i32 {
 }
 ```
 
-Because nothing runs after a transition arm, looping through transitions uses
-constant stack. A transition with a subject tests its arms top to bottom and
-must cover every case ([Chapter 6](chapter_6_pattern_matching_dispatch.md)).
+Each arm gives a result, calls one successor, or crashes. It cannot run
+statements or nest another dispatch. Compute shared inputs before the
+transition. If only one path needs more work, put it in that successor:
+
+```omega
+machine encode(input: u32, enabled: bool8) -> u32 {
+    transition enabled {
+        false -> 0,
+        true -> encode_enabled(input),
+    }
+
+    machine encode_enabled(input: u32) -> u32 {
+        let size: u32 = measure(input);
+        encode_sized(input, size)
+    }
+}
+```
+
+Writing `true -> encode_sized(input, measure(input))` would hide a call
+inside the dispatch. Moving `measure` above the transition would run it
+even when disabled. The successor keeps it on the enabled path.
+
+Tail-recursive cycles use constant stack. A transition tests its arms top
+to bottom and must cover every case ([Chapter 6](chapter_6_pattern_matching_dispatch.md)).
 
 ## Suspending in a transition
 

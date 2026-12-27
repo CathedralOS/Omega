@@ -9,7 +9,8 @@ let task: Task<WorkResult> =
 
 do_other_work();
 
-transition suspends? blocks? TaskLifecycle::finish(move task) {
+let outcome: TaskOutcome<WorkResult> = suspends? blocks? TaskLifecycle::finish(move task);
+transition outcome {
     TaskOutcome::Returned { value } -> use_result(value),
     TaskOutcome::Cancelled -> handle_cancellation(),
     TaskOutcome::Failed { receipt } -> handle_provider_failure(receipt)
@@ -37,8 +38,9 @@ let outcome: Outcome = suspends? blocks? Operation::finish(move operation);
 
 Omission means the call never waits, `?` (`suspends?`, `blocks?`) means it may
 wait, and bare `suspends` / `blocks` asserts it waits on every path. A
-suspending call must stand alone as a statement, `let` initializer, or
-`transition` subject. There is no `async` keyword—a suspending machine is an
+suspending call must stand alone as a statement, simple `let` initializer,
+or terminal call. To branch on its result, bind it before the transition.
+There is no `async` keyword—a suspending machine is an
 ordinary machine with `suspends?` (or `suspends`) in its header.
 
 ## Borrow values across a wait
@@ -63,7 +65,8 @@ data Take {
 }
 
 machine run_worker(worker: @mutable Worker, ring: @mutable Ring) suspends? {
-    transition suspends? Ring::take(ring) {
+    let taken: Take = suspends? Ring::take(ring);
+    transition taken {
         Take::Got { frame } -> work(worker, frame),
         Take::Cancelled -> cleanup(worker)
     }
@@ -87,7 +90,8 @@ data Event {
 }
 
 machine run_server(server: @mutable Server) suspends? terminates? {
-    transition suspends? Inbox::take(@mutable server.inbox) {
+    let event: Event = suspends? Inbox::take(@mutable server.inbox);
+    transition event {
         Event::Packet { frame } -> Server::handle(server, frame),
         Event::Tick -> Server::heartbeat(server),
         Event::Shutdown -> Server::drain(server)
@@ -125,10 +129,16 @@ machine announce(emitter: @mutable Emitter<u32>, job: Announcement) suspends? {
     suspends? Emitter::emit(emitter, job.second);
 }
 
-machine drain(generator: Generator<u32>) suspends? {
-    transition suspends? Generator::next(move generator) {
-        Next::Item { value, generator } -> { use_value(value); suspends? drain(move generator) },
+machine drain(generator: Generator<u32>) suspends? terminates? {
+    let step: Next<u32> = suspends? Generator::next(move generator);
+    transition step {
+        Next::Item { value, generator as rest } -> suspends? consume(value, move rest),
         Next::Finished -> {}
+    }
+
+    machine consume(value: u32, rest: Generator<u32>) suspends? terminates? {
+        use_value(value);
+        transition { _ -> suspends? drain(move rest) }
     }
 }
 ```

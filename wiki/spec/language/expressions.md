@@ -22,8 +22,8 @@ generic calls use [`identity::<Value>(value)`](generics.md#source-spelling).
 | Range | Present start, then present end. |
 | Fixed-array literal | Increasing element index. |
 | Record or case literal | Authored field-expression order. |
-| Transition dispatch | Subject once before dispatch; only the selected arm runs. |
-| Value-position `match` | Subject once; first matching arm only. |
+| [Terminal `transition`](patterns.md#local-work-and-terminal-dispatch) | Subject once; the selected arm completes the machine without rejoining. |
+| [Local `match`](patterns.md#local-work-and-terminal-dispatch) | Subject once; the first matching arm yields to the surrounding code on normal completion. |
 
 Every evaluated child runs once. Unary operators, borrows, value casts,
 membership tests, and member access each have one runtime child. A
