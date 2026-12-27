@@ -1,0 +1,12 @@
+data Outcome<T [copy]> [copy] {
+    case Ok(value: T);
+    case Empty;
+}
+
+machine main() -> u8 {
+    let item: Outcome<u32> = Outcome::<u32>::Empty;
+    transition item {
+        Outcome::<u32>::::<u32>::Empty -> 0u8,
+        _ -> 1u8
+    }
+}
