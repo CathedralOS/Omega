@@ -721,31 +721,35 @@ where
             let _ = self.graph.place_types.get(source)?;
         }
         if self.retain_scalar_reachability {
-            let read = match operation {
-                O::PrimitiveScalarRead {
-                    source,
-                    path,
-                    result,
-                    ..
-                } if matches!(result.scalar_type, ScalarType::Callable(_)) => self
-                    .location(*source, path, None)
-                    .map(|location| (location, result)),
-                O::StructuralScalarFieldRead {
-                    source,
-                    path,
-                    field,
-                    result,
-                    ..
-                } if matches!(result.scalar_type, ScalarType::Callable(_)) => self
-                    .type_index
+            let read = if let O::PrimitiveScalarRead {
+                source,
+                path,
+                result,
+                ..
+            } = operation
+                && matches!(result.scalar_type, ScalarType::Callable(_))
+            {
+                self.location(*source, path, None)
+                    .map(|location| (location, result))
+            } else if let O::StructuralScalarFieldRead {
+                source,
+                path,
+                field,
+                result,
+                ..
+            } = operation
+                && matches!(result.scalar_type, ScalarType::Callable(_))
+            {
+                self.type_index
                     .canonical_descriptor_location_with_field(
                         *source,
                         *self.graph.place_types.get(source)?,
                         path,
                         Some(*field),
                     )
-                    .map(|location| (location, result)),
-                _ => None,
+                    .map(|location| (location, result))
+            } else {
+                None
             };
             if let Some((location, result)) = read {
                 self.graph.scalar_payload_reads.push(
