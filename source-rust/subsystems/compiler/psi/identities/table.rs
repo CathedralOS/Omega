@@ -35,8 +35,10 @@ fn bucket_capacity_for(len: usize) -> usize {
     (len * 2).next_power_of_two().max(16)
 }
 
-#[derive(Debug, Clone, Eq)]
-pub struct TerminalIdentityTable {
+use std::sync::{Arc, LazyLock};
+
+#[derive(Debug, Clone)]
+struct TerminalIdentityTableData {
     entries: Vec<Box<str>>, // Slot 0 is always `""` (`TerminalIdentityIndex::ABSENT`); all other entries are unique.
     invocation: Option<InvocationCodeScope>, // Present only for in-memory invocation tables; refused on wire serialization.
     invocation_local: Vec<TerminalIdentityIndex>, // Strictly increasing indices of entries bound to `invocation`.
@@ -45,95 +47,14 @@ pub struct TerminalIdentityTable {
     buckets: Vec<u32>,
 }
 
-// Intentionally ignores `buckets`, which is a derived lookup index over `entries`.
-impl PartialEq for TerminalIdentityTable {
-    fn eq(&self, other: &Self) -> bool {
-        self.entries == other.entries
-            && self.invocation == other.invocation
-            && self.invocation_local == other.invocation_local
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct InvocationCodeScope(std::sync::Arc<()>);
-
-impl PartialEq for InvocationCodeScope {
-    fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-impl Eq for InvocationCodeScope {}
-
-impl Default for TerminalIdentityTable {
-    fn default() -> Self {
+impl TerminalIdentityTableData {
+    fn empty() -> Self {
         Self {
             entries: vec![Box::from("")],
             invocation: None,
             invocation_local: Vec::new(),
             buckets: Vec::new(),
         }
-    }
-}
-
-impl TerminalIdentityTable {
-    pub fn same_invocation_declaration(
-        &self,
-        identity: TerminalIdentityIndex,
-        other: &Self,
-        other_identity: TerminalIdentityIndex,
-    ) -> bool {
-        self.is_invocation_local(identity)
-            && other.is_invocation_local(other_identity)
-            && self.text(identity) == other.text(other_identity)
-            && self
-                .invocation
-                .as_ref()
-                .zip(other.invocation.as_ref())
-                .is_some_and(|(left, right)| left == right)
-    }
-
-    pub fn is_invocation_local(&self, identity: TerminalIdentityIndex) -> bool {
-        let Some(&first) = self.invocation_local.first() else {
-            return false;
-        };
-        if identity < first {
-            return false;
-        }
-        if identity == first {
-            return true;
-        }
-        let last_index = self.invocation_local.len() - 1;
-        let last = self.invocation_local[last_index];
-        if identity > last {
-            return false;
-        }
-        if identity == last {
-            return true;
-        }
-        if last_index <= 1 {
-            return false;
-        }
-        // `invocation_local` is strictly sorted by insertion order; use endpoint
-        // bounds and a linear scan up to 16 entries before falling back to binary search.
-        if self.invocation_local.len() <= 16 {
-            self.invocation_local[1..last_index].contains(&identity)
-        } else {
-            self.invocation_local[1..last_index]
-                .binary_search(&identity)
-                .is_ok()
-        }
-    }
-
-    pub fn invocation_scope(&self) -> Option<&InvocationCodeScope> {
-        self.invocation.as_ref()
-    }
-
-    pub fn invocation_local_entries(&self) -> &[TerminalIdentityIndex] {
-        &self.invocation_local
-    }
-
-    pub fn entries(&self) -> &[Box<str>] {
-        &self.entries
     }
 
     fn probe_slot(&self, text: &str, hash: u64) -> Result<u32, usize> {
@@ -207,20 +128,119 @@ impl TerminalIdentityTable {
         }
         self.buckets = buckets;
     }
+}
+
+static EMPTY_IDENTITY_TABLE: LazyLock<Arc<TerminalIdentityTableData>> =
+    LazyLock::new(|| Arc::new(TerminalIdentityTableData::empty()));
+
+#[derive(Debug, Clone)]
+pub struct TerminalIdentityTable(Arc<TerminalIdentityTableData>);
+
+// Intentionally ignores `buckets`, which is a derived lookup index over `entries`.
+// Short-circuits in O(1) when two tables share the same backing `Arc`.
+impl PartialEq for TerminalIdentityTable {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+            || (self.0.entries == other.0.entries
+                && self.0.invocation == other.0.invocation
+                && self.0.invocation_local == other.0.invocation_local)
+    }
+}
+
+impl Eq for TerminalIdentityTable {}
+
+#[derive(Debug, Clone)]
+pub struct InvocationCodeScope(Arc<()>);
+
+impl PartialEq for InvocationCodeScope {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for InvocationCodeScope {}
+
+impl Default for TerminalIdentityTable {
+    fn default() -> Self {
+        Self(Arc::clone(&EMPTY_IDENTITY_TABLE))
+    }
+}
+
+impl TerminalIdentityTable {
+    pub fn same_invocation_declaration(
+        &self,
+        identity: TerminalIdentityIndex,
+        other: &Self,
+        other_identity: TerminalIdentityIndex,
+    ) -> bool {
+        self.is_invocation_local(identity)
+            && other.is_invocation_local(other_identity)
+            && self.text(identity) == other.text(other_identity)
+            && self
+                .0
+                .invocation
+                .as_ref()
+                .zip(other.0.invocation.as_ref())
+                .is_some_and(|(left, right)| left == right)
+    }
+
+    pub fn is_invocation_local(&self, identity: TerminalIdentityIndex) -> bool {
+        let Some(&first) = self.0.invocation_local.first() else {
+            return false;
+        };
+        if identity < first {
+            return false;
+        }
+        if identity == first {
+            return true;
+        }
+        let last_index = self.0.invocation_local.len() - 1;
+        let last = self.0.invocation_local[last_index];
+        if identity > last {
+            return false;
+        }
+        if identity == last {
+            return true;
+        }
+        if last_index <= 1 {
+            return false;
+        }
+        // `invocation_local` is strictly sorted by insertion order; use endpoint
+        // bounds and a linear scan up to 16 entries before falling back to binary search.
+        if self.0.invocation_local.len() <= 16 {
+            self.0.invocation_local[1..last_index].contains(&identity)
+        } else {
+            self.0.invocation_local[1..last_index]
+                .binary_search(&identity)
+                .is_ok()
+        }
+    }
+
+    pub fn invocation_scope(&self) -> Option<&InvocationCodeScope> {
+        self.0.invocation.as_ref()
+    }
+
+    pub fn invocation_local_entries(&self) -> &[TerminalIdentityIndex] {
+        &self.0.invocation_local
+    }
+
+    pub fn entries(&self) -> &[Box<str>] {
+        &self.0.entries
+    }
 
     pub fn index_of(&self, text: &str) -> Option<TerminalIdentityIndex> {
-        if self.buckets.is_empty() {
+        if self.0.buckets.is_empty() {
             return self
+                .0
                 .entries
                 .iter()
                 .rposition(|entry| entry.as_ref() == text)
                 .map(|position| TerminalIdentityIndex(position as u32));
         }
-        self.probe_bucket(text).map(TerminalIdentityIndex)
+        self.0.probe_bucket(text).map(TerminalIdentityIndex)
     }
 
     pub fn text(&self, index: TerminalIdentityIndex) -> Option<&str> {
-        self.entries.get(index.0 as usize).map(AsRef::as_ref)
+        self.0.entries.get(index.0 as usize).map(AsRef::as_ref)
     }
 
     pub fn into_builder(self) -> TerminalIdentityTableBuilder {
@@ -228,30 +248,38 @@ impl TerminalIdentityTable {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct TerminalIdentityTableBuilder {
     table: TerminalIdentityTable,
+}
+
+impl Default for TerminalIdentityTableBuilder {
+    fn default() -> Self {
+        Self {
+            table: TerminalIdentityTable(Arc::new(TerminalIdentityTableData::empty())),
+        }
+    }
 }
 
 impl TerminalIdentityTableBuilder {
     pub fn for_invocation() -> Self {
         Self {
-            table: TerminalIdentityTable {
-                invocation: Some(InvocationCodeScope(std::sync::Arc::new(()))),
-                ..TerminalIdentityTable::default()
-            },
+            table: TerminalIdentityTable(Arc::new(TerminalIdentityTableData {
+                invocation: Some(InvocationCodeScope(Arc::new(()))),
+                ..TerminalIdentityTableData::empty()
+            })),
         }
     }
 
     pub fn is_invocation_scoped(&self) -> bool {
-        self.table.invocation.is_some()
+        self.table.0.invocation.is_some()
     }
 
     pub fn intern_invocation_local(
         &mut self,
         coordinate: &str,
     ) -> Result<TerminalIdentityIndex, &'static str> {
-        if self.table.invocation.is_none() {
+        if self.table.0.invocation.is_none() {
             return Err(
                 "portable Terminal identities cannot contain invocation-local declarations",
             );
@@ -263,14 +291,17 @@ impl TerminalIdentityTableBuilder {
             return Ok(identity);
         }
         let identity = self.intern(coordinate);
-        self.table.invocation_local.push(identity);
+        Arc::make_mut(&mut self.table.0)
+            .invocation_local
+            .push(identity);
         Ok(identity)
     }
 
     pub fn intern(&mut self, text: &str) -> TerminalIdentityIndex {
-        let empty_slot = if self.table.buckets.is_empty() {
+        let empty_slot = if self.table.0.buckets.is_empty() {
             if let Some(existing) = self
                 .table
+                .0
                 .entries
                 .iter()
                 .rposition(|entry| entry.as_ref() == text)
@@ -281,22 +312,23 @@ impl TerminalIdentityTableBuilder {
             None
         } else {
             let hash = hash_identity_text(text);
-            match self.table.probe_slot(text, hash) {
+            match self.table.0.probe_slot(text, hash) {
                 Ok(existing) => return TerminalIdentityIndex(existing),
                 Err(slot) => Some(slot),
             }
         };
-        let position = u32::try_from(self.table.entries.len())
+        let data = Arc::make_mut(&mut self.table.0);
+        let position = u32::try_from(data.entries.len())
             .ok()
             .filter(|&position| position < EMPTY_BUCKET)
             .expect("terminal identity table overflowed u32 entries");
-        self.table.entries.push(Box::from(text));
-        let previous_capacity = self.table.buckets.len();
-        self.table.ensure_bucket_capacity(self.table.entries.len());
-        if self.table.buckets.len() == previous_capacity
+        data.entries.push(Box::from(text));
+        let previous_capacity = data.buckets.len();
+        data.ensure_bucket_capacity(data.entries.len());
+        if data.buckets.len() == previous_capacity
             && let Some(slot) = empty_slot
         {
-            self.table.buckets[slot] = position;
+            data.buckets[slot] = position;
         }
         TerminalIdentityIndex(position)
     }
@@ -332,15 +364,20 @@ impl From<Vec<String>> for TerminalIdentityTable {
         };
         if !buckets.is_empty() {
             for (position, entry) in entries.iter().enumerate() {
-                Self::insert_bucket_overwrite(&mut buckets, &entries, entry, position as u32);
+                TerminalIdentityTableData::insert_bucket_overwrite(
+                    &mut buckets,
+                    &entries,
+                    entry,
+                    position as u32,
+                );
             }
         }
-        Self {
+        Self(Arc::new(TerminalIdentityTableData {
             entries,
             invocation: None,
             invocation_local: Vec::new(),
             buckets,
-        }
+        }))
     }
 }
 
@@ -351,10 +388,10 @@ impl record_storage::Record for TerminalIdentityTable {
     ) -> Result<(), record_storage::RecordError> {
         // Refuse to serialize invocation-scoped tables so session-local
         // coordinates can never escape into portable Psi artifacts.
-        if self.invocation.is_some() || !self.invocation_local.is_empty() {
+        if self.0.invocation.is_some() || !self.0.invocation_local.is_empty() {
             return Err(output.error("invocation-local identity cannot leave its retained owner"));
         }
-        self.entries.write(output)
+        self.0.entries.write(output)
     }
     fn read<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
@@ -369,7 +406,7 @@ impl record_storage::Record for TerminalIdentityTable {
             vec![EMPTY_BUCKET; bucket_capacity_for(entries.len())]
         };
         if !buckets.is_empty() {
-            Self::insert_bucket_unique(&mut buckets, &entries, "", 0);
+            TerminalIdentityTableData::insert_bucket_unique(&mut buckets, &entries, "", 0);
             for (ordinal, entry) in entries.iter().enumerate().skip(1) {
                 let Ok(position) = u32::try_from(ordinal) else {
                     return Err(input.error("terminal identity table overflowed u32 entries"));
@@ -377,19 +414,24 @@ impl record_storage::Record for TerminalIdentityTable {
                 if position == EMPTY_BUCKET {
                     return Err(input.error("terminal identity table overflowed u32 entries"));
                 }
-                if !Self::insert_bucket_unique(&mut buckets, &entries, entry, position) {
+                if !TerminalIdentityTableData::insert_bucket_unique(
+                    &mut buckets,
+                    &entries,
+                    entry,
+                    position,
+                ) {
                     return Err(
                         input.error("identity table repeats an entry or has an empty identity")
                     );
                 }
             }
         }
-        Ok(Self {
+        Ok(Self(Arc::new(TerminalIdentityTableData {
             entries,
             invocation: None,
             invocation_local: Vec::new(),
             buckets,
-        })
+        })))
     }
 }
 
@@ -412,15 +454,19 @@ mod tests {
         assert_eq!(builder.as_table().index_of("pkg::missing"), None);
 
         let snapshot = builder.snapshot();
+        assert!(Arc::ptr_eq(&snapshot.0, &builder.as_table().0));
         assert_eq!(snapshot.index_of("pkg::beta"), Some(beta));
 
         let table = builder.build();
         assert_eq!(table, snapshot);
+        assert!(Arc::ptr_eq(&table.0, &snapshot.0));
 
         let mut resumed = table.into_builder();
         let gamma = resumed.intern("pkg::gamma");
         assert_eq!(resumed.index_of("pkg::alpha"), Some(alpha));
         assert_eq!(resumed.index_of("pkg::gamma"), Some(gamma));
+        assert_eq!(snapshot.index_of("pkg::gamma"), None);
+        assert!(!Arc::ptr_eq(&snapshot.0, &resumed.as_table().0));
 
         let from_vec = TerminalIdentityTable::from(vec![
             String::new(),
