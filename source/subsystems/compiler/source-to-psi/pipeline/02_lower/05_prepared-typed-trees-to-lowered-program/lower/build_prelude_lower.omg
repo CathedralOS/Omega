@@ -392,7 +392,14 @@ public machine ensure_called_prelude_machines(
             ret_ty == |tside|::TYPE_NONE || ret_ty == |tside|::TYPE_UNIT -> |lpir|::VALUE_NONE,
             first_param_matches -> first_param_val,
             ret_ty == |tside|::TYPE_BOOL -> |lpir|::append_inst(program, entry_block, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0u32, 0u32, 0u64),
-            |tside|::is_int_type(@typed.pool, ret_ty) -> |lpir|::append_inst(program, entry_block, |lpir|::OP_CONST_UINT, ret_ty, 0u32, 0u32, 0u64),
+            |tside|::is_int_type(@typed.pool, ret_ty) -> {
+                let zero_op: u8 = match {
+                    kind == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, ret_ty) == 128u32 -> |lpir|::OP_CONST_INTEGER128,
+                    kind == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, ret_ty) == 1u32 -> |lpir|::OP_CONST_INT,
+                    _ -> |lpir|::OP_CONST_UINT
+                };
+                |lpir|::append_inst(program, entry_block, zero_op, ret_ty, 0u32, 0u32, 0u64)
+            },
             kind == |tside|::TY_KIND_DATA -> {
                 let arg_start: u32 = program.arg_count;
                 |lpir|::append_inst(program, entry_block, |lpir|::OP_STRUCT_INIT, ret_ty, arg_start, 0u32, sym as u64)

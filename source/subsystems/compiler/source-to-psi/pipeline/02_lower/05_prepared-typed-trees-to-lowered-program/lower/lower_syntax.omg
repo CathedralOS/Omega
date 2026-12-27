@@ -3294,17 +3294,46 @@ machine outside_destination(
     destination: u32,
     value: |pside|::ConstValue
 ) -> bool8 {
+    let kind: u8 = |tside|::type_kind(@typed.pool, destination);
+    let sign_raw: u32 = |tside|::type_data_a(@typed.pool, destination);
     let width: u64 = |tside|::type_data_b(@typed.pool, destination) as u64;
-    let sign: u8 = match |tside|::type_data_a(@typed.pool, destination) == 1 {
-        true -> |carrier|::SIGN_SIGNED,
-        false -> |carrier|::SIGN_UNSIGNED
-    };
-    let integer: |carrier|::FixedInteger = |carrier|::FixedInteger { sign: sign, width: width };
-    let outcome: bool8 = match {
-        width == 0 -> false,
-        value.kind == |pside|::CONST_UINT -> !|carrier|::fixed_int_admits_u64(integer, value.u64_val),
-        value.kind == |pside|::CONST_INT -> !|carrier|::fixed_int_admits_i64(integer, value.i64_val),
-        _ -> false
+    let unbounded: u32 = |tside|::type_data_c(@typed.pool, destination);
+    let outcome: bool8 = match kind != |tside|::TY_KIND_INT {
+        true -> false,
+        false ->
+            match width == 0u64 {
+                true ->
+                    match sign_raw == 0u32 {
+                        true ->
+                            match unbounded == 0u32 {
+                                true ->
+                                    match {
+                                        value.kind == |pside|::CONST_INT -> value.i64_val < 0i64,
+                                        value.kind == |pside|::CONST_INTEGER128 -> |pside|::const_integer128_high(value) != 0u64,
+                                        _ -> false
+                                    },
+                                false -> (value.kind == |pside|::CONST_INT || value.kind == |pside|::CONST_INTEGER128) && value.i64_val < 0i64
+                            },
+                        false -> sign_raw != 1u32 || unbounded == 0u32
+                    },
+                false ->
+                    match unbounded != 0u32 || sign_raw > 1u32 {
+                        true -> true,
+                        false -> {
+                            let sign: u8 = match sign_raw == 1u32 {
+                                true -> |carrier|::SIGN_SIGNED,
+                                false -> |carrier|::SIGN_UNSIGNED
+                            };
+                            let integer: |carrier|::FixedInteger = |carrier|::FixedInteger { sign: sign, width: width };
+                            match {
+                                value.kind == |pside|::CONST_UINT -> !|carrier|::fixed_int_admits_u64(integer, value.u64_val),
+                                value.kind == |pside|::CONST_INT -> !|carrier|::fixed_int_admits_i64(integer, value.i64_val),
+                                value.kind == |pside|::CONST_INTEGER128 -> width != 128u64,
+                                _ -> false
+                            }
+                        }
+                    }
+            }
     };
     outcome
 }
@@ -7438,6 +7467,7 @@ public machine closed_instance(
                         let value: |pside|::ConstValue = |pside|::get_sym_const(prepared, symbol);
                         !plain_types && carrier != |tside|::TYPE_NONE && parameter_type(resolved, typed, owner, count) == carrier && (value.kind == |pside|::CONST_AGGREGATE
                             || value.kind == |pside|::CONST_UINT || value.kind == |pside|::CONST_INT || value.kind == |pside|::CONST_BOOL || value.kind == |pside|::CONST_CASE)
+                            && (!|tside|::is_int_type(@typed.pool, carrier) || !outside_destination(typed, carrier, value))
                     },
                     |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_LOCAL || |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_PARAMETER || |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_PATTERN_BINDING -> {
                         let carrier: u32 = get_sym_type(typed, symbol);
