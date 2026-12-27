@@ -1126,7 +1126,8 @@ impl CompletedProduct {
                     "linux_riscv64 supports only unsigned static console executables".into(),
                 );
             }
-            let path = crate::publish_riscv64(&product.artifact, build_dir)?;
+            let path =
+                crate::publish_riscv64(&product.artifact, application.name.as_deref(), build_dir)?;
             let bytes = product.artifact.bytes().clone();
             self.product = CompileProduct::PublishedStandalone(
                 product.published(std::sync::Arc::from(path.as_path()), ()),
@@ -1135,8 +1136,13 @@ impl CompletedProduct {
             self.wrote_output = true;
             return Ok(self);
         }
+        let name = self
+            .product
+            .application()
+            .filter(|application| application.foreign_shared_library.is_none())
+            .and_then(|application| application.name.as_deref());
         if let Some(artifact) = self.retained_wasm_artifact() {
-            let (receipt, companions) = crate::publish_wasm(artifact, components, build_dir)?;
+            let (receipt, companions) = crate::publish_wasm(artifact, name, components, build_dir)?;
             if !companions.is_empty() {
                 self.record_component_publications(companions)?;
             }
@@ -1145,7 +1151,7 @@ impl CompletedProduct {
         if let Some(artifact) = self.retained_dynamic_elf_artifact() {
             let bytes = artifact.image().output().bytes.clone();
             let (receipt, companions) =
-                crate::publish_dynamic_elf(artifact, components, build_dir)?;
+                crate::publish_dynamic_elf(artifact, name, components, build_dir)?;
             if !companions.is_empty() {
                 self.record_component_publications(companions)?;
             }
@@ -1162,7 +1168,7 @@ impl CompletedProduct {
                 artifact,
                 components,
                 intent: self.application_intent(),
-                name: self.application_name(),
+                name,
             },
             build_dir,
         )?;

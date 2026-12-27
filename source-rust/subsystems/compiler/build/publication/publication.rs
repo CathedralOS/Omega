@@ -53,6 +53,7 @@ pub use output::{
 use platform_custody::file_publication::{
     install_staged_files, publish_exact_file_sections, stage_exact_bytes,
 };
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -85,13 +86,50 @@ struct ExecutableProduct<'a> {
     artifact: &'a RetainedNativeArtifact, // Retained executable image and its target metadata.
     components: &'a [Arc<NativeComponentProduct>], // Linked native components to publish beside a flat executable.
     intent: Option<target::HostedApplicationIntent>, // Selects `.app` bundle layout on macOS when `Gui`.
-    name: Option<&'a str>, // Authored application name; required for macOS GUI `.app` packages.
+    name: Option<&'a str>, // Application only; libraries already have a target-specific filename.
 }
 
 struct PublishedExecutable {
     receipt: ExecutablePublicationReceipt, // Receipt bound to the installed primary executable bytes.
     package: Option<target::MachoPlatform>, // Present only for macOS `.app` package publications.
     components: Vec<NativeComponentPublicationReceipt>, // Per-receiver receipts for linked components installed alongside flat outputs.
+}
+
+// A retained image has a default filename, not a destination. Choose the
+// installed leaf before staging companions and binding the publication receipt.
+fn executable_leaf<'a>(
+    name: Option<&'a str>,
+    fallback: &'a str,
+    suffix: &str,
+) -> Result<Cow<'a, str>, String> {
+    let Some(name) = name else {
+        return Ok(Cow::Borrowed(fallback));
+    };
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return Err("application name must be a single portable filename component".to_owned());
+    }
+    if cfg!(windows) || suffix == ".exe" {
+        let lower = name.to_ascii_lowercase();
+        if matches!(lower.as_str(), "aux" | "con" | "nul" | "prn")
+            || matches!(
+                lower.as_bytes(),
+                [b'c', b'o', b'm', b'1'..=b'9'] | [b'l', b'p', b't', b'1'..=b'9']
+            )
+        {
+            return Err(format!(
+                "application name `{name}` is a reserved device name"
+            ));
+        }
+    }
+    Ok(if suffix.is_empty() {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(format!("{name}{suffix}"))
+    })
 }
 
 fn publish_executable(
@@ -154,7 +192,13 @@ fn publish_executable(
         install_staged_files(&[staged_symbol_map])?;
         output_path
     } else {
-        let output_path = build_dir.join(output.file_name.as_ref());
+        let suffix = if artifact.target().object_format == target::ObjectFormat::Coff {
+            ".exe"
+        } else {
+            ""
+        };
+        let leaf = executable_leaf(name, &output.file_name, suffix)?;
+        let output_path = build_dir.join(leaf.as_ref());
         component_receipts = publish_flat_companions(
             &output_path,
             artifact.target(),
@@ -182,6 +226,7 @@ fn publish_executable(
 
 fn publish_riscv64(
     artifact: &native_artifact::Riscv64Executable,
+    name: Option<&str>,
     build_dir: &Path,
 ) -> Result<std::path::PathBuf, String> {
     artifact.validate().map_err(|error| error.message)?;
@@ -191,13 +236,15 @@ fn publish_riscv64(
             build_dir.display()
         )
     })?;
-    let path = build_dir.join(artifact.file_name());
+    let leaf = executable_leaf(name, artifact.file_name(), "")?;
+    let path = build_dir.join(leaf.as_ref());
     publish_flat_companions(&path, target::NativeTarget::linux_riscv64(), [], &[])?;
     Ok(path)
 }
 
 fn publish_dynamic_elf(
     artifact: &RetainedDynamicElfArtifact,
+    name: Option<&str>,
     components: &[Arc<NativeComponentProduct>],
     build_dir: &Path,
 ) -> Result<
@@ -215,7 +262,8 @@ fn publish_dynamic_elf(
             build_dir.display()
         )
     })?;
-    let output_path = build_dir.join(output.file_name.as_ref());
+    let leaf = executable_leaf(name, &output.file_name, "")?;
+    let output_path = build_dir.join(leaf.as_ref());
     let symbol_map = artifact.machine_symbol_map_tsv();
     let receipts = publish_flat_companions(
         &output_path,
@@ -229,6 +277,7 @@ fn publish_dynamic_elf(
 
 fn publish_wasm(
     artifact: &RetainedWasmArtifact,
+    name: Option<&str>,
     components: &[Arc<NativeComponentProduct>],
     build_dir: &Path,
 ) -> Result<
@@ -238,7 +287,8 @@ fn publish_wasm(
     ),
     String,
 > {
-    components_wasm::publish_wasm_with_companions(artifact, components, build_dir)
+    let leaf = executable_leaf(name, artifact.file_name(), ".wasm")?;
+    components_wasm::publish_wasm_with_companions(artifact, &leaf, components, build_dir)
 }
 
 fn publish_flat_companions<'file>(
