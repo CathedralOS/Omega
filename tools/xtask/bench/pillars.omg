@@ -335,7 +335,7 @@ machine product_executable_path(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match join_two_paths(directory, name) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match join_two_paths(directory, name) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> match windows {
             false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
@@ -347,7 +347,8 @@ machine product_executable_path(
                 |page_arena|::ArenaGrowOutcome::Ready { arena as path } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move path }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine join_three_paths(

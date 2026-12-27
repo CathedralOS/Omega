@@ -135,7 +135,7 @@ fn alpha_reference_binary(repo: &Path) -> &'static PathBuf {
             build.status.success(),
             "building alpha_ref failed: {build:?}"
         );
-        let executable = build_dir.join(format!("omega-program{}", std::env::consts::EXE_SUFFIX));
+        let executable = build_dir.join(format!("alpha_ref{}", std::env::consts::EXE_SUFFIX));
         assert!(
             executable.is_file(),
             "missing built alpha_ref executable at {}",

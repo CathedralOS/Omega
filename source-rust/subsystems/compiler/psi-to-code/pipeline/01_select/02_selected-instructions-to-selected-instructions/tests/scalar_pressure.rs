@@ -42,7 +42,7 @@ fn scalar_loop_eliminates_stack_spills() {
             build.args(["--disable-optimization", "SelectedPressureAwareScheduling"]);
         }
         checked(build.arg(&fixture));
-        let image = directory.join("omega-program");
+        let image = directory.join("scalar_loop");
         checked(&mut Command::new(&image));
         checked(
             Command::new("objdump")

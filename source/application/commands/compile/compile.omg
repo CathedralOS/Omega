@@ -2422,7 +2422,7 @@ machine plan_targets(
                                         @path[name_start..end],
                                         @path[..name_start],
                                         inputs,
-                                        @mutable rows[index],
+                                        @rows[index],
                                         request
                                     ),
                                 false -> false

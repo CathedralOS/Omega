@@ -8710,7 +8710,7 @@ public machine plan_target(
     logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
-    directory: @mutable |output|::Directory,
+    directory: @|output|::Directory,
     request: |compile|::ProjectBuildRequest
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -8914,7 +8914,7 @@ machine build_returned_product(
     logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
-    directory: @mutable |output|::Directory,
+    directory: @|output|::Directory,
     outcome: |plan_core|::BuildInputResult,
     plan_request: |planner|::BuildPlanRequest,
     request: |compile|::ProjectBuildRequest,
@@ -9145,8 +9145,6 @@ machine build_returned_product(
                                 false -> true
                             }
                         },
-                        !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi) && !select_application_name(directory, @project.bound.planning.validated, @buffers.product_plan) ->
-                            failure("omega: invalid application output name"),
                         _ -> {
                             let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
                             let emit_t0: u64 = match project.timings.enabled {
@@ -9197,21 +9195,6 @@ machine build_returned_product(
         }
     };
     selected_outcome
-}
-
-machine select_application_name(
-    directory: @mutable |output|::Directory,
-    plan: @|planner|::ValidatedBuildPlan,
-    buffers: @|planner|::DynamicPlanBuffers
-) -> bool8 {
-    let name: |planner|::ManifestTextSpan = plan.product_name;
-    let text: @[u8] = |planner|::plan_text_slice(buffers);
-    let selected: bool8 = match {
-        plan.product_kind != |planner|::PRODUCT_KIND_APPLICATION || directory.target == |targets|::PROFILE_ALPHA_BOOTSTRAP -> true,
-        plan.normalized_pool_len > text.length || name.offset > plan.normalized_pool_len || name.length > plan.normalized_pool_len - name.offset -> false,
-        _ -> |output|::name_application(directory, @text[name.offset..name.offset + name.length])
-    };
-    selected
 }
 
 // Check a Package product whose Build registered dependencies (and optionally

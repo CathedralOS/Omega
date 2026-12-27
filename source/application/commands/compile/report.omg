@@ -555,7 +555,7 @@ machine write_row(
     let outcome: bool8 = match row.destination {
         |output|::Destination::Native { file as _, directory_end, marker_end as _ } ->
             match directory_end > 0 && directory_end <= row.storage.length {
-                true -> blocks? write_native(file, @row.storage[..directory_end], |output|::native_leaf(row), row.target, windows, portable_manifest),
+                true -> blocks? write_native(file, @row.storage[..directory_end], row.target, windows, portable_manifest),
                 false -> false
             },
         |output|::Destination::Check { selected_files } -> blocks? write_check(file, entry, row.target, selected_files, floor_only, verify),
@@ -705,7 +705,6 @@ const REPORT_PATH_MEDIUM: u64 = 4096u64;
 machine write_native_in(
     file: |fs|::File,
     directory: @[u8],
-    leaf: @[u8],
     target: u8,
     windows: bool8,
     portable_manifest: @[u8],
@@ -716,7 +715,7 @@ machine write_native_in(
     blocks?
     terminates?
 {
-    let name: |names|::WriteNameResult = |output|::native_path(directory, leaf, windows, executable);
+    let name: |names|::WriteNameResult = |output|::native_path(directory, target, windows, executable);
     let target_name: @[u8] = |profile|::profile_target_name(target);
     let outcome: bool8 = match name.ok && name.len > 0 && name.len <= executable.length && target_name.length <= 128 {
         false -> false,
@@ -788,7 +787,6 @@ machine finish_native_report(
 machine write_native_small(
     file: |fs|::File,
     directory: @[u8],
-    leaf: @[u8],
     target: u8,
     windows: bool8,
     portable_manifest: @[u8]
@@ -799,13 +797,12 @@ machine write_native_small(
 {
     mutable executable: [u8; REPORT_PATH_SMALL];
     mutable text: [u8; REPORT_PATH_SMALL + 512u64];
-    blocks? write_native_in(file, directory, leaf, target, windows, portable_manifest, @mutable executable[..], @mutable text[..])
+    blocks? write_native_in(file, directory, target, windows, portable_manifest, @mutable executable[..], @mutable text[..])
 }
 
 machine write_native_medium(
     file: |fs|::File,
     directory: @[u8],
-    leaf: @[u8],
     target: u8,
     windows: bool8,
     portable_manifest: @[u8]
@@ -816,13 +813,12 @@ machine write_native_medium(
 {
     mutable executable: [u8; REPORT_PATH_MEDIUM];
     mutable text: [u8; REPORT_PATH_MEDIUM + 512u64];
-    blocks? write_native_in(file, directory, leaf, target, windows, portable_manifest, @mutable executable[..], @mutable text[..])
+    blocks? write_native_in(file, directory, target, windows, portable_manifest, @mutable executable[..], @mutable text[..])
 }
 
 machine write_native_large(
     file: |fs|::File,
     directory: @[u8],
-    leaf: @[u8],
     target: u8,
     windows: bool8,
     portable_manifest: @[u8]
@@ -833,13 +829,12 @@ machine write_native_large(
 {
     mutable executable: [u8; 16896];
     mutable text: [u8; 17408];
-    blocks? write_native_in(file, directory, leaf, target, windows, portable_manifest, @mutable executable[..], @mutable text[..])
+    blocks? write_native_in(file, directory, target, windows, portable_manifest, @mutable executable[..], @mutable text[..])
 }
 
 machine write_native(
     file: |fs|::File,
     directory: @[u8],
-    leaf: @[u8],
     target: u8,
     windows: bool8,
     portable_manifest: @[u8]
@@ -848,11 +843,11 @@ machine write_native(
     blocks?
     terminates?
 {
-    let bound: u64 = directory.length +| leaf.length +| 64u64;
+    let bound: u64 = directory.length +| 64u64;
     transition {
-        bound <= REPORT_PATH_SMALL -> blocks? write_native_small(file, directory, leaf, target, windows, portable_manifest),
-        bound <= REPORT_PATH_MEDIUM -> blocks? write_native_medium(file, directory, leaf, target, windows, portable_manifest),
-        _ -> blocks? write_native_large(file, directory, leaf, target, windows, portable_manifest)
+        bound <= REPORT_PATH_SMALL -> blocks? write_native_small(file, directory, target, windows, portable_manifest),
+        bound <= REPORT_PATH_MEDIUM -> blocks? write_native_medium(file, directory, target, windows, portable_manifest),
+        _ -> blocks? write_native_large(file, directory, target, windows, portable_manifest)
     }
 }
 

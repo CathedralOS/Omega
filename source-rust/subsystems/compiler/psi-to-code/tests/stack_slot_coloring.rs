@@ -142,7 +142,7 @@ fn arm64_colors_disjoint_arrays_and_preserves_simultaneous_borrows() {
                 .arg(&directory)
                 .arg(fixtures.join(case).join("build.omg")),
         );
-        let image = directory.join("omega-program");
+        let image = directory.join(case);
         let run = checked(
             Command::new("timeout")
                 .args(["10s", "qemu-aarch64"])
@@ -288,7 +288,7 @@ fn host_x86_64_colors_large_aggregates_across_calls_and_disjoint_arms() {
             .arg(&build_dir)
             .arg(fixture.join("build.omg")),
     );
-    let image = build_dir.join("omega-program");
+    let image = build_dir.join("large_aggregates");
     let native_run = checked(&mut Command::new(&image));
     assert_eq!(native_run.stdout, psi_run.stdout);
     assert_eq!(native_run.stderr, psi_run.stderr);
@@ -348,7 +348,7 @@ fn wide_vector_pressure_emits_direct_stack_spills_and_agrees_with_psi() {
         command
     };
     checked(build().arg("--every-validator").arg(&fixture));
-    let image = scratch.path().join("omega-program");
+    let image = scratch.path().join("wide_spills");
     let assembly = checked(
         Command::new("objdump")
             .args([
