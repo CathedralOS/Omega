@@ -10,7 +10,7 @@
 // 15: `hash_and_btree_sets` (`HashSet`/`BTreeMap`/`BTreeSet`/`FxHashSet`/`IndexSet` uses)
 // 16: `lock_and_atomic_ledgers` (`RwLock`/`Mutex` uses and `Atomic*::fetch_` / `.fetch_*(`)
 // 17: `hot_dyn_dispatch` (`dyn Trait` trait-object syntax in hot pipeline crates)
-// 19: `performance_fallbacks` (banned scalar/linear fallback identifiers in compiler/interpreter/source)
+// 19: `performance_fallbacks` (scalar/linear fallbacks and silent optimization caps)
 
 use bootstrap_subset.omg as subset;
 use bytes_core.omg as byte_helpers;
@@ -377,6 +377,38 @@ machine slice_equal_ascii_ci(
     }
 }
 
+// Both scanners pass whole identifiers. Match underscore-delimited components
+// after MAX, excluding byte budgets such as the host's MAX_CAPTURE_DRAIN_BYTES.
+machine is_performance_cap(
+    word: @[u8]
+) -> bool8
+    reaches none {
+    word.length >= 9 && scan(word, 0, false)
+
+    machine scan(
+        word: @[u8],
+        start: u64,
+        after_max: bool8
+    ) -> bool8
+        requires start <= word.length
+        terminates by word.length - start
+        reaches none {
+        let end: u64 = match |byte_helpers|::find_byte_from(word, 95, start) {
+            |byte_helpers|::FindOutcome::NotFound -> word.length,
+            |byte_helpers|::FindOutcome::Found { index } -> index
+        };
+        let part: @[u8] = @word[start..end];
+        transition after_max && (slice_equal_ascii_ci(part, "capture") || slice_equal_ascii_ci(part, "reuse") || slice_equal_ascii_ci(part, "cache")) {
+            true -> !slice_equal_ascii_ci(@word[word.length -| 6..word.length], "_bytes"),
+            false ->
+                match end < word.length {
+                    false -> false,
+                    true -> scan(word, end + 1, after_max || slice_equal_ascii_ci(part, "max"))
+                }
+        }
+    }
+}
+
 public machine is_performance_fallback_ident(
     word: @[u8]
 ) -> bool8
@@ -392,7 +424,7 @@ public machine is_performance_fallback_ident(
         || slice_equal_ascii_ci(word, "unvectorized_fallback") || slice_equal_ascii_ci(word, "push_scalar_chunks") || slice_equal_ascii_ci(
         word,
         "compress_scalar_tail_chunk"
-    )
+    ) || is_performance_cap(word)
 }
 
 machine followed_by_path_sep(
@@ -892,7 +924,8 @@ public machine count_performance_fallbacks_omega(
             false -> PerfStep { next_position: position + 1, delta: 0 },
             true -> {
                 let word_end: u64 = skip_ident(source, position + 1);
-                let delta: u64 = match is_performance_fallback_ident(@source[position..word_end]) {
+                let identifier: @[u8] = @source[position..word_end];
+                let delta: u64 = match is_performance_fallback_ident(identifier) {
                     true -> 1,
                     false -> 0
                 };

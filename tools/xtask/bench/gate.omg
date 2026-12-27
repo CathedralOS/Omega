@@ -1,4 +1,7 @@
 use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
 use {omega}/language/core/float/float_operations.omg;
 use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
@@ -1539,6 +1542,708 @@ public machine evaluate_gate(
                     }
                 }
             }
+        }
+    }
+}
+
+// Product stage gate. Slots 0..10 are times, 11..14 are work counters.
+// Keep binding and admission separate until both halves have been seen.
+const MISSING: u64 = 18446744073709551615u64;
+const METRICS: u64 = 15;
+const BINDING: u64 = 15;
+const ADMISSION: u64 = 16;
+const BYTES_PER_OP: u64 = 11;
+const KERNEL: u64 = 12;
+const JOINS: u64 = 13;
+const KNOWLEDGE: u64 = 14;
+
+public data StageGate [copy] {
+    observed: [u64; 17];
+    ceilings: [u64; 15];
+    passed: bool8;
+    problem: u64;
+}
+
+machine stage_key(
+    slot: u64
+) -> @[u8]
+    reaches none {
+    transition slot {
+        0 -> "psi_02_ms",
+        1 -> "psi_03_ms",
+        2 -> "psi_04_ms",
+        3 -> "psi_05_ms",
+        4 -> "psi_06_ms",
+        5 -> "psi_07_publish_ms",
+        6 -> "native_00_01_bind_ms",
+        7 -> "native_01_exec_ms",
+        8 -> "native_02_ms",
+        9 -> "native_03_ms",
+        10 -> "native_04_ms",
+        11 -> "psi_bytes_per_op",
+        12 -> "kernel_verifications",
+        13 -> "join_prepares",
+        14 -> "max_knowledge_rows",
+        _ -> "malformed or duplicate metric"
+    }
+}
+
+machine stage_label(
+    slot: u64
+) -> @[u8]
+    reaches none {
+    transition slot {
+        0 -> "Psi 02",
+        1 -> "Psi 03",
+        2 -> "Psi 04",
+        3 -> "Psi 05",
+        4 -> "Psi 06",
+        5 -> "Product/publish",
+        6 -> "Native 00 demand",
+        7 -> "Native 01 execution",
+        8 -> "Native 02 lowering",
+        9 -> "Native 03",
+        10 -> "Native 04",
+        15 -> "Native 01 binding",
+        16 -> "Native 02 admission",
+        _ -> ""
+    }
+}
+
+machine stage_slot(
+    name: @[u8],
+    label: bool8,
+    slot: u64
+) -> u64
+    requires slot <= 17
+    terminates by 17 - slot
+    reaches none {
+    transition slot == 17 || name.length == 0 {
+        true -> MISSING,
+        false -> {
+            let matches: bool8 = match label {
+                true -> |byte_text|::bytes_equal(name, stage_label(slot)),
+                false -> slot < METRICS && |byte_text|::bytes_equal(name, stage_key(slot))
+            };
+            match matches {
+                true -> slot,
+                false -> stage_slot(name, label, slot + 1)
+            }
+        }
+    }
+}
+
+machine trimmed(
+    bytes: @[u8]
+) -> @[u8]
+    reaches none {
+    let span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(bytes);
+    @bytes[span.start..span.end]
+}
+
+machine unsigned(
+    text: @[u8]
+) -> u64
+    reaches none {
+    transition |byte_text|::parse_u64_decimal(text) {
+        |byte_text|::ParsedU64::Invalid -> MISSING,
+        |byte_text|::ParsedU64::Ok { value } -> value
+    }
+}
+
+machine stage_microseconds(
+    text: @[u8]
+) -> u64
+    reaches none {
+    let dot: u64 = |byte_text|::find_byte(text, 46, 0);
+    transition dot == 0 || (dot < text.length && (text.length - dot == 1 || text.length - dot > 4)) {
+        true -> MISSING,
+        false ->
+            match parse_decimal_scaled_u64(text, 1000) {
+                |byte_text|::ParsedU64::Invalid -> MISSING,
+                |byte_text|::ParsedU64::Ok { value } -> value
+            }
+    }
+}
+
+machine round_up(
+    total: u64,
+    units: u64
+) -> u64
+    reaches none {
+    transition units == 0 || units == MISSING || total == MISSING {
+        true -> MISSING,
+        false ->
+            total / units +| (
+                match total % units == 0 {
+                    true -> 0,
+                    false -> 1
+                }
+            )
+    }
+}
+
+// A counter belongs to its own record. Ignore lookalikes in unrelated diagnostics.
+machine counter(
+    record: @[u8],
+    key: @[u8]
+) -> u64
+    reaches none {
+    let start: u64 = |byte_text|::find_subslice(record, key, 0) +| key.length;
+    transition start >= record.length {
+        true -> MISSING,
+        false -> digits(record, start, start)
+    }
+
+    machine digits(
+        record: @[u8],
+        start: u64,
+        end: u64
+    ) -> u64
+        requires start <= end, end <= record.length
+        terminates by record.length - end
+        reaches none {
+        transition end == record.length || |byte_text|::is_ascii_whitespace(record[end]) || record[end] == 44 {
+            true -> unsigned(@record[start..end]),
+            false -> digits(record, start, end + 1)
+        }
+    }
+}
+
+machine before_unit(
+    record: @[u8],
+    unit: @[u8]
+) -> u64
+    reaches none {
+    let marker: u64 = |byte_text|::find_subslice(record, trimmed(unit), 0);
+    transition marker == record.length || marker == 0 || !|byte_text|::is_ascii_whitespace(record[marker - 1]) {
+        true -> MISSING,
+        false -> {
+            let end: u64 = |byte_text|::trim_ascii_span(@record[0..marker]).end;
+            back(record, end, end)
+        }
+    }
+
+    machine back(
+        record: @[u8],
+        start: u64,
+        end: u64
+    ) -> u64
+        requires start <= end, end <= record.length
+        terminates by start
+        reaches none {
+        transition start == 0 || |byte_text|::is_ascii_whitespace(record[start - 1]) || record[start - 1] == 40 {
+            true -> unsigned(@record[start..end]),
+            false -> back(record, start - 1, end)
+        }
+    }
+}
+
+machine product_record(
+    record: @[u8],
+    native: bool8,
+    gate: @mutable StageGate
+) -> bool8
+    reaches none {
+    let marker: u64 = |byte_text|::find_subslice(record, "Product (", 0);
+    let prefix: @[u8] = trimmed(@record[0..marker]);
+    let label_start: u64 = |byte_text|::find_subslice(record, ") / ", marker) +| 4;
+    transition label_start >= record.length || !|byte_text|::ends_with(prefix, " ms") || prefix.length < 4 {
+        true -> true,
+        false -> {
+            let colon: u64 = |byte_text|::find_byte(record, 58, label_start);
+            let name: @[u8] = @record[label_start..colon];
+            let slot: u64 = stage_slot(name, true, 0);
+            let binding: bool8 = native && slot == BINDING;
+            let publication: bool8 = !native && |byte_text|::bytes_equal(name, "Psi 07");
+            let details: @[u8] = @record[colon..record.length];
+            let ratio_ok: bool8 = match binding || publication {
+                false -> true,
+                true -> {
+                    let bytes: u64 = before_unit(details, " psi_bytes");
+                    let ops: u64 = match binding {
+                        true -> before_unit(details, " psi_ops"),
+                        false -> before_unit(details, " lowered_instructions")
+                    };
+                    let unique: bool8 = gate.observed[BYTES_PER_OP] == MISSING;
+                    gate.observed[BYTES_PER_OP] = round_up(bytes, ops);
+                    unique
+                }
+            };
+            match slot >= 17 || (!native && slot >= 6) {
+                true -> ratio_ok,
+                false -> {
+                    let micros: u64 = stage_microseconds(trimmed(@prefix[0..prefix.length - 3]));
+                    let unique: bool8 = gate.observed[slot] == MISSING;
+                    gate.observed[slot] = micros;
+                    ratio_ok && unique && micros != MISSING
+                }
+            }
+        }
+    }
+}
+
+// PowerShell wraps long records at whitespace. The separator survives on the
+// preceding line. Also accept continuations starting at a counter or an arrow.
+machine record_boundary(
+    text: @[u8],
+    origin: u64,
+    offset: u64
+) -> |byte_text|::LineBoundary
+    requires origin <= offset, offset < text.length
+    ensures origin <= result.end, result.end <= result.next, origin < result.next, result.next <= text.length
+    terminates by text.length - offset
+    reaches none {
+    let line: |byte_text|::LineBoundary = |byte_text|::line_boundary(text, offset);
+    let tail: @[u8] = @text[line.next..text.length];
+    let wrapped: bool8 = line.end > offset && (|byte_text|::is_ascii_whitespace(text[line.end - 1]) || |byte_text|::starts_with(tail, "join_prepares=")
+        || |byte_text|::starts_with(tail, "knowledge=") || |byte_text|::starts_with(tail, "-> "));
+    transition wrapped && line.next < text.length {
+        true -> record_boundary(text, origin, line.next),
+        false -> line
+    }
+}
+
+machine read_stage_log(
+    text: @[u8],
+    offset: u64,
+    native: bool8,
+    gate: @mutable StageGate
+) -> bool8
+    requires offset <= text.length
+    terminates by text.length - offset
+    reaches none {
+    transition offset == text.length {
+        true -> true,
+        false -> {
+            let line: |byte_text|::LineBoundary = record_boundary(text, offset, offset);
+            let record: @[u8] = trimmed(@text[offset..line.end]);
+            let valid: bool8 = read_record(record, native, gate);
+            match valid {
+                true -> read_stage_log(text, line.next, native, gate),
+                false -> false
+            }
+        }
+    }
+
+    machine read_record(
+        record: @[u8],
+        native: bool8,
+        gate: @mutable StageGate
+    ) -> bool8
+        reaches none {
+        transition |byte_text|::starts_with(record, "Work counters:") {
+            true -> {
+                let unique: bool8 = gate.observed[KERNEL] == MISSING && gate.observed[JOINS] == MISSING;
+                gate.observed[KERNEL] = counter(record, "kernel_verifications=");
+                gate.observed[JOINS] = counter(record, "join_prepares=");
+                unique
+            },
+            false ->
+                match |byte_text|::starts_with(record, "[psi-06 slow]") {
+                    true -> {
+                        let rows: u64 = match |byte_text|::contains_bytes(record, "knowledge=") {
+                            true -> counter(record, "knowledge="),
+                            false -> 0
+                        };
+                        match rows > gate.observed[KNOWLEDGE] {
+                            true -> {
+                                gate.observed[KNOWLEDGE] = rows;
+                            },
+                            false -> {}
+                        };
+                        rows != MISSING
+                    },
+                    false -> product_record(record, native, gate)
+                }
+        }
+    }
+}
+
+machine read_ceilings(
+    text: @[u8],
+    offset: u64,
+    gate: @mutable StageGate
+) -> bool8
+    requires offset <= text.length
+    terminates by text.length - offset
+    reaches none {
+    transition offset == text.length {
+        true -> true,
+        false -> {
+            let line: |byte_text|::LineBoundary = |byte_text|::line_boundary(text, offset);
+            let row: @[u8] = trimmed(@text[offset..line.end]);
+            let valid: bool8 = match row.length == 0 || row[0] == 35 {
+                true -> true,
+                false -> {
+                    let split: u64 = |byte_text|::find_byte(row, 61, 0);
+                    let slot: u64 = stage_slot(trimmed(@row[0..split]), false, 0);
+                    match slot < METRICS && split < row.length && gate.ceilings[slot] == MISSING {
+                        true -> {
+                            let limit: u64 = unsigned(trimmed(@row[split + 1..row.length]));
+                            gate.ceilings[slot] = limit;
+                            limit != MISSING
+                        },
+                        false -> false
+                    }
+                }
+            };
+            match valid {
+                true -> read_ceilings(text, line.next, gate),
+                false -> false
+            }
+        }
+    }
+}
+
+machine combined_ms(
+    first: u64,
+    second: u64
+) -> u64
+    reaches none {
+    round_up(first +| second, 1000)
+}
+
+public machine evaluate_stage_gate(
+    log: @[u8],
+    limits: @[u8],
+    native: bool8,
+    update: bool8
+) -> StageGate
+    reaches none {
+    mutable gate: StageGate = StageGate {
+        observed: [
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            0,
+            MISSING,
+            MISSING
+        ],
+        ceilings: [
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING,
+            MISSING
+        ],
+        passed: false,
+        problem: MISSING
+    };
+    let parsed: bool8 = read_ceilings(strip_utf8_bom(limits), 0, @mutable gate) && read_stage_log(strip_utf8_bom(log), 0, native, @mutable gate);
+    match parsed {
+        false -> gate,
+        true -> {
+            let failure: u64 = compare(@mutable gate, native, 0);
+            gate.problem = failure;
+            gate.passed = failure == METRICS;
+            match update && gate.passed {
+                true -> lower(@mutable gate, native, 0),
+                false -> {}
+            };
+            gate
+        }
+    }
+
+    machine required(
+        slot: u64,
+        native: bool8
+    ) -> bool8
+        reaches none {
+        native || slot < 6 || slot >= BYTES_PER_OP
+    }
+
+    machine compare(
+        gate: @mutable StageGate,
+        native: bool8,
+        slot: u64
+    ) -> u64
+        requires slot <= METRICS
+        terminates by METRICS - slot
+        reaches none {
+        transition slot == METRICS {
+            true -> METRICS,
+            false -> {
+                let raw: u64 = gate.observed[slot];
+                let measured: u64 = match slot {
+                    6 -> combined_ms(raw, gate.observed[BINDING]),
+                    8 -> combined_ms(raw, gate.observed[ADMISSION]),
+                    _ ->
+                        match slot < BYTES_PER_OP {
+                            true -> round_up(raw, 1000),
+                            false -> raw
+                        }
+                };
+                gate.observed[slot] = measured;
+                let limit: u64 = gate.ceilings[slot];
+                match required(slot, native) && (measured == MISSING || limit == MISSING || measured > limit) {
+                    true -> slot,
+                    false -> compare(gate, native, slot + 1)
+                }
+            }
+        }
+    }
+
+    // Only commit new values once every enabled metric has passed.
+    machine lower(
+        gate: @mutable StageGate,
+        native: bool8,
+        slot: u64
+    )
+        requires slot <= METRICS
+        terminates by METRICS - slot
+        reaches none {
+        transition slot < METRICS {
+            false -> {},
+            true -> {
+                match required(slot, native) {
+                    true -> {
+                        gate.ceilings[slot] = gate.observed[slot];
+                    },
+                    false -> {}
+                };
+                lower(gate, native, slot + 1)
+            }
+        }
+    }
+}
+
+// Windows PowerShell redirects native stderr to BOM-prefixed UTF-16LE.
+// Compact its ASCII fields in place, keeping non-ASCII text out of tokens.
+machine decode_timings(
+    bytes: @mutable [u8],
+    size: u64
+) -> u64
+    requires size <= bytes.length
+    reaches none {
+    transition size >= 2 && bytes[0] == 255 && bytes[1] == 254 {
+        false -> size,
+        true ->
+            match size % 2 == 0 {
+                true -> compact(bytes, size, 2, 0),
+                false -> 0
+            }
+    }
+
+    machine compact(
+        bytes: @mutable [u8],
+        size: u64,
+        read: u64,
+        written: u64
+    ) -> u64
+        requires written <= read, read <= size, size <= bytes.length
+        terminates by size - read
+        reaches none {
+        transition read < size && read + 1 < size && written < size {
+            false -> written,
+            true -> {
+                let value: u8 = match bytes[read + 1] == 0 && bytes[read] < 128 {
+                    true -> bytes[read],
+                    false -> 63
+                };
+                bytes[written] = value;
+                compact(bytes, size, read + 2, written + 1)
+            }
+        }
+    }
+}
+
+machine render_ceilings(
+    text: @[u8],
+    offset: u64,
+    gate: @StageGate,
+    output: |page_arena|::PageArena
+) -> |page_arena|::ArenaGrowOutcome
+    requires offset <= text.length
+    terminates by text.length - offset
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition offset == text.length {
+        true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move output },
+        false -> {
+            let line: |byte_text|::LineBoundary = |byte_text|::line_boundary(text, offset);
+            let row: @[u8] = trimmed(@text[offset..line.end]);
+            let split: u64 = |byte_text|::find_byte(row, 61, 0);
+            let slot: u64 = stage_slot(trimmed(@row[0..split]), false, 0);
+            let next: |page_arena|::ArenaGrowOutcome = match slot < METRICS {
+                false -> |page_arena|::arena_push_slice(move output, @text[offset..line.next]),
+                true -> {
+                    let prefix: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move output, stage_key(slot));
+                    let key: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move prefix, "=");
+                    let value: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_u64_checked(move key, gate.ceilings[slot]);
+                    |arithmetic|::push_arena_slice_checked(move value, @text[line.end..line.next])
+                }
+            };
+            match move next {
+                |page_arena|::ArenaGrowOutcome::Failed { arena } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move arena },
+                |page_arena|::ArenaGrowOutcome::Ready { arena } -> render_ceilings(text, line.next, gate, move arena)
+            }
+        }
+    }
+}
+
+machine print_count(
+    value: u64
+)
+    reaches |process_authority|::StandardError {
+    emit(value, 10000000000000000000u64, false)
+
+    machine emit(
+        value: u64,
+        scale: u64,
+        started: bool8
+    )
+        terminates by scale
+        reaches |process_authority|::StandardError {
+        transition scale == 0 {
+            true -> {},
+            false -> {
+                let digit: u64 = value / scale % 10;
+                let visible: bool8 = started || digit > 0 || scale == 1;
+                match visible {
+                    true -> |stderr|::ErrorConsole::write_byte((48u64 +% digit) as i32),
+                    false -> {}
+                };
+                emit(value, scale / 10, visible)
+            }
+        }
+    }
+}
+
+machine report_stage_failure(
+    gate: @StageGate
+)
+    reaches |process_authority|::StandardError {
+    let slot: u64 = gate.problem;
+    |stderr|::ErrorConsole::write("bench stage-gate: FAIL: ");
+    |stderr|::ErrorConsole::write(stage_key(slot));
+    match slot < METRICS {
+        false -> |stderr|::ErrorConsole::write_line(""),
+        true ->
+            match gate.observed[slot] == MISSING || gate.ceilings[slot] == MISSING {
+                true -> |stderr|::ErrorConsole::write_line(" missing measurement or ceiling"),
+                false -> {
+                    |stderr|::ErrorConsole::write(" measured ");
+                    print_count(gate.observed[slot]);
+                    |stderr|::ErrorConsole::write(" exceeds ");
+                    print_count(gate.ceilings[slot]);
+                    |stderr|::ErrorConsole::write_line("");
+                }
+            }
+    }
+}
+
+public machine run_stage_gate(
+    log_path: @[u8],
+    path: @[u8],
+    native: bool8,
+    update: bool8
+) -> i32
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |host_io|::read_file_exact(log_path) {
+        |host_io|::FileReadOutcome::Failed { kind as _kind } -> {
+            |stderr|::ErrorConsole::write_line("stage-gate: cannot read timings log");
+            2i32
+        },
+        |host_io|::FileReadOutcome::Ready { arena as source } -> {
+            mutable log: |page_arena|::PageArena = move source;
+            let used: u64 = log.used_bytes;
+            let size: u64 = decode_arena(@mutable log, used);
+            log.used_bytes = size;
+            let code: i32 = match blocks? |host_io|::read_file_exact(path) {
+                |host_io|::FileReadOutcome::Failed { kind as _kind } -> {
+                    |stderr|::ErrorConsole::write_line("stage-gate: cannot read ceilings file");
+                    2i32
+                },
+                |host_io|::FileReadOutcome::Ready { arena as limits } -> {
+                    let text: @[u8] = strip_utf8_bom(arena_slice(@limits));
+                    let gate: StageGate = evaluate_stage_gate(arena_slice(@log), text, native, update);
+                    let status: i32 = match gate.passed {
+                        false -> {
+                            report_stage_failure(@gate);
+                            1i32
+                        },
+                        true ->
+                            match update && !(blocks? save_ceilings(path, text, @gate)) {
+                                true -> {
+                                    |stderr|::ErrorConsole::write_line("stage-gate: cannot update ceilings");
+                                    2i32
+                                },
+                                false -> {
+                                    |console|::Console::write_line("bench stage-gate: PASS");
+                                    0i32
+                                }
+                            }
+                    };
+                    |page_arena|::arena_close(move limits);
+                    status
+                }
+            };
+            |page_arena|::arena_close(move log);
+            code
+        }
+    }
+
+    machine decode_arena(
+        log: @mutable |page_arena|::PageArena,
+        used: u64
+    ) -> u64
+        reaches none {
+        let bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable log.run);
+        let size: u64 = |page_arena|::minimum_u64(used, bytes.length);
+        decode_timings(bytes, size)
+    }
+
+    machine save_ceilings(
+        path: @[u8],
+        text: @[u8],
+        gate: @StageGate
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(text.length) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match render_ceilings(text, 0, gate, move arena) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as rendered } -> {
+                        let saved: bool8 = blocks? |host_io|::write_file_exact(path, arena_slice(@rendered));
+                        |page_arena|::arena_close(move rendered);
+                        saved
+                    }
+                }
         }
     }
 }
