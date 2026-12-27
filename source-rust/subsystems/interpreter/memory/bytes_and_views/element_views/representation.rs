@@ -916,6 +916,34 @@ impl TerminalExecution<'_> {
     }
 }
 
+impl ElementView {
+    /// Resolve a range of actual byte elements into the provider allocation.
+    /// Byte offsets cannot be applied to a view of wider elements.
+    pub(crate) fn provider_byte_range(
+        &self,
+        index: usize,
+        length: usize,
+    ) -> Result<
+        Option<(
+            arena::Handle<crate::storage_providers::ProviderStorageSlot>,
+            std::ops::Range<usize>,
+        )>,
+        TerminalInterpretError,
+    > {
+        let ElementViewBacking::Representation(view) = &self.backing else {
+            return Ok(None);
+        };
+        if !is_single_unsigned_byte_layout(&view.layout) {
+            return Ok(None);
+        }
+        let Some((allocation, offset, available)) = self.provider_byte_window()? else {
+            return Ok(None);
+        };
+        let range = provider_byte_slice_bounds(offset, available, index, length)?;
+        Ok(Some((allocation, range)))
+    }
+}
+
 impl RepresentationView {
     pub(crate) fn element_byte_region(
         &self,

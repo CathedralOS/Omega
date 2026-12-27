@@ -23,6 +23,34 @@ struct ReferenceByteRegionProjection {
 }
 
 impl ReferenceByteRegionProjection {
+    // Capturing the same provider element twice creates two fresh byte views.
+    // Compare the projected storage, retaining the access and scalar checks.
+    fn agrees_with(&self, other: &Self) -> Result<bool, TerminalInterpretError> {
+        if self == other {
+            return Ok(true);
+        }
+        let (
+            PrimitiveStorageEndpoint::RepresentationByte(left),
+            PrimitiveStorageEndpoint::RepresentationByte(right),
+        ) = (&self.region.endpoint, &other.region.endpoint)
+        else {
+            return Ok(false);
+        };
+        if self.scalar != other.scalar || left.view.access() != right.view.access() {
+            return Ok(false);
+        }
+        let Some(range) = left
+            .view
+            .provider_byte_range(left.index, self.region.byte_length)?
+        else {
+            return Ok(false);
+        };
+        Ok(right
+            .view
+            .provider_byte_range(right.index, other.region.byte_length)?
+            == Some(range))
+    }
+
     fn scalar_storage(self) -> Result<(PrimitiveStorage, ScalarType), TerminalInterpretError> {
         let (logical_scalar, stored_scalar) =
             self.scalar
@@ -171,7 +199,7 @@ impl TerminalExecution<'_> {
         >,
     ) -> Result<Option<ReferenceByteRegionProjection>, TerminalInterpretError> {
         let structural_types = self.structural_types();
-        let mut selected = None;
+        let mut selected: Option<ReferenceByteRegionProjection> = None;
         for (anchor, region) in captured {
             if view.opaque_identity != anchor.opaque_identity {
                 continue;
@@ -209,13 +237,13 @@ impl TerminalExecution<'_> {
                     .scalar
                     .map(|scalar| (scalar.logical_scalar, scalar.stored_scalar)),
             };
-            if selected
-                .as_ref()
-                .is_some_and(|previous| previous != &projected)
-            {
-                return Err(malformed());
+            if let Some(previous) = &selected {
+                if !previous.agrees_with(&projected)? {
+                    return Err(malformed());
+                }
+            } else {
+                selected = Some(projected);
             }
-            selected = Some(projected);
         }
         Ok(selected)
     }
@@ -1318,6 +1346,100 @@ mod tests {
 
         let i3_type = ScalarType::Integer(integer(IntegerSign::Signed, 3));
         assert!(decode(i3_type, 0b1100).is_err());
+    }
+
+    #[test]
+    fn independent_provider_captures_agree_only_for_the_same_bytes_and_authority() {
+        use super::{PrimitiveStorageEndpoint, ReferenceByteRegionProjection, TerminalExecution};
+        use crate::boundary::values::TerminalStructuralValue;
+        use crate::storage::element_views::ElementView;
+        use crate::storage::element_views::representation::{
+            RepresentationView, single_unsigned_byte_layout,
+        };
+        use crate::storage_providers::{ProviderStorageSlot, backing::ProviderBytes};
+        use semantic_vocabulary::{PlaceId, StructuralTypeId};
+        use terminal_psi::StructuralAccess::{MutableBorrow, SharedBorrow};
+
+        let mut execution = TerminalExecution::start_with_program(
+            crate::engine::calls::frames::tests::empty_program(),
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let mut allocate = || {
+            execution
+                .provider_storage
+                .allocations
+                .insert(ProviderStorageSlot::CoreBacking {
+                    bytes: ProviderBytes::Owned(vec![0; 16]),
+                })
+        };
+        let first = allocate();
+        let second = allocate();
+        let descriptor =
+            TerminalStructuralValue::minted(1, StructuralTypeId::new(1).unwrap(), Vec::new());
+        let capture = |allocation, index, access| {
+            let source = RepresentationView::of_provider_bytes(
+                allocation,
+                0,
+                16,
+                single_unsigned_byte_layout().unwrap(),
+            )
+            .unwrap();
+            let region = source
+                .element_byte_region(index, descriptor.clone(), access, PlaceId::new(1).unwrap())
+                .unwrap()
+                .unwrap();
+            ReferenceByteRegionProjection {
+                region,
+                scalar: None,
+            }
+        };
+        let original = capture(first, 3, MutableBorrow);
+        let mut repeat = capture(first, 3, MutableBorrow);
+        assert!(original != repeat);
+        assert!(original.agrees_with(&repeat).unwrap());
+        assert!(
+            !original
+                .agrees_with(&capture(second, 3, MutableBorrow))
+                .unwrap()
+        );
+        assert!(
+            !original
+                .agrees_with(&capture(first, 4, MutableBorrow))
+                .unwrap()
+        );
+        assert!(
+            !original
+                .agrees_with(&capture(first, 3, SharedBorrow))
+                .unwrap()
+        );
+        repeat.region.byte_length = 2;
+        assert!(original.agrees_with(&repeat).is_err());
+        repeat.region.byte_length = 1;
+        repeat.scalar = Some((ScalarType::Boolean, ScalarType::Boolean));
+        assert!(!original.agrees_with(&repeat).unwrap());
+        let PrimitiveStorageEndpoint::RepresentationByte(byte) = &original.region.endpoint else {
+            panic!("expected a provider byte");
+        };
+        let larger = ElementView::representation(
+            RepresentationView::of_provider_bytes(
+                first,
+                1,
+                7,
+                single_unsigned_byte_layout().unwrap(),
+            )
+            .unwrap(),
+            descriptor,
+            MutableBorrow,
+            PlaceId::new(2).unwrap(),
+        );
+        assert_eq!(
+            byte.view.provider_byte_range(0, 1).unwrap(),
+            larger.provider_byte_range(2, 1).unwrap()
+        );
     }
 
     #[test]
