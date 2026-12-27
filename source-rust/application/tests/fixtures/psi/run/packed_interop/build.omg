@@ -1,0 +1,23 @@
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg as exit;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use main.omg as app;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "packed_interop" };
+    let allowed: [BoundaryServiceReference; 4] = [
+        Build::service::<|process|::StandardInput>(builder),
+        Build::service::<|process|::StandardOutput>(builder),
+        Build::service::<|exit|::ProcessExit>(builder),
+        Build::service::<|vm|::OsPageMemory>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @allowed[..]);
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../../../../source/subsystems/compiler/psi/artifact/wire/codecs/packed" })
+    );
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
