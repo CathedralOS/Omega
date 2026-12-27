@@ -3,6 +3,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use results/result_fields.omg;
 use borrows/field_restoration.omg;
+use borrows/value_transfer.omg;
 use invocations/crash_conditions.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
@@ -93,12 +94,14 @@ machine check_block(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |vm|::OsPageMemory
-    requires block_slot < 4294967294u64 && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_slot < 4294967294u64 && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let block_id: u32 = (block_slot + 1u64) as u32;
     let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block_slot);
     let ibase: u64 = block.inst_start as u64;
     let icount: u64 = block.inst_count as u64;
     workspace.pending_fields.count = 0;
+    |check_workspace|::clear_partial_moves(workspace);
     |check_workspace|::clear_active_loans(workspace);
 
     match ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase {
@@ -125,7 +128,10 @@ machine check_block(
     };
     let current: |check_workspace|::Dominators = |check_workspace|::current_dominators(scratch);
     match block.terminator_kind != |lpir|::TERM_CRASH {
-        true -> |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict),
+        true -> {
+            |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict);
+            |value_transfer|::finish_partial_moves(program, block.terminator_kind, block_id, ibase +| icount, workspace, verdict);
+        },
         false -> {}
     };
     match |cverdict|::is_ok(verdict) {
@@ -183,6 +189,28 @@ machine check_block(
                     match workspace.normal_path && return_type != |lowered_types|::TYPE_NONE && return_type != |lowered_types|::TYPE_UNIT {
                         true -> {
                             |ssa|::check_ssa_use_at_terminator(block.term_val_a, block_local_slot, machine_idx, block_id, workspace, verdict);
+                            match |cverdict|::is_ok(verdict) && block.term_val_a > 0u32 && ((block.term_val_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
+                                true -> {
+                                    let ret_slot: u64 = (block.term_val_a - 1u32) as u64;
+                                    let ret_root: u32 = |check_workspace|::val_origin_local_at(workspace, ret_slot);
+                                    match ret_root != 0u32 && !|check_workspace|::val_origin_has_field_at(workspace, ret_slot) && |check_workspace|::has_partial_move(
+                                            workspace,
+                                            ret_root
+                                        ) {
+                                        true ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+                                                machine_idx,
+                                                block_id,
+                                                0u32,
+                                                ret_root
+                                            ),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
                             match |cverdict|::is_ok(verdict) && block.term_val_a > 0u32 && ((block.term_val_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
                                 true -> {
                                     let ret_val_ty: u32 = |lpir|::insts_at(program, (block.term_val_a - 1u32) as u64).type_id as u32;
@@ -344,7 +372,8 @@ machine check_block(
         reaches |vm|::OsPageMemory
         requires offset <= icount && ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase
         requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
-        terminates by icount - offset {
+        terminates by icount - offset
+    {
         transition offset < icount && |cverdict|::is_ok(verdict) {
             true -> {
                 let operation: u8 = |lpir|::insts_at(program, ibase + offset).op;
