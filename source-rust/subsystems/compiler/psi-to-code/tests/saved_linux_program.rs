@@ -9,8 +9,9 @@ use std::sync::Arc;
 use target::TargetProfile;
 use terminal_codec::CanonicalTerminalArtifact;
 
-const SAVED: &[u8] =
-    include_bytes!("fixtures/physical_publication/positive/scalar_contract_route_exit/checked.psi");
+const SAVED: &[u8] = include_bytes!(
+    "../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+);
 
 fn with_published_target<T>(
     artifact: CanonicalTerminalArtifact,
@@ -99,7 +100,7 @@ fn published_target_entry_emits_linux_image() {
     let artifact = CanonicalTerminalArtifact::from_bytes(SAVED).unwrap();
     assert_eq!(
         artifact.manifest().identity().to_string(),
-        "f303551868d2ea357f4b2372024ad9f804fe1ec4954805b8bd2a1abe9ab434cf"
+        "3dee9e1b85c69e4d37186281d52cf110452571ed843961106e6d56bcc26b154c"
     );
     let entry = artifact
         .semantic_module()

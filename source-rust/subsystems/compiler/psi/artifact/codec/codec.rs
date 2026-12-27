@@ -1215,11 +1215,11 @@ mod tests {
         assert!(closed.semantic_bytes() == received.semantic_bytes());
         assert_eq!(
             hex(&content_identity(closed.semantic_bytes())),
-            "01da2bbbc87da4b8a21d9ce314c0d451e42e02861441666525aa92bc73834d73"
+            "7e57713f23489879ba6c46c1fc8f8c6319097c69f6ee6f703f6e582ec968f46f"
         );
         assert_eq!(
             closed.identity().program_fingerprint.to_string(),
-            "6b516b2db6b097f279c24df46fc12f4d9e5938839a3797df9c6c88e8d841f707"
+            "6e92eac56cd47e73ae28d336becbee8fc580a75af97cc24e22b949cd5e0abcbf"
         );
         let debug = received
             .debug_bytes()
@@ -1239,12 +1239,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             rebuilt.manifest().identity().to_string(),
-            "b21f0a4b0fd49acc0ca9fa48796f4c40e5e310d769b38f14a6edfcfd9ddce1a6"
+            "3dee9e1b85c69e4d37186281d52cf110452571ed843961106e6d56bcc26b154c"
         );
         let encoded = rebuilt.to_bytes();
         assert_eq!(
             hex(&content_identity(&encoded)),
-            "c70ac2f30241814acae5a07180ea842122c4ed4de8d85b8557523536ec397fc8"
+            "d03d44b391b4889417f6f3508deef17c6b8bfe31b5cf059489795f4be28928e3"
         );
         assert!(encoded.as_slice() == bytes);
     }

@@ -88,7 +88,7 @@ mod tests {
     #[test]
     fn synchronization_screen_checks_default_and_component_roots() {
         let fixture_bytes = include_bytes!(
-            "../tests/fixtures/physical_publication/positive/scalar_contract_route_exit/checked.psi"
+            "../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
         let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(fixture_bytes)
             .expect("decode scalar fixture");
@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn checked_assembly_is_admitted_for_native_lowering_and_refused_for_psi() {
         let fixture_bytes = include_bytes!(
-            "../tests/fixtures/physical_publication/positive/scalar_contract_route_exit/checked.psi"
+            "../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
         let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(fixture_bytes)
             .expect("decode scalar fixture");
