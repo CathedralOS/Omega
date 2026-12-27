@@ -686,11 +686,17 @@ pub fn parse_psiart_v4(bytes: &[u8]) -> ParsedPsiArtV4 {
     }
 
     let publication_range = payload_cursor..payload_cursor + publication_len;
-    assert_eq!(
-        publication_range.end,
-        bytes.len(),
-        "publication section must reach end of PSIART v4 buffer"
+    assert!(
+        publication_range.end <= bytes.len(),
+        "publication section exceeds PSIART v4 buffer"
     );
+    if publication_range.end < bytes.len() {
+        let trailing = &bytes[publication_range.end..];
+        assert!(
+            trailing.len() >= 8 && &trailing[..8] == b"PSIALN\0\0",
+            "unexpected trailing bytes after publication section in PSIART v4 buffer"
+        );
+    }
 
     let metadata_len = u64::from_le_bytes(
         bytes[publication_range.start..publication_range.start + 8]
