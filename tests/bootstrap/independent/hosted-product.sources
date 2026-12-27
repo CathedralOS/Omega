@@ -690,9 +690,11 @@ edge	home_assignment	system	system
 edge	host_cpu	compiler_foundation	compiler_foundation
 edge	image_macho	backend_runtime_abi	backend_runtime_abi
 edge	image_macho	backend_target	backend_target
+edge	image_macho	published_object_verification	published_object_verification
 edge	image_macho	wire	wire
 edge	image_pe	backend_target	backend_target
 edge	image_pe	native_image	native_image
+edge	image_pe	published_object_verification	published_object_verification
 edge	image_pe	wire	wire
 edge	interpreter_block_bindings	psi_artifact_wire	psi_artifact_wire
 edge	interpreter_byte_sequences	compiler_psi	compiler_psi
@@ -786,6 +788,7 @@ edge	native_image_elf	backend_target	backend_target
 edge	native_image_elf	encoding_and_layout_entry_encoders	encoding_and_layout_entry_encoders
 edge	native_image_elf	native_image	native_image
 edge	native_image_elf	native_stack_demand	native_stack_demand
+edge	native_image_elf	published_object_verification	published_object_verification
 edge	native_image_elf	system	system
 edge	native_image_elf	wire	wire
 edge	native_intrinsics	compiler_foundation	compiler_foundation
@@ -2198,6 +2201,7 @@ package	psi_wire_terminator_wire	source/subsystems/compiler/psi/artifact/wire/co
 package	psi_wire_value_foundations	source/subsystems/compiler/psi/artifact/wire/foundation_validation/values/value_foundations
 package	psiart_to_admitted_input	source/subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input
 package	published_object	source/subsystems/compiler/psi-to-code/representations/object-file/published
+package	published_object_verification	source/subsystems/compiler/psi-to-code/verification/published-objects
 package	recovery_clauses_and_external	source/subsystems/package-manager/review/evidence/recovery/clauses_and_external
 package	resolve_layout_and_views	source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/resolve_layout_and_views
 package	review_evidence	source/subsystems/package-manager/review/evidence

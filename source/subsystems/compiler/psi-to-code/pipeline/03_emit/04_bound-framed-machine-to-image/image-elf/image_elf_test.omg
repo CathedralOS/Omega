@@ -13,6 +13,7 @@ use dynamic/relocation.omg as dr;
 use shared_component.omg as sc;
 use dynamic/imports.omg as imp;
 use image_elf.omg as iee;
+use {published_object_verification}/containers/obj_verify.omg as ov;
 
 public data ElfTestBufs {
     file_buf: [u8; 262144];
@@ -2611,4 +2612,83 @@ public machine test_append_elf64_local_symtab_validation(
         @valid_strtab[..],
         2u64
     ) == base);
+}
+
+public machine test_emit_static_elf_verified_in_place(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+{
+    let empty: [u8; 0] = [];
+    let x86_text: [u8; 4] = [0x90u8, 0x90u8, 0x90u8, 0xc3u8];
+    let arm_text: [u8; 4] = [0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
+    let rv_text: [u8; 4] = [0x67u8, 0x80u8, 0x00u8, 0x00u8];
+
+    // Positive twins: x86-64, AArch64, and RV64 static ELF executables pass obj_verify in-place.
+    let x86_res: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |tp|::ARCH_X86_64,
+        @x86_text[..],
+        @empty[..],
+        0u64,
+        0u64,
+        1u64
+    );
+    require_ok(x86_res.status == |se|::ELF_OK);
+    match x86_res.total_bytes <= bufs.file_buf.length {
+        true -> {
+            let x86_v: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@bufs.file_buf[0u64..x86_res.total_bytes], x86_res.total_bytes);
+            require_ok(x86_v.ok && x86_v.machine_arch == (|ov|::ELF_MACHINE_X86_64 as u32));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let arm_res: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |tp|::ARCH_AARCH64,
+        @arm_text[..],
+        @empty[..],
+        0u64,
+        0u64,
+        1u64
+    );
+    require_ok(arm_res.status == |se|::ELF_OK);
+    match arm_res.total_bytes <= bufs.file_buf.length {
+        true -> {
+            let arm_v: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@bufs.file_buf[0u64..arm_res.total_bytes], arm_res.total_bytes);
+            require_ok(arm_v.ok && arm_v.machine_arch == (|ov|::ELF_MACHINE_AARCH64 as u32));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let rv_res: |se|::StaticEmitResult = |se|::emit_riscv64_executable(@mutable bufs.file_buf[..], @rv_text[..]);
+    require_ok(rv_res.status == |se|::ELF_OK);
+    match rv_res.total_bytes <= bufs.file_buf.length {
+        true -> {
+            let rv_v: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@bufs.file_buf[0u64..rv_res.total_bytes], rv_res.total_bytes);
+            require_ok(rv_v.ok && rv_v.machine_arch == (|ov|::ELF_MACHINE_RISCV as u32));
+
+            // Negative twins: post-emission tampering fails closed in obj_verify, and invalid entry fails emission.
+            bufs.file_buf[68u64] = 7u8; // PF_R | PF_W | PF_X
+            require_ok(|ov|::verify_elf64_image(@bufs.file_buf[0u64..rv_res.total_bytes], rv_res.total_bytes).err_code == |ov|::OBJ_ERR_WX_VIOLATION);
+            bufs.file_buf[68u64] = 5u8;
+
+            require_ok(|cb|::write_u64(@mutable bufs.file_buf[..], 80u64, |se|::IMAGE_BASE + 16u64).ok);
+            require_ok(|ov|::verify_elf64_image(@bufs.file_buf[0u64..rv_res.total_bytes], rv_res.total_bytes).err_code == |ov|::OBJ_ERR_ALIGNMENT);
+            require_ok(|cb|::write_u64(@mutable bufs.file_buf[..], 80u64, |se|::IMAGE_BASE).ok);
+
+            require_ok(|cb|::write_u64(@mutable bufs.file_buf[..], 24u64, |se|::IMAGE_BASE).ok);
+            require_ok(|ov|::verify_elf64_image(@bufs.file_buf[0u64..rv_res.total_bytes], rv_res.total_bytes).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_RISCV64, @rv_text[..], @empty[..], 4u64, 0u64, 1u64).status != |se|::ELF_OK);
 }

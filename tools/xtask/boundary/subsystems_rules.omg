@@ -271,7 +271,7 @@ machine rule_allows_second_half(
             ) || |byte_buffers|::slice_equal(package_name, "native_image_elf") || |byte_buffers|::slice_equal(package_name, "backend_wasm") || |byte_buffers|::slice_equal(
                 package_name,
                 "backend_numeric_intrinsics"
-            ),
+            ) || |byte_buffers|::slice_equal(package_name, "published_object_verification"),
         25u64 ->
             |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "system") || |byte_buffers|::slice_equal(
                 package_name,

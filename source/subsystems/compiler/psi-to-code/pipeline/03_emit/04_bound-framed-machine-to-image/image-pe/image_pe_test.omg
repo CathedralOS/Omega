@@ -10,6 +10,7 @@ use unwind/records.omg as ur;
 use imports/windows_provider.omg as wp;
 use emit_pe.omg as epe;
 use image_pe.omg as pe_ep;
+use {published_object_verification}/containers/obj_verify.omg as ov;
 
 public trait ImagePeTests {
     machine run()
@@ -2643,4 +2644,112 @@ public machine test_pe_empty_text_u32_bounds_and_arm64_entry_refusals()
         @mutable pe_out[..]
     );
     require_true(x64_ok.ok && x64_ok.entry_rva == |hdr|::TEXT_RVA + 1u32);
+}
+
+public machine test_emit_pe_verified_in_place()
+    satisfies ImagePeTests::run
+    crashes? Trap
+{
+    mutable pe_out: [u8; 8192];
+    let empty_bytes: [u8; 0] = [];
+    let x64_text: [u8; 4] = [0x90u8, 0x90u8, 0x90u8, 0xc3u8];
+    let arm_text: [u8; 4] = [0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
+
+    let x64_spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
+        isa: |hdr|::PE_ISA_X86_64,
+        kind: |epe|::PE_KIND_EXECUTABLE,
+        subsystem: 3u16,
+        stack_reserve: 1048576u64,
+        entry_text_offset: 0u64,
+        bss_size: 64u64,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32,
+        export_directory_rva: 0u32,
+        export_directory_size: 0u32,
+        exception_directory_rva: 0u32,
+        exception_directory_size: 0u32
+    };
+    let x64_res: |epe|::PeEmitResult = |epe|::emit_pe_container(
+        x64_spec,
+        @x64_text[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @mutable pe_out[..]
+    );
+    require_true(x64_res.ok);
+    let x64_v: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@pe_out[0u64..x64_res.bytes_written], x64_res.bytes_written);
+    require_true(x64_v.ok && x64_v.machine_arch == (|ov|::PE_MACHINE_X86_64 as u32));
+
+    let arm_spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
+        isa: |hdr|::PE_ISA_AARCH64,
+        kind: |epe|::PE_KIND_EXECUTABLE,
+        subsystem: 3u16,
+        stack_reserve: 1048576u64,
+        entry_text_offset: 0u64,
+        bss_size: 0u64,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32,
+        export_directory_rva: 0u32,
+        export_directory_size: 0u32,
+        exception_directory_rva: 0u32,
+        exception_directory_size: 0u32
+    };
+    let arm_res: |epe|::PeEmitResult = |epe|::emit_pe_container(
+        arm_spec,
+        @arm_text[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @mutable pe_out[..]
+    );
+    require_true(arm_res.ok);
+    let arm_v: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@pe_out[0u64..arm_res.bytes_written], arm_res.bytes_written);
+    require_true(arm_v.ok && arm_v.machine_arch == (|ov|::PE_MACHINE_ARM64 as u32));
+
+    // Negative twins: post-emission tampering fails closed in obj_verify.
+    let pe_off: u64 = |cb|::u32_from_le_bytes(pe_out[60u64], pe_out[61u64], pe_out[62u64], pe_out[63u64]) as u64;
+    match pe_off >= 64u64 && pe_off <= 8192u64 - 64u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let opt_off: u64 = pe_off + 24u64;
+            let opt_size: u64 = |cb|::u16_from_le_bytes(pe_out[pe_off + 20u64], pe_out[pe_off + 21u64]) as u64;
+            let sec0_chars_off: u64 = opt_off + opt_size + 36u64;
+            match sec0_chars_off <= 8188u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let orig_chars: u32 = |cb|::u32_from_le_bytes(
+                        pe_out[sec0_chars_off],
+                        pe_out[sec0_chars_off + 1u64],
+                        pe_out[sec0_chars_off + 2u64],
+                        pe_out[sec0_chars_off + 3u64]
+                    );
+                    require_true(|cb|::write_u32(@mutable pe_out[..], sec0_chars_off, orig_chars | 0x80000000u32).ok);
+                    require_true(|ov|::verify_pe64_image(@pe_out[0u64..arm_res.bytes_written], arm_res.bytes_written).err_code == |ov|::OBJ_ERR_WX_VIOLATION);
+                    require_true(|cb|::write_u32(@mutable pe_out[..], sec0_chars_off, orig_chars).ok);
+
+                    let orig_entry: u32 = |cb|::u32_from_le_bytes(
+                        pe_out[opt_off + 16u64],
+                        pe_out[opt_off + 17u64],
+                        pe_out[opt_off + 18u64],
+                        pe_out[opt_off + 19u64]
+                    );
+                    require_true(|cb|::write_u32(@mutable pe_out[..], opt_off + 16u64, 0u32).ok);
+                    require_true(|ov|::verify_pe64_image(@pe_out[0u64..arm_res.bytes_written], arm_res.bytes_written).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+                    require_true(|cb|::write_u32(@mutable pe_out[..], opt_off + 16u64, orig_entry).ok);
+
+                    pe_out[pe_off] = 0u8;
+                    require_true(|ov|::verify_pe64_image(@pe_out[0u64..arm_res.bytes_written], arm_res.bytes_written).err_code == |ov|::OBJ_ERR_HEADER);
+                }
+            };
+        }
+    };
 }

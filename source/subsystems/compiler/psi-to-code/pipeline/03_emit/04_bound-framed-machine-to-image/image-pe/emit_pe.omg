@@ -11,6 +11,7 @@ use sections.omg as sec;
 use shared_component.omg as sc;
 use unwind/unwind.omg as unw;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {published_object_verification}/containers/obj_verify.omg;
 
 public const PE_KIND_EXECUTABLE: u8 = 0u8;
 public const PE_KIND_DLL: u8 = 1u8;
@@ -312,13 +313,17 @@ public machine emit_pe_container(
                                                 },
                                                 false -> {}
                                             };
-                                            PeEmitResult {
-                                                ok: true,
-                                                output_too_small: false,
-                                                bytes_written: file_size,
-                                                plan: plan,
-                                                layout: |sec|::final_image_layout(plan),
-                                                entry_rva: entry_rva
+                                            match |obj_verify|::verify_pe64_image(@out[0u64..file_size], file_size).ok {
+                                                true ->
+                                                    PeEmitResult {
+                                                        ok: true,
+                                                        output_too_small: false,
+                                                        bytes_written: file_size,
+                                                        plan: plan,
+                                                        layout: |sec|::final_image_layout(plan),
+                                                        entry_rva: entry_rva
+                                                    },
+                                                false -> fail_emit(plan, false)
                                             }
                                         }
                                     }
@@ -553,20 +558,24 @@ public machine emit_pe_executable_with_imports(
                                             fail_emit_with_imports(status, 0u8, emitted.output_too_small, emitted.plan)
                                         },
                                         false ->
-                                            PeEmitWithImportsResult {
-                                                ok: true,
-                                                status: PE_IMPORT_EMIT_OK,
-                                                detail_code: 0u8,
-                                                output_too_small: false,
-                                                bytes_written: emitted.bytes_written,
-                                                plan: emitted.plan,
-                                                layout: emitted.layout,
-                                                entry_rva: emitted.entry_rva,
-                                                import_directory_rva: 0u32,
-                                                import_directory_size: 0u32,
-                                                iat_rva: 0u32,
-                                                iat_size: 0u32,
-                                                library_count: 0u64
+                                            match |obj_verify|::verify_pe64_image(@out[0u64..emitted.bytes_written], emitted.bytes_written).ok {
+                                                false -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_CONTAINER, 0u8, false, emitted.plan),
+                                                true ->
+                                                    PeEmitWithImportsResult {
+                                                        ok: true,
+                                                        status: PE_IMPORT_EMIT_OK,
+                                                        detail_code: 0u8,
+                                                        output_too_small: false,
+                                                        bytes_written: emitted.bytes_written,
+                                                        plan: emitted.plan,
+                                                        layout: emitted.layout,
+                                                        entry_rva: emitted.entry_rva,
+                                                        import_directory_rva: 0u32,
+                                                        import_directory_size: 0u32,
+                                                        iat_rva: 0u32,
+                                                        iat_size: 0u32,
+                                                        library_count: 0u64
+                                                    }
                                             }
                                     }
                                 }
@@ -663,20 +672,27 @@ public machine emit_pe_executable_with_imports(
                                                                     fail_emit_with_imports(status, 0u8, emitted.output_too_small, emitted.plan)
                                                                 },
                                                                 false ->
-                                                                    PeEmitWithImportsResult {
-                                                                        ok: true,
-                                                                        status: PE_IMPORT_EMIT_OK,
-                                                                        detail_code: 0u8,
-                                                                        output_too_small: false,
-                                                                        bytes_written: emitted.bytes_written,
-                                                                        plan: emitted.plan,
-                                                                        layout: emitted.layout,
-                                                                        entry_rva: emitted.entry_rva,
-                                                                        import_directory_rva: import_table.import_directory_rva,
-                                                                        import_directory_size: import_dir_size_u32,
-                                                                        iat_rva: import_table.iat_rva,
-                                                                        iat_size: iat_size_u32,
-                                                                        library_count: import_table.library_count
+                                                                    match |obj_verify|::verify_pe64_image(
+                                                                            @out[0u64..emitted.bytes_written],
+                                                                            emitted.bytes_written
+                                                                        ).ok {
+                                                                        false -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_CONTAINER, 0u8, false, emitted.plan),
+                                                                        true ->
+                                                                            PeEmitWithImportsResult {
+                                                                                ok: true,
+                                                                                status: PE_IMPORT_EMIT_OK,
+                                                                                detail_code: 0u8,
+                                                                                output_too_small: false,
+                                                                                bytes_written: emitted.bytes_written,
+                                                                                plan: emitted.plan,
+                                                                                layout: emitted.layout,
+                                                                                entry_rva: emitted.entry_rva,
+                                                                                import_directory_rva: import_table.import_directory_rva,
+                                                                                import_directory_size: import_dir_size_u32,
+                                                                                iat_rva: import_table.iat_rva,
+                                                                                iat_size: iat_size_u32,
+                                                                                library_count: import_table.library_count
+                                                                            }
                                                                     }
                                                             }
                                                         }
@@ -1101,24 +1117,28 @@ machine finalize_pe_with_unwind(
                     fail_emit_with_unwind(status, 0u8, emitted.output_too_small, emitted.plan)
                 },
                 false ->
-                    PeEmitWithUnwindResult {
-                        base: PeEmitWithImportsResult {
-                            ok: true,
-                            status: PE_IMPORT_EMIT_OK,
-                            detail_code: 0u8,
-                            output_too_small: false,
-                            bytes_written: emitted.bytes_written,
-                            plan: emitted.plan,
-                            layout: emitted.layout,
-                            entry_rva: emitted.entry_rva,
-                            import_directory_rva: staged_imp.import_directory_rva,
-                            import_directory_size: staged_imp.import_directory_size,
-                            iat_rva: staged_imp.iat_rva,
-                            iat_size: staged_imp.iat_size,
-                            library_count: staged_imp.library_count
-                        },
-                        exception_directory_rva: staged_uw.exception_directory_rva,
-                        exception_directory_size: staged_uw.exception_directory_size
+                    match |obj_verify|::verify_pe64_image(@out[0u64..emitted.bytes_written], emitted.bytes_written).ok {
+                        false -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_CONTAINER, 0u8, false, emitted.plan),
+                        true ->
+                            PeEmitWithUnwindResult {
+                                base: PeEmitWithImportsResult {
+                                    ok: true,
+                                    status: PE_IMPORT_EMIT_OK,
+                                    detail_code: 0u8,
+                                    output_too_small: false,
+                                    bytes_written: emitted.bytes_written,
+                                    plan: emitted.plan,
+                                    layout: emitted.layout,
+                                    entry_rva: emitted.entry_rva,
+                                    import_directory_rva: staged_imp.import_directory_rva,
+                                    import_directory_size: staged_imp.import_directory_size,
+                                    iat_rva: staged_imp.iat_rva,
+                                    iat_size: staged_imp.iat_size,
+                                    library_count: staged_imp.library_count
+                                },
+                                exception_directory_rva: staged_uw.exception_directory_rva,
+                                exception_directory_size: staged_uw.exception_directory_size
+                            }
                     }
             }
         }

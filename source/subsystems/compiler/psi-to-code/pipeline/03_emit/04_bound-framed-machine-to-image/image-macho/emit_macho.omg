@@ -13,11 +13,13 @@ use dyld_linking/load_commands.omg as mlc;
 use dyld_linking/rebases.omg as mreb;
 use dyld_linking/imports.omg as mimp;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {published_object_verification}/containers/obj_verify.omg;
 
 public const EMIT_OK: u8 = 0u8;
 public const EMIT_ERR_INVALID_INPUT: u8 = 1u8;
 public const EMIT_ERR_BUFFER_TOO_SMALL: u8 = 2u8;
 public const EMIT_ERR_SIGNATURE_FAILED: u8 = 3u8;
+public const EMIT_ERR_VERIFY_FAILED: u8 = 4u8;
 
 public data SymtabSymbolInput [copy] {
     name: |mimp|::TextSpan;
@@ -719,7 +721,14 @@ public machine emit_macho_executable_image_for_platform(
                                             match sig_written == position.code_signature_size && sig_written <= sig_scratch.length {
                                                 true -> {
                                                     _ = copy_slice_at(@sig_scratch[0..sig_written], out, position.code_signature_offset);
-                                                    MachoEmitResult { status: EMIT_OK, bytes_written: file_size, plan: position }
+                                                    match |obj_verify|::verify_macho64_image(@out[0u64..file_size], file_size).ok {
+                                                        true -> MachoEmitResult { status: EMIT_OK, bytes_written: file_size, plan: position },
+                                                        false -> MachoEmitResult {
+                                                                status: EMIT_ERR_VERIFY_FAILED,
+                                                                bytes_written: 0u64,
+                                                                plan: position
+                                                            }
+                                                    }
                                                 },
                                                 false -> MachoEmitResult {
                                                         status: EMIT_ERR_SIGNATURE_FAILED,
