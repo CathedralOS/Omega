@@ -236,11 +236,13 @@ machine validate_registrar_boundary_call(
             let registrar_machine: CallbackMachineRecord = machines[registrar_index];
             let ops_start: u64 = registrar_machine.ops_start;
             let ops_len: u64 = registrar_machine.ops_len;
-            match {
-                ops_start > ops.length -> CALLBACK_ERR_LOST_REGISTRAR,
-                ops_len > ops.length - ops_start -> CALLBACK_ERR_LOST_REGISTRAR,
-                !has_boundary_call_op_iter(ops, ops_start, ops_len, registrar_operation_id, 0u64, 0u64, false) -> CALLBACK_ERR_LOST_REGISTRAR,
-                _ -> CALLBACK_OK
+            match ops_start <= ops.length && ops_len <= ops.length - ops_start {
+                false -> CALLBACK_ERR_LOST_REGISTRAR,
+                true ->
+                    match has_boundary_call_op_iter(ops, ops_start, ops_len, registrar_operation_id, 0u64, 0u64, false) {
+                        true -> CALLBACK_OK,
+                        false -> CALLBACK_ERR_LOST_REGISTRAR
+                    }
             }
         }
     }
@@ -261,10 +263,13 @@ machine validate_entry_body_declaration(
             let expected_identity: u64 = expected_callback_thunk_identity(caller_identity, occurrence.placement_index);
             let declaration_matches: bool8 = body_identity_eq(body_machine.declaration, application.body_identity);
             let drifted: bool8 = !declaration_matches || application.registrar_operation_id != occurrence.terminal_operation_id || expected_identity != occurrence.callback_thunk_identity;
-            match {
-                !body_machine.has_declaration -> CALLBACK_ERR_NO_ENTRY_DECL,
-                drifted -> CALLBACK_ERR_DRIFTED_IDENTITY,
-                _ -> CALLBACK_OK
+            match body_machine.has_declaration {
+                false -> CALLBACK_ERR_NO_ENTRY_DECL,
+                true ->
+                    match drifted {
+                        true -> CALLBACK_ERR_DRIFTED_IDENTITY,
+                        false -> CALLBACK_OK
+                    }
             }
         }
     }

@@ -146,10 +146,13 @@ machine validate_descriptor_bound_and_scratch(
                     let scratch_ok: bool8 = out_reg.origin_kind == DI_VREG_INST_SCRATCH && out_reg.scratch_instruction_id == guard_inst.instruction_id
                         && out_reg.scratch_operand == 2u16 && scratch_reg.origin_kind == DI_VREG_INST_SCRATCH && scratch_reg.scratch_instruction_id == guard_inst.instruction_id
                         && scratch_reg.scratch_operand == 3u16;
-                    match {
-                        !mat_ok -> DI_ERR_BAD_BOUND_OR_MAT,
-                        !scratch_ok -> DI_ERR_BAD_SCRATCH_ORIGINS,
-                        _ -> DI_OK
+                    match mat_ok {
+                        false -> DI_ERR_BAD_BOUND_OR_MAT,
+                        true ->
+                            match scratch_ok {
+                                true -> DI_OK,
+                                false -> DI_ERR_BAD_SCRATCH_ORIGINS
+                            }
                     }
                 }
             }

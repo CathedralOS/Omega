@@ -740,6 +740,11 @@ public machine test_calling_plans_attachment_and_physical_adapter_binding()
     let generic_arr: [|pe|::PhysicalAdapterRow; 1] = [generic_adapter_row];
     require_ok(|pe|::bind_physical_entry_adapter(|pe|::SCHEMA_HOSTED_UNIT, true, true, true, 200u32, @generic_arr[..]).verdict == |pe|::VERDICT_ADAPTER_NO_CHECKED_BODY);
 
+    mutable missing_decl_row: |pe|::PhysicalAdapterRow = good_row;
+    missing_decl_row.has_nominal_declaration = false;
+    let missing_decl_arr: [|pe|::PhysicalAdapterRow; 1] = [missing_decl_row];
+    require_ok(|pe|::bind_physical_entry_adapter(|pe|::SCHEMA_HOSTED_UNIT, true, true, true, 200u32, @missing_decl_arr[..]).verdict == |pe|::VERDICT_ADAPTER_LOST_DECLARATION);
+
     // Published entry identity validation positive and negative twins.
     let all_ids_ok: |pe|::PublishedEntryIdentityCheck = |pe|::PublishedEntryIdentityCheck {
         has_machine: true,

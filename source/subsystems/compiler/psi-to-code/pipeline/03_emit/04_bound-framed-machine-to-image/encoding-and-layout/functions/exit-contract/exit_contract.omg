@@ -344,35 +344,46 @@ machine validate_exit_row_control(
             let exit_ok: bool8 = row.byte_len > 0u64 && !row.has_branch && row.byte_len <= row.block_end && row.offset == row.block_end - row.byte_len
                 && row.eff_control == EFF_CTRL_HOSTED_EXIT && row.eff_trap == EFF_TRAP_HOSTED_EXIT_RETURNED && row.eff_stack == EFF_STACK_UNCHANGED
                 && row.eff_memory == EFF_MEM_NONE;
-            match {
-                writes_stack -> EXIT_ERR_NON_RETURN_STACK_EFFECT,
-                !exit_ok -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT,
-                _ -> EXIT_OK
+            match writes_stack {
+                true -> EXIT_ERR_NON_RETURN_STACK_EFFECT,
+                false ->
+                    match exit_ok {
+                        true -> EXIT_OK,
+                        false -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT
+                    }
             }
         },
         row.control_kind == CTRL_INTERNAL_CALL ->
-            match {
-                !has_frame || row.has_branch || row.eff_trap != EFF_TRAP_MAY_FAULT -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT,
-                !call_memory_stack_effects_match(arch, row.eff_control, row.eff_stack, row.eff_memory, false, row.has_selector_read) ->
-                    EXIT_ERR_NON_RETURN_STACK_EFFECT,
-                _ -> EXIT_OK
+            match !has_frame || row.has_branch || row.eff_trap != EFF_TRAP_MAY_FAULT {
+                true -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT,
+                false ->
+                    match call_memory_stack_effects_match(arch, row.eff_control, row.eff_stack, row.eff_memory, false, row.has_selector_read) {
+                        true -> EXIT_OK,
+                        false -> EXIT_ERR_NON_RETURN_STACK_EFFECT
+                    }
             },
         row.control_kind == CTRL_FOREIGN_CALL -> {
             let foreign_ok: bool8 = match row.is_syscall {
                 true -> row.eff_control == EFF_CTRL_SUPERVISOR_CALL && row.eff_stack == EFF_STACK_UNCHANGED && row.eff_memory == EFF_MEM_NONE,
                 false -> call_memory_stack_effects_match(arch, row.eff_control, row.eff_stack, row.eff_memory, row.has_callback_mem, false)
             };
-            match {
-                (!has_frame && !row.is_syscall) || row.has_branch || row.eff_trap != EFF_TRAP_MAY_FAULT -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT,
-                !foreign_ok -> EXIT_ERR_NON_RETURN_STACK_EFFECT,
-                _ -> EXIT_OK
+            match (!has_frame && !row.is_syscall) || row.has_branch || row.eff_trap != EFF_TRAP_MAY_FAULT {
+                true -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT,
+                false ->
+                    match foreign_ok {
+                        true -> EXIT_OK,
+                        false -> EXIT_ERR_NON_RETURN_STACK_EFFECT
+                    }
             }
         },
         row.control_kind == CTRL_ORDINARY ->
-            match {
-                writes_stack || row.eff_stack != EFF_STACK_UNCHANGED -> EXIT_ERR_NON_RETURN_STACK_EFFECT,
-                row.eff_control != EFF_CTRL_NONE -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT,
-                _ -> EXIT_OK
+            match writes_stack || row.eff_stack != EFF_STACK_UNCHANGED {
+                true -> EXIT_ERR_NON_RETURN_STACK_EFFECT,
+                false ->
+                    match row.eff_control == EFF_CTRL_NONE {
+                        true -> EXIT_OK,
+                        false -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT
+                    }
             },
         row.control_kind == CTRL_PRIVILEGED_STOP ->
             match !exact_control_privileged_exit || row.eff_control != EFF_CTRL_PRIV_STOP {
