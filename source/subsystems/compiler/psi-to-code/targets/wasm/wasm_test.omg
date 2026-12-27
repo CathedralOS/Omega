@@ -6553,3 +6553,328 @@ public machine test_v128_validation_and_live_reductions(
         }
     }
 }
+
+public machine test_emit_live_arithmetic_exposure(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable ab_functions: [|ir|::AbstractFunctionEntry; 3];
+    mutable ab_blocks: [|ir|::AbstractBlockEntry; 3];
+    mutable ab_terminators: [|ir|::AbstractTerminatorEntry; 3];
+    mutable ab_operations: [|ir|::AbstractOperationEntry; 4];
+    mutable ab_bindings: [|ir|::ScalarBinding; 1];
+    mutable ab_arguments: [u32; 3];
+    mutable ab_types: [u8; 4];
+    mutable workspace: |emit|::WasmWorkspace;
+    mutable out_bytes: [u8; 4096];
+
+    ab_types[0] = |ir|::SCALAR_TYPE_U64;
+    ab_types[1] = |ir|::SCALAR_TYPE_U64;
+    ab_types[2] = |ir|::SCALAR_TYPE_U64;
+    ab_types[3] = |ir|::SCALAR_TYPE_U64;
+
+    // fn0 (entry, machine_id=1): calls fn1(v1).
+    ab_functions[0].row.machine_id = 1u64;
+    ab_functions[0].row.entry_block_id = 1u32;
+    ab_functions[0].row.blocks_start = 0u32;
+    ab_functions[0].row.blocks_len = 1u32;
+    ab_functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, 1u32);
+    ab_functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    ab_blocks[0].row.block_id = 1u32;
+    ab_blocks[0].operations_start = 0u32;
+    ab_blocks[0].operations_len = 1u32;
+
+    // fn1 (add7, machine_id=2): c = 7u64; calls fn2(v1, c).
+    ab_functions[1].row.machine_id = 2u64;
+    ab_functions[1].row.entry_block_id = 2u32;
+    ab_functions[1].row.blocks_start = 1u32;
+    ab_functions[1].row.blocks_len = 1u32;
+    ab_functions[1].signature.scalar_params = |ir|::scalar_type_span(1u32, 1u32);
+    ab_functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    ab_blocks[1].row.block_id = 2u32;
+    ab_blocks[1].operations_start = 1u32;
+    ab_blocks[1].operations_len = 2u32;
+
+    // fn2 (add_helper, machine_id=3): a + b.
+    ab_functions[2].row.machine_id = 3u64;
+    ab_functions[2].row.entry_block_id = 3u32;
+    ab_functions[2].row.blocks_start = 2u32;
+    ab_functions[2].row.blocks_len = 1u32;
+    ab_functions[2].signature.scalar_params = |ir|::scalar_type_span(2u32, 2u32);
+    ab_functions[2].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    ab_blocks[2].row.block_id = 3u32;
+    ab_blocks[2].operations_start = 3u32;
+    ab_blocks[2].operations_len = 1u32;
+
+    ab_arguments[0] = 1u32;
+    ab_arguments[1] = 1u32;
+    ab_arguments[2] = 2u32;
+
+    ab_operations[0] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        call_target_id: 2u64,
+        arguments: |ir|::CallArgumentSpan { start: 0u32, count: 1u32 },
+        ..
+    };
+    ab_operations[1] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        immediate_magnitude: 7u64,
+        ..
+    };
+    ab_operations[2] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: 3u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        call_target_id: 3u64,
+        arguments: |ir|::CallArgumentSpan { start: 1u32, count: 2u32 },
+        ..
+    };
+    ab_operations[3] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        result_value_id: 3u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        ..
+    };
+    ab_operations[3].arithmetic.operator = |ia|::OP_ADD;
+    ab_operations[3].arithmetic.policy = |ia|::OVERFLOW_WRAPPING;
+
+    ab_terminators[0] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 2u32,
+        ..
+    };
+    ab_terminators[1] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 3u32,
+        ..
+    };
+    ab_terminators[2] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 3u32,
+        ..
+    };
+
+    mutable program: |ir|::AbstractOperationProgram;
+    program.admitted = true;
+    program.target_arch = |ir|::TARGET_ARCH_WASM;
+    program.entry_machine_id = 1u64;
+    program.function_count = 3u64;
+    program.block_count = 3u64;
+    program.operation_count = 4u64;
+    program.arguments.count = 3u64;
+    program.scalar_types.count = 4u64;
+
+    // 1. Positive twin: wrapping add in fn2 exposes through fn1 into fn0 (order-independent).
+    let exposed_mod: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Function,
+        "add7",
+        @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
+        @mutable workspace,
+        @mutable out_bytes[..]
+    );
+    require_ok(exposed_mod.status == |emit|::WASM_COMPILE_OK && exposed_mod.validator_status == |vb|::VALIDATE_OK);
+    require_ok(code_body_has_byte(@out_bytes[..], exposed_mod.wasm_byte_length, 0u64, 0x7Cu8));
+    require_ok(!code_body_has_byte(@out_bytes[..], exposed_mod.wasm_byte_length, 0u64, 0x10u8));
+    require_ok(code_body_has_byte(@out_bytes[..], exposed_mod.wasm_byte_length, 1u64, 0x7Cu8));
+    require_ok(!code_body_has_byte(@out_bytes[..], exposed_mod.wasm_byte_length, 1u64, 0x10u8));
+
+    // 2. Negative twin: exact trapping add in fn2 is NOT exposed, preserving OP_CALL (0x10) in fn0 and fn1.
+    ab_operations[3].arithmetic.policy = |ia|::OVERFLOW_EXACT;
+    let exact_mod: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Function,
+        "add7",
+        @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
+        @mutable workspace,
+        @mutable out_bytes[..]
+    );
+    require_ok(exact_mod.status == |emit|::WASM_COMPILE_OK && exact_mod.validator_status == |vb|::VALIDATE_OK);
+    require_ok(code_body_has_byte(@out_bytes[..], exact_mod.wasm_byte_length, 0u64, 0x10u8));
+    require_ok(code_body_has_byte(@out_bytes[..], exact_mod.wasm_byte_length, 1u64, 0x10u8));
+
+    machine scan_range_for_byte(
+        bytes: @[u8],
+        cursor: u64,
+        end: u64,
+        needle: u8
+    ) -> bool8
+        requires end <= bytes.length && cursor <= end
+        terminates by end - cursor {
+        transition cursor >= end {
+            true -> false,
+            false ->
+                match bytes[cursor] == needle {
+                    true -> true,
+                    false -> scan_range_for_byte(bytes, cursor + 1u64, end, needle)
+                }
+        }
+    }
+
+    machine skip_local_runs(
+        bytes: @[u8],
+        cursor: u64,
+        end: u64,
+        remaining: u64
+    ) -> u64
+        requires end <= bytes.length && cursor <= end
+        ensures result <= end
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> cursor,
+            false -> {
+                let run_len: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, cursor);
+                transition run_len.status != |leb|::CODEC_OK || run_len.next_cursor >= end {
+                    true -> end,
+                    false -> skip_local_runs(bytes, run_len.next_cursor + 1u64, end, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_target_code_body(
+        bytes: @[u8],
+        body_start: u64,
+        body_end: u64,
+        needle: u8
+    ) -> bool8
+        requires body_end <= bytes.length && body_start <= body_end {
+        let local_groups: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, body_start);
+        let groups_cursor: u64 = local_groups.next_cursor;
+        transition local_groups.status != |leb|::CODEC_OK {
+            true -> false,
+            false -> {
+                transition groups_cursor > body_end {
+                    true -> false,
+                    false -> {
+                        let code_start: u64 = skip_local_runs(bytes, groups_cursor, body_end, local_groups.value as u64);
+                        scan_range_for_byte(bytes, code_start, body_end, needle)
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_code_body(
+        bytes: @[u8],
+        cursor: u64,
+        sec_end: u64,
+        target_index: u64,
+        needle: u8
+    ) -> bool8
+        requires sec_end <= bytes.length && cursor <= sec_end
+        terminates by target_index {
+        let body_len: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, cursor);
+        let body_start: u64 = body_len.next_cursor;
+        let body_end: u64 = body_start +% (body_len.value as u64);
+        transition body_len.status != |leb|::CODEC_OK || body_start > sec_end || body_end < body_start || body_end > sec_end {
+            true -> false,
+            false -> {
+                transition target_index == 0u64 {
+                    false -> find_code_body(bytes, body_end, sec_end, target_index - 1u64, needle),
+                    true -> scan_target_code_body(bytes, body_start, body_end, needle)
+                }
+            }
+        }
+    }
+
+    machine enter_code_section(
+        bytes: @[u8],
+        sec_start: u64,
+        sec_end: u64,
+        target_index: u64,
+        needle: u8
+    ) -> bool8
+        requires sec_end <= bytes.length && sec_start <= sec_end {
+        let fn_count: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, sec_start);
+        let bodies_start: u64 = fn_count.next_cursor;
+        transition fn_count.status != |leb|::CODEC_OK || bodies_start > sec_end || target_index >= (fn_count.value as u64) {
+            true -> false,
+            false -> find_code_body(bytes, bodies_start, sec_end, target_index, needle)
+        }
+    }
+
+    machine section_end_checked(
+        cursor: u64,
+        sec_start: u64,
+        size_u64: u64,
+        total_len: u64
+    ) -> u64
+        requires cursor < total_len && sec_start <= total_len {
+        let sec_end: u64 = sec_start +% size_u64;
+        transition sec_end < sec_start || sec_end <= cursor || sec_end > total_len {
+            true -> 0u64,
+            false -> sec_end
+        }
+    }
+
+    machine find_code_section(
+        bytes: @[u8],
+        cursor: u64,
+        total_len: u64,
+        target_index: u64,
+        needle: u8
+    ) -> bool8
+        requires total_len <= bytes.length && cursor <= total_len
+        terminates by total_len - cursor {
+        transition cursor >= total_len {
+            true -> false,
+            false -> {
+                let sec_id: u8 = bytes[cursor];
+                let sec_len: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, cursor + 1u64);
+                let sec_start: u64 = sec_len.next_cursor;
+                transition sec_len.status != |leb|::CODEC_OK || sec_start > total_len {
+                    true -> false,
+                    false -> {
+                        let sec_end: u64 = section_end_checked(cursor, sec_start, sec_len.value as u64, total_len);
+                        transition sec_end <= cursor || sec_end > total_len {
+                            true -> false,
+                            false -> {
+                                transition sec_id == 10u8 {
+                                    false -> find_code_section(bytes, sec_end, total_len, target_index, needle),
+                                    true ->
+                                        match sec_start <= sec_end {
+                                            false -> false,
+                                            true -> enter_code_section(bytes, sec_start, sec_end, target_index, needle)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine code_body_has_byte(
+        bytes: @[u8],
+        total_len: u64,
+        target_index: u64,
+        needle: u8
+    ) -> bool8 {
+        transition total_len < 8u64 || total_len > bytes.length {
+            true -> false,
+            false -> find_code_section(bytes, 8u64, total_len, target_index, needle)
+        }
+    }
+}
