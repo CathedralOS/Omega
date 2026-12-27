@@ -36,7 +36,7 @@ machine select_direct_call(
     end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    requires slot < |tside|::MAX_EXPR_TYPES {
+    requires slot < 4294967295u64 {
     let symbols: u64 = resolved.symbol_count as u64;
     let used: u64 = typed.pool.args_count as u64;
     let callee: u64 = call.callee.arena_index as u64;
@@ -51,7 +51,7 @@ machine select_direct_call(
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
             |rside|::SYMBOL_NONE
         },
-        slot >= |rside|::MAX_EXPR_SYMS || callee == 0 || callee >|tside|::MAX_EXPR_TYPES || (count > 0 && first == 0) || base > tables.expressions.expression_handles.length || count > tables.expressions.expression_handles.length - base -> {
+        slot >= |rside|::MAX_EXPR_SYMS || callee == 0 || callee > tables.expressions.nodes.length || (count > 0 && first == 0) || base > tables.expressions.expression_handles.length || count > tables.expressions.expression_handles.length - base -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
             |rside|::SYMBOL_NONE
         },
@@ -127,7 +127,7 @@ machine select_direct_call(
             && typed.pool.args_count as u64 <= typed.pool.args.length
             && slot < |rside|::MAX_EXPR_SYMS
             && callee > 0
-            && callee <= |tside|::MAX_EXPR_TYPES
+            && callee <= tables.expressions.nodes.length
             && base <= tables.expressions.expression_handles.length
             && count <= tables.expressions.expression_handles.length - base {
         let cand_need: u64 = match symbols > 16u64 {
@@ -202,7 +202,7 @@ machine select_direct_call(
         requires typed.pool.args_count as u64 <= typed.pool.args.length
             && slot < |rside|::MAX_EXPR_SYMS
             && callee > 0
-            && callee <= |tside|::MAX_EXPR_TYPES
+            && callee <= tables.expressions.nodes.length
             && count <= actuals.length
             && base <= tables.expressions.expression_handles.length
             && count <= tables.expressions.expression_handles.length - base {

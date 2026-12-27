@@ -114,7 +114,7 @@ machine type_predicate_facts(
                         local_ctx,
                         @mutable pending[..],
                         typed,
-                        |work|::EXPR_WORKLIST_FUEL
+                        |work|::expression_work_budget(tables)
                     );
                     match fact {
                         |machines|::ProofFact::Membership { test } -> {
@@ -252,8 +252,11 @@ machine check_widths(
                                     true -> {
                                         match |exprs|::expr_nodes_get(@tables.expressions, bound - 1) {
                                             |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                                                (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative
-                                                    && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.is_large && |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.magnitude == 0,
+                                                (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(
+                                                    @tables.expressions,
+                                                    int_slot as u64
+                                                ).value.negative && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.is_large
+                                                    && |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.magnitude == 0,
                                             _ -> false
                                         }
                                     },

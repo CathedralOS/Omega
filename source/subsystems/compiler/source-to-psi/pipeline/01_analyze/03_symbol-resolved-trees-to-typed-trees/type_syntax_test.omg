@@ -150,7 +150,6 @@ use expressions/calls/builtin_operators.omg as builtin_ops;
 use expressions/calls/build_selections.omg as build_sel;
 use {compiler_foundation}/language-core/build_ops.omg;
 use expressions/walk/work_stack.omg as work;
-use {stage03_local_types}/local_types.omg as local_ty;
 use {stage03_undeclared_type_names}/undeclared_type_names.omg as undecl;
 
 public trait TypeSyntaxTests {
@@ -9842,41 +9841,52 @@ public machine test_reference_reborrow_compatibility_twins()
     };
 }
 
-public machine test_local_type_capacity_and_overflow_twins()
+public machine test_growing_body_scratch_and_bounds()
     satisfies PolicyBoundaryTests::run
     crashes? Trap {
-    mutable context: |work|::LocalTypeContext;
-    |work|::init_local_type_context(@mutable context);
-    require_ok(context.rows.length >= 512u64 && context.slots.length >= 512u64);
-    // Positive: machines with >64 locals (e.g. engine.omg::exec_op_payload with 133 lets) fit.
-    declare_loop(@mutable context, 1u32, 320u32);
-    require_ok(context.table.spilled && context.table.row_count == 320u64);
-    let last_sym: |local_ty|::SymbolKey = |local_ty|::SymbolKey { valid: true, arena_index: 320u32, generation: 1u32 };
-    let hit: |local_ty|::LookupTypeResult = |local_ty|::lookup_local_type_open(@context.table, @context.rows[..], @context.slots[..], last_sym);
-    require_ok(hit.found && hit.type_ref == 320u32);
+    match |tside|::typed_syntax_side_table_create() {
+        |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as initial } -> {
+            mutable typed: |tside|::TypedSyntaxSideTable = move initial;
+            mutable context: |work|::LocalTypeContext;
+            mutable stack: |work|::ExprWorkStack;
+            |work|::init_local_type_context(@mutable context);
+            fill(@mutable context, @mutable stack, @mutable typed, 600);
+            require_ok(context.binding_count == 600 && stack.len == 600 && |tside|::is_ok(@typed));
+            require_ok(|work|::lookup_binding(@context, @typed.scratch, 1).type_id == 1);
+            require_ok(|work|::lookup_binding(@context, @typed.scratch, 600).type_id == 600);
+            let items: @[|tside|::ExprWorkItem] = |dyn|::as_slice::<|tside|::ExprWorkItem>(@typed.scratch.expressions);
+            require_ok(items.length >= 600 && items[0].index == 600 && items[599].index == 1);
+            |work|::init_local_type_context(@mutable context);
+            |work|::record_local_binding(@mutable context, 1, 2, @mutable typed);
+            require_ok(|work|::lookup_binding(@context, @typed.scratch, 600).type_id == |tside|::TYPE_NONE);
+            require_ok(|work|::lookup_binding(@context, @typed.scratch, 1).type_id == 2);
+            // An unrepresentable allocation must leave the live prefix intact.
+            stack.len = 18446744073709551614u64;
+            |work|::push_expr_work(@mutable stack, |work|::WORK_EXPR_EXPAND, make_handle(1), 0, 0, @mutable typed);
+            require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CAPACITY && stack.len == 18446744073709551614u64);
+            let retained: @[|tside|::ExprWorkItem] = |dyn|::as_slice::<|tside|::ExprWorkItem>(@typed.scratch.expressions);
+            require_ok(retained.length >= 600 && retained[599].index == 1);
+            |tside|::typed_syntax_side_table_release(move typed);
+        }
+    };
 
-    // Negative twin: exhausting the local table reports LT_ERR_CAPACITY, not repeated binder.
-    declare_loop(@mutable context, 321u32, 192u32);
-    require_ok(context.table.row_count == 512u64);
-    let overflow_sym: |local_ty|::SymbolKey = |local_ty|::SymbolKey { valid: true, arena_index: 513u32, generation: 1u32 };
-    require_ok(|local_ty|::declare_block_local_open(@mutable context.table, @mutable context.rows[..], @mutable context.slots[..], overflow_sym) == |local_ty|::LT_ERR_CAPACITY);
-
-    machine declare_loop(
+    machine fill(
         context: @mutable |work|::LocalTypeContext,
-        next_sym: u32,
+        stack: @mutable |work|::ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
         remaining: u32
     )
-        requires remaining <= 512u32
-        terminates by remaining
-        crashes? Trap {
-        transition remaining == 0u32 {
-            true -> {},
-            false -> {
-                let sym: |local_ty|::SymbolKey = |local_ty|::SymbolKey { valid: true, arena_index: next_sym, generation: 1u32 };
-                require_ok(|local_ty|::declare_block_local_open(@mutable context.table, @mutable context.rows[..], @mutable context.slots[..], sym) == |local_ty|::LT_OK);
-                require_ok(|local_ty|::publish_local_type_open(@context.table, @mutable context.rows[..], @context.slots[..], sym, next_sym) == |local_ty|::LT_OK);
-                declare_loop(context, next_sym +| 1u32, remaining - 1u32)
-            }
+        terminates by remaining {
+        transition remaining > 0 {
+            true -> {
+                |work|::record_local_binding(context, remaining, remaining, typed);
+                |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, make_handle(1), 0, remaining, typed);
+                fill(context, stack, typed, remaining - 1)
+            },
+            false -> {}
         }
     }
 }
@@ -14683,7 +14693,7 @@ public machine test_policy_integer_literal_pattern_arms_twins()
                                     );
                                     |tside|::expr_types_set(@mutable typed, 0, wrapping_i64);
                                     |tside|::expr_types_set(@mutable typed, 1, |tside|::TYPE_UNTYPED_INT);
-                                    let t_ok: |work|::ExprWorkItem = |work|::ExprWorkItem {
+                                    let t_ok: |tside|::ExprWorkItem = |tside|::ExprWorkItem {
                                         kind: |work|::WORK_CHECK_DISPATCH_PATTERN,
                                         handle: make_handle(0u64),
                                         index: 0u32,
@@ -14701,7 +14711,7 @@ public machine test_policy_integer_literal_pattern_arms_twins()
 
                                     // Positive twin 2: `match` on `i64 in Wrapping` with unsuffixed `1`.
                                     |tside|::expr_types_set(@mutable typed, 1, |tside|::TYPE_UNTYPED_INT);
-                                    let m_ok: |work|::ExprWorkItem = |work|::ExprWorkItem {
+                                    let m_ok: |tside|::ExprWorkItem = |tside|::ExprWorkItem {
                                         kind: |work|::WORK_CHECK_MATCH_PATTERN,
                                         handle: make_handle(0u64),
                                         index: 0u32,
@@ -14720,7 +14730,7 @@ public machine test_policy_integer_literal_pattern_arms_twins()
                                     // Negative twin 1: `transition` on `i8 in Wrapping` with out-of-range `999`.
                                     |tside|::expr_types_set(@mutable typed, 0, wrapping_i8);
                                     |tside|::expr_types_set(@mutable typed, 2, |tside|::TYPE_UNTYPED_INT);
-                                    let t_oob: |work|::ExprWorkItem = |work|::ExprWorkItem {
+                                    let t_oob: |tside|::ExprWorkItem = |tside|::ExprWorkItem {
                                         kind: |work|::WORK_CHECK_DISPATCH_PATTERN,
                                         handle: make_handle(0u64),
                                         index: 1u32,
@@ -14740,7 +14750,7 @@ public machine test_policy_integer_literal_pattern_arms_twins()
                                     typed.refusal = |tside|::TypeRefusal { .. };
                                     |tside|::expr_types_set(@mutable typed, 0, wrapping_i64);
                                     |tside|::expr_types_set(@mutable typed, 3, |tside|::TYPE_I64);
-                                    let t_typed: |work|::ExprWorkItem = |work|::ExprWorkItem {
+                                    let t_typed: |tside|::ExprWorkItem = |tside|::ExprWorkItem {
                                         kind: |work|::WORK_CHECK_DISPATCH_PATTERN,
                                         handle: make_handle(0u64),
                                         index: 2u32,
@@ -14913,7 +14923,7 @@ public machine test_transition_unsuffixed_literal_pattern_lands_at_subject()
                                     // Positive twin: `transition` on `u64` with unsuffixed `4` lands pattern at `TYPE_U64`.
                                     |tside|::expr_types_set(@mutable typed, 0, |tside|::TYPE_U64);
                                     |tside|::expr_types_set(@mutable typed, 1, |tside|::TYPE_UNTYPED_INT);
-                                    let t_int: |work|::ExprWorkItem = |work|::ExprWorkItem {
+                                    let t_int: |tside|::ExprWorkItem = |tside|::ExprWorkItem {
                                         kind: |work|::WORK_CHECK_DISPATCH_PATTERN,
                                         handle: make_handle(0u64),
                                         index: 0u32,
@@ -14931,7 +14941,7 @@ public machine test_transition_unsuffixed_literal_pattern_lands_at_subject()
 
                                     // Negative twin: `transition` on `u64` with `true` (`TYPE_BOOL`) refuses TYPE_MISMATCH.
                                     |tside|::expr_types_set(@mutable typed, 2, |tside|::TYPE_BOOL);
-                                    let t_bad: |work|::ExprWorkItem = |work|::ExprWorkItem {
+                                    let t_bad: |tside|::ExprWorkItem = |tside|::ExprWorkItem {
                                         kind: |work|::WORK_CHECK_DISPATCH_PATTERN,
                                         handle: make_handle(0u64),
                                         index: 1u32,
@@ -15449,6 +15459,7 @@ public machine test_pinned_call_and_explicit_local_lifetimes_reject_unrelated_in
                                     local_ctx.machine_lifetime_parameters = make_span(0, 2);
                                     local_ctx.machine_parameters = make_span(0, 3);
 
+                                    |work|::record_local_binding(@mutable local_ctx, pair_sym, |tside|::TYPE_U32, @mutable typed);
                                     |finish|::record_local_binding_lifetimes(
                                         @tables.spellings,
                                         @tables,
@@ -15464,6 +15475,7 @@ public machine test_pinned_call_and_explicit_local_lifetimes_reject_unrelated_in
                                     );
                                     require_ok(|tside|::is_ok(@typed));
 
+                                    |work|::record_local_binding(@mutable local_ctx, pair_same_sym, |tside|::TYPE_U32, @mutable typed);
                                     |finish|::record_local_binding_lifetimes(
                                         @tables.spellings,
                                         @tables,
@@ -15528,6 +15540,7 @@ public machine test_pinned_call_and_explicit_local_lifetimes_reject_unrelated_in
                                     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT);
 
                                     typed.refusal = |tside|::TypeRefusal { .. };
+                                    |work|::record_local_binding(@mutable local_ctx, pair_explicit_sym, |tside|::TYPE_U32, @mutable typed);
                                     |finish|::record_local_binding_lifetimes(
                                         @tables.spellings,
                                         @tables,

@@ -1,10 +1,10 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use expressions/walk/expression_queries.omg as queries;
 use types/values/record_fields.omg as records;
 use declarations/record_casts.omg;
 use declarations/saved_subjects.omg;
 use types/type_declarations.omg;
-use {stage03_local_types}/local_types.omg as local_ty;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -15,9 +15,11 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
 // A node can be expanded and finished. Statement checks share the
 // expression worklist with the expressions they schedule.
-const EXPR_WORKLIST_CAP: u64 = 512u64;
-const EXPR_WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 3u64 + |flow|::STATEMENT_CAPACITY * 3u64 + |exprs|::MATCH_ARM_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY * 2;
-const LOCAL_TYPE_CAPACITY: u64 = 512u64;
+machine expression_work_budget(
+    tables: @|trees|::SyntaxTreeTables
+) -> u64 {
+    tables.expressions.nodes.length *| 3u64 +| tables.statements.statements.length *| 3u64 +| (tables.expressions.arm_count as u64) +| tables.statements.targets.length *| 2u64
+}
 
 const WORK_STMT: u8 = 1u8;
 const WORK_EXPR_EXPAND: u8 = 2u8;
@@ -40,32 +42,8 @@ const WORK_PATTERN_FINISH: u8 = 16;
 const WORK_STMT_SPAN: u8 = 17;
 const WORK_BLOCK_STMT_SPAN: u8 = 18;
 
-public data ExprWorkItem [copy] {
-    kind: u8;
-    handle: |rel|::PageHandle;
-    expected_type: u32;
-    expected_domain: u32;
-    // Index in the statement, arm or pattern page selected by kind.
-    // A constant finish carries the symbol whose type it publishes.
-    // A return check carries the base of a direct record cast run.
-    // Expression expansion and finish carry the selected contract embed
-    // symbol instead, only down binary operators of a machine fact.
-    index: u32;
-    // An assignment uses the target type when expanding the RHS.
-    // An exclusive loan invalidates its target when the borrow finishes.
-    write_target: |rel|::PageHandle;
-    direct_callee: u32;
-    position: u32;
-}
-
 public data ExprWorkStack {
-    items: [ExprWorkItem; EXPR_WORKLIST_CAP];
     len: u64;
-}
-
-public data LocalTypeRefEntry [copy] {
-    binding_symbol: u32;
-    type_reference: |rel|::PageHandle;
 }
 
 public data LocalTypeContext {
@@ -76,13 +54,8 @@ public data LocalTypeContext {
     in_const_declaration: bool8;
     predicate: |rel|::PageHandle;
     return_type: |rel|::PageHandle;
-    table: |local_ty|::LocalTypeTable;
-    rows: [|local_ty|::LocalTypeRow; LOCAL_TYPE_CAPACITY];
-    slots: [|local_ty|::LocalTypeSlot; LOCAL_TYPE_CAPACITY * 2u64];
-    local_type_refs: [LocalTypeRefEntry; LOCAL_TYPE_CAPACITY];
-    local_type_refs_count: u64;
+    binding_count: u64;
     local_carried_table: |tside|::LocalCarriedLifetimeTable;
-    local_carried_entries: [|tside|::LocalCarriedLifetimeEntry; LOCAL_TYPE_CAPACITY];
 }
 
 machine init_local_type_context(
@@ -94,9 +67,8 @@ machine init_local_type_context(
     context.machine_parameters = |rel|::PageHandleSpan { .. };
     context.predicate = |rel|::PageHandle { .. };
     context.return_type = |rel|::PageHandle { .. };
-    context.local_type_refs_count = 0u64;
+    context.binding_count = 0u64;
     |tside|::local_carried_lifetimes_reset(@mutable context.local_carried_table);
-    |local_ty|::local_type_table_reset(@mutable context.table, @mutable context.slots[..]);
 }
 
 machine push_expr_work(
@@ -123,9 +95,13 @@ machine push_expected_work(
         true -> {},
         false -> {
             let slot: u64 = stack.len;
-            transition slot < EXPR_WORKLIST_CAP {
+            transition slot < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<|tside|::ExprWorkItem>(
+                    @mutable typed.scratch.expressions,
+                    slot + 1u64
+                ) {
                 true -> {
-                    stack.items[slot] = ExprWorkItem {
+                    let items: @mutable [|tside|::ExprWorkItem] = |dyn|::as_mut_slice::<|tside|::ExprWorkItem>(@mutable typed.scratch.expressions);
+                    items[slot] = |tside|::ExprWorkItem {
                         kind: kind,
                         handle: handle,
                         expected_type: expected_type,
@@ -169,7 +145,7 @@ machine push_stmt_span(
 machine expression_destination(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    work: ExprWorkItem
+    work: |tside|::ExprWorkItem
 ) -> u32 {
     let callee: u32 = work.direct_callee;
     transition {
@@ -192,7 +168,7 @@ machine expression_destination(
 machine argument_dispatch(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    work: ExprWorkItem,
+    work: |tside|::ExprWorkItem,
     expected: u32
 ) -> u32 {
     let callee: u32 = work.direct_callee;
@@ -247,10 +223,11 @@ machine push_expr_handle_span(
             true -> {
                 let next: u64 = stack.len;
                 push_expr_work(stack, WORK_EXPR_EXPAND, |exprs|::expr_expression_handles_get(@tables.expressions, base + offset), 0u32, 0u32, typed);
-                match direct_callee != 0 && next < stack.len && next < stack.items.length {
+                let items: @mutable [|tside|::ExprWorkItem] = |dyn|::as_mut_slice::<|tside|::ExprWorkItem>(@mutable typed.scratch.expressions);
+                match direct_callee != 0 && next < stack.len && next < items.length {
                     true -> {
-                        stack.items[next].direct_callee = direct_callee;
-                        stack.items[next].position = offset as u32;
+                        items[next].direct_callee = direct_callee;
+                        items[next].position = offset as u32;
                     },
                     false -> {}
                 };
@@ -570,7 +547,7 @@ machine push_dispatch_children(
 // there are slots on the expression worklist.
 machine expand_dispatch_arm(
     tables: @|trees|::SyntaxTreeTables,
-    work: ExprWorkItem,
+    work: |tside|::ExprWorkItem,
     machine_symbol: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -594,5 +571,63 @@ machine expand_dispatch_arm(
                 }
             }
         }
+    }
+}
+
+// A stale symbol position after reset is a miss unless its row is live and
+// still names that symbol. This keeps reset constant time without an epoch.
+machine binding_position(
+    context: @LocalTypeContext,
+    scratch: @|tside|::TypingScratch,
+    symbol: u32
+) -> u64 {
+    let positions: @[u32] = |dyn|::as_slice::<u32>(@scratch.positions);
+    let rows: @[|tside|::LocalBinding] = |dyn|::as_slice::<|tside|::LocalBinding>(@scratch.bindings);
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= positions.length {
+        false -> context.binding_count,
+        true -> {
+            let index: u64 = positions[id - 1] as u64;
+            match index < context.binding_count && index < rows.length && rows[index].symbol == symbol {
+                true -> index,
+                false -> context.binding_count
+            }
+        }
+    }
+}
+
+machine lookup_binding(
+    context: @LocalTypeContext,
+    scratch: @|tside|::TypingScratch,
+    symbol: u32
+) -> |tside|::LocalBinding {
+    let index: u64 = binding_position(context, scratch, symbol);
+    let rows: @[|tside|::LocalBinding] = |dyn|::as_slice::<|tside|::LocalBinding>(@scratch.bindings);
+    match index < context.binding_count && index < rows.length {
+        true -> rows[index],
+        false -> |tside|::LocalBinding { .. }
+    }
+}
+
+machine record_local_binding(
+    context: @mutable LocalTypeContext,
+    symbol: u32,
+    type_id: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = context.binding_count;
+    let id: u64 = symbol as u64;
+    transition {
+        symbol == |rside|::SYMBOL_NONE || type_id == |tside|::TYPE_NONE || !|tside|::is_ok(typed) -> {},
+        binding_position(context, @typed.scratch, symbol) < index -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, symbol, 0),
+        id > 0 && index < |rside|::MAX_SYMBOLS && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.scratch.positions, id) && |dyn|::ensure_len_zeroed_in_place::<|tside|::LocalBinding>(@mutable typed.scratch.bindings, index + 1) -> {
+            let positions: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.scratch.positions);
+            let rows: @mutable [|tside|::LocalBinding] = |dyn|::as_mut_slice::<|tside|::LocalBinding>(@mutable typed.scratch.bindings);
+            rows[index] = |tside|::LocalBinding { symbol: symbol, type_id: type_id, .. };
+            positions[id - 1] = index as u32;
+            context.binding_count = index + 1;
+            typed.metrics.local_bindings_indexed = |type_declarations|::increment_metric_u32(typed.metrics.local_bindings_indexed);
+        },
+        _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, symbol, 0)
     }
 }

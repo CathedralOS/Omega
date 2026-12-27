@@ -88,7 +88,7 @@ machine record_expression_result(
     node: |exprs|::ExpressionNode,
     computed: u32
 )
-    requires slot < |tside|::MAX_EXPR_TYPES {
+    requires slot < 4294967295u64 {
     |tside|::expr_types_set(typed, slot, computed);
     match computed != |tside|::TYPE_NONE {
         true -> {
@@ -161,7 +161,7 @@ machine finish_expression_type(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
-    work: |work|::ExprWorkItem,
+    work: |tside|::ExprWorkItem,
     local_ctx: @|work|::LocalTypeContext,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
@@ -172,7 +172,7 @@ machine finish_expression_type(
         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |tside|::MAX_EXPR_TYPES {
+            transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < typed.expr_types.length {
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                 true -> {
                     let span_start: u64 = |exprs|::expr_spans_get(@tables.expressions, slot).span.start as u64;
@@ -265,15 +265,10 @@ machine finish_expression_type(
                                 |rside|::result_owner_get(resolved, slot) != 0 ->
                                     |tside|::type_data_c(@typed.pool, |type_declarations|::get_sym_type(typed, |rside|::result_owner_get(resolved, slot))),
                                 sym == |rside|::SYMBOL_NONE -> |tside|::TYPE_NONE,
-                                sym_kind == |rside|::KIND_LOCAL && local_ctx.table.row_count > 0u64 -> {
-                                    let local_lookup: |local_ty|::LookupTypeResult = |local_ty|::lookup_local_type_open(
-                                        @local_ctx.table,
-                                        @local_ctx.rows[..],
-                                        @local_ctx.slots[..],
-                                        |local_ty|::SymbolKey { valid: true, arena_index: sym, generation: 1u32 }
-                                    );
-                                    match local_lookup.found {
-                                        true -> local_lookup.type_ref,
+                                sym_kind == |rside|::KIND_LOCAL && local_ctx.binding_count > 0u64 -> {
+                                    let local_type: u32 = |work|::lookup_binding(local_ctx, @typed.scratch, sym).type_id;
+                                    match local_type != |tside|::TYPE_NONE {
+                                        true -> local_type,
                                         false -> |type_declarations|::get_sym_type(typed, sym)
                                     }
                                 },
@@ -2124,26 +2119,6 @@ machine resolve_callee_signature_info(
     }
 }
 
-machine find_local_type_ref(
-    local_ctx: @|work|::LocalTypeContext,
-    binding_symbol: u32
-) -> |rel|::PageHandle {
-    scan(@local_ctx.local_type_refs[..], local_ctx.local_type_refs_count, binding_symbol)
-
-    machine scan(
-        entries: @[|work|::LocalTypeRefEntry],
-        remaining: u64,
-        target_symbol: u32
-    ) -> |rel|::PageHandle
-        terminates by remaining {
-        transition {
-            remaining == 0u64 || remaining > entries.length -> |rel|::PageHandle { .. },
-            entries[remaining - 1u64].binding_symbol == target_symbol -> entries[remaining - 1u64].type_reference,
-            _ -> scan(entries, remaining - 1u64, target_symbol)
-        }
-    }
-}
-
 machine copy_binding_ordinals(
     entries: @[|tside|::LocalCarriedLifetimeEntry],
     count: u64,
@@ -2573,7 +2548,7 @@ machine collect_expression_carried_lifetimes(
                                                     false -> |rel|::PageHandle { .. }
                                                 }
                                             },
-                                            false -> find_local_type_ref(local_ctx, binding_sym)
+                                            false -> |work|::lookup_binding(local_ctx, @typed.scratch, binding_sym).reference
                                         };
                                         match explicit_ref.arena_index != 0u32 {
                                             true ->
@@ -2590,7 +2565,7 @@ machine collect_expression_carried_lifetimes(
                                         match out.count == before_count && kind != |rside|::KIND_PARAMETER {
                                             true -> {
                                                 copy_binding_ordinals(
-                                                    @local_ctx.local_carried_entries[..],
+                                                    |dyn|::as_slice::<|tside|::LocalCarriedLifetimeEntry>(@typed.scratch.carried),
                                                     local_ctx.local_carried_table.count,
                                                     binding_sym,
                                                     0u64,
@@ -2775,21 +2750,20 @@ machine record_local_binding_lifetimes(
         true -> {},
         false -> {
             let effective_ref: |rel|::PageHandle = match is_assignment {
-                true -> find_local_type_ref(local_ctx, local_sym),
+                true -> |work|::lookup_binding(local_ctx, @typed.scratch, local_sym).reference,
                 false -> type_reference
             };
             match !is_assignment && type_reference.arena_index != 0u32 {
-                true ->
-                    match local_ctx.local_type_refs_count < local_ctx.local_type_refs.length {
+                true -> {
+                    let index: u64 = |work|::binding_position(local_ctx, @typed.scratch, local_sym);
+                    let rows: @mutable [|tside|::LocalBinding] = |dyn|::as_mut_slice::<|tside|::LocalBinding>(@mutable typed.scratch.bindings);
+                    match index < local_ctx.binding_count && index < rows.length {
                         true -> {
-                            local_ctx.local_type_refs[local_ctx.local_type_refs_count] = |work|::LocalTypeRefEntry {
-                                binding_symbol: local_sym,
-                                type_reference: type_reference
-                            };
-                            local_ctx.local_type_refs_count = local_ctx.local_type_refs_count + 1u64;
+                            rows[index].reference = type_reference;
                         },
-                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, local_sym, 0u32)
-                    },
+                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, local_sym, 0)
+                    }
+                },
                 false -> {}
             };
             mutable carried: LifetimeScratch<u32> = lifetime_list::<u32>();
@@ -2821,12 +2795,20 @@ machine record_local_binding_lifetimes(
         transition entry_index >= carried.count || entry_index >= entries.length || !|tside|::is_ok(typed) {
             true -> {},
             false -> {
-                let status: u8 = |tside|::local_carried_lifetimes_record(
-                    @mutable local_ctx.local_carried_table,
-                    @mutable local_ctx.local_carried_entries[..],
-                    local_sym,
-                    entries[entry_index]
-                );
+                let count: u64 = local_ctx.local_carried_table.count;
+                let status: u8 = match count < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<|tside|::LocalCarriedLifetimeEntry>(
+                        @mutable typed.scratch.carried,
+                        count + 1
+                    ) {
+                    false -> |tside|::CARRIED_LIFETIME_CAPACITY,
+                    true ->
+                        |tside|::local_carried_lifetimes_record(
+                            @mutable local_ctx.local_carried_table,
+                            |dyn|::as_mut_slice::<|tside|::LocalCarriedLifetimeEntry>(@mutable typed.scratch.carried),
+                            local_sym,
+                            entries[entry_index]
+                        )
+                };
                 match status == |tside|::CARRIED_LIFETIME_OK {
                     true -> append_carried(local_ctx, local_sym, carried, entry_index + 1u64, typed),
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, local_sym, 0u32)

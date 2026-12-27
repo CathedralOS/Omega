@@ -1446,7 +1446,123 @@ public machine is_sealed_primitive(
     |primitives|::lookup_sealed_primitive(@typed.sealed_primitives, symbol).found
 }
 
+// The typing driver reuses these buffers across declarations. Only the active
+// prefixes belong to the current walk. No scratch row is part of a saved page.
+public data ExprWorkItem [copy] {
+    kind: u8;
+    handle: |rel|::PageHandle;
+    expected_type: u32;
+    expected_domain: u32;
+    // Index in the statement, arm or pattern page selected by kind.
+    // A constant finish carries the symbol whose type it publishes.
+    // A return check carries the base of a direct record cast run.
+    // Expression expansion and finish carry the selected contract embed
+    // symbol instead, only down binary operators of a machine fact.
+    index: u32;
+    // An assignment uses the target type when expanding the RHS.
+    // An exclusive loan invalidates its target when the borrow finishes.
+    write_target: |rel|::PageHandle;
+    direct_callee: u32;
+    position: u32;
+}
+
+public data MachineBodyItem [copy] {
+    machine_slot: u32;
+    machine_sym: u32;
+}
+
+public data LocalBinding [copy] {
+    symbol: u32;
+    type_id: u32;
+    reference: |rel|::PageHandle;
+}
+
+public data TypingScratch [linear] {
+    expressions: |dyn|::DynamicBuffer<ExprWorkItem>;
+    machines: |dyn|::DynamicBuffer<MachineBodyItem>;
+    bindings: |dyn|::DynamicBuffer<LocalBinding>;
+    positions: |dyn|::DynamicBuffer<u32>;
+    carried: |dyn|::DynamicBuffer<LocalCarriedLifetimeEntry>;
+}
+
+data ScratchOutcome {
+    case Ok(value: TypingScratch);
+    case Failed;
+}
+
+machine create_scratch(
+) -> ScratchOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<ExprWorkItem>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            ScratchOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as expressions } -> {
+            transition |dyn|::allocate::<MachineBodyItem>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<ExprWorkItem>(move expressions);
+                    ScratchOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as machines } -> {
+                    transition |dyn|::allocate::<LocalBinding>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<MachineBodyItem>(move machines);
+                            |dyn|::release::<ExprWorkItem>(move expressions);
+                            ScratchOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as bindings } -> {
+                            transition |dyn|::allocate::<u32>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<LocalBinding>(move bindings);
+                                    |dyn|::release::<MachineBodyItem>(move machines);
+                                    |dyn|::release::<ExprWorkItem>(move expressions);
+                                    ScratchOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as positions } -> {
+                                    transition |dyn|::allocate::<LocalCarriedLifetimeEntry>(0u64) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u32>(move positions);
+                                            |dyn|::release::<LocalBinding>(move bindings);
+                                            |dyn|::release::<MachineBodyItem>(move machines);
+                                            |dyn|::release::<ExprWorkItem>(move expressions);
+                                            ScratchOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as carried } -> {
+                                            ScratchOutcome::Ok {
+                                                value: TypingScratch {
+                                                    expressions: move expressions,
+                                                    machines: move machines,
+                                                    bindings: move bindings,
+                                                    positions: move positions,
+                                                    carried: move carried
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine release_scratch(
+    value: TypingScratch
+)
+    reaches |vm|::OsPageMemory {
+    let { expressions, machines, bindings, positions, carried } = move value;
+    |dyn|::release::<LocalCarriedLifetimeEntry>(move carried);
+    |dyn|::release::<u32>(move positions);
+    |dyn|::release::<LocalBinding>(move bindings);
+    |dyn|::release::<MachineBodyItem>(move machines);
+    |dyn|::release::<ExprWorkItem>(move expressions);
+}
+
 public data TypedSyntaxSideTable [linear] {
+    scratch: TypingScratch;
     // Rows the active page can write. Unknown covers every row.
     expression_extent: |symbols|::ExpressionExtent;
     syntax_extent: |symbols|::SyntaxExtent;
@@ -3684,16 +3800,38 @@ machine create_tside_halves(
                     type_pool_release(move pool);
                     TypedSyntaxSideTableCreateOutcome::Failed
                 },
-                TsideHalfBCreateOutcome::Ok { half as half_b } ->
-                    TypedSyntaxSideTableCreateOutcome::Ok {
-                        typed: assemble_tside(move pool, move selected_fields, move boundary_types, move selection_names, move half_a, move half_b)
+                TsideHalfBCreateOutcome::Ok { half as half_b } -> {
+                    transition create_scratch() {
+                        ScratchOutcome::Failed -> {
+                            tsidehalfb_release(move half_b);
+                            tsidehalfa_release(move half_a);
+                            |symbols|::name_pool_release(move selection_names);
+                            boundarytypes_release(move boundary_types);
+                            fieldselection_release(move selected_fields);
+                            type_pool_release(move pool);
+                            TypedSyntaxSideTableCreateOutcome::Failed
+                        },
+                        ScratchOutcome::Ok { value as scratch } ->
+                            TypedSyntaxSideTableCreateOutcome::Ok {
+                                typed: assemble_tside(
+                                    move scratch,
+                                    move pool,
+                                    move selected_fields,
+                                    move boundary_types,
+                                    move selection_names,
+                                    move half_a,
+                                    move half_b
+                                )
+                            }
                     }
+                }
             }
         }
     }
 }
 
 machine assemble_tside(
+    scratch: TypingScratch,
     pool: TypePool,
     selected_fields: FieldSelection,
     boundary_types: BoundaryTypes,
@@ -3778,6 +3916,7 @@ machine assemble_tside(
     } = move tsidecolgroup6;
     let { boundary_applications } = move tsidecolgroup7;
     TypedSyntaxSideTable {
+        scratch: move scratch,
         pool: move pool,
         selected_fields: move selected_fields,
         boundary_types: move boundary_types,
@@ -3841,6 +3980,7 @@ public machine typed_syntax_side_table_release(
 )
     reaches |vm|::OsPageMemory {
     let {
+        scratch,
         pool,
         selected_fields,
         boundary_types,
@@ -3897,6 +4037,7 @@ public machine typed_syntax_side_table_release(
         boundary_applications,
         ..
     } = move typed;
+    release_scratch(move scratch);
     |dyn|::release::<BoundaryApplication>(move boundary_applications);
     |dyn|::release::<FieldApplication>(move field_applications);
     |dyn|::release::<DomainIndex>(move domain_indices);
@@ -10020,8 +10161,7 @@ public machine init_for_symbols(
     count: u64
 )
     reaches |vm|::OsPageMemory {
-    _ = ensure_type_buckets(@mutable typed.pool);
-    _ = ensure_typed_buckets(typed);
+    let buckets_ready: bool8 = ensure_type_buckets(@mutable typed.pool) && ensure_typed_buckets(typed);
     match typed.initialized {
         true -> clear_symbol_rows(typed, typed.symbol_limit),
         false -> {}
@@ -10034,7 +10174,7 @@ public machine init_for_symbols(
         true -> typed.symbol_limit,
         false -> 256u64
     };
-    _ = ensure_symbol_len(typed, initial_symbol_rows);
+    let symbols_ready: bool8 = ensure_symbol_len(typed, initial_symbol_rows);
     typed.projection = ProjectionSymbols { .. };
     typed.sealed_primitives = |primitives|::SealedPrimitiveTable { .. };
     typed.intrinsic_decls = |primitives|::CoreIntrinsicDecls { .. };
@@ -10127,6 +10267,11 @@ public machine init_for_symbols(
         }
     };
 
+    match !buckets_ready || !symbols_ready || typed.pool.count != 17u32 {
+        true -> record_refusal(typed, TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+        false -> {}
+    };
+
     machine replay_builtin_types(
         pool: @mutable TypePool,
         epoch_hi: u64,
@@ -10193,40 +10338,21 @@ public machine begin_page(
     extent: |symbols|::SyntaxExtent
 )
     reaches |vm|::OsPageMemory {
-    typed.expression_extent = match expressions <= MAX_EXPR_TYPES {
+    let ready: bool8 = ensure_expr_len(typed, expressions) && match extent {
+        |symbols|::SyntaxExtent::Rows { rows } ->
+            ensure_static_len(typed, rows.static_arguments) && ensure_type_ref_len(typed, rows.type_references) && ensure_fact_len(typed, rows.facts),
+        |symbols|::SyntaxExtent::Unknown -> true
+    };
+    match ready {
         true -> {
-            _ = ensure_expr_len(typed, expressions);
-            |symbols|::ExpressionExtent::Rows { count: expressions }
+            typed.expression_extent = |symbols|::ExpressionExtent::Rows { count: expressions };
+            typed.syntax_extent = extent;
         },
-        false -> |symbols|::ExpressionExtent::Unknown
+        false -> {
+            forget_page(typed);
+            record_refusal(typed, TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0);
+        }
     };
-    match extent {
-        |symbols|::SyntaxExtent::Rows { rows } -> {
-            _ = ensure_static_len(
-                typed,
-                match rows.static_arguments <= |values|::STATIC_ARGUMENT_CAPACITY {
-                    true -> rows.static_arguments,
-                    false -> |values|::STATIC_ARGUMENT_CAPACITY
-                }
-            );
-            _ = ensure_type_ref_len(
-                typed,
-                match rows.type_references <= MAX_TYPE_REF_TYPES {
-                    true -> rows.type_references,
-                    false -> MAX_TYPE_REF_TYPES
-                }
-            );
-            _ = ensure_fact_len(
-                typed,
-                match rows.facts <= 4294967294u64 {
-                    true -> rows.facts,
-                    false -> 4294967294u64
-                }
-            );
-        },
-        |symbols|::SyntaxExtent::Unknown -> {}
-    };
-    typed.syntax_extent = extent;
 }
 
 // Anything that writes these columns without a known page calls this first.

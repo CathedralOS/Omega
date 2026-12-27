@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // Stage 03 checks declaration bodies against the signatures in the shared typed side table.
 // The batch driver enters here. The worklist schedules statements and finishes expressions.
@@ -228,7 +229,7 @@ machine intern_erased_field_refs(
 }
 
 // Reusable per-file typing scratch so checking many machines, constants,
-// domains, and measures avoids allocating and zeroing 41 KiB work stacks per item.
+// domains, and measures reuses the work buffers owned by the typed side table.
 public data TypeScratch {
     stack: |work|::ExprWorkStack;
     locals: |work|::LocalTypeContext;
@@ -445,7 +446,7 @@ machine type_declaration_expression(
     let expected: u32 = |type_declarations|::get_sym_type(typed, constant);
     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, term, expected, 0u32, typed);
     mutable pending: [PendingConstant; 0];
-    |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, @mutable pending[..], typed, |work|::EXPR_WORKLIST_FUEL);
+    |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, @mutable pending[..], typed, |work|::expression_work_budget(tables));
 }
 
 // Infer open declarations before checking bodies that can refer to them.
@@ -521,7 +522,7 @@ public machine infer_unannotated_types_in_cohort(
                             locals,
                             pending,
                             typed,
-                            |work|::EXPR_WORKLIST_FUEL + |exprs|::EXPRESSION_CAPACITY
+                            |work|::expression_work_budget(tables) +| tables.expressions.nodes.length
                         );
                     },
                     false -> {}
@@ -655,7 +656,7 @@ public machine type_machine_body_reusing(
                 @mutable scratch.stack,
                 @mutable scratch.locals,
                 typed,
-                |type_declarations|::TYPE_WORKLIST_FUEL
+                tables.nested_machines.items.length
             );
         }
     }
@@ -808,7 +809,17 @@ public machine type_machine_body_reusing(
         local_ctx.machine_parameters = declaration.parameters;
         local_ctx.return_type = declaration.return_type;
         mutable pending: [PendingConstant; 0];
-        |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, @mutable pending[..], typed, |work|::EXPR_WORKLIST_FUEL);
+        |driver|::drain_expr_worklist(
+            source,
+            tables,
+            resolved,
+            parameters,
+            stack,
+            local_ctx,
+            @mutable pending[..],
+            typed,
+            |work|::expression_work_budget(tables)
+        );
         match !|tside|::is_ok(typed) {
             true -> {
                 typed.refusal.body_symbol = machine_sym;
@@ -831,13 +842,18 @@ public machine type_machine_body_reusing(
     )
         terminates by fuel {
         transition fuel == 0u64 || body_stack.len == 0u64 || !|tside|::is_ok(typed) {
-            true -> {},
+            true ->
+                match body_stack.len != 0 && |tside|::is_ok(typed) {
+                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    false -> {}
+                },
             false -> {
                 let top_idx: u64 = body_stack.len - 1u64;
                 body_stack.len = top_idx;
-                match top_idx < |type_declarations|::TYPE_WORKLIST_CAP {
+                let items: @[|tside|::MachineBodyItem] = |dyn|::as_slice::<|tside|::MachineBodyItem>(@typed.scratch.machines);
+                match top_idx < items.length {
                     true -> {
-                        let item: |type_declarations|::MachineBodyItem = body_stack.items[top_idx];
+                        let item: |tside|::MachineBodyItem = items[top_idx];
                         let mslot: u64 = item.machine_slot as u64;
                         match mslot < tables.nested_machines.items.length {
                             true -> {
@@ -850,7 +866,7 @@ public machine type_machine_body_reusing(
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                         };
                     },
-                    false -> {}
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                 };
                 drain_nested_bodies(source, tables, resolved, parameters, clauses, body_stack, stack, local_ctx, typed, fuel - 1u64)
             }

@@ -359,6 +359,6 @@ public machine test_borrowed_record_collection_members()
         };
         let handle: |rel|::PageHandle = |exprs|::insert_member(@mutable tables.expressions, 1, location, member);
         let parameters: [|machines|::StateParameterNode; 0] = [];
-        |finish|::finish_expression_type(@tables.spellings, tables, resolved, @parameters[..], |work|::ExprWorkItem { handle: handle,.. }, context, typed);
+        |finish|::finish_expression_type(@tables.spellings, tables, resolved, @parameters[..], |tside|::ExprWorkItem { handle: handle,.. }, context, typed);
     }
 }

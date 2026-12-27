@@ -29,9 +29,6 @@ use types/values/build_prelude_types.omg as build_prelude;
 use types/checks/type_packages_and_borrows.omg as pkg_bor;
 use types/values/implementation_values.omg;
 
-public const TYPE_WORKLIST_CAP: u64 = 256u64;
-public const TYPE_WORKLIST_FUEL: u64 = (|types|::TYPE_NODE_CAPACITY + |exprs|::STATIC_ARGUMENT_CAPACITY) * 2u64;
-
 const TYPE_PHASE_EXPAND: u8 = 0u8;
 const TYPE_PHASE_FINISH: u8 = 1u8;
 const STATIC_EXPAND: u8 = 2u8;
@@ -47,13 +44,7 @@ data TypeWorkStack [linear] {
     len: u64;
 }
 
-public data MachineBodyItem [copy] {
-    machine_slot: u32;
-    machine_sym: u32;
-}
-
 public data MachineBodyStack {
-    items: [MachineBodyItem; TYPE_WORKLIST_CAP];
     len: u64;
 }
 
@@ -476,7 +467,7 @@ machine get_type_ref_type(
         true -> |tside|::TYPE_NONE,
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            transition slot < |tside|::MAX_TYPE_REF_TYPES {
+            transition slot < typed.type_ref_types.length {
                 true -> |tside|::type_ref_types_get(typed, slot),
                 false -> |tside|::TYPE_NONE
             }
@@ -1232,7 +1223,7 @@ machine lower_static_type(
 ) {
     let index: u64 = work.handle.arena_index as u64;
     transition {
-        index == 0 || index >(tables.expressions.static_count as u64) || index > |exprs|::STATIC_ARGUMENT_CAPACITY ->
+        index == 0 || index >(tables.expressions.static_count as u64) || index > tables.expressions.static_arguments.length ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         |tside|::static_types_get(typed, index - 1) != |tside|::TYPE_NONE -> {},
         _ -> {
@@ -1662,7 +1653,7 @@ machine resolve_or_lower_atomic_child(
                 true -> |tside|::TYPE_NONE,
                 false -> {
                     let child_slot: u64 = (handle.arena_index - 1u32) as u64;
-                    transition child_slot < tables.type_references.count && child_slot < tables.type_references.nodes.length && child_slot < |tside|::MAX_TYPE_REF_TYPES {
+                    transition child_slot < tables.type_references.count && child_slot < tables.type_references.nodes.length && child_slot < typed.type_ref_types.length {
                         false -> |tside|::TYPE_NONE,
                         true -> {
                             let lowered: u32 = try_lower_atomic_type_ref(tables, resolved, child_slot, typed);
@@ -1696,7 +1687,7 @@ machine resolve_or_lower_referee(
                 true -> |tside|::TYPE_NONE,
                 false -> {
                     let child_slot: u64 = (handle.arena_index - 1u32) as u64;
-                    transition child_slot < tables.type_references.count && child_slot < tables.type_references.nodes.length && child_slot < |tside|::MAX_TYPE_REF_TYPES {
+                    transition child_slot < tables.type_references.count && child_slot < tables.type_references.nodes.length && child_slot < typed.type_ref_types.length {
                         false -> |tside|::TYPE_NONE,
                         true ->
                             match |types|::tref_nodes_get(@tables.type_references, child_slot) {
@@ -1772,13 +1763,17 @@ machine try_lower_reference(
     transition {
         owner != 0 -> |tside|::TYPE_NONE,
         handle.arena_index == 0u32 -> |tside|::TYPE_UNIT,
+        tables.type_references.count > typed.type_ref_types.length && !|tside|::ensure_type_ref_len(typed, tables.type_references.count) -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0);
+            |tside|::TYPE_NONE
+        },
         _ -> {
             let existing: u32 = get_type_ref_type(typed, handle);
             transition existing != |tside|::TYPE_NONE {
                 true -> existing,
                 false -> {
                     let slot: u64 = (handle.arena_index - 1u32) as u64;
-                    let fast: u32 = match slot < tables.type_references.count && slot < tables.type_references.nodes.length && slot < |tside|::MAX_TYPE_REF_TYPES
+                    let fast: u32 = match slot < tables.type_references.count && slot < tables.type_references.nodes.length && slot < typed.type_ref_types.length
                             && |tside|::is_ok(typed) {
                         true -> try_lower_leaf_type_ref(tables, resolved, slot, typed),
                         false -> |tside|::TYPE_NONE
@@ -1822,10 +1817,7 @@ machine lower_type_worklist(
     stack: @mutable TypeWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    let needed_refs: u64 = match tables.type_references.count <= |tside|::MAX_TYPE_REF_TYPES {
-        true -> tables.type_references.count,
-        false -> |tside|::MAX_TYPE_REF_TYPES
-    };
+    let needed_refs: u64 = tables.type_references.count;
     transition |tside|::ensure_type_ref_len(typed, needed_refs) {
         false -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
@@ -1850,12 +1842,12 @@ machine lower_type_worklist(
         transition owner != 0u32 {
             true -> {
                 type_arguments(tables, arguments, STATIC_EXPAND, stack, typed);
-                drain(tables, resolved, siblings, stack, typed, TYPE_WORKLIST_FUEL);
+                drain(tables, resolved, siblings, stack, typed, (tables.type_references.nodes.length +| tables.expressions.static_arguments.length) *| 2u64);
                 instance_type(tables, resolved, owner, arguments, STATIC_FINISH, stack, typed)
             },
             false -> {
                 push_type_work(stack, TYPE_PHASE_EXPAND, handle, typed);
-                drain(tables, resolved, siblings, stack, typed, TYPE_WORKLIST_FUEL);
+                drain(tables, resolved, siblings, stack, typed, (tables.type_references.nodes.length +| tables.expressions.static_arguments.length) *| 2u64);
                 get_type_ref_type(typed, handle)
             }
         }
@@ -1890,7 +1882,7 @@ machine lower_type_worklist(
                             work.handle.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                             _ -> {
                                 let slot: u64 = (work.handle.arena_index - 1u32) as u64;
-                                match slot < tables.type_references.count && slot < tables.type_references.nodes.length && slot < |tside|::MAX_TYPE_REF_TYPES {
+                                match slot < tables.type_references.count && slot < tables.type_references.nodes.length && slot < typed.type_ref_types.length {
                                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                                     true -> {
                                         match {
@@ -4213,7 +4205,7 @@ public machine type_nested_signatures(
             mutable stack: MachineBodyStack;
             stack.len = 0u64;
             enqueue_nested_machines(tables, resolved, declaration.nested_machines, machine_sym, @mutable stack, typed);
-            drain_nested_sigs(tables, resolved, parameters, @mutable stack, typed, TYPE_WORKLIST_FUEL)
+            drain_nested_sigs(tables, resolved, parameters, @mutable stack, typed, tables.nested_machines.items.length)
         }
     }
 
@@ -4227,13 +4219,18 @@ public machine type_nested_signatures(
     )
         terminates by fuel {
         transition fuel == 0u64 || stack.len == 0u64 || !|tside|::is_ok(typed) {
-            true -> {},
+            true ->
+                match stack.len != 0 && |tside|::is_ok(typed) {
+                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    false -> {}
+                },
             false -> {
                 let top_idx: u64 = stack.len - 1u64;
                 stack.len = top_idx;
-                match top_idx < TYPE_WORKLIST_CAP {
+                let items: @[|tside|::MachineBodyItem] = |dyn|::as_slice::<|tside|::MachineBodyItem>(@typed.scratch.machines);
+                match top_idx < items.length {
                     true -> {
-                        let item: MachineBodyItem = stack.items[top_idx];
+                        let item: |tside|::MachineBodyItem = items[top_idx];
                         let mslot: u64 = item.machine_slot as u64;
                         match mslot < tables.nested_machines.items.length {
                             true -> {
@@ -4244,7 +4241,7 @@ public machine type_nested_signatures(
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                         };
                     },
-                    false -> {}
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                 };
                 drain_nested_sigs(tables, resolved, parameters, stack, typed, fuel - 1u64)
             }
@@ -4295,9 +4292,13 @@ public machine enqueue_nested_machines(
                 match found_sym != |rside|::SYMBOL_NONE {
                     true -> {
                         let index: u64 = stack.len;
-                        match index < TYPE_WORKLIST_CAP {
+                        match index < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<|tside|::MachineBodyItem>(
+                                @mutable typed.scratch.machines,
+                                index + 1
+                            ) {
                             true -> {
-                                stack.items[index] = MachineBodyItem { machine_slot: mslot, machine_sym: found_sym };
+                                let items: @mutable [|tside|::MachineBodyItem] = |dyn|::as_mut_slice::<|tside|::MachineBodyItem>(@mutable typed.scratch.machines);
+                                items[index] = |tside|::MachineBodyItem { machine_slot: mslot, machine_sym: found_sym };
                                 stack.len = index + 1u64;
                             },
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)

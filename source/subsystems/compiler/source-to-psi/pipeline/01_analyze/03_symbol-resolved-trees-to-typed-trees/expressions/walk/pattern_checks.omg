@@ -25,7 +25,7 @@ machine check_pattern(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
-    work: |work|::ExprWorkItem,
+    work: |tside|::ExprWorkItem,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let terminal: bool8 = work.kind == |work|::WORK_CHECK_DISPATCH_PATTERN;

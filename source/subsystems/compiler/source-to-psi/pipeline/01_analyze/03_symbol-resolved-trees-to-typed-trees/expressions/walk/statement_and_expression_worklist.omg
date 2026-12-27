@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use types/domains/domain_bindings_and_casts.omg as domains;
 use expressions/walk/expression_queries.omg as queries;
@@ -83,7 +84,7 @@ machine record_leaf_type(
     meaning_kind: u8,
     result_route: u8
 )
-    requires slot < |tside|::MAX_EXPR_TYPES {
+    requires slot < 4294967295u64 {
     |tside|::expr_types_set(typed, slot, computed);
     |tside|::expr_meaning_kinds_set(typed, slot, meaning_kind);
     |tside|::expr_result_routes_set(typed, slot, result_route);
@@ -107,7 +108,7 @@ machine try_finish_leaf_type(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let index: u64 = handle.arena_index as u64;
-    transition index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > |tside|::MAX_EXPR_TYPES {
+    transition index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length {
         true -> |tside|::TYPE_NONE,
         false -> {
             let slot: u64 = index - 1u64;
@@ -144,22 +145,7 @@ machine try_finish_leaf_type(
                                     let sym_ty: u32 = |type_declarations|::get_sym_type(typed, sym);
                                     match sym_ty != |tside|::TYPE_NONE {
                                         true -> sym_ty,
-                                        false ->
-                                            match local_ctx.table.row_count > 0u64 {
-                                                true -> {
-                                                    let hit: |local_ty|::LookupTypeResult = |local_ty|::lookup_local_type_open(
-                                                        @local_ctx.table,
-                                                        @local_ctx.rows[..],
-                                                        @local_ctx.slots[..],
-                                                        |local_ty|::SymbolKey { valid: true, arena_index: sym, generation: 1u32 }
-                                                    );
-                                                    match hit.found {
-                                                        true -> hit.type_ref,
-                                                        false -> |tside|::TYPE_NONE
-                                                    }
-                                                },
-                                                false -> |tside|::TYPE_NONE
-                                            }
+                                        false -> |work|::lookup_binding(local_ctx, @typed.scratch, sym).type_id
                                     }
                                 },
                                 _ -> |tside|::TYPE_NONE
@@ -274,7 +260,7 @@ machine expand_expression(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    item: |work|::ExprWorkItem,
+    item: |tside|::ExprWorkItem,
     local_ctx: @|work|::LocalTypeContext,
     pending: @mutable [|entry|::PendingConstant],
     stack: @mutable |work|::ExprWorkStack,
@@ -283,7 +269,7 @@ machine expand_expression(
     let machine_symbol: u32 = local_ctx.machine_symbol;
     let index: u64 = item.handle.arena_index as u64;
     transition {
-        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > |tside|::MAX_EXPR_TYPES ->
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
             // Expression nodes, symbols and call routes share the same slot.
@@ -401,9 +387,10 @@ machine expand_expression(
                                 ) {
                                 true -> {
                                     // Type the loan against the current record before retiring its identity.
-                                    match finish_slot < stack.len && finish_slot < stack.items.length {
+                                    let items: @mutable [|tside|::ExprWorkItem] = |dyn|::as_mut_slice::<|tside|::ExprWorkItem>(@mutable typed.scratch.expressions);
+                                    match finish_slot < stack.len && finish_slot < items.length {
                                         true -> {
-                                            stack.items[finish_slot].write_target = expression.target;
+                                            items[finish_slot].write_target = expression.target;
                                         },
                                         false -> {}
                                     };
@@ -445,12 +432,12 @@ machine expand_expression(
                                 false -> 0u32
                             };
                             let r_slot: u64 = (expression.right.arena_index -| 1u32) as u64;
-                            match expression.right.arena_index == 0u32 || r_slot >= |tside|::MAX_EXPR_TYPES || |tside|::expr_types_get(typed, r_slot) == |tside|::TYPE_NONE {
+                            match expression.right.arena_index == 0u32 || r_slot >= typed.expr_types.length || |tside|::expr_types_get(typed, r_slot) == |tside|::TYPE_NONE {
                                 true -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.right, right_expected, item.index, typed),
                                 false -> {}
                             };
                             let l_slot: u64 = (expression.left.arena_index -| 1u32) as u64;
-                            match expression.left.arena_index == 0u32 || l_slot >= |tside|::MAX_EXPR_TYPES || |tside|::expr_types_get(typed, l_slot) == |tside|::TYPE_NONE {
+                            match expression.left.arena_index == 0u32 || l_slot >= typed.expr_types.length || |tside|::expr_types_get(typed, l_slot) == |tside|::TYPE_NONE {
                                 true -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.left, left_expected, item.index, typed),
                                 false -> {}
                             };
@@ -685,10 +672,11 @@ machine drain_expr_worklist(
         false -> {
             let top_idx: u64 = stack.len - 1u64;
             stack.len = top_idx;
-            match top_idx < |work|::EXPR_WORKLIST_CAP {
+            let items: @[|tside|::ExprWorkItem] = |dyn|::as_slice::<|tside|::ExprWorkItem>(@typed.scratch.expressions);
+            match top_idx < items.length {
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
                 true -> {
-                    let work: |work|::ExprWorkItem = stack.items[top_idx];
+                    let work: |tside|::ExprWorkItem = items[top_idx];
                     match {
                         work.kind == |work|::WORK_EXPR_EXPAND -> expand_expression(source, tables, resolved, work, local_ctx, pending, stack, typed),
                         work.kind == |work|::WORK_EXPR_FINISH -> {
@@ -856,7 +844,7 @@ machine drain_expr_worklist(
                                                                                 value.name.source_span.span,
                                                                                 typed
                                                                             );
-                                                                            record_local_binding(local_ctx, local_sym, ann_ty, typed);
+                                                                            |work|::record_local_binding(local_ctx, local_sym, ann_ty, typed);
                                                                         }
                                                                     };
                                                                 }
@@ -870,9 +858,10 @@ machine drain_expr_worklist(
                                                             |work|::push_expr_work(stack, |work|::WORK_CHECK_ASSIGN, work.handle, 0u32, 0u32, typed);
                                                             let rhs: u64 = stack.len;
                                                             |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, value.value, 0u32, 0u32, typed);
-                                                            match rhs < stack.len && rhs < stack.items.length {
+                                                            let items: @mutable [|tside|::ExprWorkItem] = |dyn|::as_mut_slice::<|tside|::ExprWorkItem>(@mutable typed.scratch.expressions);
+                                                            match rhs < stack.len && rhs < items.length {
                                                                 true -> {
-                                                                    stack.items[rhs].write_target = value.target;
+                                                                    items[rhs].write_target = value.target;
                                                                 },
                                                                 false -> {}
                                                             };
@@ -1026,7 +1015,7 @@ machine drain_expr_worklist(
                                         false -> |tside|::TypeEvidence::Local
                                     };
                                     |domains|::check_binding_domain(source, tables, resolved, local_sym, work.handle, destination, typed);
-                                    record_local_binding(local_ctx, local_sym, final_ty, typed);
+                                    |work|::record_local_binding(local_ctx, local_sym, final_ty, typed);
                                     record_local_stmt_lifetimes(
                                         source,
                                         tables,
@@ -1177,9 +1166,10 @@ machine drain_expr_worklist(
             };
             // A failure in a call argument still belongs to the initializer
             // being checked. Consult the pending work only on failure.
-            match !|tside|::is_ok(typed) && top_idx < stack.items.length {
+            let pending_items: @[|tside|::ExprWorkItem] = |dyn|::as_slice::<|tside|::ExprWorkItem>(@typed.scratch.expressions);
+            match !|tside|::is_ok(typed) && top_idx < pending_items.length {
                 true -> {
-                    typed.refusal.binding_symbol = enclosing_binding(resolved, stack, top_idx + 1);
+                    typed.refusal.binding_symbol = enclosing_binding(resolved, pending_items, top_idx + 1);
                 },
                 false -> {}
             };
@@ -1189,64 +1179,15 @@ machine drain_expr_worklist(
 
     machine enclosing_binding(
         resolved: @|rside|::ResolvedSyntaxSideTable,
-        stack: @|work|::ExprWorkStack,
+        stack: @[|tside|::ExprWorkItem],
         remaining: u64
     ) -> u32
-        requires remaining <= stack.items.length
+        requires remaining <= stack.length
         terminates by remaining {
         transition {
             remaining == 0 -> 0,
-            stack.items[remaining - 1].kind == |work|::WORK_CHECK_LOCAL -> |rside|::local_symbol(resolved, stack.items[remaining - 1].index as u64),
+            stack[remaining - 1].kind == |work|::WORK_CHECK_LOCAL -> |rside|::local_symbol(resolved, stack[remaining - 1].index as u64),
             _ -> enclosing_binding(resolved, stack, remaining - 1)
-        }
-    }
-
-    machine record_local_binding(
-        local_ctx: @mutable |work|::LocalTypeContext,
-        local_sym: u32,
-        local_type: u32,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    ) {
-        transition local_sym == |rside|::SYMBOL_NONE || local_type == |tside|::TYPE_NONE || !|tside|::is_ok(typed) {
-            true -> {},
-            false -> {
-                let sym_key: |local_ty|::SymbolKey = |local_ty|::SymbolKey { valid: true, arena_index: local_sym, generation: 1u32 };
-                let decl_status: u8 = |local_ty|::declare_block_local_open(
-                    @mutable local_ctx.table,
-                    @mutable local_ctx.rows[..],
-                    @mutable local_ctx.slots[..],
-                    sym_key
-                );
-                match decl_status {
-                    |local_ty|::LT_OK -> {
-                        let pub_status: u8 = |local_ty|::publish_local_type_open(
-                            @local_ctx.table,
-                            @mutable local_ctx.rows[..],
-                            @local_ctx.slots[..],
-                            sym_key,
-                            local_type
-                        );
-                        match pub_status {
-                            |local_ty|::LT_OK -> {
-                                typed.metrics.local_bindings_indexed = |type_declarations|::increment_metric_u32(typed.metrics.local_bindings_indexed);
-                            },
-                            |local_ty|::LT_ERR_CAPACITY ->
-                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, local_sym, pub_status as u32),
-                            |local_ty|::LT_ERR_REPEATED_BINDER ->
-                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, pub_status as u32),
-                            |local_ty|::LT_ERR_UNDECLARED_BINDER ->
-                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, pub_status as u32),
-                            _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, pub_status as u32)
-                        };
-                    },
-                    |local_ty|::LT_ERR_CAPACITY -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, local_sym, decl_status as u32),
-                    |local_ty|::LT_ERR_REPEATED_BINDER ->
-                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, decl_status as u32),
-                    |local_ty|::LT_ERR_UNDECLARED_BINDER ->
-                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, decl_status as u32),
-                    _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, decl_status as u32)
-                };
-            }
         }
     }
 }
@@ -1341,7 +1282,7 @@ machine decode_type_work_kind(
 
 machine step_stmt_span(
     handles: @[|rel|::PageHandle],
-    work: |work|::ExprWorkItem,
+    work: |tside|::ExprWorkItem,
     span_kind: u8,
     stack: @mutable |work|::ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable

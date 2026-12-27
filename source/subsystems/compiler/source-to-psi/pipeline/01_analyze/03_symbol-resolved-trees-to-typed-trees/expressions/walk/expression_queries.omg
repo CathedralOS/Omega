@@ -211,7 +211,7 @@ machine get_expr_type(
         true -> |tside|::TYPE_NONE,
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            transition slot < |tside|::MAX_EXPR_TYPES {
+            transition slot < typed.expr_types.length {
                 true -> |tside|::expr_types_get(typed, slot),
                 false -> |tside|::TYPE_NONE
             }
