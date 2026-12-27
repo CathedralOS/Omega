@@ -409,10 +409,7 @@ machine bignum_divmod_small(
 ) -> u32
     requires divisor > 0 {
     let d64: u64 = divisor as u64;
-    transition d64 > 0 && d64 <= 4294967295 {
-        true -> loop_(dividend, d64, quotient, 8, 0),
-        _ -> (0)
-    }
+    loop_(dividend, d64, quotient, 8, 0)
 
     machine loop_(
         dividend: @Bignum,

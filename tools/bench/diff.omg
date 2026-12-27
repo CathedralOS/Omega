@@ -1257,11 +1257,6 @@ public machine run_diff(
             false -> |text|::buf_push_bytes(buffer, "ok\n")
         };
         let count: u64 = buffer.len;
-        transition count <= |text|::TEXT_BUF_CAP {
-            true -> {
-                |console|::Console::write(@buffer.bytes[0..count]);
-            },
-            false -> {}
-        }
+        |console|::Console::write(@buffer.bytes[0..count]);
     }
 }
