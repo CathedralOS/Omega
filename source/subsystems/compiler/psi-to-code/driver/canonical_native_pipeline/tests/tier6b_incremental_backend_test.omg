@@ -20,7 +20,7 @@ public data Tier6bTestBufs {
     ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     ad_args: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     ad_ev_idx: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
     ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
     ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
     ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
@@ -41,7 +41,8 @@ public data Tier6bTestFn = machine(bufs: @mutable Tier6bTestBufs) reaches |vm|::
 
 public machine with_tier6b_bufs<const Test: Tier6bTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |vm_pages|::allocate_zeroed::<Tier6bTestBufs>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             crash Trap;
@@ -75,7 +76,8 @@ machine require_ok(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -101,7 +103,8 @@ machine bytes32_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
+        terminates by 32u64 - index
+    {
         transition index >= 32u64 {
             true -> true,
             false ->
@@ -118,7 +121,8 @@ machine image_sha256(
     image: @[u8],
     byte_length: u64
 ) -> [u8; 32]
-    crashes? Trap {
+    crashes? Trap
+{
     match byte_length <= image.length {
         true -> |de|::dde_content(enc, "omega-tier6b-test-image-sha\0", @image[..byte_length]),
         false -> {
@@ -178,7 +182,8 @@ machine seed_24_machine_program(
 )
     requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
         && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+{
     input.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
     input.entry_machine_id = 1u64;
     input.entry = |abstract_ir|::EntryInput::Declared {
@@ -241,7 +246,8 @@ machine seed_24_machine_program(
             && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
             && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
             && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        terminates by TEST_MACHINES - index {
+        terminates by TEST_MACHINES - index
+    {
         transition index >= TEST_MACHINES {
             true -> {},
             false -> {
@@ -355,7 +361,8 @@ machine copy_snap(
     index: u64
 )
     requires index <= byte_length && byte_length <= source.length && byte_length <= destination.length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     transition index >= byte_length {
         true -> {},
         false -> {
@@ -370,7 +377,8 @@ public machine test_tier6b_cold_compile(
 )
     satisfies Tier6bIncrementalBackendTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
     let opts: |selections|::OptimizationSelections = all_opts();
     let comp_a: [u8; 32] = compiler_id(0x11u8);
@@ -418,7 +426,8 @@ public machine test_tier6b_reuse_all(
 )
     satisfies Tier6bIncrementalBackendTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
     let opts: |selections|::OptimizationSelections = all_opts();
     let comp_a: [u8; 32] = compiler_id(0x11u8);
@@ -492,7 +501,8 @@ public machine test_tier6b_leaf_edit_skips_95_pct(
 )
     satisfies Tier6bIncrementalBackendTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
     let opts: |selections|::OptimizationSelections = all_opts();
     let comp_a: [u8; 32] = compiler_id(0x11u8);
@@ -603,7 +613,8 @@ public machine test_tier6b_fail_closed_twins(
 )
     satisfies Tier6bIncrementalBackendTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
     let opts: |selections|::OptimizationSelections = all_opts();
     let comp_a: [u8; 32] = compiler_id(0x11u8);
