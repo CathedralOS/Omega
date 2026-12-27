@@ -335,6 +335,12 @@ fn policy_review_is_closed_under_direct_calls_and_cannot_enter_callbacks() {
         module.machines[3].blocks[0].operations = vec![operation.clone()].into();
         assert!(package_policies(&module).is_err());
     }
+    operation.kind = OperationKind::EstablishPrimitiveLocal {
+        value: semantic_vocabulary::ValueId::new(1).unwrap(),
+        range_obligation: None,
+    };
+    module.machines[3].blocks[0].operations = vec![operation.clone()].into();
+    assert_eq!(package_policies(&module).unwrap(), vec![root]);
     operation.kind = OperationKind::WriteOnlyPrimitiveStore {
         destination: semantic_vocabulary::PlaceId::new(1).unwrap(),
         path: Vec::new(),

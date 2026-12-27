@@ -456,6 +456,7 @@ fn policy_operation(kind: &OperationKind) -> bool {
                 | CallStructural { .. }
                 | CallStructuralWithScalarArguments { .. }
                 | EstablishByteSequenceLiteral { .. }
+                | EstablishPrimitiveLocal { .. }
                 | EstablishRecord { .. }
                 | EstablishReference { .. }
                 | EstablishScalarCase { .. }
