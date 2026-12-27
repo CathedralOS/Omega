@@ -505,25 +505,29 @@ fn closed_policy_wire_bytes() -> &'static [u8] {
 }
 
 fn complete_policy_commitment_single(bytes: &[u8], row: &TerminalAuthorityPolicyRow) -> [u8; 32] {
-    let mut hasher = DomainDigestEncoder::new(POLICY_COMMITMENT_DOMAIN);
-    hasher.raw(&TERMINAL_AUTHORITY_POLICY_VERSION.to_be_bytes());
-    hasher.raw(&(CLOSED_POLICY_ROW_COUNT + PARAMETERIZED_POLICY_FAMILY_COUNT + 1).to_be_bytes());
-    hasher.raw(closed_policy_wire_bytes());
-    encode_mechanism_bytes(&mut hasher, bytes);
-    encode_disposition(&mut hasher, &row.disposition);
-    hasher.finish()
+    complete_policy_commitment(1, std::iter::once((bytes, row)))
 }
 
 fn complete_policy_commitment_with_keys(
     explicit_rows: &[(Vec<u8>, TerminalAuthorityPolicyRow)],
 ) -> [u8; 32] {
+    complete_policy_commitment(
+        u32::try_from(explicit_rows.len()).expect("policy row count fits u32"),
+        explicit_rows
+            .iter()
+            .map(|(bytes, row)| (bytes.as_slice(), row)),
+    )
+}
+
+fn complete_policy_commitment<'a>(
+    explicit_count: u32,
+    explicit_rows: impl IntoIterator<Item = (&'a [u8], &'a TerminalAuthorityPolicyRow)>,
+) -> [u8; 32] {
     let mut hasher = DomainDigestEncoder::new(POLICY_COMMITMENT_DOMAIN);
     hasher.raw(&TERMINAL_AUTHORITY_POLICY_VERSION.to_be_bytes());
     hasher.raw(
-        &(CLOSED_POLICY_ROW_COUNT
-            + PARAMETERIZED_POLICY_FAMILY_COUNT
-            + u32::try_from(explicit_rows.len()).expect("policy row count fits u32"))
-        .to_be_bytes(),
+        &(CLOSED_POLICY_ROW_COUNT + PARAMETERIZED_POLICY_FAMILY_COUNT + explicit_count)
+            .to_be_bytes(),
     );
     hasher.raw(closed_policy_wire_bytes());
     for (bytes, row) in explicit_rows {
@@ -601,11 +605,12 @@ fn worker_operations_have_no_host_authority_of_their_own() {
 
 #[test]
 fn with_reviewed_operations_preserves_receiver_and_first_seen_precedence_past_threshold() {
+    use TerminalAuthorityClass as C;
     use terminal_authority_receipts::{
         CheckedSyscallArgumentContractIdentity, SyscallTerminalMechanismIdentity,
     };
 
-    let syscall_row = |number: u32, classes: &[TerminalAuthorityClass]| {
+    let syscall_row = |number: u32, classes: &[C]| {
         TerminalAuthorityPolicyRow::new(
             TerminalMechanismIdentity::Syscall(SyscallTerminalMechanismIdentity::new(
                 target::TargetProfile::LinuxX64,
@@ -615,84 +620,60 @@ fn with_reviewed_operations_preserves_receiver_and_first_seen_precedence_past_th
             TerminalAuthorityDisposition::from_classes(classes.iter().copied()),
         )
     };
+    let check = |policy: &TerminalAuthorityPolicy, number, expected: &[C]| {
+        assert_eq!(
+            policy
+                .classify(syscall_row(number, &[]).mechanism())
+                .unwrap()
+                .classes(),
+            expected
+        );
+    };
 
     // Single-row fast path matches policy classification.
-    let single = terminal_authority_policy_with_rows(vec![syscall_row(
-        1,
-        &[TerminalAuthorityClass::ProcessOutput],
-    )])
-    .expect("single explicit row succeeds");
-    assert_eq!(
-        single
-            .classify(syscall_row(1, &[]).mechanism())
-            .unwrap()
-            .classes(),
-        &[TerminalAuthorityClass::ProcessOutput],
-    );
+    let single = terminal_authority_policy_with_rows(vec![syscall_row(1, &[C::ProcessOutput])])
+        .expect("single explicit row succeeds");
+    check(&single, 1, &[C::ProcessOutput]);
 
     // 10 base rows + 10 reviewed rows (2 shadowed base, 1 duplicate new, 7 distinct new -> 17 total).
     let base_rows: Vec<_> = (1..=10)
-        .map(|num| syscall_row(num, &[TerminalAuthorityClass::ProcessOutput]))
+        .map(|num| syscall_row(num, &[C::ProcessOutput]))
         .collect();
     let base = terminal_authority_policy_with_rows(base_rows.clone()).expect("base policy");
 
     let mut reviewed = vec![
         // Shadow existing base row 1 and 10 with ProcessInput (base ProcessOutput must win).
-        syscall_row(1, &[TerminalAuthorityClass::ProcessInput]),
-        syscall_row(10, &[TerminalAuthorityClass::ProcessInput]),
+        syscall_row(1, &[C::ProcessInput]),
+        syscall_row(10, &[C::ProcessInput]),
         // Duplicate new row 20: first-seen ProcessInput must win over later ProcessTermination.
-        syscall_row(20, &[TerminalAuthorityClass::ProcessInput]),
-        syscall_row(20, &[TerminalAuthorityClass::ProcessTermination]),
+        syscall_row(20, &[C::ProcessInput]),
+        syscall_row(20, &[C::ProcessTermination]),
     ];
-    for num in (11..=16).rev() {
-        reviewed.push(syscall_row(
-            num,
-            &[TerminalAuthorityClass::FilesystemMetadataQuery],
-        ));
-    }
+    reviewed.extend(
+        (11..=16)
+            .rev()
+            .map(|num| syscall_row(num, &[C::FilesystemMetadataQuery])),
+    );
 
     let merged = base
         .with_reviewed_operations(reviewed, std::iter::empty())
         .expect("merged policy")
         .expect("new rows added");
-    assert_eq!(
-        merged
-            .classify(syscall_row(1, &[]).mechanism())
-            .unwrap()
-            .classes(),
-        &[TerminalAuthorityClass::ProcessOutput],
-    );
-    assert_eq!(
-        merged
-            .classify(syscall_row(20, &[]).mechanism())
-            .unwrap()
-            .classes(),
-        &[TerminalAuthorityClass::ProcessInput],
-    );
-    assert_eq!(
-        merged
-            .classify(syscall_row(11, &[]).mechanism())
-            .unwrap()
-            .classes(),
-        &[TerminalAuthorityClass::FilesystemMetadataQuery],
-    );
+    check(&merged, 1, &[C::ProcessOutput]);
+    check(&merged, 20, &[C::ProcessInput]);
+    check(&merged, 11, &[C::FilesystemMetadataQuery]);
 
     // Identity matches direct construction of the expected merged roster bit-for-bit.
     let mut expected_rows = base_rows;
-    expected_rows.push(syscall_row(20, &[TerminalAuthorityClass::ProcessInput]));
-    for num in 11..=16 {
-        expected_rows.push(syscall_row(
-            num,
-            &[TerminalAuthorityClass::FilesystemMetadataQuery],
-        ));
-    }
+    expected_rows.push(syscall_row(20, &[C::ProcessInput]));
+    expected_rows.extend((11..=16).map(|num| syscall_row(num, &[C::FilesystemMetadataQuery])));
     let expected =
         terminal_authority_policy_with_rows(expected_rows).expect("expected merged policy");
     assert_eq!(merged.identity(), expected.identity());
 
     // All-shadowed reviewed rows return Ok(None).
     let shadowed_only: Vec<_> = (1..=10)
-        .map(|num| syscall_row(num, &[TerminalAuthorityClass::ProcessInput]))
+        .map(|num| syscall_row(num, &[C::ProcessInput]))
         .collect();
     assert!(
         base.with_reviewed_operations(shadowed_only, std::iter::empty())
