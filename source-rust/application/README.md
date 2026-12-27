@@ -131,17 +131,17 @@ still passes representations through ordinary functions.
 
 ## Allocator defaults
 
-The Rust CLI keeps freed pages available for later compiler stages. Before
-starting workers it sets mimalloc's `MIMALLOC_PURGE_DELAY` default to `-1`
-and `MIMALLOC_PURGE_DECOMMITS` to `0`. This avoids repeated page faults but
-can keep more memory resident until exit. Set `MIMALLOC_PURGE_DELAY=1000`
-and `MIMALLOC_PURGE_DECOMMITS=1` to restore timed decommit.
+On macOS the Rust CLI keeps mimalloc's timed purge (`MIMALLOC_PURGE_DELAY=1000`
+and `MIMALLOC_PURGE_DECOMMITS=1`) to reduce swapping on memory-constrained
+Macs. On Linux and Windows the CLI defaults to `MIMALLOC_PURGE_DELAY=-1` and
+`MIMALLOC_PURGE_DECOMMITS=0`. Keeping freed pages available for later compiler
+stages reduces page faults but can keep more memory resident until exit.
 
 On Linux the CLI also defaults `MIMALLOC_ALLOW_LARGE_OS_PAGES` to `1`.
 mimalloc falls back to ordinary mappings if large pages are unavailable.
 Windows and macOS keep mimalloc's page-size defaults. On Windows this avoids
-requesting the lock-pages privilege. Explicit environment settings take
-precedence over each CLI default.
+requesting the lock-pages privilege. Explicit environment settings override
+these defaults on every platform.
 
 ## Page faults during repeated native builds
 

@@ -202,10 +202,17 @@ fn mimalloc_defaults_respect_environment() {
             );
         }
     };
-    check(&mut child, -1, false, cfg!(target_os = "linux"));
+    #[cfg(not(target_os = "macos"))]
+    let (delay, decommits) = (-1, false);
+    #[cfg(target_os = "macos")]
+    let (delay, decommits) = (1000, true);
+    check(&mut child, delay, decommits, cfg!(target_os = "linux"));
     child
         .env("MIMALLOC_PURGE_DELAY", "37")
-        .env("MIMALLOC_PURGE_DECOMMITS", "1")
+        .env(
+            "MIMALLOC_PURGE_DECOMMITS",
+            if decommits { "0" } else { "1" },
+        )
         .env("MIMALLOC_ALLOW_LARGE_OS_PAGES", "0");
-    check(&mut child, 37, true, false);
+    check(&mut child, 37, !decommits, false);
 }
