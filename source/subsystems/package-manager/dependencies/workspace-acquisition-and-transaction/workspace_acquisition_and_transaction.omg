@@ -324,3 +324,196 @@ public machine plan_inspection_open(
     };
     outcome
 }
+
+// Reused workspace capture selection retention mirroring `workspace_acquisition.rs:253-258` (`#29387`):
+// each sibling member selected from a cached workspace capture is retained so later relative
+// dependencies stay admitted in both selection orders while rejecting foreign workspaces,
+// unknown members, transport mismatches, and conflicting capture IDs fail-closed.
+
+public const WORKSPACE_SELECT_RETAINED_NEW: u64 = 0u64;
+public const WORKSPACE_SELECT_REUSED_WITH_ROOT: u64 = 1u64;
+public const WORKSPACE_SELECT_REUSED_EXISTING_ROOT: u64 = 2u64;
+public const WORKSPACE_SELECT_ERR_UNKNOWN_MEMBER: u64 = 3u64;
+public const WORKSPACE_SELECT_ERR_TRANSPORT_MISMATCH: u64 = 4u64;
+public const WORKSPACE_SELECT_ERR_CONFLICTING_CAPTURE: u64 = 5u64;
+public const WORKSPACE_SELECT_ERR_CAPACITY: u64 = 6u64;
+public const WORKSPACE_SELECT_ERR_FOREIGN_WORKSPACE: u64 = 7u64;
+
+public data WorkspaceSelectionRequest [copy] {
+    acquisition_id: u64;
+    locator_id: u64;
+    revision_id: u64;
+    transport_id: u64;
+    member_id: u64;
+    is_named_member: bool8;
+    capture_id: u64;
+}
+
+public data ReusedWorkspaceCapture [copy] {
+    acquisition_id: u64;
+    locator_id: u64;
+    revision_id: u64;
+    transport_id: u64;
+    capture_id: u64;
+}
+
+public data WorkspaceSelectionOutcome [copy] {
+    status: u64;
+    new_selection_count: u64;
+    selection_index: u64;
+}
+
+machine member_id_present(
+    member_ids: @[u64],
+    target_id: u64,
+    index: u64
+) -> bool8
+    reaches none
+    requires index <= member_ids.length
+    terminates by member_ids.length - index
+{
+    let outcome: bool8 = match index >= member_ids.length {
+        true -> false,
+        false ->
+            match member_ids[index] == target_id {
+                true -> true,
+                false -> member_id_present(member_ids, target_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine selection_requests_equal(
+    left: WorkspaceSelectionRequest,
+    right: WorkspaceSelectionRequest
+) -> bool8
+    reaches none
+{
+    left.acquisition_id == right.acquisition_id && left.locator_id == right.locator_id && left.revision_id == right.revision_id && left.transport_id == right.transport_id
+        && left.member_id == right.member_id && left.is_named_member == right.is_named_member && left.capture_id == right.capture_id
+}
+
+machine find_selection_conflict_or_match(
+    retained: @[WorkspaceSelectionRequest],
+    retained_count: u64,
+    request: WorkspaceSelectionRequest,
+    index: u64
+) -> WorkspaceSelectionOutcome
+    reaches none
+    requires retained_count <= retained.length && index <= retained_count
+    ensures result.new_selection_count == retained_count
+    terminates by retained_count - index
+{
+    let outcome: WorkspaceSelectionOutcome = match index >= retained_count {
+        true -> WorkspaceSelectionOutcome {
+                status: WORKSPACE_SELECT_RETAINED_NEW,
+                new_selection_count: retained_count,
+                selection_index: retained_count
+            },
+        false -> {
+            let existing: WorkspaceSelectionRequest = retained[index];
+            let same_workspace: bool8 = existing.acquisition_id == request.acquisition_id && existing.locator_id == request.locator_id && existing.revision_id == request.revision_id;
+            match {
+                same_workspace && existing.transport_id != request.transport_id ->
+                    WorkspaceSelectionOutcome {
+                        status: WORKSPACE_SELECT_ERR_TRANSPORT_MISMATCH,
+                        new_selection_count: retained_count,
+                        selection_index: index
+                    },
+                same_workspace && existing.capture_id != request.capture_id ->
+                    WorkspaceSelectionOutcome {
+                        status: WORKSPACE_SELECT_ERR_CONFLICTING_CAPTURE,
+                        new_selection_count: retained_count,
+                        selection_index: index
+                    },
+                selection_requests_equal(existing, request) ->
+                    WorkspaceSelectionOutcome {
+                        status: WORKSPACE_SELECT_REUSED_EXISTING_ROOT,
+                        new_selection_count: retained_count,
+                        selection_index: index
+                    },
+                _ -> find_selection_conflict_or_match(retained, retained_count, request, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine select_and_retain_workspace_member(
+    workspace: ReusedWorkspaceCapture,
+    member_ids: @[u64],
+    request: WorkspaceSelectionRequest,
+    retained: @mutable [WorkspaceSelectionRequest],
+    retained_count: u64
+) -> WorkspaceSelectionOutcome
+    reaches none
+    requires retained_count <= retained.length
+    ensures result.new_selection_count <= retained.length
+{
+    let outcome: WorkspaceSelectionOutcome = match {
+        request.acquisition_id != workspace.acquisition_id || request.locator_id != workspace.locator_id || request.revision_id != workspace.revision_id ->
+            WorkspaceSelectionOutcome {
+                status: WORKSPACE_SELECT_ERR_FOREIGN_WORKSPACE,
+                new_selection_count: retained_count,
+                selection_index: retained_count
+            },
+        request.transport_id != workspace.transport_id ->
+            WorkspaceSelectionOutcome {
+                status: WORKSPACE_SELECT_ERR_TRANSPORT_MISMATCH,
+                new_selection_count: retained_count,
+                selection_index: retained_count
+            },
+        request.capture_id != workspace.capture_id ->
+            WorkspaceSelectionOutcome {
+                status: WORKSPACE_SELECT_ERR_CONFLICTING_CAPTURE,
+                new_selection_count: retained_count,
+                selection_index: retained_count
+            },
+        !request.is_named_member || !member_id_present(member_ids, request.member_id, 0u64) ->
+            WorkspaceSelectionOutcome {
+                status: WORKSPACE_SELECT_ERR_UNKNOWN_MEMBER,
+                new_selection_count: retained_count,
+                selection_index: retained_count
+            },
+        _ -> {
+            let scan: WorkspaceSelectionOutcome = find_selection_conflict_or_match(@retained[..], retained_count, request, 0u64);
+            match scan.status != WORKSPACE_SELECT_RETAINED_NEW {
+                true -> scan,
+                false ->
+                    match retained_count >= retained.length {
+                        true ->
+                            WorkspaceSelectionOutcome {
+                                status: WORKSPACE_SELECT_ERR_CAPACITY,
+                                new_selection_count: retained_count,
+                                selection_index: retained_count
+                            },
+                        false -> {
+                            retained[retained_count] = request;
+                            let next_status: u64 = match retained_count == 0u64 {
+                                true -> WORKSPACE_SELECT_RETAINED_NEW,
+                                false -> WORKSPACE_SELECT_REUSED_WITH_ROOT
+                            };
+                            WorkspaceSelectionOutcome {
+                                status: next_status,
+                                new_selection_count: retained_count + 1u64,
+                                selection_index: retained_count
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine retained_selections_allow_root(
+    retained: @[WorkspaceSelectionRequest],
+    retained_count: u64,
+    candidate: WorkspaceSelectionRequest
+) -> bool8
+    reaches none
+    requires retained_count <= retained.length
+{
+    let scan: WorkspaceSelectionOutcome = find_selection_conflict_or_match(retained, retained_count, candidate, 0u64);
+    scan.status == WORKSPACE_SELECT_REUSED_EXISTING_ROOT
+}

@@ -466,3 +466,213 @@ public machine test_pre_captured_retention_and_parallel_wave_rules()
     assert_true(!|bsa|::can_commit_pre_executed_build(true, false, false, false, false, true));
     assert_true(!|bsa|::can_commit_pre_executed_build(true, false, false, false, true, false));
 }
+
+public machine test_sibling_git_root_selection_retention_and_refusals()
+    satisfies BuildSourceAcquisitionTests::run
+    crashes? Trap
+{
+    let shared_tree: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 50u64,
+        navigation_id: 1u64,
+        resolution_id: 500u64,
+        capture_id: 5000u64
+    };
+    let shared_tree_drift: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 50u64,
+        navigation_id: 1u64,
+        resolution_id: 500u64,
+        capture_id: 5001u64
+    };
+    let earlier_tree: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 10u64,
+        navigation_id: 0u64,
+        resolution_id: 100u64,
+        capture_id: 1000u64
+    };
+    let primary: |bsa|::PackageRootSourceRequest = |bsa|::PackageRootSourceRequest {
+        kind: |bsa|::ROOT_REQUEST_EXTERNAL_LOCAL,
+        locator_id: 1u64,
+        revision_id: 1u64,
+        selection_kind: |bsa|::GitSelectionKind::Root,
+        member_id: 0u64,
+        transport_id: 0u64
+    };
+    let sibling_a: |bsa|::PackageRootSourceRequest = |bsa|::PackageRootSourceRequest {
+        kind: |bsa|::ROOT_REQUEST_GIT,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        selection_kind: |bsa|::GitSelectionKind::NamedMember,
+        member_id: 10u64,
+        transport_id: 1u64
+    };
+    let sibling_b: |bsa|::PackageRootSourceRequest = |bsa|::PackageRootSourceRequest {
+        kind: |bsa|::ROOT_REQUEST_GIT,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        selection_kind: |bsa|::GitSelectionKind::NamedMember,
+        member_id: 20u64,
+        transport_id: 1u64
+    };
+    let git_root_sel: |bsa|::PackageRootSourceRequest = |bsa|::PackageRootSourceRequest {
+        kind: |bsa|::ROOT_REQUEST_GIT,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        selection_kind: |bsa|::GitSelectionKind::Root,
+        member_id: 0u64,
+        transport_id: 1u64
+    };
+    let sibling_b_bad_transport: |bsa|::PackageRootSourceRequest = |bsa|::PackageRootSourceRequest {
+        kind: |bsa|::ROOT_REQUEST_GIT,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        selection_kind: |bsa|::GitSelectionKind::NamedMember,
+        member_id: 20u64,
+        transport_id: 2u64
+    };
+    let unknown_member: |bsa|::PackageRootSourceRequest = |bsa|::PackageRootSourceRequest {
+        kind: |bsa|::ROOT_REQUEST_GIT,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        selection_kind: |bsa|::GitSelectionKind::NamedMember,
+        member_id: 30u64,
+        transport_id: 1u64
+    };
+    let invalid_kind: |bsa|::PackageRootSourceRequest = |bsa|::PackageRootSourceRequest {
+        kind: 99u8,
+        locator_id: 77u64,
+        revision_id: 99u64,
+        selection_kind: |bsa|::GitSelectionKind::Root,
+        member_id: 0u64,
+        transport_id: 1u64
+    };
+    let earlier_req: |bsa|::PackageRootSourceRequest = |bsa|::PackageRootSourceRequest {
+        kind: |bsa|::ROOT_REQUEST_BUNDLED,
+        locator_id: 5u64,
+        revision_id: 0u64,
+        selection_kind: |bsa|::GitSelectionKind::Root,
+        member_id: 0u64,
+        transport_id: 0u64
+    };
+
+    // Ordering: Bundled < ExternalLocal < Git, and Git Root < NamedMember(10) < NamedMember(20).
+    assert_true(|bsa|::compare_root_request(earlier_req, primary) == |bsa|::SOURCE_KEY_LESS);
+    assert_true(|bsa|::compare_root_request(primary, git_root_sel) == |bsa|::SOURCE_KEY_LESS);
+    assert_true(|bsa|::compare_root_request(git_root_sel, sibling_a) == |bsa|::SOURCE_KEY_LESS);
+    assert_true(|bsa|::compare_root_request(sibling_a, sibling_b) == |bsa|::SOURCE_KEY_LESS);
+    assert_true(|bsa|::compare_root_request(sibling_b, sibling_b_bad_transport) == |bsa|::SOURCE_KEY_EQUAL);
+    assert_true(!|bsa|::root_request_equals(sibling_b, sibling_b_bad_transport));
+
+    // Order 1: A then B sharing captured tree, plus earlier-source shift preserving Source(slot).
+    mutable entries: [|bsa|::SourceCoordinate; 8];
+    mutable source_roots: [|bsa|::PackageRootSourceRequest; 8];
+    mutable roots: [|bsa|::RetainedRoot; 8];
+    let r1: |bsa|::RetainedRootInsertOutcome = |bsa|::retain_source_with_root(
+        @mutable entries[..],
+        @mutable source_roots[..],
+        0u64,
+        @mutable roots[..],
+        0u64,
+        shared_tree,
+        sibling_a
+    );
+    assert_true(r1.status in |bsa|::RetentionStatus::RetainedNew && r1.new_source_count == 1u64 && r1.new_root_count == 1u64);
+    let r2: |bsa|::RetainedRootInsertOutcome = |bsa|::retain_source_with_root(
+        @mutable entries[..],
+        @mutable source_roots[..],
+        r1.new_source_count,
+        @mutable roots[..],
+        r1.new_root_count,
+        shared_tree,
+        sibling_b
+    );
+    assert_true(r2.status in |bsa|::RetentionStatus::ReusedMatching && r2.new_source_count == 1u64 && r2.new_root_count == 2u64);
+    // Duplicate identical root deduplicates without incrementing root count.
+    let r2_dup: |bsa|::RetainedRootInsertOutcome = |bsa|::retain_source_with_root(
+        @mutable entries[..],
+        @mutable source_roots[..],
+        r2.new_source_count,
+        @mutable roots[..],
+        r2.new_root_count,
+        shared_tree,
+        sibling_b
+    );
+    assert_true(r2_dup.status in |bsa|::RetentionStatus::ReusedMatching && r2_dup.new_root_count == 2u64);
+    // Inserting an earlier lineage shifts shared_tree from slot 0 -> 1 and updates RetainedRoot::Source.
+    let r3: |bsa|::RetainedRootInsertOutcome = |bsa|::retain_source_with_root(
+        @mutable entries[..],
+        @mutable source_roots[..],
+        r2_dup.new_source_count,
+        @mutable roots[..],
+        r2_dup.new_root_count,
+        earlier_tree,
+        earlier_req
+    );
+    assert_true(r3.status in |bsa|::RetentionStatus::RetainedNew && r3.new_source_count == 2u64 && r3.new_root_count == 3u64);
+
+    assert_true(|bsa|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, primary));
+    assert_true(|bsa|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, earlier_req));
+    assert_true(|bsa|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, sibling_a));
+    assert_true(|bsa|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, sibling_b));
+    assert_true(!|bsa|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, sibling_b_bad_transport));
+    assert_true(!|bsa|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, unknown_member));
+    assert_true(!|bsa|::admit_pending_root(primary, @roots[..], r3.new_root_count, @source_roots[..], r3.new_source_count, invalid_kind));
+
+    // Negative twins on reuse: transport mismatch, conflicting capture, and invalid kind fail closed.
+    let bad_tx: |bsa|::RetainedRootInsertOutcome = |bsa|::retain_source_with_root(
+        @mutable entries[..],
+        @mutable source_roots[..],
+        r3.new_source_count,
+        @mutable roots[..],
+        r3.new_root_count,
+        shared_tree,
+        sibling_b_bad_transport
+    );
+    assert_true(bad_tx.status in |bsa|::RetentionStatus::ConflictingContent && bad_tx.new_root_count == r3.new_root_count);
+    let bad_cap: |bsa|::RetainedRootInsertOutcome = |bsa|::retain_source_with_root(
+        @mutable entries[..],
+        @mutable source_roots[..],
+        r3.new_source_count,
+        @mutable roots[..],
+        r3.new_root_count,
+        shared_tree_drift,
+        sibling_b
+    );
+    assert_true(bad_cap.status in |bsa|::RetentionStatus::ConflictingContent && bad_cap.new_root_count == r3.new_root_count);
+    let bad_kind: |bsa|::RetainedRootInsertOutcome = |bsa|::retain_source_with_root(
+        @mutable entries[..],
+        @mutable source_roots[..],
+        r3.new_source_count,
+        @mutable roots[..],
+        r3.new_root_count,
+        shared_tree,
+        invalid_kind
+    );
+    assert_true(bad_kind.status in |bsa|::RetentionStatus::ForeignProjectRoot && bad_kind.new_root_count == r3.new_root_count);
+
+    // Order 2: B then A sharing captured tree also admits both siblings and refuses unknown member.
+    mutable entries_ba: [|bsa|::SourceCoordinate; 4];
+    mutable source_roots_ba: [|bsa|::PackageRootSourceRequest; 4];
+    mutable roots_ba: [|bsa|::RetainedRoot; 4];
+    let b1: |bsa|::RetainedRootInsertOutcome = |bsa|::retain_source_with_root(
+        @mutable entries_ba[..],
+        @mutable source_roots_ba[..],
+        0u64,
+        @mutable roots_ba[..],
+        0u64,
+        shared_tree,
+        sibling_b
+    );
+    let a2: |bsa|::RetainedRootInsertOutcome = |bsa|::retain_source_with_root(
+        @mutable entries_ba[..],
+        @mutable source_roots_ba[..],
+        b1.new_source_count,
+        @mutable roots_ba[..],
+        b1.new_root_count,
+        shared_tree,
+        sibling_a
+    );
+    assert_true(b1.status in |bsa|::RetentionStatus::RetainedNew && a2.status in |bsa|::RetentionStatus::ReusedMatching && a2.new_root_count == 2u64);
+    assert_true(|bsa|::admit_pending_root(primary, @roots_ba[..], a2.new_root_count, @source_roots_ba[..], a2.new_source_count, sibling_a));
+    assert_true(|bsa|::admit_pending_root(primary, @roots_ba[..], a2.new_root_count, @source_roots_ba[..], a2.new_source_count, sibling_b));
+    assert_true(!|bsa|::admit_pending_root(primary, @roots_ba[..], a2.new_root_count, @source_roots_ba[..], a2.new_source_count, unknown_member));
+}

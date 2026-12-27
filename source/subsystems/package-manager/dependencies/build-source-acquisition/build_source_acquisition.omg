@@ -574,3 +574,553 @@ public machine can_commit_pre_executed_build(
 ) -> bool8 {
     finish_and_interpret_succeeded && !has_successor_entry && !(has_check_log && captured_log_non_empty) && declare_build_succeeded && require_dependency_succeeded
 }
+
+// Sibling Git package selection retention mirroring `acquisition.rs` (`#29387`):
+// orders root requests by `(kind, locator, revision, selection_kind, member)`
+// while requiring full equality (including `transport_id`) for admission and
+// refusing conflicting transport or capture identity on reused sources.
+
+public const ROOT_REQUEST_BUNDLED: u8 = 0u8;
+public const ROOT_REQUEST_EXTERNAL_LOCAL: u8 = 1u8;
+public const ROOT_REQUEST_GIT: u8 = 2u8;
+
+public data PackageRootSourceRequest [copy] {
+    kind: u8;
+    locator_id: u64;
+    revision_id: u64;
+    selection_kind: GitSelectionKind;
+    member_id: u64;
+    transport_id: u64;
+}
+
+public data RetainedRoot [copy] {
+    case Source(slot_index: u64);
+    case Additional(request: PackageRootSourceRequest);
+}
+
+public data RetainedRootLookup [copy] {
+    found: bool8;
+    position: u64;
+}
+
+public data RetainedRootInsertOutcome [copy] {
+    status: RetentionStatus;
+    new_source_count: u64;
+    new_root_count: u64;
+    slot_index: u64;
+}
+
+data ResolvedRootRequest [copy] {
+    valid: bool8;
+    request: PackageRootSourceRequest;
+}
+
+machine root_request_kind_valid(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == ROOT_REQUEST_BUNDLED || kind == ROOT_REQUEST_EXTERNAL_LOCAL || kind == ROOT_REQUEST_GIT
+}
+
+machine git_selection_equals(
+    left: GitSelectionKind,
+    right: GitSelectionKind
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match left {
+        GitSelectionKind::Root ->
+            match right {
+                GitSelectionKind::Root -> true,
+                GitSelectionKind::NamedMember -> false
+            },
+        GitSelectionKind::NamedMember ->
+            match right {
+                GitSelectionKind::Root -> false,
+                GitSelectionKind::NamedMember -> true
+            }
+    };
+    outcome
+}
+
+machine compare_u64_key(
+    left: u64,
+    right: u64
+) -> u8
+    reaches none
+{
+    transition {
+        left < right -> SOURCE_KEY_LESS,
+        left > right -> SOURCE_KEY_GREATER,
+        _ -> SOURCE_KEY_EQUAL
+    }
+}
+
+machine compare_git_selection(
+    left_kind: GitSelectionKind,
+    left_member: u64,
+    right_kind: GitSelectionKind,
+    right_member: u64
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match left_kind {
+        GitSelectionKind::Root ->
+            match right_kind {
+                GitSelectionKind::Root -> SOURCE_KEY_EQUAL,
+                GitSelectionKind::NamedMember -> SOURCE_KEY_LESS
+            },
+        GitSelectionKind::NamedMember ->
+            match right_kind {
+                GitSelectionKind::Root -> SOURCE_KEY_GREATER,
+                GitSelectionKind::NamedMember -> compare_u64_key(left_member, right_member)
+            }
+    };
+    outcome
+}
+
+public machine compare_root_request(
+    left: PackageRootSourceRequest,
+    right: PackageRootSourceRequest
+) -> u8
+    reaches none
+{
+    let kind_cmp: u8 = compare_u64_key(left.kind as u64, right.kind as u64);
+    let outcome: u8 = match kind_cmp != SOURCE_KEY_EQUAL {
+        true -> kind_cmp,
+        false -> {
+            let locator_cmp: u8 = compare_u64_key(left.locator_id, right.locator_id);
+            match locator_cmp != SOURCE_KEY_EQUAL {
+                true -> locator_cmp,
+                false -> {
+                    let revision_cmp: u8 = compare_u64_key(left.revision_id, right.revision_id);
+                    match revision_cmp != SOURCE_KEY_EQUAL || left.kind != ROOT_REQUEST_GIT {
+                        true -> revision_cmp,
+                        false -> compare_git_selection(left.selection_kind, left.member_id, right.selection_kind, right.member_id)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine root_request_equals(
+    left: PackageRootSourceRequest,
+    right: PackageRootSourceRequest
+) -> bool8
+    reaches none
+{
+    root_request_kind_valid(left.kind) && left.kind == right.kind && left.locator_id == right.locator_id && left.revision_id == right.revision_id
+        && git_selection_equals(left.selection_kind, right.selection_kind) && left.member_id == right.member_id && left.transport_id == right.transport_id
+}
+
+machine resolve_retained_root(
+    entry: RetainedRoot,
+    source_roots: @[PackageRootSourceRequest],
+    source_count: u64
+) -> ResolvedRootRequest
+    reaches none
+    requires source_count <= source_roots.length
+{
+    let outcome: ResolvedRootRequest = match entry {
+        RetainedRoot::Source { slot_index } ->
+            match slot_index < source_count {
+                true -> {
+                    let req: PackageRootSourceRequest = source_roots[slot_index];
+                    ResolvedRootRequest { valid: root_request_kind_valid(req.kind), request: req }
+                },
+                false ->
+                    ResolvedRootRequest {
+                        valid: false,
+                        request: PackageRootSourceRequest {
+                            kind: 0u8,
+                            locator_id: 0u64,
+                            revision_id: 0u64,
+                            selection_kind: GitSelectionKind::Root,
+                            member_id: 0u64,
+                            transport_id: 0u64
+                        }
+                    }
+            },
+        RetainedRoot::Additional { request } -> ResolvedRootRequest {
+                valid: root_request_kind_valid(request.kind),
+                request: request
+            }
+    };
+    outcome
+}
+
+machine roots_valid_and_sorted(
+    roots: @[RetainedRoot],
+    root_count: u64,
+    source_roots: @[PackageRootSourceRequest],
+    source_count: u64,
+    index: u64,
+    previous: PackageRootSourceRequest
+) -> bool8
+    reaches none
+    requires root_count <= roots.length && source_count <= source_roots.length && index <= root_count
+    terminates by root_count - index
+{
+    let outcome: bool8 = match index >= root_count {
+        true -> true,
+        false -> {
+            let resolved: ResolvedRootRequest = resolve_retained_root(roots[index], source_roots, source_count);
+            match !resolved.valid {
+                true -> false,
+                false ->
+                    match index == 0u64 || compare_root_request(previous, resolved.request) != SOURCE_KEY_GREATER {
+                        true -> roots_valid_and_sorted(roots, root_count, source_roots, source_count, index + 1u64, resolved.request),
+                        false -> false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine root_lower_bound(
+    roots: @[RetainedRoot],
+    root_count: u64,
+    source_roots: @[PackageRootSourceRequest],
+    source_count: u64,
+    target: PackageRootSourceRequest,
+    low: u64,
+    span: u64
+) -> u64
+    reaches none
+    requires root_count <= roots.length && source_count <= source_roots.length && low <= root_count && span <= root_count - low
+    ensures result <= root_count
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
+        true -> low,
+        false -> {
+            let half: u64 = span / 2u64;
+            let mid: u64 = low + half;
+            let resolved: ResolvedRootRequest = resolve_retained_root(roots[mid], source_roots, source_count);
+            match resolved.valid && compare_root_request(resolved.request, target) == SOURCE_KEY_LESS {
+                true -> root_lower_bound(roots, root_count, source_roots, source_count, target, mid + 1u64, span - half - 1u64),
+                false ->
+                    match half <= root_count - low {
+                        true -> root_lower_bound(roots, root_count, source_roots, source_count, target, low, half),
+                        false -> low
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_equal_root_key_run(
+    roots: @[RetainedRoot],
+    root_count: u64,
+    source_roots: @[PackageRootSourceRequest],
+    source_count: u64,
+    target: PackageRootSourceRequest,
+    start_pos: u64,
+    cursor: u64
+) -> RetainedRootLookup
+    reaches none
+    requires root_count <= roots.length && source_count <= source_roots.length && start_pos <= root_count && cursor <= root_count
+    ensures result.position <= root_count
+    terminates by root_count - cursor
+{
+    let outcome: RetainedRootLookup = match cursor >= root_count {
+        true -> RetainedRootLookup { found: false, position: start_pos },
+        false -> {
+            let resolved: ResolvedRootRequest = resolve_retained_root(roots[cursor], source_roots, source_count);
+            match !resolved.valid || compare_root_request(resolved.request, target) != SOURCE_KEY_EQUAL {
+                true -> RetainedRootLookup { found: false, position: start_pos },
+                false ->
+                    match root_request_equals(resolved.request, target) {
+                        true -> RetainedRootLookup { found: true, position: cursor },
+                        false -> scan_equal_root_key_run(roots, root_count, source_roots, source_count, target, start_pos, cursor + 1u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine root_position(
+    roots: @[RetainedRoot],
+    root_count: u64,
+    source_roots: @[PackageRootSourceRequest],
+    source_count: u64,
+    target: PackageRootSourceRequest
+) -> RetainedRootLookup
+    reaches none
+    requires root_count <= roots.length && source_count <= source_roots.length
+    ensures result.position <= root_count
+{
+    let empty_req: PackageRootSourceRequest = PackageRootSourceRequest {
+        kind: 0u8,
+        locator_id: 0u64,
+        revision_id: 0u64,
+        selection_kind: GitSelectionKind::Root,
+        member_id: 0u64,
+        transport_id: 0u64
+    };
+    let outcome: RetainedRootLookup = match !root_request_kind_valid(target.kind) || !roots_valid_and_sorted(
+            roots,
+            root_count,
+            source_roots,
+            source_count,
+            0u64,
+            empty_req
+        ) {
+        true -> RetainedRootLookup { found: false, position: root_count },
+        false -> {
+            let start_pos: u64 = root_lower_bound(roots, root_count, source_roots, source_count, target, 0u64, root_count);
+            scan_equal_root_key_run(roots, root_count, source_roots, source_count, target, start_pos, start_pos)
+        }
+    };
+    outcome
+}
+
+public machine admit_pending_root(
+    primary_root: PackageRootSourceRequest,
+    roots: @[RetainedRoot],
+    root_count: u64,
+    source_roots: @[PackageRootSourceRequest],
+    source_count: u64,
+    pending_root: PackageRootSourceRequest
+) -> bool8
+    reaches none
+    requires root_count <= roots.length && source_count <= source_roots.length
+{
+    let outcome: bool8 = match root_request_kind_valid(pending_root.kind) {
+        false -> false,
+        true ->
+            match root_request_equals(pending_root, primary_root) {
+                true -> true,
+                false -> root_position(roots, root_count, source_roots, source_count, pending_root).found
+            }
+    };
+    outcome
+}
+
+machine shift_source_roots_right_loop(
+    source_roots: @mutable [PackageRootSourceRequest],
+    insert_at: u64,
+    cursor: u64
+)
+    reaches none
+    requires insert_at <= cursor && cursor < source_roots.length
+    terminates by cursor - insert_at
+{
+    match cursor <= insert_at {
+        true -> {},
+        false -> {
+            source_roots[cursor] = source_roots[cursor - 1u64];
+            shift_source_roots_right_loop(source_roots, insert_at, cursor - 1u64)
+        }
+    };
+}
+
+machine shift_retained_roots_right_loop(
+    roots: @mutable [RetainedRoot],
+    insert_at: u64,
+    cursor: u64
+)
+    reaches none
+    requires insert_at <= cursor && cursor < roots.length
+    terminates by cursor - insert_at
+{
+    match cursor <= insert_at {
+        true -> {},
+        false -> {
+            roots[cursor] = roots[cursor - 1u64];
+            shift_retained_roots_right_loop(roots, insert_at, cursor - 1u64)
+        }
+    };
+}
+
+machine bump_source_slots_from(
+    roots: @mutable [RetainedRoot],
+    root_count: u64,
+    inserted_slot: u64,
+    index: u64
+)
+    reaches none
+    requires root_count <= roots.length && index <= root_count
+    terminates by root_count - index
+{
+    match index >= root_count {
+        true -> {},
+        false -> {
+            match roots[index] {
+                RetainedRoot::Source { slot_index } ->
+                    match slot_index >= inserted_slot && slot_index < 18446744073709551615u64 {
+                        true -> {
+                            roots[index] = RetainedRoot::Source { slot_index: slot_index + 1u64 };
+                        },
+                        false -> {}
+                    },
+                RetainedRoot::Additional { .. } -> {}
+            };
+            bump_source_slots_from(roots, root_count, inserted_slot, index + 1u64)
+        }
+    };
+}
+
+public machine retain_source_with_root(
+    entries: @mutable [SourceCoordinate],
+    source_roots: @mutable [PackageRootSourceRequest],
+    source_count: u64,
+    roots: @mutable [RetainedRoot],
+    root_count: u64,
+    acquired: SourceCoordinate,
+    acquired_root: PackageRootSourceRequest
+) -> RetainedRootInsertOutcome
+    requires source_count <= MAX_CLOSURE_PACKAGES && source_count <= entries.length && source_count <= source_roots.length && root_count <= roots.length
+    ensures result.new_source_count <= MAX_CLOSURE_PACKAGES
+        && result.new_source_count <= entries.length
+        && result.new_source_count <= source_roots.length
+        && result.new_root_count <= roots.length
+{
+    let empty_req: PackageRootSourceRequest = PackageRootSourceRequest {
+        kind: 0u8,
+        locator_id: 0u64,
+        revision_id: 0u64,
+        selection_kind: GitSelectionKind::Root,
+        member_id: 0u64,
+        transport_id: 0u64
+    };
+    let outcome: RetainedRootInsertOutcome = match !root_request_kind_valid(acquired_root.kind) {
+        true ->
+            RetainedRootInsertOutcome {
+                status: RetentionStatus::ForeignProjectRoot,
+                new_source_count: source_count,
+                new_root_count: root_count,
+                slot_index: source_count
+            },
+        false ->
+            match !entries_strictly_sorted_loop(@entries[..], source_count, 0u64) || !roots_valid_and_sorted(
+                    @roots[..],
+                    root_count,
+                    @source_roots[..],
+                    source_count,
+                    0u64,
+                    empty_req
+                ) {
+                true ->
+                    RetainedRootInsertOutcome {
+                        status: RetentionStatus::ConflictingContent,
+                        new_source_count: source_count,
+                        new_root_count: root_count,
+                        slot_index: source_count
+                    },
+                false -> {
+                    let lookup: RetainedSourceLookup = lookup_source(@entries[..], source_count, acquired);
+                    match lookup.found && lookup.slot_index < source_count {
+                        true -> {
+                            let existing_coord: SourceCoordinate = entries[lookup.slot_index];
+                            let existing_root: PackageRootSourceRequest = source_roots[lookup.slot_index];
+                            let transport_conflict: bool8 = acquired_root.kind == ROOT_REQUEST_GIT && existing_root.kind == ROOT_REQUEST_GIT && existing_root.locator_id == acquired_root.locator_id
+                                && existing_root.revision_id == acquired_root.revision_id && existing_root.transport_id != acquired_root.transport_id;
+                            match !exact_custody_match(existing_coord, acquired) || transport_conflict {
+                                true ->
+                                    RetainedRootInsertOutcome {
+                                        status: RetentionStatus::ConflictingContent,
+                                        new_source_count: source_count,
+                                        new_root_count: root_count,
+                                        slot_index: lookup.slot_index
+                                    },
+                                false -> {
+                                    let root_lookup: RetainedRootLookup = root_position(@roots[..], root_count, @source_roots[..], source_count, acquired_root);
+                                    match root_request_equals(existing_root, acquired_root) || root_lookup.found {
+                                        true ->
+                                            RetainedRootInsertOutcome {
+                                                status: RetentionStatus::ReusedMatching,
+                                                new_source_count: source_count,
+                                                new_root_count: root_count,
+                                                slot_index: lookup.slot_index
+                                            },
+                                        false ->
+                                            match root_count >= roots.length || root_lookup.position > root_count {
+                                                true ->
+                                                    RetainedRootInsertOutcome {
+                                                        status: RetentionStatus::PackageLimitExceeded,
+                                                        new_source_count: source_count,
+                                                        new_root_count: root_count,
+                                                        slot_index: lookup.slot_index
+                                                    },
+                                                false -> {
+                                                    shift_retained_roots_right_loop(roots, root_lookup.position, root_count);
+                                                    roots[root_lookup.position] = RetainedRoot::Additional { request: acquired_root };
+                                                    RetainedRootInsertOutcome {
+                                                        status: RetentionStatus::ReusedMatching,
+                                                        new_source_count: source_count,
+                                                        new_root_count: root_count + 1u64,
+                                                        slot_index: lookup.slot_index
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            match source_count >= MAX_CLOSURE_PACKAGES || source_count >= entries.length || source_count >= source_roots.length
+                                    || lookup.slot_index > source_count {
+                                true ->
+                                    RetainedRootInsertOutcome {
+                                        status: RetentionStatus::PackageLimitExceeded,
+                                        new_source_count: source_count,
+                                        new_root_count: root_count,
+                                        slot_index: source_count
+                                    },
+                                false -> {
+                                    let root_lookup: RetainedRootLookup = root_position(@roots[..], root_count, @source_roots[..], source_count, acquired_root);
+                                    match root_lookup.found {
+                                        true -> {
+                                            shift_retained_sources_right_loop(entries, lookup.slot_index, source_count);
+                                            shift_source_roots_right_loop(source_roots, lookup.slot_index, source_count);
+                                            entries[lookup.slot_index] = acquired;
+                                            source_roots[lookup.slot_index] = acquired_root;
+                                            bump_source_slots_from(roots, root_count, lookup.slot_index, 0u64);
+                                            RetainedRootInsertOutcome {
+                                                status: RetentionStatus::RetainedNew,
+                                                new_source_count: source_count + 1u64,
+                                                new_root_count: root_count,
+                                                slot_index: lookup.slot_index
+                                            }
+                                        },
+                                        false ->
+                                            match root_count < roots.length && root_lookup.position <= root_count {
+                                                false ->
+                                                    RetainedRootInsertOutcome {
+                                                        status: RetentionStatus::PackageLimitExceeded,
+                                                        new_source_count: source_count,
+                                                        new_root_count: root_count,
+                                                        slot_index: source_count
+                                                    },
+                                                true -> {
+                                                    shift_retained_sources_right_loop(entries, lookup.slot_index, source_count);
+                                                    shift_source_roots_right_loop(source_roots, lookup.slot_index, source_count);
+                                                    entries[lookup.slot_index] = acquired;
+                                                    source_roots[lookup.slot_index] = acquired_root;
+                                                    bump_source_slots_from(roots, root_count, lookup.slot_index, 0u64);
+                                                    shift_retained_roots_right_loop(roots, root_lookup.position, root_count);
+                                                    roots[root_lookup.position] = RetainedRoot::Source { slot_index: lookup.slot_index };
+                                                    RetainedRootInsertOutcome {
+                                                        status: RetentionStatus::RetainedNew,
+                                                        new_source_count: source_count + 1u64,
+                                                        new_root_count: root_count + 1u64,
+                                                        slot_index: lookup.slot_index
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
