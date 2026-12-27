@@ -64,7 +64,7 @@ fn map_build_binding_operation(
 /// rows in a different order. Keep the first row at a duplicate site.
 struct SelectionSites<'a> {
     rows: &'a [LoweredBuildSelectionCall],
-    order: Vec<usize>,
+    order: Vec<usize>, // One-based offsets into rows, zero marks a vacant slot.
 }
 
 #[cfg(test)]
@@ -73,13 +73,39 @@ mod selection_tests;
 
 impl<'a> SelectionSites<'a> {
     fn new(rows: &'a [LoweredBuildSelectionCall]) -> Self {
-        let mut order = Vec::new();
-        if !rows.is_sorted_by_key(|row| (row.machine, row.operation)) {
-            order.extend(0..rows.len());
-            order
-                .sort_unstable_by_key(|&index| (rows[index].machine, rows[index].operation, index));
+        if rows.is_empty() {
+            return Self {
+                rows,
+                order: Vec::new(),
+            };
         }
-        Self { rows, order }
+        // Store only offsets. Each row already owns its full site identity.
+        let mut sites = Self {
+            rows,
+            order: vec![0; (rows.len() * 2).next_power_of_two()],
+        };
+        for (index, row) in rows.iter().enumerate() {
+            let slot = sites.slot(row.machine, row.operation);
+            if sites.order[slot] == 0 {
+                sites.order[slot] = index + 1;
+            }
+        }
+        sites
+    }
+
+    fn slot(&self, machine: MachineId, operation: OperationId) -> usize {
+        use std::hash::BuildHasher;
+        let hash = arena::BuildIndexHasher.hash_one((machine, operation));
+        let mask = self.order.len() - 1;
+        let mut slot = (hash ^ (hash >> 32)) as usize & mask;
+        while let Some(index) = self.order[slot].checked_sub(1) {
+            let row = &self.rows[index];
+            if row.machine == machine && row.operation == operation {
+                break;
+            }
+            slot = (slot + 1) & mask;
+        }
+        slot
     }
 
     fn get(
@@ -87,24 +113,26 @@ impl<'a> SelectionSites<'a> {
         machine: MachineId,
         operation: OperationId,
     ) -> Option<&'a LoweredBuildSelectionCall> {
-        let site = (machine, operation);
-        let before = |row: &LoweredBuildSelectionCall| (row.machine, row.operation) < site;
-        let index = if self.order.is_empty() {
-            self.rows.partition_point(before)
-        } else {
-            *self.order.get(
-                self.order
-                    .partition_point(|&index| before(&self.rows[index])),
-            )?
-        };
-        self.rows
-            .get(index)
-            .filter(|row| (row.machine, row.operation) == site)
+        if self.rows.is_empty() {
+            return None;
+        }
+        let index = self.order[self.slot(machine, operation)].checked_sub(1)?;
+        Some(&self.rows[index])
     }
+}
+
+// Boundary identities can be sparse. Size this join by the installed Build
+// rows, never by the greatest identity in the module.
+#[derive(Default, Clone, Copy)]
+struct BuildBoundary {
+    request: Option<crate::TerminalBuildRequestOperation>,
+    protocol: Option<terminal_check_tables::program::BuildProtocolOperation>,
 }
 
 fn extract_build_companions(
     elaboration: &Elaboration,
+    kind: terminal_codec::TerminalPublication,
+    requests: &mut Vec<crate::TerminalBuildRequestCall>,
 ) -> Result<ExtractedBuildCompanions, Vec<Diagnostic>> {
     use semantic_vocabulary::InvocationSite;
     use terminal_check_tables::program::LoweredBuildSelection;
@@ -113,7 +141,9 @@ fn extract_build_companions(
     use crate::declaration_selection::{BuildOperation, BuildSelectionRequest};
     use terminal_check_tables::program::LoweredNativeLocator;
     let mut companions = ExtractedBuildCompanions::default();
-    if elaboration.build_protocol_boundaries.is_empty() {
+    let request_rows = checked_request_boundaries(elaboration, kind)?;
+    let protocols = &elaboration.build_protocol_boundaries;
+    if request_rows.is_empty() && protocols.is_empty() {
         return Ok(companions);
     }
     let selections = SelectionSites::new(&elaboration.build_selection_calls);
@@ -137,31 +167,58 @@ fn extract_build_companions(
         ]
     };
 
+    requests.reserve(request_rows.len());
+    let mut boundaries = arena::DirectProbeTable::<u64, BuildBoundary>::with_capacity(
+        request_rows.len() + protocols.len(),
+    );
+    for &(boundary, action) in request_rows {
+        boundaries.insert(
+            boundary.get(),
+            BuildBoundary {
+                request: Some(action),
+                protocol: None,
+            },
+        );
+    }
+    for &(boundary, protocol) in protocols {
+        let mut row = boundaries.get(boundary.get()).unwrap_or_default();
+        if row.protocol.replace(protocol).is_some() {
+            return Err(refuse("duplicate Build protocol boundary".into()));
+        }
+        boundaries.insert(boundary.get(), row);
+    }
+
     for machine in &elaboration.module.machines {
         for invocation in machine.boundary_invocations() {
             let boundary = invocation.boundary;
-            let Some(decl) = elaboration.module.boundary_machine(boundary) else {
+            let Some(row) = boundaries.get(boundary.get()) else {
                 continue;
             };
-            use language_core::build_protocol::SelectionProtocolOperation as Selection;
-            use terminal_check_tables::program::BuildProtocolOperation;
-            let Ok(index) = elaboration
-                .build_protocol_boundaries
-                .binary_search_by_key(&boundary, |row| row.0)
-            else {
-                continue;
-            };
-            let protocol = elaboration.build_protocol_boundaries[index].1;
             let InvocationSite::Operation(operation) = invocation.site else {
-                return Err(refuse(
-                    "a Build host request has no ordinary boundary operation".into(),
-                ));
+                let message = if row.request.is_some() {
+                    "Build request requires an ordinary boundary call"
+                } else {
+                    "a Build host request has no ordinary boundary operation"
+                };
+                return Err(refuse(message.into()));
             };
             let site = crate::BuildCallSite {
                 machine: machine.id,
                 operation,
                 boundary,
             };
+            if let Some(action) = row.request {
+                requests.push(crate::TerminalBuildRequestCall { site, action });
+            }
+            let Some(protocol) = row.protocol else {
+                continue;
+            };
+            let decl = elaboration
+                .module
+                .boundary_machine(boundary)
+                .ok_or_else(|| refuse("Build operation lost its checked boundary".into()))?;
+            use language_core::build_protocol::SelectionProtocolOperation as Selection;
+            use terminal_check_tables::program::BuildProtocolOperation;
             match protocol {
                 BuildProtocolOperation::Filesystem(action) => {
                     companions
@@ -672,19 +729,23 @@ pub struct PreparedTerminalPublication {
     )>,
 }
 
-/// Join the compiler-issued Build protocol identities to actual checked operations.
-/// An import alone does not establish a call. Keep the module's emission order
-/// so dependency waits are reviewed against the same suspension graph.
-fn checked_build_requests(
+/// Authenticate every declared request before joining it to emitted calls.
+fn checked_request_boundaries(
     elaboration: &Elaboration,
     kind: terminal_codec::TerminalPublication,
-) -> Result<Vec<crate::TerminalBuildRequestCall>, Vec<Diagnostic>> {
-    use semantic_vocabulary::{BoundaryCompletion, BoundaryRequirementKind, InvocationSite};
+) -> Result<
+    &[(
+        semantic_vocabulary::BoundaryMachineId,
+        crate::TerminalBuildRequestOperation,
+    )],
+    Vec<Diagnostic>,
+> {
+    use semantic_vocabulary::{BoundaryCompletion, BoundaryRequirementKind};
     use terminal_psi::{BoundaryDeclarationRole, CheckedBoundaryExecution};
 
     let boundaries = &elaboration.build_request_boundaries;
     if kind != terminal_codec::TerminalPublication::Invocation || boundaries.is_empty() {
-        return Ok(Vec::new());
+        return Ok(&[]);
     }
     let refused = |message: &str| {
         vec![
@@ -723,27 +784,7 @@ fn checked_build_requests(
         }
     }
 
-    let mut requests = Vec::with_capacity(boundaries.len());
-    for machine in &module.machines {
-        for invocation in machine.boundary_invocations() {
-            let boundary = invocation.boundary;
-            let Ok(index) = boundaries.binary_search_by_key(&boundary, |row| row.0) else {
-                continue;
-            };
-            let InvocationSite::Operation(operation) = invocation.site else {
-                return Err(refused("Build request requires an ordinary boundary call"));
-            };
-            requests.push(crate::TerminalBuildRequestCall {
-                site: crate::BuildCallSite {
-                    machine: machine.id,
-                    operation,
-                    boundary,
-                },
-                action: boundaries[index].1,
-            });
-        }
-    }
-    Ok(requests)
+    Ok(boundaries)
 }
 
 fn collect_build_transfers(
@@ -814,7 +855,11 @@ fn build_machine_provenance(
     entry: Option<semantic_vocabulary::MachineId>,
 ) -> Result<psi_publication_records::TerminalMachineProvenance, Vec<Diagnostic>> {
     let mut provenance = psi_publication_records::TerminalMachineProvenance::default();
-    // Checking can release the per-machine scratch rows before publication.
+    // for_root copies existing names. Build the caller graph on an empty
+    // table first so each owned name is allocated only once.
+    if let Some(entry) = entry {
+        provenance = provenance.for_root(&elaboration.module, entry, None);
+    }
     for declaration in &elaboration.module.machines {
         let machine = declaration.id;
         let name = elaboration.names.get(machine).ok_or_else(|| {
@@ -831,12 +876,7 @@ fn build_machine_provenance(
         // published bytes depend on the order the loader met the files.
         provenance.name(machine, name.machine.clone(), None);
     }
-    // A declaration module has no entry: every machine keeps its name,
-    // and there is no call chain from a root to record.
-    Ok(match entry {
-        Some(entry) => provenance.for_root(&elaboration.module, entry, None),
-        None => provenance,
-    })
+    Ok(provenance)
 }
 
 fn publication_failure(error: checked_program::PublicationError) -> Vec<Diagnostic> {
@@ -878,8 +918,8 @@ impl PreparedTerminalPublication {
         kind: terminal_codec::TerminalPublication,
     ) -> Result<Self, Vec<Diagnostic>> {
         let elaboration = closure.elaboration();
-        let build_requests = checked_build_requests(elaboration, kind)?;
-        let companions = extract_build_companions(elaboration)?;
+        let mut build_requests = Vec::new();
+        let companions = extract_build_companions(elaboration, kind, &mut build_requests)?;
         let transfers = collect_build_transfers(elaboration, &build_requests, &companions);
         let entry = match elaboration.module.entry {
             Some(semantic_vocabulary::TargetMachineCallable::Machine(machine)) => Some(machine),
@@ -914,8 +954,8 @@ impl PreparedTerminalPublication {
     ) -> Result<(Self, CheckedProgram), Vec<Diagnostic>> {
         let (build_requests, companions, transfers, provenance, calling_locations) = {
             let elaboration = closure.elaboration();
-            let build_requests = checked_build_requests(elaboration, kind)?;
-            let companions = extract_build_companions(elaboration)?;
+            let mut build_requests = Vec::new();
+            let companions = extract_build_companions(elaboration, kind, &mut build_requests)?;
             let transfers = collect_build_transfers(elaboration, &build_requests, &companions);
             let entry = match elaboration.module.entry {
                 Some(semantic_vocabulary::TargetMachineCallable::Machine(machine)) => Some(machine),
@@ -1379,8 +1419,10 @@ pub fn unsafe_services_from_identities(
     if identities.is_empty() {
         return Ok(Default::default());
     }
-    let mut canonical = identities.to_vec();
-    canonicalize_unsafe_service_identities(&mut canonical);
+    let mut canonical = std::borrow::Cow::Borrowed(identities);
+    if !identities.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        canonicalize_unsafe_service_identities(canonical.to_mut());
+    }
     let Some(max_id) = module
         .interfaces
         .services

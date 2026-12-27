@@ -30,6 +30,7 @@
 // Manifest-driven multi-file loading lives in `side_table_pipeline/manifest.rs`
 // and end-to-end integration tests live in `side_table_pipeline/tests.rs`.
 
+use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -264,6 +265,32 @@ impl Default for SideTableImportRoots {
 
 mod manifest;
 
+// Stop at a known file. Only a new path proceeds to source admission.
+type ImportSource = std::ops::ControlFlow<
+    source_text::SourceId,
+    (PathBuf, PathBuf, source_admission::SourceOrigin),
+>;
+
+struct ImportIndex<'a> {
+    sources: &'a crate::source_inputs::SourceMap,
+    paths: &'a arena::InlineProbeTable<source_text::SourceId>,
+}
+
+impl ImportIndex<'_> {
+    fn lookup(&self, path: &Path) -> Option<source_text::SourceId> {
+        self.paths
+            .get(arena::BuildIndexHasher.hash_one(path), |&id| {
+                self.sources
+                    .get(id)
+                    .expect("indexed source was admitted")
+                    .path
+                    .as_ref()
+                    == path
+            })
+            .copied()
+    }
+}
+
 impl SideTableImportRoots {
     pub fn with_library_root(library_root: impl Into<PathBuf>) -> Self {
         Self {
@@ -274,26 +301,27 @@ impl SideTableImportRoots {
 
     fn resolve_import_path(
         &self,
-        importer_path: &Path,
-        importer_pkg_root: &Path,
+        importer: &source_admission::SourceFile,
         target: &crate::SourceImportTarget,
-    ) -> Option<(PathBuf, source_admission::SourceOrigin, PathBuf)> {
+        mut probe: impl FnMut(
+            PathBuf,
+            &Path,
+            Option<source_admission::SourceOrigin>,
+        ) -> Option<ImportSource>,
+    ) -> Option<ImportSource> {
+        use source_admission::SourceOrigin;
         let relative = Path::new(&*target.path);
         let rel = relative.components().as_path();
         match target.root.as_deref() {
             None => {
-                let importer_dir = importer_path.parent()?;
-                let candidates = [importer_pkg_root.join(rel), importer_dir.join(rel)];
-                let found = candidates
-                    .into_iter()
-                    .find(|candidate| candidate.is_file())?;
-                let canonical = std::fs::canonicalize(&found).unwrap_or(found);
-                let origin = if self.is_under_library(&canonical) {
-                    source_admission::SourceOrigin::Toolchain
-                } else {
-                    source_admission::SourceOrigin::User
-                };
-                Some((canonical, origin, importer_pkg_root.to_path_buf()))
+                let directory = importer.path.parent()?;
+                let root = importer.package_root.as_ref();
+                probe(root.join(rel), root, None).or_else(|| {
+                    if directory == root {
+                        return None;
+                    }
+                    probe(directory.join(rel), root, None)
+                })
             }
             Some("omega") => {
                 let mut components = rel.components();
@@ -303,67 +331,38 @@ impl SideTableImportRoots {
                 } else {
                     first
                 };
-                let pkg_root = self.library_root.join(package);
-                let candidate = pkg_root.join(components.as_path());
-                if candidate.is_file() {
-                    let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
-                    Some((
-                        canonical,
-                        source_admission::SourceOrigin::Toolchain,
-                        pkg_root,
-                    ))
-                } else {
-                    None
-                }
+                let root = self.library_root.join(package);
+                probe(
+                    root.join(components.as_path()),
+                    &root,
+                    Some(SourceOrigin::Toolchain),
+                )
             }
-            Some(pkg_name) => {
+            Some(package) => {
                 let mut named = self
                     .named_packages
                     .iter()
-                    .filter(|(name, _)| name.as_ref() == pkg_name);
-                if let Some((_, pkg_dir)) = named.next() {
+                    .filter(|(name, _)| name.as_ref() == package);
+                if let Some((_, directory)) = named.next() {
                     if named.next().is_some() {
                         return None;
                     }
-                    for candidate in [
-                        pkg_dir.join(rel),
-                        pkg_dir
-                            .parent()
-                            .map(|parent| parent.join(rel))
-                            .unwrap_or_default(),
-                    ] {
-                        if candidate.is_file() {
-                            let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
-                            return Some((
-                                canonical,
-                                source_admission::SourceOrigin::User,
-                                pkg_dir.to_path_buf(),
-                            ));
-                        }
+                    if let Some(found) =
+                        probe(directory.join(rel), directory, Some(SourceOrigin::User))
+                    {
+                        return Some(found);
+                    }
+                    if let Some(parent) = directory.parent()
+                        && let Some(found) =
+                            probe(parent.join(rel), directory, Some(SourceOrigin::User))
+                    {
+                        return Some(found);
                     }
                 }
-                let lib_pkg_dir = self.library_root.join(pkg_name);
-                let candidate = lib_pkg_dir.join(rel);
-                if candidate.is_file() {
-                    let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
-                    return Some((
-                        canonical,
-                        source_admission::SourceOrigin::Toolchain,
-                        lib_pkg_dir,
-                    ));
-                }
-                None
+                let root = self.library_root.join(package);
+                probe(root.join(rel), &root, Some(SourceOrigin::Toolchain))
             }
         }
-    }
-
-    fn is_under_library(&self, path: &Path) -> bool {
-        if self.library_root.as_os_str().is_empty() {
-            return false;
-        }
-        let canonical_lib = std::fs::canonicalize(&self.library_root)
-            .unwrap_or_else(|_| self.library_root.to_path_buf());
-        path.starts_with(&canonical_lib) || path.starts_with(&self.library_root)
     }
 }
 
@@ -385,14 +384,9 @@ impl SideTablePipelineRequest {
             .to_path_buf();
 
         let mut sources = crate::source_inputs::SourceMap::default();
-        let mut loaded_paths: Vec<(PathBuf, source_text::SourceId)> = Vec::new();
-        let mut queue: Vec<(
-            PathBuf,
-            PathBuf,
-            source_text::SourceId,
-            source_admission::SourceOrigin,
-        )> = Vec::new();
-
+        let canonical_library = std::fs::canonicalize(&roots.library_root).ok();
+        let mut loaded_paths = arena::InlineProbeTable::<source_text::SourceId>::new();
+        let entry_hash = arena::BuildIndexHasher.hash_one(&canonical_entry);
         let entry_text = std::fs::read_to_string(&canonical_entry).map_err(|error| {
             vec![Diagnostic::error(format!(
                 "failed to read entry source `{}`: {error}",
@@ -401,43 +395,33 @@ impl SideTablePipelineRequest {
         })?;
         let entry_source_id = sources
             .add_checked_instance(
-                canonical_entry.clone(),
-                entry_text.as_str(),
-                entry_dir.clone(),
+                canonical_entry,
+                entry_text,
+                entry_dir,
                 None,
                 source_admission::SourceOrigin::User,
                 source_admission::SourceResolutionStratum::Base,
                 source_provenance::DependencyScope::Product,
             )
             .source_id;
-        loaded_paths.push((canonical_entry.clone(), entry_source_id));
-        queue.push((
-            canonical_entry,
-            entry_dir,
-            entry_source_id,
-            source_admission::SourceOrigin::User,
-        ));
+        loaded_paths.push_unchecked(entry_hash, entry_source_id);
 
         let mut syntax = crate::SourceSyntax::new(entry_source_id);
         let mut top_level_bindings: Vec<crate::source_symbols::SourceScopedTopLevelBinding> =
             Vec::new();
 
         let mut queue_cursor = 0usize;
-        while queue_cursor < queue.len() {
-            let (file_path, file_pkg_root, source_id, origin) = queue[queue_cursor].clone();
+        // The insertion-ordered path index is also the breadth-first worklist.
+        while let Some(&source_id) = loaded_paths.get_by_index(queue_cursor) {
             queue_cursor += 1;
-            let source_text = Arc::clone(
-                &sources
-                    .get(source_id)
-                    .expect("queued SourceId exists in SourceMap")
-                    .source,
-            );
+            let first_binding = top_level_bindings.len();
+            let file = sources.get(source_id).expect("queued source was admitted");
             let loaded: source_files::LoadedSources = std::iter::once(source_files::LoadedSource {
                 source_id,
-                path: file_path.clone().into_boxed_path(),
-                source: source_text,
-                origin: Some(origin),
-                scope: source_provenance::DependencyScope::Product,
+                path: file.path.clone(),
+                source: Arc::clone(&file.source),
+                origin: Some(file.origin),
+                scope: file.dependency_scope,
             })
             .collect();
             let batch =
@@ -445,45 +429,79 @@ impl SideTablePipelineRequest {
             let summaries = batch.sources.span_or_empty(batch.batch);
             for summary in summaries {
                 for import in &summary.imports {
-                    let Some((resolved_path, target_origin, pkg_root)) =
-                        roots.resolve_import_path(&file_path, &file_pkg_root, &import.target)
-                    else {
+                    let importer = sources.get(source_id).expect("queued source was admitted");
+                    let index = ImportIndex {
+                        sources: &sources,
+                        paths: &loaded_paths,
+                    };
+                    let resolved = roots.resolve_import_path(
+                        importer,
+                        &import.target,
+                        |candidate, root, origin| {
+                            if let Some(id) = index.lookup(&candidate) {
+                                return Some(ImportSource::Break(id));
+                            }
+                            if !candidate.is_file() {
+                                return None;
+                            }
+                            let path = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+                            if let Some(id) = index.lookup(&path) {
+                                return Some(ImportSource::Break(id));
+                            }
+                            let origin = origin.unwrap_or_else(|| {
+                                if !roots.library_root.as_os_str().is_empty()
+                                    && (path.starts_with(&roots.library_root)
+                                        || canonical_library
+                                            .as_ref()
+                                            .is_some_and(|library| path.starts_with(library)))
+                                {
+                                    source_admission::SourceOrigin::Toolchain
+                                } else {
+                                    source_admission::SourceOrigin::User
+                                }
+                            });
+                            let package = if root == importer.package_root.as_ref() {
+                                root.to_path_buf()
+                            } else {
+                                std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
+                            };
+                            Some(ImportSource::Continue((path, package, origin)))
+                        },
+                    );
+                    let Some(resolved) = resolved else {
                         continue;
                     };
-                    let target_source_id = if let Some((_, existing_id)) =
-                        loaded_paths.iter().find(|(path, _)| *path == resolved_path)
-                    {
-                        *existing_id
-                    } else {
-                        let target_text =
-                            std::fs::read_to_string(&resolved_path).map_err(|error| {
+                    let target_source_id = match resolved {
+                        ImportSource::Break(id) => id,
+                        ImportSource::Continue((path, package, origin)) => {
+                            let text = std::fs::read_to_string(&path).map_err(|error| {
                                 vec![Diagnostic::error(format!(
                                     "failed to read imported source `{}`: {error}",
-                                    resolved_path.display()
+                                    path.display()
                                 ))]
                             })?;
-                        let pkg_root = std::fs::canonicalize(&pkg_root).unwrap_or(pkg_root);
-                        let new_id = sources
-                            .add_checked_instance(
-                                resolved_path.clone(),
-                                target_text.as_str(),
-                                pkg_root.clone(),
-                                None,
-                                target_origin,
-                                source_admission::SourceResolutionStratum::Base,
-                                source_provenance::DependencyScope::Product,
-                            )
-                            .source_id;
-                        loaded_paths.push((resolved_path.clone(), new_id));
-                        queue.push((resolved_path, pkg_root, new_id, target_origin));
-                        new_id
+                            let hash = arena::BuildIndexHasher.hash_one(&path);
+                            let id = sources
+                                .add_checked_instance(
+                                    path,
+                                    text,
+                                    package,
+                                    None,
+                                    origin,
+                                    source_admission::SourceResolutionStratum::Base,
+                                    source_provenance::DependencyScope::Product,
+                                )
+                                .source_id;
+                            loaded_paths.push_unchecked(hash, id);
+                            id
+                        }
                     };
                     let binding = crate::source_symbols::SourceScopedTopLevelBinding::file_import(
                         source_id,
                         target_source_id,
                         import.target.alias.clone(),
                     );
-                    if !top_level_bindings.contains(&binding) {
+                    if !top_level_bindings[first_binding..].contains(&binding) {
                         top_level_bindings.push(binding);
                     }
                 }
