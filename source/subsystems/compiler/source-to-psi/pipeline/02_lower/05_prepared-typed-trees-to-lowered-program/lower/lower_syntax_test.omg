@@ -8525,6 +8525,14 @@ machine dispatch_fixture(
         check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, false);
         |exprs|::expr_nodes_set(@mutable tables.expressions, 25, |exprs|::ExpressionNode::Boolean { value: true });
         check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, true);
+
+        // Complementary equality/inequality guards also cover a local subjectless match;
+        // duplicate equality guards remain refused fail-closed.
+        predicate(tables, typed, 24, |exprs|::BinaryOperator::Equal, 0, 1);
+        predicate(tables, typed, 25, |exprs|::BinaryOperator::NotEqual, 0, 1);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, true);
+        predicate(tables, typed, 25, |exprs|::BinaryOperator::Equal, 0, 1);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, false);
         |lpir|::lowered_program_release(move program);
     }
 

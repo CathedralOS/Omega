@@ -1715,3 +1715,97 @@ public machine test_type_refusal_discriminants_and_local_carried_lifetimes()
     let copy_full: |side|::CopyCarriedLifetimesResult = |side|::local_carried_lifetimes_copy_from_binding(@table, @entries[..], 10u32, @mutable tiny[..], 0u64);
     require_true(copy_full.status == |side|::CARRIED_LIFETIME_CAPACITY && copy_full.count == 1u64);
 }
+
+public machine test_substitute_array_forwards_const_generic_value_parameter_twins()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
+            |symbols|::init_side_table(@mutable resolved);
+            match |side|::typed_syntax_side_table_create() {
+                |side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                    |symbols|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                    mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
+                    |side|::init_typed_side_table(@mutable typed);
+
+                    // Callee boundary member (symbol 2) owns const param C_sys (symbol 3).
+                    // Caller generic machine (symbol 4) owns const param C_caller (symbol 5, PARAMETER_VALUE)
+                    // and a type param T_caller (symbol 6, PARAMETER_TYPE).
+                    resolved.symbol_count = 6;
+                    |symbols|::symbol_parent_set(@mutable resolved, 2, 2);
+                    |symbols|::symbol_decl_index_set(@mutable resolved, 2, 0);
+                    |symbols|::parameter_role_set(@mutable resolved, 2, |symbols|::PARAMETER_VALUE);
+                    |symbols|::type_parameters_set(
+                        @mutable resolved,
+                        1,
+                        |rel|::PageHandleSpan {
+                            start: |rel|::PageHandle { arena_index: 1, generation: 1 },
+                            count: 1
+                        }
+                    );
+
+                    |symbols|::symbol_parent_set(@mutable resolved, 4, 4);
+                    |symbols|::symbol_decl_index_set(@mutable resolved, 4, 0);
+                    |symbols|::parameter_role_set(@mutable resolved, 4, |symbols|::PARAMETER_VALUE);
+                    |symbols|::symbol_parent_set(@mutable resolved, 5, 4);
+                    |symbols|::symbol_decl_index_set(@mutable resolved, 5, 1);
+                    |symbols|::parameter_role_set(@mutable resolved, 5, |symbols|::PARAMETER_TYPE);
+                    |symbols|::type_parameters_set(
+                        @mutable resolved,
+                        3,
+                        |rel|::PageHandleSpan {
+                            start: |rel|::PageHandle { arena_index: 1, generation: 1 },
+                            count: 2
+                        }
+                    );
+
+                    let sysctl_arr: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::ConstParameter { symbol: 3u32 });
+                    let sysctl_ref: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_REFERENCE, sysctl_arr, |side|::REF_ACCESS_MUTABLE, 0u32);
+                    let caller_val_param: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, 5u32, 0u32, 0u32);
+                    let caller_type_param: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, 6u32, 0u32, 0u32);
+
+                    // Positive twin: forwarding C_sys -> C_caller (PARAMETER_VALUE), then closing C_caller -> 4096u64.
+                    let start1: u32 = typed.pool.args_count;
+                    require_true(|side|::append_type_arg(@mutable typed.pool, caller_val_param));
+                    let sysctl_app: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 2u32, start1, 1u32);
+                    let forwarded_ref: u32 = |ep|::instantiate(@resolved, sysctl_app, sysctl_ref, @mutable typed);
+                    let forwarded_arr: u32 = |side|::reference_carrier(@typed.pool, forwarded_ref);
+                    let expected_forwarded: u32 = |side|::intern_array(
+                        @mutable typed.pool,
+                        |side|::TYPE_U8,
+                        |side|::FixedArrayLength::ConstParameter { symbol: 5u32 }
+                    );
+                    require_true(forwarded_arr == expected_forwarded);
+
+                    let cap_4096: u32 = |side|::intern_u64_argument(@mutable typed.pool, 4096u64);
+                    let start2: u32 = typed.pool.args_count;
+                    require_true(|side|::append_type_arg(@mutable typed.pool, cap_4096));
+                    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U8));
+                    let caller_app: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 4u32, start2, 2u32);
+                    let closed_ref: u32 = |ep|::instantiate(@resolved, caller_app, forwarded_ref, @mutable typed);
+                    let closed_arr: u32 = |side|::reference_carrier(@typed.pool, closed_ref);
+                    let expected_closed: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 4096u64 });
+                    require_true(closed_arr == expected_closed);
+
+                    // Negative twin: a PARAMETER_TYPE binder must NOT rebind a ConstParameter length.
+                    let start3: u32 = typed.pool.args_count;
+                    require_true(|side|::append_type_arg(@mutable typed.pool, caller_type_param));
+                    let bad_app: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 2u32, start3, 1u32);
+                    let unchanged_ref: u32 = |ep|::instantiate(@resolved, bad_app, sysctl_ref, @mutable typed);
+                    require_true(|side|::reference_carrier(@typed.pool, unchanged_ref) == sysctl_arr);
+
+                    |side|::typed_syntax_side_table_release(move typed);
+                }
+            };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}

@@ -553,7 +553,7 @@ machine read_into(
                     state.count
                 ) {
                 true -> {
-                    match dispatch.terminal && dispatch.subjects.count == 0 && state.count == 0 {
+                    match dispatch.subjects.count == 0 && state.count == 0 {
                         true -> {
                             state.guard = |guards|::classify(@tables.expressions, resolved, typed, arm.guard);
                         },

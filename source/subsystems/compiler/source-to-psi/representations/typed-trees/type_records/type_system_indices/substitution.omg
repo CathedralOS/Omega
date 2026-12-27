@@ -210,7 +210,20 @@ machine substitute_array(
         |types|::FixedArrayLength::ConstParameter { symbol } -> {
             let binding: u32 = parameter(resolved, pool, receiver, symbol, |types|::TYPE_NONE);
             match |types|::argument_extent(pool, binding) {
-                |types|::FixedArrayLength::Missing -> length,
+                |types|::FixedArrayLength::Missing ->
+                    match |types|::type_kind(pool, binding) == |types|::TY_KIND_GENERIC_PARAM {
+                        true -> {
+                            let target_sym: u32 = |types|::type_data_a(pool, binding);
+                            match target_sym > 0u32 && (target_sym as u64) <= |symbols|::MAX_SYMBOLS && |symbols|::parameter_role_get(
+                                    resolved,
+                                    (target_sym - 1u32) as u64
+                                ) == |symbols|::PARAMETER_VALUE {
+                                true -> |types|::FixedArrayLength::ConstParameter { symbol: target_sym },
+                                false -> length
+                            }
+                        },
+                        false -> length
+                    },
                 _ -> |types|::argument_extent(pool, binding)
             }
         },
