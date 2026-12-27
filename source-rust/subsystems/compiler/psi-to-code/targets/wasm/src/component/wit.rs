@@ -1148,6 +1148,61 @@ fn emit_store_wit_scalar(ty: &WitType, offset: u64, body: &mut Vec<Instruction>)
     }
 }
 
+macro_rules! wit_scalar_pat {
+    () => {
+        WitType::Bool
+            | WitType::S8
+            | WitType::U8
+            | WitType::S16
+            | WitType::U16
+            | WitType::S32
+            | WitType::U32
+            | WitType::S64
+            | WitType::U64
+            | WitType::F32
+            | WitType::F64
+            | WitType::Char
+    };
+}
+
+fn emit_store_fat_word(dst_offset: u64, is_memory64: bool, body: &mut Vec<Instruction>) {
+    if is_memory64 {
+        body.push(Instruction::I64ExtendI32U);
+        body.push(Instruction::I64Store(MemArg {
+            align: 0,
+            offset: dst_offset,
+        }));
+    } else {
+        body.push(Instruction::I32Store(MemArg {
+            align: 0,
+            offset: dst_offset,
+        }));
+    }
+}
+
+fn emit_load_fat_word(
+    src_base_local: u32,
+    src_offset: u64,
+    dst_local: u32,
+    is_memory64: bool,
+    body: &mut Vec<Instruction>,
+) {
+    body.push(Instruction::LocalGet(src_base_local));
+    if is_memory64 {
+        body.push(Instruction::I64Load(MemArg {
+            align: 0,
+            offset: src_offset,
+        }));
+        body.push(Instruction::I32WrapI64);
+    } else {
+        body.push(Instruction::I32Load(MemArg {
+            align: 0,
+            offset: src_offset,
+        }));
+    }
+    body.push(Instruction::LocalSet(dst_local));
+}
+
 fn emit_store_wit_flat_to_omega_mem(
     ty: &WitType,
     flat_cursor: &mut u32,
@@ -1162,35 +1217,10 @@ fn emit_store_wit_flat_to_omega_mem(
             let len_local = *flat_cursor + 1;
             *flat_cursor += 2;
             let ptr_size = if is_memory64 { 8 } else { 4 };
-            // ptr at offset + 0
-            body.push(Instruction::LocalGet(dst_base_local));
-            body.push(Instruction::LocalGet(ptr_local));
-            if is_memory64 {
-                body.push(Instruction::I64ExtendI32U);
-                body.push(Instruction::I64Store(MemArg {
-                    align: 0,
-                    offset: dst_offset,
-                }));
-            } else {
-                body.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: dst_offset,
-                }));
-            }
-            // len at offset + ptr_size
-            body.push(Instruction::LocalGet(dst_base_local));
-            body.push(Instruction::LocalGet(len_local));
-            if is_memory64 {
-                body.push(Instruction::I64ExtendI32U);
-                body.push(Instruction::I64Store(MemArg {
-                    align: 0,
-                    offset: dst_offset + ptr_size,
-                }));
-            } else {
-                body.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: dst_offset + ptr_size,
-                }));
+            for (local, offset) in [(ptr_local, dst_offset), (len_local, dst_offset + ptr_size)] {
+                body.push(Instruction::LocalGet(dst_base_local));
+                body.push(Instruction::LocalGet(local));
+                emit_store_fat_word(offset, is_memory64, body);
             }
         }
         WitType::Record { fields, .. } => {
@@ -1205,18 +1235,7 @@ fn emit_store_wit_flat_to_omega_mem(
                 );
             }
         }
-        scalar @ WitType::Bool
-        | scalar @ WitType::S8
-        | scalar @ WitType::U8
-        | scalar @ WitType::S16
-        | scalar @ WitType::U16
-        | scalar @ WitType::S32
-        | scalar @ WitType::U32
-        | scalar @ WitType::S64
-        | scalar @ WitType::U64
-        | scalar @ WitType::F32
-        | scalar @ WitType::F64
-        | scalar @ WitType::Char => {
+        scalar @ wit_scalar_pat!() => {
             let val_local = *flat_cursor;
             *flat_cursor += 1;
             body.push(Instruction::LocalGet(dst_base_local));
@@ -1238,43 +1257,17 @@ fn emit_copy_wit_mem_to_omega_mem(
     match ty {
         WitType::String | WitType::ListU8 => {
             let ptr_size = if is_memory64 { 8 } else { 4 };
-            // Copy ptr
-            body.push(Instruction::LocalGet(dst_base_local));
-            body.push(Instruction::LocalGet(src_base_local));
-            body.push(Instruction::I32Load(MemArg {
-                align: 0,
-                offset: src_offset,
-            }));
-            if is_memory64 {
-                body.push(Instruction::I64ExtendI32U);
-                body.push(Instruction::I64Store(MemArg {
+            for (src_off, dst_off) in [
+                (src_offset, dst_offset),
+                (src_offset + 4, dst_offset + ptr_size),
+            ] {
+                body.push(Instruction::LocalGet(dst_base_local));
+                body.push(Instruction::LocalGet(src_base_local));
+                body.push(Instruction::I32Load(MemArg {
                     align: 0,
-                    offset: dst_offset,
+                    offset: src_off,
                 }));
-            } else {
-                body.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: dst_offset,
-                }));
-            }
-            // Copy len
-            body.push(Instruction::LocalGet(dst_base_local));
-            body.push(Instruction::LocalGet(src_base_local));
-            body.push(Instruction::I32Load(MemArg {
-                align: 0,
-                offset: src_offset + 4,
-            }));
-            if is_memory64 {
-                body.push(Instruction::I64ExtendI32U);
-                body.push(Instruction::I64Store(MemArg {
-                    align: 0,
-                    offset: dst_offset + ptr_size,
-                }));
-            } else {
-                body.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: dst_offset + ptr_size,
-                }));
+                emit_store_fat_word(dst_off, is_memory64, body);
             }
         }
         WitType::Record { fields, .. } => {
@@ -1294,18 +1287,7 @@ fn emit_copy_wit_mem_to_omega_mem(
                 cabi_cursor += sz;
             }
         }
-        scalar @ WitType::Bool
-        | scalar @ WitType::S8
-        | scalar @ WitType::U8
-        | scalar @ WitType::S16
-        | scalar @ WitType::U16
-        | scalar @ WitType::S32
-        | scalar @ WitType::U32
-        | scalar @ WitType::S64
-        | scalar @ WitType::U64
-        | scalar @ WitType::F32
-        | scalar @ WitType::F64
-        | scalar @ WitType::Char => {
+        scalar @ wit_scalar_pat!() => {
             body.push(Instruction::LocalGet(dst_base_local));
             body.push(Instruction::LocalGet(src_base_local));
             emit_load_wit_scalar(scalar, src_offset, body);
@@ -1330,37 +1312,14 @@ fn emit_copy_omega_mem_to_cabi_ret(
     match ty {
         WitType::String | WitType::ListU8 => {
             let ptr_size = if is_memory64 { 8 } else { 4 };
-            // Load (ptr, len) from Omega fat descriptor
-            body.push(Instruction::LocalGet(src_base_local));
-            if is_memory64 {
-                body.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: src_offset,
-                }));
-                body.push(Instruction::I32WrapI64);
-            } else {
-                body.push(Instruction::I32Load(MemArg {
-                    align: 0,
-                    offset: src_offset,
-                }));
-            }
-            body.push(Instruction::LocalSet(tmp_ptr));
-
-            body.push(Instruction::LocalGet(src_base_local));
-            if is_memory64 {
-                body.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: src_offset + ptr_size,
-                }));
-                body.push(Instruction::I32WrapI64);
-            } else {
-                body.push(Instruction::I32Load(MemArg {
-                    align: 0,
-                    offset: src_offset + ptr_size,
-                }));
-            }
-            body.push(Instruction::LocalSet(tmp_len));
-
+            emit_load_fat_word(src_base_local, src_offset, tmp_ptr, is_memory64, body);
+            emit_load_fat_word(
+                src_base_local,
+                src_offset + ptr_size,
+                tmp_len,
+                is_memory64,
+                body,
+            );
             // Allocate Canonical ABI payload copy via cabi_realloc(0, 0, 1, tmp_len)
             body.push(Instruction::I32Const(0));
             body.push(Instruction::I32Const(0));
@@ -1376,20 +1335,11 @@ fn emit_copy_omega_mem_to_cabi_ret(
                 dst_mem: 0,
                 src_mem: 0,
             });
-
-            // Store (tmp_dst, tmp_len) in Canonical ABI ret buffer
-            body.push(Instruction::LocalGet(dst_base_local));
-            body.push(Instruction::LocalGet(tmp_dst));
-            body.push(Instruction::I32Store(MemArg {
-                align: 0,
-                offset: dst_offset,
-            }));
-            body.push(Instruction::LocalGet(dst_base_local));
-            body.push(Instruction::LocalGet(tmp_len));
-            body.push(Instruction::I32Store(MemArg {
-                align: 0,
-                offset: dst_offset + 4,
-            }));
+            for (local, offset) in [(tmp_dst, dst_offset), (tmp_len, dst_offset + 4)] {
+                body.push(Instruction::LocalGet(dst_base_local));
+                body.push(Instruction::LocalGet(local));
+                body.push(Instruction::I32Store(MemArg { align: 0, offset }));
+            }
         }
         WitType::Record { fields, .. } => {
             let mut cabi_cursor = 0u32;
@@ -1412,18 +1362,7 @@ fn emit_copy_omega_mem_to_cabi_ret(
                 cabi_cursor += sz;
             }
         }
-        scalar @ WitType::Bool
-        | scalar @ WitType::S8
-        | scalar @ WitType::U8
-        | scalar @ WitType::S16
-        | scalar @ WitType::U16
-        | scalar @ WitType::S32
-        | scalar @ WitType::U32
-        | scalar @ WitType::S64
-        | scalar @ WitType::U64
-        | scalar @ WitType::F32
-        | scalar @ WitType::F64
-        | scalar @ WitType::Char => {
+        scalar @ wit_scalar_pat!() => {
             body.push(Instruction::LocalGet(dst_base_local));
             body.push(Instruction::LocalGet(src_base_local));
             emit_load_wit_scalar(scalar, src_offset, body);

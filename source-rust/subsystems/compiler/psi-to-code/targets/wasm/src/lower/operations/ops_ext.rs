@@ -25,6 +25,10 @@ use crate::wasm::memory::{WasmLayouts, WasmTypeLayoutKind};
 
 use crate::wasm::lower::function::FnLowerCtx;
 
+fn diag_err<T>(message: impl Into<String>) -> Result<T, Vec<Diagnostic>> {
+    Err(vec![Diagnostic::error(message)])
+}
+
 pub(in crate::wasm::lower) fn lower_boundary_call_inner(
     boundary: BoundaryMachineId,
     invocation_site: Option<InvocationSite>,
@@ -82,9 +86,7 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                     out.push(Instruction::LocalSet(loc));
                     (loc, 1)
                 } else {
-                    return Err(vec![Diagnostic::error(
-                        "wasm threads builtin call missing target address operand",
-                    )]);
+                    return diag_err("wasm threads builtin call missing target address operand");
                 };
                 match builtin {
                     target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait32 => {
@@ -163,7 +165,7 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                     | target_vocabulary::CompilerBuiltinExecution::AlphaConsoleWriteByte
                     | target_vocabulary::CompilerBuiltinExecution::NearestIeeeFloatArithmetic {
                         ..
-                    } => unreachable!(),
+                    } => return diag_err(format!("unexpected builtin execution {builtin:?} in atomic builtin lowering")),
                 }
                 if let Some(AbstractBoundaryResult::Scalar(scalar_result)) = result {
                     let vt = scalar_to_val_type(scalar_result.scalar_type, context.is_memory64);
@@ -197,14 +199,12 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
             }
             target_vocabulary::CompilerBuiltinExecution::CoreResident(_)
             | target_vocabulary::CompilerBuiltinExecution::CoreResidentPinnedFieldMut => {
-                return Err(vec![Diagnostic::error(
+                return diag_err(
                     "wasm target does not yet lower this core::memory::resident operation",
-                )]);
+                );
             }
             target_vocabulary::CompilerBuiltinExecution::CoreEach(_) => {
-                return Err(vec![Diagnostic::error(
-                    "wasm target does not yet lower core::memory::each operations",
-                )]);
+                return diag_err("wasm target does not yet lower core::memory::each operations");
             }
             target_vocabulary::CompilerBuiltinExecution::FixedActivation(_)
                 if context.fixed_activations.contains_key(&boundary) => {}
@@ -218,10 +218,10 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
             | other @ target_vocabulary::CompilerBuiltinExecution::HostedWriteByteI32
             | other @ target_vocabulary::CompilerBuiltinExecution::AlphaConsoleReadByte
             | other @ target_vocabulary::CompilerBuiltinExecution::AlphaConsoleWriteByte => {
-                return Err(vec![Diagnostic::error(format!(
+                return diag_err(format!(
                     "compiler builtin {:?} is unsupported on Wasm target",
                     other
-                ))]);
+                ));
             }
         }
     }
@@ -315,9 +315,9 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
         }
     } else {
         let bm = context.body_plan.boundary_machine(boundary);
-        return Err(vec![Diagnostic::error(format!(
+        return diag_err(format!(
             "wasm target cannot emit unadmitted boundary call {boundary:?} (zero ambient imports): decl={bm:?}"
-        ))]);
+        ));
     }
     Ok(())
 }
@@ -336,9 +336,9 @@ fn emit_resident_slice(
     let ([base, count, _, _, _], Some(AbstractBoundaryResult::Structural(view))) =
         (arguments, result)
     else {
-        return Err(vec![Diagnostic::error(
+        return diag_err(
             "resident slice requires a base, count, three region operands and a slice result",
-        )]);
+        );
     };
     let address = matches!(context.value_scalars.get(base),
         Some(ScalarType::Integer(ty)) if ty.is_address());
@@ -348,14 +348,10 @@ fn emit_resident_slice(
         context.value_locals.get(base),
         context.value_locals.get(count),
     ) else {
-        return Err(vec![Diagnostic::error(
-            "resident slice operands have no compatible locals",
-        )]);
+        return diag_err("resident slice operands have no compatible locals");
     };
     if !address || address_ty != context.addr_ty || !length {
-        return Err(vec![Diagnostic::error(
-            "resident slice requires an address and a u64 element count",
-        )]);
+        return diag_err("resident slice requires an address and a u64 element count");
     }
     let shape = terminal_psi::find_structural_type(
         &context.body_plan.structural_types,
@@ -368,9 +364,7 @@ fn emit_resident_slice(
             | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }),
         ) => *access,
         _ => {
-            return Err(vec![Diagnostic::error(
-                "resident slice requires a borrowed view result",
-            )]);
+            return diag_err("resident slice requires a borrowed view result");
         }
     };
     if !matches!(
@@ -383,9 +377,7 @@ fn emit_resident_slice(
             Some(StructuralAccess::MutableBorrow)
         )
     ) {
-        return Err(vec![Diagnostic::error(
-            "resident slice result has incompatible borrowing access",
-        )]);
+        return diag_err("resident slice result has incompatible borrowing access");
     }
 
     context.place_types.insert(view.place, view.structural_type);
@@ -475,9 +467,7 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
         return Ok(());
     }
     let Some(location) = event.location() else {
-        return Err(vec![Diagnostic::error(
-            "atomic operation missing target location",
-        )]);
+        return diag_err("atomic operation missing target location");
     };
     let (location_offset, tip_ty, tip_scalar) =
         context.resolve_projection_addr(location.root, &location.path, out);
@@ -501,9 +491,7 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
     // Wasm Threads has no 128-bit atomic instructions; fail closed rather than emitting a
     // non-atomic or locking fallback.
     if matches!(scalar, Some(ScalarType::Integer(integer)) if integer.bits() == Some(128)) {
-        return Err(vec![Diagnostic::error(
-            "WebAssembly does not provide a lock-free 128-bit compare-exchange",
-        )]);
+        return diag_err("WebAssembly does not provide a lock-free 128-bit compare-exchange");
     }
     let (byte_size, _align_log2, is_64, is_signed) =
         atomic_scalar_geometry(scalar, context.is_memory64);
@@ -733,7 +721,9 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
             }
             out.push(Instruction::End);
         }
-        AbstractAtomicEvent::Fence { .. } => unreachable!(),
+        AbstractAtomicEvent::Fence { .. } => {
+            return diag_err("unexpected atomic fence event in atomic lowering");
+        }
     }
     Ok(())
 }
@@ -837,7 +827,7 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                 (IeeeFloatFormat::Binary64, Op::Subtract) => Instruction::F64Sub,
                 (IeeeFloatFormat::Binary64, Op::Multiply) => Instruction::F64Mul,
                 (IeeeFloatFormat::Binary64, Op::Divide) => Instruction::F64Div,
-                _ => unreachable!(),
+                other => return diag_err(format!("unexpected float operation {other:?}")),
             });
             store_scalar(context, out);
         }
@@ -857,7 +847,7 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                 (IeeeFloatFormat::Binary32, Op::Maximum) => Instruction::F32Gt,
                 (IeeeFloatFormat::Binary64, Op::Minimum) => Instruction::F64Lt,
                 (IeeeFloatFormat::Binary64, Op::Maximum) => Instruction::F64Gt,
-                _ => unreachable!(),
+                other => return diag_err(format!("unexpected float operation {other:?}")),
             });
             out.push(Instruction::Select);
             store_scalar(context, out);
@@ -869,7 +859,7 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                 (IeeeFloatFormat::Binary32, Op::SquareRoot) => Instruction::F32Sqrt,
                 (IeeeFloatFormat::Binary64, Op::Negate) => Instruction::F64Neg,
                 (IeeeFloatFormat::Binary64, Op::SquareRoot) => Instruction::F64Sqrt,
-                _ => unreachable!(),
+                other => return diag_err(format!("unexpected float operation {other:?}")),
             });
             store_scalar(context, out);
         }
@@ -1154,115 +1144,106 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
             store_scalar(context, out);
         }
         Op::IsNan | Op::IsInfinite | Op::IsFinite | Op::IsNormal | Op::IsSubnormal => {
-            // Evaluate all five IEEE-754 bit predicates directly on the operand stack with
-            // zero scratch locals, using single-range modular unsigned subtraction for
-            // `IsNormal` (`(abs - min_norm) <_u (inf - min_norm)`) and `IsSubnormal`
-            // (`(abs - 1) <_u (min_norm - 1)`).
             context.push_arg_as_type(arg_at(0)?, fvt, out);
-            if format == IeeeFloatFormat::Binary32 {
+            let is_f32 = format == IeeeFloatFormat::Binary32;
+            let (abs_mask, inf, min_norm, norm_span, sub_span) = if is_f32 {
                 out.push(Instruction::I32ReinterpretF32);
-                out.push(Instruction::I32Const(0x7FFF_FFFFu32 as i32));
-                out.push(Instruction::I32And);
-                match operation {
-                    Op::IsNan => {
-                        out.push(Instruction::I32Const(0x7F80_0000u32 as i32));
-                        out.push(Instruction::I32GtU);
-                    }
-                    Op::IsInfinite => {
-                        out.push(Instruction::I32Const(0x7F80_0000u32 as i32));
-                        out.push(Instruction::I32Eq);
-                    }
-                    Op::IsFinite => {
-                        out.push(Instruction::I32Const(0x7F80_0000u32 as i32));
-                        out.push(Instruction::I32LtU);
-                    }
-                    Op::IsNormal => {
-                        out.push(Instruction::I32Const(0x0080_0000u32 as i32));
-                        out.push(Instruction::I32Sub);
-                        out.push(Instruction::I32Const(0x7F00_0000u32 as i32));
-                        out.push(Instruction::I32LtU);
-                    }
-                    Op::IsSubnormal => {
-                        out.push(Instruction::I32Const(1));
-                        out.push(Instruction::I32Sub);
-                        out.push(Instruction::I32Const(0x007F_FFFFu32 as i32));
-                        out.push(Instruction::I32LtU);
-                    }
-                    Op::DirectedBinary { .. }
-                    | Op::DirectedSquareRoot { .. }
-                    | Op::DirectedFusedMultiplyAdd { .. }
-                    | Op::Add
-                    | Op::Subtract
-                    | Op::Multiply
-                    | Op::Divide
-                    | Op::Minimum
-                    | Op::Maximum
-                    | Op::Negate
-                    | Op::SquareRoot
-                    | Op::ConvertFormat
-                    | Op::FromInteger(_)
-                    | Op::TruncateToInteger { .. }
-                    | Op::MultiplyThenAdd
-                    | Op::FusedMultiplyAdd
-                    | Op::Classify
-                    | Op::Compare(_) => unreachable!(),
-                }
+                (
+                    0x7FFF_FFFFu64,
+                    0x7F80_0000u64,
+                    0x0080_0000u64,
+                    0x7F00_0000u64,
+                    0x007F_FFFFu64,
+                )
             } else {
                 out.push(Instruction::I64ReinterpretF64);
-                out.push(Instruction::I64Const(0x7FFF_FFFF_FFFF_FFFFu64 as i64));
-                out.push(Instruction::I64And);
-                match operation {
-                    Op::IsNan => {
-                        out.push(Instruction::I64Const(0x7FF0_0000_0000_0000u64 as i64));
-                        out.push(Instruction::I64GtU);
-                    }
-                    Op::IsInfinite => {
-                        out.push(Instruction::I64Const(0x7FF0_0000_0000_0000u64 as i64));
-                        out.push(Instruction::I64Eq);
-                    }
-                    Op::IsFinite => {
-                        out.push(Instruction::I64Const(0x7FF0_0000_0000_0000u64 as i64));
-                        out.push(Instruction::I64LtU);
-                    }
-                    Op::IsNormal => {
-                        out.push(Instruction::I64Const(0x0010_0000_0000_0000u64 as i64));
-                        out.push(Instruction::I64Sub);
-                        out.push(Instruction::I64Const(0x7FE0_0000_0000_0000u64 as i64));
-                        out.push(Instruction::I64LtU);
-                    }
-                    Op::IsSubnormal => {
-                        out.push(Instruction::I64Const(1));
-                        out.push(Instruction::I64Sub);
-                        out.push(Instruction::I64Const(0x000F_FFFF_FFFF_FFFFu64 as i64));
-                        out.push(Instruction::I64LtU);
-                    }
-                    Op::DirectedBinary { .. }
-                    | Op::DirectedSquareRoot { .. }
-                    | Op::DirectedFusedMultiplyAdd { .. }
-                    | Op::Add
-                    | Op::Subtract
-                    | Op::Multiply
-                    | Op::Divide
-                    | Op::Minimum
-                    | Op::Maximum
-                    | Op::Negate
-                    | Op::SquareRoot
-                    | Op::ConvertFormat
-                    | Op::FromInteger(_)
-                    | Op::TruncateToInteger { .. }
-                    | Op::MultiplyThenAdd
-                    | Op::FusedMultiplyAdd
-                    | Op::Classify
-                    | Op::Compare(_) => unreachable!(),
+                (
+                    0x7FFF_FFFF_FFFF_FFFFu64,
+                    0x7FF0_0000_0000_0000u64,
+                    0x0010_0000_0000_0000u64,
+                    0x7FE0_0000_0000_0000u64,
+                    0x000F_FFFF_FFFF_FFFFu64,
+                )
+            };
+            let push_bits = |val: u64, out: &mut Vec<Instruction>| {
+                out.push(if is_f32 {
+                    Instruction::I32Const(val as u32 as i32)
+                } else {
+                    Instruction::I64Const(val as i64)
+                });
+            };
+            let (sub_op, eq_op, lt_op, gt_op) = if is_f32 {
+                (
+                    Instruction::I32Sub,
+                    Instruction::I32Eq,
+                    Instruction::I32LtU,
+                    Instruction::I32GtU,
+                )
+            } else {
+                (
+                    Instruction::I64Sub,
+                    Instruction::I64Eq,
+                    Instruction::I64LtU,
+                    Instruction::I64GtU,
+                )
+            };
+            push_bits(abs_mask, out);
+            out.push(if is_f32 {
+                Instruction::I32And
+            } else {
+                Instruction::I64And
+            });
+            match operation {
+                Op::IsNan => {
+                    push_bits(inf, out);
+                    out.push(gt_op);
+                }
+                Op::IsInfinite => {
+                    push_bits(inf, out);
+                    out.push(eq_op);
+                }
+                Op::IsFinite => {
+                    push_bits(inf, out);
+                    out.push(lt_op);
+                }
+                Op::IsNormal => {
+                    push_bits(min_norm, out);
+                    out.push(sub_op);
+                    push_bits(norm_span, out);
+                    out.push(lt_op);
+                }
+                Op::IsSubnormal => {
+                    push_bits(1, out);
+                    out.push(sub_op);
+                    push_bits(sub_span, out);
+                    out.push(lt_op);
+                }
+                other @ Op::DirectedBinary { .. }
+                | other @ Op::DirectedSquareRoot { .. }
+                | other @ Op::DirectedFusedMultiplyAdd { .. }
+                | other @ Op::Add
+                | other @ Op::Subtract
+                | other @ Op::Multiply
+                | other @ Op::Divide
+                | other @ Op::Minimum
+                | other @ Op::Maximum
+                | other @ Op::Negate
+                | other @ Op::SquareRoot
+                | other @ Op::ConvertFormat
+                | other @ Op::FromInteger(_)
+                | other @ Op::TruncateToInteger { .. }
+                | other @ Op::MultiplyThenAdd
+                | other @ Op::FusedMultiplyAdd
+                | other @ Op::Classify
+                | other @ Op::Compare(_) => {
+                    return diag_err(format!("unexpected float predicate {other:?}"));
                 }
             }
             store_scalar(context, out);
         }
         Op::Classify => {
             let Some(AbstractBoundaryResult::Structural(sret)) = result else {
-                return Err(vec![Diagnostic::error(
-                    "Float::classify requires structural result place",
-                )]);
+                return diag_err("Float::classify requires structural result place");
             };
             context.place_types.insert(sret.place, sret.structural_type);
             let sret_ptr = context.alloc_local(context.addr_ty);
@@ -1375,9 +1356,9 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
         | Op::DirectedBinary { .. }
         | Op::DirectedSquareRoot { .. }
         | Op::DirectedFusedMultiplyAdd { .. } => {
-            return Err(vec![Diagnostic::error(format!(
+            return diag_err(format!(
                 "scalar float operation {operation:?} is unsupported on Wasm target"
-            ))]);
+            ));
         }
     }
     Ok(())
