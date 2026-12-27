@@ -2559,8 +2559,27 @@ machine same_scalar_operand(
         verdict,
         right_slot - 1u64
     ).maximum && |checks|::value_range_at(verdict, left_slot - 1u64).minimum == |checks|::value_range_at(verdict, right_slot - 1u64).minimum;
+    let left_peeled: u32 = |bounds|::unique_immutable_init(program, left);
+    let right_peeled: u32 = |bounds|::unique_immutable_init(program, right);
+    let left_cast_row: |ir|::LoweredInst = instruction(program, left_peeled);
+    let right_cast_row: |ir|::LoweredInst = instruction(program, right_peeled);
+    let left_cast_target: u32 = |bounds|::unwrap_integer_carrier(facts, left_cast_row.type_id as u32);
+    let right_cast_target: u32 = |bounds|::unwrap_integer_carrier(facts, right_cast_row.type_id as u32);
+    let left_cast_source_type: u32 = |bounds|::unwrap_integer_carrier(facts, instruction(program, left_cast_row.arg_a).type_id as u32);
+    let right_cast_source_type: u32 = |bounds|::unwrap_integer_carrier(facts, instruction(program, right_cast_row.arg_a).type_id as u32);
+    let left_cast_local: u32 = match left_peeled != 0u32 && left_cast_row.op == |ir|::OP_CAST && left_cast_row.arg_b == 0u32 && left_cast_row.imm_u64 == 0u64
+            && left_cast_row.selection == 0u32 && left_cast_target != |types|::TYPE_NONE && left_cast_source_type != |types|::TYPE_NONE {
+        true -> |bounds|::stable_local(program, left_cast_row.arg_a),
+        false -> 0u32
+    };
+    let right_cast_local: u32 = match right_peeled != 0u32 && right_cast_row.op == |ir|::OP_CAST && right_cast_row.arg_b == 0u32 && right_cast_row.imm_u64 == 0u64
+            && right_cast_row.selection == 0u32 && right_cast_target != |types|::TYPE_NONE && right_cast_source_type != |types|::TYPE_NONE {
+        true -> |bounds|::stable_local(program, right_cast_row.arg_a),
+        false -> 0u32
+    };
+    let same_cast: bool8 = left_cast_local != 0u32 && left_cast_local == right_cast_local && left_cast_source_type == right_cast_source_type && left_cast_target == right_cast_target;
     left != 0u32 && right != 0u32 && (left == right || (left_local != 0u32 && left_local == right_local) || (left_col != 0u32 && left_col == right_col)
-        || same_const || |bounds|::fixed_field(program, left_row, right_row))
+        || same_const || same_cast || |bounds|::fixed_field(program, left_row, right_row))
 }
 
 machine same_difference_operand(
