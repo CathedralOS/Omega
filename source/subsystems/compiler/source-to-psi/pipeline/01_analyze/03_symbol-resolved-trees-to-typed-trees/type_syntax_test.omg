@@ -13137,6 +13137,7 @@ public machine test_unbounded_computational_integers_distinct_from_math_twins()
 }
 
 data ProjectionFixture [copy] {
+    sample: u32;
     owner: u32;
     var_a: u32;
     var_b: u32;
@@ -13286,7 +13287,10 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                             let bits_name: u32 = |rside|::intern_name(@mutable resolved.names, "Bits");
                             let bits: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, bits_name, true, 3, 0, 0);
                             let leaf: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, bits, field_name, true, 0, 0, 0);
+                            let sample_name: u32 = |rside|::intern_name(@mutable resolved.names, "sample");
+                            let sample: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, sample_name, false, 0, 0, 0);
                             let fixture: ProjectionFixture = ProjectionFixture {
+                                sample: sample,
                                 owner: owner,
                                 var_a: var_a,
                                 var_b: var_b,
@@ -13298,7 +13302,7 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                                 parameter: parameter
                             };
                             // Positive twin: `(result in Choice::Last) && result.ready` selects `Last::ready`.
-                            check_projection(@tables, @resolved, @clauses, fixture, field_b, 0, true);
+                            check_projection(@tables, @resolved, @clauses, fixture, field_b, false, true);
 
                             // On the false edge only First remains. Its value: Item becomes Bits.
                             mutable disj: |exprs|::TableBinaryExpression = guard;
@@ -13323,15 +13327,13 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                             disj.right = make_handle(4u64);
                             |exprs|::expr_nodes_set(@mutable tables.expressions, 5, |exprs|::ExpressionNode::Binary { expression: disj });
                             |machines|::clause_facts_set(@mutable clauses, 0, |machines|::ProofFact::Expression { value: make_handle(5u64) });
-                            check_projection(@tables, @resolved, @clauses, fixture, field_a, 0, true);
+                            check_projection(@tables, @resolved, @clauses, fixture, field_a, false, true);
                             // Excluding the payload case itself cannot justify the read.
                             |rside|::expr_syms_set(@mutable resolved, 1, var_a);
-                            check_projection(@tables, @resolved, @clauses, fixture, field_a, 0, false);
+                            check_projection(@tables, @resolved, @clauses, fixture, field_a, false, false);
                             |rside|::expr_syms_set(@mutable resolved, 1, var_b);
 
                             // Ordinary expression on a parameter with the same specialization.
-                            let sample_name: u32 = |rside|::intern_name(@mutable resolved.names, "sample");
-                            let sample: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, sample_name, false, 0, 0, 0);
                             |fixtures|::prepare(@mutable tables.spellings, "sample in Choice::Last || sample.value.ready");
                             |rside|::expr_syms_set(@mutable resolved, 0, sample);
                             |rside|::expr_syms_set(@mutable resolved, 2, sample);
@@ -13341,16 +13343,16 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                             |flow|::stmt_handles_set(@mutable tables.statements, 0, make_handle(0));
                             tables.statements.count = 1;
                             tables.statements.handle_count = 1;
-                            check_projection(@tables, @resolved, @clauses, fixture, field_a, sample, true);
+                            check_projection(@tables, @resolved, @clauses, fixture, field_a, true, true);
                             // A second declaration defeats unique-name lookup in both contexts.
                             _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, var_b, value_name, true, 2, 0, 0);
-                            check_projection(@tables, @resolved, @clauses, fixture, field_a, sample, false);
+                            check_projection(@tables, @resolved, @clauses, fixture, field_a, true, false);
                             |fixtures|::prepare(@mutable tables.spellings, "result in Choice::Last || result.value.ready");
                             |rside|::expr_syms_set(@mutable resolved, 0, fn_sym);
                             |rside|::expr_syms_set(@mutable resolved, 2, fn_sym);
                             |rside|::result_owner_set(@mutable resolved, 0, fn_sym);
                             |rside|::result_owner_set(@mutable resolved, 2, fn_sym);
-                            check_projection(@tables, @resolved, @clauses, fixture, field_a, 0, false);
+                            check_projection(@tables, @resolved, @clauses, fixture, field_a, false, false);
 
                             |trees|::syntax_tree_tables_release(move tables);
                             |machines|::clause_page_release(move clauses);
@@ -13368,7 +13370,7 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
         clauses: @|machines|::ClausePage,
         fixture: ProjectionFixture,
         expected_field: u32,
-        sample: u32,
+        ordinary: bool8,
         accepted: bool8
     )
         crashes? Trap {
@@ -13388,14 +13390,15 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                 let first: u32 = typed.pool.args_count;
                 _ = |tside|::append_type_arg(@mutable typed.pool, argument);
                 let sum_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, fixture.owner, first, 1);
-                let fn_ty: u32 = match sample == 0 {
-                    true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, sum_ty),
-                    false -> {
-                        |type_declarations|::set_sym_type(@mutable typed, sample, sum_ty);
-                        let offset: u32 = typed.pool.args_count;
-                        _ = |tside|::append_type_arg(@mutable typed.pool, sum_ty);
-                        |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, offset, 1, |tside|::TYPE_BOOL)
-                    }
+                // Prepare both signatures before selecting the expression context.
+                |type_declarations|::set_sym_type(@mutable typed, fixture.sample, sum_ty);
+                let offset: u32 = typed.pool.args_count;
+                _ = |tside|::append_type_arg(@mutable typed.pool, sum_ty);
+                let contract_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, sum_ty);
+                let ordinary_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, offset, 1, |tside|::TYPE_BOOL);
+                let fn_ty: u32 = match ordinary {
+                    true -> ordinary_type,
+                    false -> contract_type
                 };
                 match fixture.owner > 0 && (fixture.owner as u64) <= typed.data_parameters.length {
                     true -> |tside|::data_parameters_set(@mutable typed, (fixture.owner - 1) as u64, |tside|::DataParameters { arguments: 1,.. }),
@@ -13427,13 +13430,11 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                     |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                         mutable parameters: |machines|::ParameterPage = move parameters_init;
                         shrink_test_parameters(@mutable parameters);
-                        let declaration: |machines|::Machine = match sample == 0 {
-                            true -> |machines|::Machine { clauses: make_span(0, 1), .. },
-                            false -> {
-                                |machines|::param_items_set(@mutable parameters, 0, |machines|::StateParameterNode { name: make_ident(0, 6),.. });
-                                parameters.used = 1;
-                                |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. }
-                            }
+                        |machines|::param_items_set(@mutable parameters, 0, |machines|::StateParameterNode { name: make_ident(0, 6),.. });
+                        parameters.used = 1;
+                        let declaration: |machines|::Machine = match ordinary {
+                            true -> |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. },
+                            false -> |machines|::Machine { clauses: make_span(0, 1), .. }
                         };
                         |typer|::type_machine_body(tables, resolved, @parameters, clauses, declaration, fixture.fn_sym, @mutable typed);
                         match accepted {
