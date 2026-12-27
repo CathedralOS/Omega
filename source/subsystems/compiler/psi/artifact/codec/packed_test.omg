@@ -1,3 +1,7 @@
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use publication/canonical_publish.omg as canon;
+use publication/machines/graph/operation_evidence.omg as seals;
 use {psi_packed_tables}/packed.omg;
 use {psi_packed_tables}/operations.omg;
 use {psi_packed_tables}/columns.omg;
@@ -321,4 +325,88 @@ public machine test_inline_boundary(
         0,
         "\x80\x01********************************************************************************************************************************"
     ))
+}
+
+machine verify_companion(
+    buffers: @mutable |fixture|::PublishTestBufs,
+    length: u64,
+    expected: u64,
+    budget: u64
+) -> bool8 {
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: budget, used: 0 };
+    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+        vocabulary_marker: 143,
+        program_fingerprint: |loading|::bytes32_zero()
+    };
+    mutable goals: [|evidence|::GoalLink; 0] = [];
+    transition length > buffers.artifact.length {
+        true -> false,
+        false -> {
+            let receipt: |evidence|::Receipt = |evidence|::read_packed(
+                @buffers.artifact[..length],
+                module,
+                @mutable buffers.scratch.identity_slots[..],
+                @mutable goals[..],
+                @mutable work,
+                @mutable buffers.scratch.meta_bytes[..],
+                @mutable buffers.scratch.machine_id_idx[..],
+                @mutable buffers.scratch.identity_heads[..],
+                @mutable buffers.scratch.identity_text[..]
+            );
+            match receipt {
+                |evidence|::Receipt::Intact { seal_count } -> seal_count == expected,
+                |evidence|::Receipt::Invalid -> false,
+                |evidence|::Receipt::ResourceLimit -> false
+            }
+        }
+    }
+}
+
+machine encode_companion(
+    buffers: @mutable |fixture|::PublishTestBufs
+) -> u64 {
+    let digest: [u8; 32] = |loading|::bytes32_zero();
+    |seals|::encode_packed(
+        @buffers.input,
+        @digest,
+        @mutable buffers.artifact[..],
+        @mutable buffers.scratch.evidence_bytes[..],
+        @mutable buffers.scratch.machine_id_idx[..],
+        @mutable buffers.scratch.identity_heads[..],
+        @mutable buffers.scratch.identity_text[..]
+    )
+}
+
+// The wire verification fixture seals Truth with one assumption and one
+// axiom. One row is inline and two rows share the same dictionary page.
+public machine test_packed_evidence(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedTests::run
+    crashes? Trap
+{
+    let empty: u64 = encode_companion(buffers);
+    check(empty == 49 && buffers.artifact[8] == 2 && buffers.artifact[48] == 0);
+    check(verify_companion(buffers, empty, 0, 100));
+    let payload: @[u8] = "\x01\0\0\0\x01\x01\0\0\0\x01\0\0\0\x01\x01\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x0c\0\x01\0\0\0\x02\0\x01\0\0\0\x01";
+    check(|canon|::canonical_push_evidence_seal(@mutable buffers.input, 1, 2, payload));
+    let inline_length: u64 = encode_companion(buffers);
+    check(inline_length == 141 && buffers.artifact[48] == 92);
+    check(verify_companion(buffers, inline_length, 1, 1000));
+    let fingerprint: @[u8] = "\x52\x77\x80\x4c\xe3\x5d\x7d\xe6\x87\xd5\x1b\xae\x0c\x37\x4d\x42\x7e\xbe\x47\x76\x9f\xb3\x5f\xb2\x36\x61\xfd\x32\x75\x83\x81\xc1";
+    check(same(@buffers.artifact[109..141], fingerprint, 32));
+    buffers.artifact[109] = 0;
+    check(!verify_companion(buffers, inline_length, 1, 1000));
+    check(|canon|::canonical_push_evidence_seal(@mutable buffers.input, 1, 4, payload));
+    let length: u64 = encode_companion(buffers);
+    check(length > 48 && length < 232);
+    check(verify_companion(buffers, length, 2, 1000));
+    check(!verify_companion(buffers, length, 2, 183));
+    check(!verify_companion(buffers, length - 1, 2, 1000));
+    check(!verify_companion(buffers, length + 1, 2, 1000));
+    buffers.artifact[44] = 1;
+    check(!verify_companion(buffers, length, 1, 1000));
+    buffers.artifact[44] = 2;
+    buffers.artifact[8] = 1;
+    check(!verify_companion(buffers, length, 2, 1000))
 }

@@ -1,3 +1,5 @@
+use {psi_packed_tables}/packed.omg;
+use {psi_packed_tables}/varint.omg;
 // Rust verification/obligation_evidence.rs. Receipt checks the companion
 // against the semantic identity and the recorded bytes of each seal. A caller
 // still has to establish site ownership and goal equality before attachment.
@@ -51,35 +53,76 @@ public machine read(
     transition {
         header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok -> Receipt::Invalid,
         module.vocabulary_marker != 143u16 || !matches_digest(bytes, fingerprint.start, @module.program_fingerprint[..]) -> Receipt::Invalid,
+        _ -> receive_rows(bytes, cursor_position.offset, count.value, scratch, goals, work)
+    }
+}
+
+// The seal count bounds the expanded table. Each goal span addresses the
+// retained rows, never the compressed companion or its header.
+public machine read_packed(
+    bytes: @[u8],
+    module: |loading|::TerminalPsiIdentity,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [GoalLink],
+    work: @mutable |loading|::LoadAccount,
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8]
+) -> Receipt {
+    mutable position: |cursor|::Cursor = |cursor|::cursor_new();
+    let magic: [u8; 8] = "PSIOEVD\0";
+    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable position, @magic, 2u32 | (143u32 << 16u32));
+    let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable position, 32);
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable position);
+    let start: u64 = position.offset;
+    transition {
+        header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok || start >= bytes.length -> Receipt::Invalid,
+        module.vocabulary_marker != 143u16 || !matches_digest(bytes, fingerprint.start, @module.program_fingerprint[..]) -> Receipt::Invalid,
         _ -> {
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
-            mutable enc: |digest|::DomainDigestEncoder;
-            mutable proof_scratch: |contracts|::ProofFramedScratch;
-            let size: u64 = index_size(count.value, scratch.length);
-            mutable previous: |prefix|::IdentitySlot;
-            let status: u8 = match size <= scratch.length && charge(work, size) {
-                true -> {
-                    clear_index(@mutable scratch[..size], goals, 0);
-                    read_seals(
-                        bytes,
-                        @mutable reader,
-                        @mutable enc,
-                        @mutable proof_scratch,
-                        @mutable scratch[..size],
-                        goals,
-                        @mutable previous,
-                        work,
-                        count.value
-                    )
-                },
-                false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG
-            };
+            let table: @[u8] = @bytes[start..];
+            let size: |varint|::Number = |varint|::get(table, 0);
+            let seals: u64 = count.value as u64;
             transition {
-                status == |codec|::CODEC_OK -> Receipt::Intact { seal_count: count.value },
-                status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> Receipt::ResourceLimit,
-                _ -> Receipt::Invalid
+                !size.ok || seals > size.value / 48 || (seals == 0 && size.value != 0) -> Receipt::Invalid,
+                size.value > rows.length || !charge(work, size.value) -> Receipt::ResourceLimit,
+                _ -> {
+                    let decoded: |packed|::Read = |packed|::read(table, rows, dictionary, model, stream);
+                    let end: u64 = decoded.length;
+                    transition !decoded.ok || decoded.next != table.length || end != size.value || end > rows.length {
+                        true -> Receipt::Invalid,
+                        false -> receive_rows(@rows[..end], 0, seals, scratch, goals, work)
+                    }
+                }
             }
         }
+    }
+}
+
+machine receive_rows(
+    bytes: @[u8],
+    offset: u64,
+    count: u64,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [GoalLink],
+    work: @mutable |loading|::LoadAccount
+) -> Receipt {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+    mutable enc: |digest|::DomainDigestEncoder;
+    mutable proof_scratch: |contracts|::ProofFramedScratch;
+    let size: u64 = index_size(count, scratch.length);
+    mutable previous: |prefix|::IdentitySlot;
+    let status: u8 = match size <= scratch.length && charge(work, size) {
+        true -> {
+            clear_index(@mutable scratch[..size], goals, 0);
+            read_seals(bytes, @mutable reader, @mutable enc, @mutable proof_scratch, @mutable scratch[..size], goals, @mutable previous, work, count)
+        },
+        false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG
+    };
+    transition {
+        status == |codec|::CODEC_OK -> Receipt::Intact { seal_count: count },
+        status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> Receipt::ResourceLimit,
+        _ -> Receipt::Invalid
     }
 }
 
@@ -91,7 +134,8 @@ machine clear_index(
     index: u64
 )
     requires index <= keys.length
-    terminates by keys.length - index {
+    terminates by keys.length - index
+{
     transition index < keys.length {
         false -> {},
         true -> {
@@ -126,7 +170,8 @@ machine read_seals(
     work: @mutable |loading|::LoadAccount,
     remaining: u64
 ) -> u8
-    terminates by remaining {
+    terminates by remaining
+{
     let start: u64 = reader.offset;
     transition {
         remaining == 0 && start == bytes.length -> |codec|::CODEC_OK,
@@ -338,7 +383,8 @@ machine hash_bucket_start(
     hash: u64,
     capacity: u64
 ) -> u64
-    requires capacity > 0u64 {
+    requires capacity > 0u64
+{
     match (capacity & (capacity - 1u64)) == 0u64 {
         true -> hash & (capacity - 1u64),
         false -> hash % capacity
@@ -369,7 +415,8 @@ machine bucket(
         remaining: u64,
         work: @mutable |loading|::LoadAccount
     ) -> ProbeResult
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || index >= slots.length -> ProbeResult { index: slots.length, exhausted: false },
             !charge(work, 1) -> ProbeResult { index: slots.length, exhausted: true },
@@ -460,7 +507,8 @@ machine clear_site_u64_slice(
     index: u64
 )
     requires index <= words.length
-    terminates by words.length - index {
+    terminates by words.length - index
+{
     transition index < words.length {
         true -> {
             words[index] = 0u64;
@@ -509,7 +557,8 @@ public machine reset_site_operation_index(
         index: u64
     )
         requires index <= words.length
-        terminates by words.length - index {
+        terminates by words.length - index
+    {
         transition index < words.length {
             true -> {
                 words[index].owner = 0u64;
@@ -524,7 +573,8 @@ public machine reset_site_operation_index(
         index: u64
     )
         requires index <= slots.length
-        terminates by slots.length - index {
+        terminates by slots.length - index
+    {
         transition index < slots.length {
             true -> {
                 slots[index].start = 0u64;
@@ -567,7 +617,8 @@ machine value_slot(
         index: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || index >= values.length -> values.length,
             !charge(@mutable sites.work, 1) -> {
@@ -676,7 +727,8 @@ public machine bind_operands(
     goals: @mutable [GoalLink],
     remaining: u64
 )
-    terminates by remaining {
+    terminates by remaining
+{
     let head: u64 = sites.goal_head;
     transition {
         head == 0 || sites.exhausted || sites.ambiguous -> {},
@@ -1054,7 +1106,8 @@ public machine finish_site_matches(
         index: u64
     ) -> SealAttachmentOutcome
         requires index <= keys.length
-        terminates by keys.length - index {
+        terminates by keys.length - index
+    {
         transition index < keys.length {
             false ->
                 match sites.matched == expected_seals {
