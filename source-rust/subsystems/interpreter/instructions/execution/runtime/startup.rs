@@ -181,7 +181,9 @@ impl<'artifact> TerminalExecution<'artifact> {
             native_code_layouts: installation
                 .and_then(|supplies| supplies.native_code_layouts.clone()),
             values,
-            free_scalar_slabs: Vec::new(),
+            free_scalar_slabs: Default::default(),
+            scratch: Default::default(),
+            free_bindings: Default::default(),
             borrowed_entry_storage: std::sync::Arc::from(borrowed_entry_storage),
             structural_values,
             linear_homes: DensePlaceRows::new_local(local_account.as_ref()),
@@ -546,14 +548,25 @@ impl<'artifact> TerminalExecution<'artifact> {
             }))
     }
 
-    pub(crate) fn scalar_values_at(
-        &self,
+    // Keep the slice separate from the active frame while the continuation
+    // suspends it. Restore the empty table even when validation or funding fails.
+    pub(crate) fn with_scalar_arguments<Output>(
+        &mut self,
         arguments: &[ValueId],
-    ) -> Result<Vec<TerminalScalarValue>, TerminalInterpretError> {
-        arguments
-            .iter()
-            .map(|argument| self.scalar_value(*argument))
-            .collect()
+        execute: impl FnOnce(
+            &mut Self,
+            Result<&[TerminalScalarValue], TerminalInterpretError>,
+        ) -> Result<Output, TerminalInterpretError>,
+    ) -> Result<Output, TerminalInterpretError> {
+        let mut staged = std::mem::take(&mut self.scratch.scalars);
+        let read = arguments.iter().try_for_each(|&argument| {
+            staged.push(self.scalar_value(argument)?);
+            Ok(())
+        });
+        let output = execute(self, read.map(|()| staged.values().as_slice()));
+        while staged.pop().is_some() {}
+        self.scratch.scalars = staged;
+        output
     }
 
     pub fn live_affine_frontier(&self) -> impl Iterator<Item = &StructuralAffineDiscard> + '_ {

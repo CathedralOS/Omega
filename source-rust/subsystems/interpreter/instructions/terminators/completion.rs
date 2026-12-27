@@ -115,6 +115,9 @@ impl TerminalExecution<'_> {
         self.access_view_occurrences = caller.access_view_occurrences;
         let finished_values = std::mem::replace(&mut self.values, caller.values);
         finished_values.recycle_into(&mut self.free_scalar_slabs);
+        if caller.recycle_bindings {
+            self.recycle_borrowed_bindings();
+        }
         self.structural_values = caller.structural_values;
         self.linear_homes = caller.linear_homes;
         self.aggregate_argument_backings = caller.aggregate_argument_backings;

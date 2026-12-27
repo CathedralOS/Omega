@@ -2,7 +2,7 @@
 
 use super::super::*;
 
-pub(super) enum FastBorrowedValue {
+pub(crate) enum FastBorrowedValue {
     Plain(TerminalStructuralValue),
     SharedByteSequence(
         TerminalStructuralValue,
@@ -171,6 +171,41 @@ impl TerminalExecution<'_> {
     }
 
     #[inline]
+    pub(super) fn valid_scalar_sources(
+        &self,
+        arguments: &[usize],
+        parameters: &[(usize, ScalarType)],
+    ) -> bool {
+        arguments.len() == parameters.len()
+            && arguments
+                .iter()
+                .zip(parameters)
+                .all(|(&source, &(_, expected))| {
+                    self.values
+                        .get_dense(source)
+                        .is_some_and(|value| value.scalar_type() == expected)
+                })
+    }
+
+    // Suspension keeps the caller's registers alive and disjoint from the
+    // callee. Copy directly from that snapshot after validation and funding.
+    #[inline]
+    fn bind_suspended_scalars(
+        &mut self,
+        arguments: &[usize],
+        parameters: &[(usize, ScalarType)],
+        budget: &mut Option<build_model::accounting::EvaluationStorageLease>,
+    ) -> Result<(), TerminalInterpretError> {
+        let caller = self.call_stack.last().ok_or_else(malformed)?;
+        for (&source, &(destination, _)) in arguments.iter().zip(parameters) {
+            let value = caller.values.get_dense(source).ok_or_else(malformed)?;
+            self.values
+                .set_dense_funded(destination, value.clone(), budget)?;
+        }
+        Ok(())
+    }
+
+    #[inline]
     pub(super) fn exec_pure_scalar_call(
         &mut self,
         callee_idx: usize,
@@ -188,6 +223,16 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let callee = program.compiled_machine(callee_idx)?;
+        self.enter_scalar_frame(callee, args, dst)
+    }
+
+    #[inline]
+    pub(in crate::instructions::vm) fn enter_scalar_frame(
+        &mut self,
+        callee: &CompiledMachine,
+        args: &[usize],
+        dst: Option<(usize, ValueId)>,
+    ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
         if args.len() != callee.scalar_params.len as usize {
             return Ok(None);
         }
@@ -201,53 +246,39 @@ impl TerminalExecution<'_> {
         };
         if args.is_empty() {
             self.suspend_with(result, Vec::new())?;
-        } else if args.len() <= 8 {
-            let mut inline: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
-            for (slot_out, (&arg_slot, &(_, expected_ty))) in inline[..args.len()]
-                .iter_mut()
-                .zip(args.iter().zip(callee_scalar_params.iter()))
-            {
-                let Some(val) = self.values.get_dense(arg_slot) else {
-                    return Ok(None);
-                };
-                if val.scalar_type() != expected_ty {
-                    return Ok(None);
-                }
-                *slot_out = Some(val.clone());
-            }
-            let mut budget = self.reserve_cell_budget(1 + args.len())?;
-            self.suspend_with_funded(result, Vec::new(), &mut budget)?;
-            for ((param_slot, _), slot_in) in callee_scalar_params
-                .iter()
-                .zip(inline[..args.len()].iter_mut())
-            {
-                if let Some(val) = slot_in.take() {
-                    self.values
-                        .set_dense_funded(*param_slot, val, &mut budget)?;
-                }
-            }
         } else {
-            let mut arg_vals = Vec::with_capacity(args.len());
-            for (&arg_slot, &(_, expected_ty)) in args.iter().zip(callee_scalar_params.iter()) {
-                let Some(val) = self.values.get_dense(arg_slot) else {
-                    return Ok(None);
-                };
-                if val.scalar_type() != expected_ty {
-                    return Ok(None);
-                }
-                arg_vals.push(val.clone());
+            if !self.valid_scalar_sources(args, callee_scalar_params) {
+                return Ok(None);
             }
             let mut budget = self.reserve_cell_budget(1 + args.len())?;
             self.suspend_with_funded(result, Vec::new(), &mut budget)?;
-            for ((param_slot, _), val) in callee_scalar_params.iter().zip(arg_vals) {
-                self.values
-                    .set_dense_funded(*param_slot, val, &mut budget)?;
-            }
+            self.bind_suspended_scalars(args, callee_scalar_params, &mut budget)?;
         }
         self.current_machine = callee.id;
         self.current = callee.entry_block_id;
         self.next_operation = 0;
         Ok(Some(OperationFlow::Redispatch))
+    }
+
+    #[inline]
+    pub(super) fn install_staged_binding(
+        &mut self,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        kind: BorrowedParamKind,
+        budget: &mut Option<build_model::accounting::EvaluationStorageLease>,
+    ) -> Result<(), TerminalInterpretError> {
+        let binding = self.scratch.borrowed.pop().ok_or_else(malformed)?;
+        self.install_fast_borrowed_funded(place, binding, budget)?;
+        if kind.is_affine_owned() {
+            self.live_affine_frontier
+                .insert(terminal_psi::StructuralAffineDiscard {
+                    place,
+                    path: Vec::new(),
+                    structural_type,
+                });
+        }
+        Ok(())
     }
 
     #[inline]
@@ -281,68 +312,21 @@ impl TerminalExecution<'_> {
         if self.next_operation.checked_add(1).is_none() {
             return Err(malformed());
         }
-        let mut inline_structural: [Option<FastBorrowedValue>; 4] = [const { None }; 4];
-        let mut overflow_structural = Vec::new();
         let mut structural_cells = 0usize;
-        if structural_args.len() <= 4 {
-            for (slot_out, arg) in inline_structural[..structural_args.len()]
-                .iter_mut()
-                .zip(structural_args.iter())
-            {
-                let Some(binding) = self.fast_borrowed_binding(
-                    arg.place,
-                    arg.expected_type,
-                    arg.required_qualifications.slice(&pools.domains),
-                    arg.kind,
-                ) else {
-                    return Ok(None);
-                };
-                structural_cells += binding.cell_count();
-                *slot_out = Some(binding);
-            }
-        } else {
-            overflow_structural.reserve(structural_args.len());
-            for arg in structural_args.iter() {
-                let Some(binding) = self.fast_borrowed_binding(
-                    arg.place,
-                    arg.expected_type,
-                    arg.required_qualifications.slice(&pools.domains),
-                    arg.kind,
-                ) else {
-                    return Ok(None);
-                };
-                structural_cells += binding.cell_count();
-                overflow_structural.push(binding);
-            }
+        for argument in structural_args.iter().rev() {
+            let Some(binding) = self.fast_borrowed_binding(
+                argument.place,
+                argument.expected_type,
+                argument.required_qualifications.slice(&pools.domains),
+                argument.kind,
+            ) else {
+                return Ok(None);
+            };
+            structural_cells += binding.cell_count();
+            self.scratch.borrowed.push(binding);
         }
-        let mut staged_scalars: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
-        let mut overflow_scalars = Vec::new();
-        if scalar_args.len() <= 8 {
-            for (slot_out, (&arg_slot, &(_, expected_ty))) in staged_scalars[..scalar_args.len()]
-                .iter_mut()
-                .zip(scalar_args.iter().zip(callee_scalar_params.iter()))
-            {
-                let Some(val) = self.values.get_dense(arg_slot) else {
-                    return Ok(None);
-                };
-                if val.scalar_type() != expected_ty {
-                    return Ok(None);
-                }
-                *slot_out = Some(val.clone());
-            }
-        } else {
-            overflow_scalars.reserve(scalar_args.len());
-            for (&arg_slot, &(_, expected_ty)) in
-                scalar_args.iter().zip(callee_scalar_params.iter())
-            {
-                let Some(val) = self.values.get_dense(arg_slot) else {
-                    return Ok(None);
-                };
-                if val.scalar_type() != expected_ty {
-                    return Ok(None);
-                };
-                overflow_scalars.push(val.clone());
-            }
+        if !self.valid_scalar_sources(scalar_args, callee_scalar_params) {
+            return Ok(None);
         }
         let call_result = match dst {
             FastCallDestination::Unit => SuspendedCallResult::Unit,
@@ -411,56 +395,15 @@ impl TerminalExecution<'_> {
                 }
             }
         }
-        self.suspend_with_funded(call_result, Vec::new(), &mut budget)?;
-        if structural_args.len() <= 4 {
-            for (&(param_place, param_ty, kind), slot_in) in callee
-                .structural_params
-                .iter()
-                .zip(inline_structural[..structural_args.len()].iter_mut())
-            {
-                if let Some(binding) = slot_in.take() {
-                    self.install_fast_borrowed_funded(param_place, binding, &mut budget)?;
-                    if kind.is_affine_owned() {
-                        self.live_affine_frontier
-                            .insert(terminal_psi::StructuralAffineDiscard {
-                                place: param_place,
-                                path: Vec::new(),
-                                structural_type: param_ty,
-                            });
-                    }
-                }
-            }
-        } else {
-            for (&(param_place, param_ty, kind), binding) in
-                callee.structural_params.iter().zip(overflow_structural)
-            {
-                self.install_fast_borrowed_funded(param_place, binding, &mut budget)?;
-                if kind.is_affine_owned() {
-                    self.live_affine_frontier
-                        .insert(terminal_psi::StructuralAffineDiscard {
-                            place: param_place,
-                            path: Vec::new(),
-                            structural_type: param_ty,
-                        });
-                }
-            }
+        let caller = self.suspend_with_funded(call_result, Vec::new(), &mut budget)?;
+        if !structural_args.is_empty() {
+            caller.recycle_bindings = true;
+            self.acquire_borrowed_bindings();
         }
-        if scalar_args.len() <= 8 {
-            for ((param_slot, _), slot_in) in callee_scalar_params
-                .iter()
-                .zip(staged_scalars[..scalar_args.len()].iter_mut())
-            {
-                if let Some(val) = slot_in.take() {
-                    self.values
-                        .set_dense_funded(*param_slot, val, &mut budget)?;
-                }
-            }
-        } else {
-            for ((param_slot, _), val) in callee_scalar_params.iter().zip(overflow_scalars) {
-                self.values
-                    .set_dense_funded(*param_slot, val, &mut budget)?;
-            }
+        for &(place, structural_type, kind) in callee.structural_params.iter() {
+            self.install_staged_binding(place, structural_type, kind, &mut budget)?;
         }
+        self.bind_suspended_scalars(scalar_args, callee_scalar_params, &mut budget)?;
         self.current_machine = callee.id;
         self.current = callee.entry_block_id;
         self.next_operation = 0;

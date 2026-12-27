@@ -8,8 +8,9 @@ use build_model::contracts::EvaluationAccountingError;
 use semantic_vocabulary::ValueId;
 
 const DENSE_LIMIT: u64 = 65_536;
-const MAX_POOLED_SLABS: usize = 64;
-const MAX_POOLED_SLAB_CAP: usize = 4096;
+// The stack grows with concurrent frames. Recycling keeps dense and sparse
+// capacity together, but never holds a sponsor lease or account between uses.
+pub(crate) type ScalarPool = arena::IdTable<ValueId, ScalarSlots>;
 
 fn reserve_row(
     lease: &mut Option<EvaluationStorageLease>,
@@ -58,36 +59,34 @@ impl ScalarSlots {
         }
     }
 
-    pub(crate) fn with_recycled_slab(
-        account: Option<&EvaluationInvocationAccount>,
-        slab: Vec<Option<TerminalScalarValue>>,
-    ) -> Self {
-        Self::with_recycled_slab_local(LocalAccount::from_option(account).as_ref(), slab)
-    }
-
     #[inline]
-    pub(crate) fn with_recycled_slab_local(
-        account: Option<&LocalAccount>,
-        mut slab: Vec<Option<TerminalScalarValue>>,
-    ) -> Self {
-        slab.clear();
-        Self {
-            slots: slab,
-            overflow: Vec::new(),
-            live_count: 0,
-            lease: None,
-            account: account.cloned(),
+    pub(crate) fn acquire(pool: &mut ScalarPool, account: Option<&LocalAccount>) -> Self {
+        match pool.pop() {
+            Some(mut values) => {
+                values.account = account.cloned();
+                values
+            }
+            None => Self::new_local(account),
         }
     }
 
-    pub(crate) fn recycle_into(mut self, pool: &mut Vec<Vec<Option<TerminalScalarValue>>>) {
-        if pool.len() < MAX_POOLED_SLABS
-            && self.slots.capacity() > 0
-            && self.slots.capacity() <= MAX_POOLED_SLAB_CAP
-        {
+    pub(crate) fn recycle_into(mut self, pool: &mut ScalarPool) {
+        if self.slots.capacity() != 0 || self.overflow.capacity() != 0 {
             self.slots.clear();
-            pool.push(self.slots);
+            self.overflow.clear();
+            self.live_count = 0;
+            self.lease = None;
+            self.account = None;
+            pool.push(self);
         }
+    }
+
+    // The frame is about to be retired. Its lease remains charged until
+    // recycle_into drops it, just as for all other registers in that frame.
+    pub(crate) fn take_return(&mut self, slot: usize) -> Option<TerminalScalarValue> {
+        let value = self.slots.get_mut(slot)?.take()?;
+        self.live_count -= 1;
+        Some(value)
     }
 
     #[inline]
@@ -192,8 +191,10 @@ impl ScalarSlots {
         if self.account.is_some() {
             reserve_row(&mut self.lease, self.account.as_ref())?;
         }
-        self.slots.resize(slot_index + 1, None);
-        self.slots[slot_index] = Some(value);
+        if slot_index > self.slots.len() {
+            self.slots.resize(slot_index, None);
+        }
+        self.slots.push(Some(value));
         self.live_count += 1;
         Ok(None)
     }
@@ -229,8 +230,10 @@ impl ScalarSlots {
                 1,
             )?;
         }
-        self.slots.resize(slot_index + 1, None);
-        self.slots[slot_index] = Some(value);
+        if slot_index > self.slots.len() {
+            self.slots.resize(slot_index, None);
+        }
+        self.slots.push(Some(value));
         self.live_count += 1;
         Ok(None)
     }
@@ -415,14 +418,16 @@ pub(crate) struct SparseScalarBindings {
 }
 
 impl SparseScalarBindings {
-    pub(crate) fn with_capacity(
-        capacity: usize,
-        account: Option<&EvaluationInvocationAccount>,
-    ) -> Self {
-        Self {
-            pairs: Vec::with_capacity(capacity),
-            lease: None,
-            account: LocalAccount::from_option(account),
+    pub(crate) fn prepare(&mut self, capacity: usize, account: Option<&LocalAccount>) {
+        debug_assert!(self.pairs.is_empty() && self.lease.is_none());
+        self.pairs.reserve(capacity);
+        self.account = account.cloned();
+    }
+
+    pub(crate) fn recycle_into(self, scratch: &mut Self) {
+        debug_assert!(self.pairs.is_empty());
+        if self.pairs.capacity() > scratch.pairs.capacity() {
+            scratch.pairs = self.pairs;
         }
     }
 
@@ -444,5 +449,38 @@ impl SparseScalarBindings {
         }
         self.pairs.push((key, value));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recycled_frames_keep_large_and_sparse_capacity_without_stale_values() {
+        let mut pool = ScalarPool::default();
+        let high = ValueId::new(u64::MAX).unwrap();
+        for depth in 0..66 {
+            let mut frame = ScalarSlots::new(None);
+            let slot = if depth == 65 { 4096 } else { 0 };
+            frame
+                .set_dense(slot, TerminalScalarValue::Boolean(true))
+                .unwrap();
+            frame
+                .insert(high, TerminalScalarValue::Boolean(false))
+                .unwrap();
+            frame.recycle_into(&mut pool);
+        }
+        assert_eq!(pool.len(), 66);
+        let mut reused = ScalarSlots::acquire(&mut pool, None);
+        assert!(reused.slots.capacity() > 4096);
+        assert!(reused.overflow.capacity() > 0);
+        assert_eq!(reused.iter().count(), 0);
+        assert!(reused.get(&high).is_none());
+        assert!(reused.get_dense(4096).is_none());
+        reused
+            .insert(high, TerminalScalarValue::Boolean(true))
+            .unwrap();
+        assert_eq!(reused.get(&high), Some(&TerminalScalarValue::Boolean(true)));
     }
 }

@@ -221,45 +221,49 @@ impl TerminalExecution<'_> {
         }
         let worker = shape.selected.entry_machine;
         let callee = program.verified_machine(worker)?;
-        let scalars = self.scalar_values_at(arguments)?;
-        let prepared = self.prepare_structural_call_arguments(worker, inputs)?;
-        let result_backings = match callee.result.structural() {
-            Some(result) if !result.reference_sources.is_empty() => {
-                let views = self.bind_call_access_views(worker, inputs, &prepared.values)?;
-                self.bind_reference_return_backings(
-                    &callee.structural_parameters,
-                    result,
-                    &prepared.values,
-                    &prepared.aggregate_backings,
-                    &prepared.primitive_loans,
-                    &prepared.element_views,
-                    &prepared.byte_sequences,
-                    &views,
-                )?
-            }
-            _ => ResultBackings::default(),
-        };
+        let result_backings = self.with_scalar_arguments(arguments, |execution, scalars| {
+            let scalars = scalars?;
+            let prepared = execution.prepare_structural_call_arguments(worker, inputs)?;
+            let result_backings = match callee.result.structural() {
+                Some(result) if !result.reference_sources.is_empty() => {
+                    let views =
+                        execution.bind_call_access_views(worker, inputs, &prepared.values)?;
+                    execution.bind_reference_return_backings(
+                        &callee.structural_parameters,
+                        result,
+                        &prepared.values,
+                        &prepared.aggregate_backings,
+                        &prepared.primitive_loans,
+                        &prepared.element_views,
+                        &prepared.byte_sequences,
+                        &views,
+                    )?
+                }
+                Some(_) | None => ResultBackings::default(),
+            };
 
-        // Both declarations use the same first source argument. Receipts for
-        // the retained descriptor are settled in the caller, not given to Entry.
-        let transfers: Vec<_> = completion_receipts
-            .iter()
-            .filter(|receipt| (receipt.argument_index as usize) < inputs.len())
-            .map(|receipt| ClaimTransfer {
-                claim: receipt.claim,
-                argument_index: receipt.argument_index,
-                path: receipt.path.clone(),
-            })
-            .collect();
-        self.enter_call(
-            worker,
-            callee,
-            &scalars,
-            inputs,
-            prepared,
-            &transfers,
-            SuspendedCallResult::Unit,
-        )?;
+            // Both declarations use the same first source argument. Receipts for
+            // the retained descriptor are settled in the caller, not given to Entry.
+            let transfers: Vec<_> = completion_receipts
+                .iter()
+                .filter(|receipt| (receipt.argument_index as usize) < inputs.len())
+                .map(|receipt| ClaimTransfer {
+                    claim: receipt.claim,
+                    argument_index: receipt.argument_index,
+                    path: receipt.path.clone(),
+                })
+                .collect();
+            execution.enter_call(
+                worker,
+                callee,
+                scalars,
+                inputs,
+                prepared,
+                &transfers,
+                SuspendedCallResult::Unit,
+            )?;
+            Ok(result_backings)
+        })?;
         let root = self.call_stack.current();
         // enter_call advanced the caller's prepare site but did not execute Entry.
         let (frames, resume_sites) = self.save_activation_frames(root, &backing)?;

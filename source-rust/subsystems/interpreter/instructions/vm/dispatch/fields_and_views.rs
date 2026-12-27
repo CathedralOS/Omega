@@ -232,7 +232,7 @@ impl TerminalExecution<'_> {
         if sv.path.is_empty() {
             let version = self.structural_scalar_fields.version();
             let identity = sv.opaque_identity;
-            if let Some(cached) = self.fast_field_table.get(version, identity, *field) {
+            if let Some(cached) = self.fast_field_table.get(version, identity, field.get()) {
                 if cached.scalar_type() != *scalar_type {
                     return Err(malformed());
                 }
@@ -254,7 +254,7 @@ impl TerminalExecution<'_> {
             }
             if is_local {
                 self.fast_field_table
-                    .set(version, identity, *field, value.clone());
+                    .set(version, identity, field.get(), value.clone());
             }
             self.values.set_dense(*dst, value)?;
             return Ok(Some(OperationFlow::Advance));
@@ -315,10 +315,7 @@ impl TerminalExecution<'_> {
             .is_some_and(|layouts| !layouts.overlay_fields.is_empty());
         let val = val.clone();
         if path.is_empty() {
-            let empty_path = parent.path.is_empty();
-            let should_update_fast_field = empty_path
-                && usize::try_from(field.get())
-                    .is_ok_and(|field_index| field_index < FastFieldTable::MAX_FIELD_INDEX);
+            let should_update_fast_field = parent.path.is_empty();
             if self
                 .structural_scalar_fields
                 .write_local_in_place_by_scalar_field(
@@ -331,7 +328,8 @@ impl TerminalExecution<'_> {
             {
                 if should_update_fast_field {
                     let version = self.structural_scalar_fields.version();
-                    self.fast_field_table.set(version, identity, *field, val);
+                    self.fast_field_table
+                        .set(version, identity, field.get(), val);
                 }
             } else {
                 let parent_path = parent.path.clone();
@@ -443,10 +441,9 @@ impl TerminalExecution<'_> {
         }
         let identity = parent.opaque_identity;
         let version = self.structural_primitive_storage.version();
-        if let Ok(index_usize) = usize::try_from(element_index)
-            && let Some(cached) =
-                self.fast_array_table
-                    .get(version, identity, *field_identity, index_usize)
+        if let Some(cached) =
+            self.fast_array_table
+                .get(version, identity, (field_identity.0, element_index))
         {
             if cached.scalar_type() != *scalar_type {
                 return Err(malformed());
@@ -473,16 +470,11 @@ impl TerminalExecution<'_> {
         if value.scalar_type() != *scalar_type || !terminal_scalar_belongs_to_type(&value) {
             return Err(malformed());
         }
-        if is_local
-            && let (Ok(index_usize), Ok(len_usize)) =
-                (usize::try_from(element_index), usize::try_from(*array_len))
-        {
+        if is_local {
             self.fast_array_table.set(
                 version,
                 identity,
-                *field_identity,
-                index_usize,
-                len_usize,
+                (field_identity.0, element_index),
                 value.clone(),
             );
         }
@@ -566,19 +558,9 @@ impl TerminalExecution<'_> {
             .structural_primitive_storage
             .write_local_in_place(&self.scratch_array_place, val.clone())
         {
-            if let (Ok(index_usize), Ok(len_usize)) =
-                (usize::try_from(element_index), usize::try_from(*array_len))
-            {
-                let version = self.structural_primitive_storage.version();
-                self.fast_array_table.set(
-                    version,
-                    identity,
-                    *field_identity,
-                    index_usize,
-                    len_usize,
-                    val,
-                );
-            }
+            let version = self.structural_primitive_storage.version();
+            self.fast_array_table
+                .set(version, identity, (field_identity.0, element_index), val);
         } else if let Some(cell) = self
             .structural_primitive_storage
             .get_mut(&self.scratch_array_place)
@@ -612,30 +594,12 @@ impl TerminalExecution<'_> {
         {
             return Ok(None);
         }
-        let mut inline_vals: [Option<TerminalScalarValue>; 4] = [const { None }; 4];
-        let mut overflow_vals = Vec::new();
-        if fields.len() <= 4 {
-            for (slot_out, &(_, _, value_slot, scalar_type)) in
-                inline_vals[..fields.len()].iter_mut().zip(fields.iter())
-            {
-                let Some(val) = self.values.get_dense(value_slot) else {
-                    return Ok(None);
-                };
-                if val.scalar_type() != scalar_type || !terminal_scalar_belongs_to_type(val) {
-                    return Err(malformed());
-                }
-                *slot_out = Some(val.clone());
-            }
-        } else {
-            overflow_vals.reserve(fields.len());
-            for &(_, _, value_slot, scalar_type) in fields.iter() {
-                let Some(val) = self.values.get_dense(value_slot) else {
-                    return Ok(None);
-                };
-                if val.scalar_type() != scalar_type || !terminal_scalar_belongs_to_type(val) {
-                    return Err(malformed());
-                }
-                overflow_vals.push(val.clone());
+        for &(_, _, source, expected) in fields {
+            let Some(value) = self.values.get_dense(source) else {
+                return Ok(None);
+            };
+            if value.scalar_type() != expected || !terminal_scalar_belongs_to_type(value) {
+                return Err(malformed());
             }
         }
         let mut budget = self.reserve_cell_budget(2 + fields.len())?;
@@ -653,34 +617,17 @@ impl TerminalExecution<'_> {
             },
             &mut budget,
         )?;
-        if fields.len() <= 4 {
-            for (&(namespace, field_id, _, _), slot_in) in
-                fields.iter().zip(inline_vals[..fields.len()].iter_mut())
-            {
-                if let Some(val) = slot_in.take() {
-                    self.structural_scalar_fields.insert_funded(
-                        StructuralScalarRuntimeField {
-                            parent: root.clone(),
-                            namespace,
-                            field: field_id,
-                        },
-                        val,
-                        &mut budget,
-                    )?;
-                }
-            }
-        } else {
-            for (&(namespace, field_id, _, _), val) in fields.iter().zip(overflow_vals) {
-                self.structural_scalar_fields.insert_funded(
-                    StructuralScalarRuntimeField {
-                        parent: root.clone(),
-                        namespace,
-                        field: field_id,
-                    },
-                    val,
-                    &mut budget,
-                )?;
-            }
+        for &(namespace, field, source, _) in fields {
+            let scalar = self.values.get_dense(source).ok_or_else(malformed)?;
+            self.structural_scalar_fields.insert_funded(
+                StructuralScalarRuntimeField {
+                    parent: root.clone(),
+                    namespace,
+                    field,
+                },
+                scalar.clone(),
+                &mut budget,
+            )?;
         }
         self.structural_values
             .insert_funded(*place, value, &mut budget)?;

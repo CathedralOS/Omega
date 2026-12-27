@@ -174,17 +174,13 @@ impl TerminalExecution<'_> {
                 }
             },
         };
-        let next_values = match self.free_scalar_slabs.pop() {
-            Some(slab) => crate::storage::scalar_slots::ScalarSlots::with_recycled_slab_local(
-                self.local_account.as_ref(),
-                slab,
-            ),
-            None => {
-                crate::storage::scalar_slots::ScalarSlots::new_local(self.local_account.as_ref())
-            }
-        };
+        let next_values = crate::storage::scalar_slots::ScalarSlots::acquire(
+            &mut self.free_scalar_slabs,
+            self.local_account.as_ref(),
+        );
         let caller_values = std::mem::replace(&mut self.values, next_values);
         let caller = SuspendedCall {
+            recycle_bindings: false,
             retired_structural_homes: std::mem::take(&mut self.retired_structural_homes),
             access_view_occurrences: std::mem::take(&mut self.access_view_occurrences),
             loan_completions,
@@ -222,15 +218,10 @@ impl TerminalExecution<'_> {
         result: SuspendedCallResult,
         loan_completions: Vec<terminal_psi::LoanCompletion>,
     ) -> Result<SuspendedCall, TerminalInterpretError> {
-        let next_values = match self.free_scalar_slabs.pop() {
-            Some(slab) => crate::storage::scalar_slots::ScalarSlots::with_recycled_slab_local(
-                self.local_account.as_ref(),
-                slab,
-            ),
-            None => {
-                crate::storage::scalar_slots::ScalarSlots::new_local(self.local_account.as_ref())
-            }
-        };
+        let next_values = crate::storage::scalar_slots::ScalarSlots::acquire(
+            &mut self.free_scalar_slabs,
+            self.local_account.as_ref(),
+        );
         self.take_frame_with_values(result, loan_completions, next_values)
     }
 
@@ -257,6 +248,7 @@ impl TerminalExecution<'_> {
         };
         let caller_values = std::mem::replace(&mut self.values, callee_values);
         Ok(SuspendedCall {
+            recycle_bindings: false,
             retired_structural_homes: std::mem::take(&mut self.retired_structural_homes),
             access_view_occurrences: std::mem::take(&mut self.access_view_occurrences),
             loan_completions,
@@ -488,14 +480,12 @@ impl TerminalExecution<'_> {
         claim_transfers: &[ClaimTransfer],
         mut result: SuspendedCallResult,
     ) -> Result<(), TerminalInterpretError> {
-        let recycled_slab = self.free_scalar_slabs.pop();
-        let values = bind_arguments_with_slab(
-            &callee.parameters,
-            scalar_arguments,
-            self.account.as_ref(),
-            recycled_slab,
-        )
-        .map_err(|error| error.in_argument_preparation("bind scalar call parameters"))?;
+        let recycled_slab = crate::storage::scalar_slots::ScalarSlots::acquire(
+            &mut self.free_scalar_slabs,
+            self.local_account.as_ref(),
+        );
+        let values = bind_arguments_with_slab(&callee.parameters, scalar_arguments, recycled_slab)
+            .map_err(|error| error.in_argument_preparation("bind scalar call parameters"))?;
         prepared_arguments
             .validate_carrier_partition(&callee.structural_parameters)
             .map_err(|error| error.in_argument_preparation("join callee carrier partition"))?;

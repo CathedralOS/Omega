@@ -1,7 +1,6 @@
 // Fast-VM successor edge rebinding, fast cleanups, and scalar/structural returns.
 
 use super::super::*;
-use super::calls::FastBorrowedValue;
 
 impl TerminalExecution<'_> {
     /// Execute a fast-path successor edge (no structural transfers or cleanups;
@@ -203,6 +202,17 @@ impl TerminalExecution<'_> {
         terminator: &Terminator,
         meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
+        self.with_scratch(|execution| execution.stage_fast_edge(edge, pools, terminator, meter))
+    }
+
+    #[inline]
+    fn stage_fast_edge(
+        &mut self,
+        edge: &FastEdge,
+        pools: &CompiledMachinePools,
+        terminator: &Terminator,
+        meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
+    ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
         let cleanup_actions = edge.cleanup_actions.slice(&pools.cleanups);
         let retire_places = edge.retire_places.slice(&pools.places);
         let rebind_places = edge.rebind_places.slice(&pools.edge_rebinds);
@@ -326,32 +336,12 @@ impl TerminalExecution<'_> {
         {
             return Ok(None);
         }
-        let mut single_rebind: Option<(
-            PlaceId,
-            StructuralTypeId,
-            BorrowedParamKind,
-            FastBorrowedValue,
-        )> = None;
-        let mut inline_rebinds: [Option<(
-            PlaceId,
-            StructuralTypeId,
-            BorrowedParamKind,
-            FastBorrowedValue,
-        )>; 4] = [const { None }; 4];
-        let mut inline_rebind_count = 0usize;
-        let mut multi_rebind: Vec<(
-            PlaceId,
-            StructuralTypeId,
-            BorrowedParamKind,
-            FastBorrowedValue,
-        )> = Vec::new();
         let has_cleanups = !cleanup_actions.is_empty();
         let has_affine_owned_move = rebind_places
             .iter()
             .any(|rebind| rebind.kind.is_affine_owned());
         let mut rebind_cells = 0usize;
-        if rebind_places.len() == 1 {
-            let rebind = &rebind_places[0];
+        for rebind in rebind_places.iter().rev() {
             let Some(binding) = self.fast_borrowed_binding(
                 rebind.arg_place,
                 rebind.expected_type,
@@ -360,56 +350,17 @@ impl TerminalExecution<'_> {
             ) else {
                 return Ok(None);
             };
-            if rebind.arg_place != rebind.param_place || needs_retire || has_cleanups {
-                rebind_cells = binding.cell_count();
-                single_rebind = Some((
-                    rebind.param_place,
-                    rebind.expected_type,
-                    rebind.kind,
-                    binding,
-                ));
-            }
-        } else if rebind_places.len() <= 4 && !rebind_places.is_empty() {
-            for (slot_out, rebind) in inline_rebinds[..rebind_places.len()]
-                .iter_mut()
-                .zip(rebind_places.iter())
+            if rebind_places.len() > 1
+                || rebind.arg_place != rebind.param_place
+                || needs_retire
+                || has_cleanups
             {
-                let Some(binding) = self.fast_borrowed_binding(
-                    rebind.arg_place,
-                    rebind.expected_type,
-                    rebind.required_qualifications.slice(&pools.domains),
-                    rebind.kind,
-                ) else {
-                    return Ok(None);
-                };
                 rebind_cells += binding.cell_count();
-                *slot_out = Some((
-                    rebind.param_place,
-                    rebind.expected_type,
-                    rebind.kind,
-                    binding,
-                ));
+                self.scratch.borrowed.push(binding);
             }
-            inline_rebind_count = rebind_places.len();
-        } else if !rebind_places.is_empty() {
-            multi_rebind.reserve(rebind_places.len());
-            for rebind in rebind_places.iter() {
-                let Some(binding) = self.fast_borrowed_binding(
-                    rebind.arg_place,
-                    rebind.expected_type,
-                    rebind.required_qualifications.slice(&pools.domains),
-                    rebind.kind,
-                ) else {
-                    return Ok(None);
-                };
-                rebind_cells += binding.cell_count();
-                multi_rebind.push((
-                    rebind.param_place,
-                    rebind.expected_type,
-                    rebind.kind,
-                    binding,
-                ));
-            }
+        }
+        if !self.valid_scalar_sources(arg_slots, param_slots) {
+            return Ok(None);
         }
         let scalar_cells = if self.account.is_some() {
             arg_slots
@@ -423,107 +374,35 @@ impl TerminalExecution<'_> {
         } else {
             0
         };
-        let mut budget;
-        if arg_slots.is_empty() {
-            if let Err(error) = meter.charge_successor(
-                self.program.identity.semantic(),
-                self.current_machine,
-                edge.edge,
-                terminator,
-            ) {
-                return crate::boundary::results::meter_status(error)
-                    .map(crate::engine::execution::TerminatorFlow::Yield)
-                    .map(Some);
+        if let Err(error) = meter.charge_successor(
+            self.program.identity.semantic(),
+            self.current_machine,
+            edge.edge,
+            terminator,
+        ) {
+            return crate::boundary::results::meter_status(error)
+                .map(crate::engine::execution::TerminatorFlow::Yield)
+                .map(Some);
+        }
+        let mut budget = self.reserve_cell_budget(scalar_cells + rebind_cells)?;
+        // Overlapping moves read the original register file simultaneously.
+        if edge.has_self_rebind {
+            for &source in arg_slots.iter().rev() {
+                let value = self.values.get_dense(source).ok_or_else(malformed)?;
+                self.scratch.scalars.push(value.clone());
             }
-            budget = self.reserve_cell_budget(rebind_cells)?;
-        } else if !edge.has_self_rebind {
-            for (&arg_slot, &(_, expected_ty)) in arg_slots.iter().zip(param_slots.iter()) {
-                let Some(val) = self.values.get_dense(arg_slot) else {
-                    return Ok(None);
-                };
-                if val.scalar_type() != expected_ty {
-                    return Ok(None);
-                }
-            }
-            if let Err(error) = meter.charge_successor(
-                self.program.identity.semantic(),
-                self.current_machine,
-                edge.edge,
-                terminator,
-            ) {
-                return crate::boundary::results::meter_status(error)
-                    .map(crate::engine::execution::TerminatorFlow::Yield)
-                    .map(Some);
-            }
-            budget = self.reserve_cell_budget(scalar_cells + rebind_cells)?;
-            for (&arg_slot, &(param_slot, _)) in arg_slots.iter().zip(param_slots.iter()) {
-                if arg_slot != param_slot {
-                    let val = self
-                        .values
-                        .get_dense(arg_slot)
-                        .expect("validated dense argument slot before meter charge")
-                        .clone();
-                    self.values.set_dense_funded(param_slot, val, &mut budget)?;
-                }
-            }
-        } else if arg_slots.len() <= 8 {
-            let mut inline: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
-            for (slot_out, (&arg_slot, &(_, expected_ty))) in inline[..arg_slots.len()]
-                .iter_mut()
-                .zip(arg_slots.iter().zip(param_slots.iter()))
-            {
-                let Some(val) = self.values.get_dense(arg_slot) else {
-                    return Ok(None);
-                };
-                if val.scalar_type() != expected_ty {
-                    return Ok(None);
-                }
-                *slot_out = Some(val.clone());
-            }
-            if let Err(error) = meter.charge_successor(
-                self.program.identity.semantic(),
-                self.current_machine,
-                edge.edge,
-                terminator,
-            ) {
-                return crate::boundary::results::meter_status(error)
-                    .map(crate::engine::execution::TerminatorFlow::Yield)
-                    .map(Some);
-            }
-            budget = self.reserve_cell_budget(scalar_cells + rebind_cells)?;
-            for ((param_slot, _), slot_in) in
-                param_slots.iter().zip(inline[..arg_slots.len()].iter_mut())
-            {
-                if let Some(val) = slot_in.take() {
-                    self.values
-                        .set_dense_funded(*param_slot, val, &mut budget)?;
-                }
+            for &(destination, _) in param_slots {
+                let value = self.scratch.scalars.pop().ok_or_else(malformed)?;
+                self.values
+                    .set_dense_funded(destination, value, &mut budget)?;
             }
         } else {
-            let mut staged = Vec::with_capacity(arg_slots.len());
-            for (&arg_slot, &(_, expected_ty)) in arg_slots.iter().zip(param_slots.iter()) {
-                let Some(val) = self.values.get_dense(arg_slot) else {
-                    return Ok(None);
-                };
-                if val.scalar_type() != expected_ty {
-                    return Ok(None);
+            for (&source, &(destination, _)) in arg_slots.iter().zip(param_slots) {
+                if source != destination {
+                    let value = self.values.get_dense(source).ok_or_else(malformed)?.clone();
+                    self.values
+                        .set_dense_funded(destination, value, &mut budget)?;
                 }
-                staged.push(val.clone());
-            }
-            if let Err(error) = meter.charge_successor(
-                self.program.identity.semantic(),
-                self.current_machine,
-                edge.edge,
-                terminator,
-            ) {
-                return crate::boundary::results::meter_status(error)
-                    .map(crate::engine::execution::TerminatorFlow::Yield)
-                    .map(Some);
-            }
-            budget = self.reserve_cell_budget(scalar_cells + rebind_cells)?;
-            for ((param_slot, _), val) in param_slots.iter().zip(staged) {
-                self.values
-                    .set_dense_funded(*param_slot, val, &mut budget)?;
             }
         }
         self.commit_fast_cleanups(cleanup_actions);
@@ -605,41 +484,14 @@ impl TerminalExecution<'_> {
                 }
             }
         }
-        if let Some((param_place, param_ty, kind, binding)) = single_rebind {
-            self.install_fast_borrowed_funded(param_place, binding, &mut budget)?;
-            if kind.is_affine_owned() {
-                self.live_affine_frontier
-                    .insert(terminal_psi::StructuralAffineDiscard {
-                        place: param_place,
-                        path: Vec::new(),
-                        structural_type: param_ty,
-                    });
-            }
-        } else if inline_rebind_count > 0 {
-            for slot_in in &mut inline_rebinds[..inline_rebind_count] {
-                if let Some((param_place, param_ty, kind, binding)) = slot_in.take() {
-                    self.install_fast_borrowed_funded(param_place, binding, &mut budget)?;
-                    if kind.is_affine_owned() {
-                        self.live_affine_frontier
-                            .insert(terminal_psi::StructuralAffineDiscard {
-                                place: param_place,
-                                path: Vec::new(),
-                                structural_type: param_ty,
-                            });
-                    }
-                }
-            }
-        } else {
-            for (param_place, param_ty, kind, binding) in multi_rebind {
-                self.install_fast_borrowed_funded(param_place, binding, &mut budget)?;
-                if kind.is_affine_owned() {
-                    self.live_affine_frontier
-                        .insert(terminal_psi::StructuralAffineDiscard {
-                            place: param_place,
-                            path: Vec::new(),
-                            structural_type: param_ty,
-                        });
-                }
+        if !self.scratch.borrowed.is_empty() {
+            for rebind in rebind_places {
+                self.install_staged_binding(
+                    rebind.param_place,
+                    rebind.expected_type,
+                    rebind.kind,
+                    &mut budget,
+                )?;
             }
         }
         // A compiled edge can jump directly to its successor without resolving
@@ -712,23 +564,23 @@ impl TerminalExecution<'_> {
             } else {
                 return Ok(None);
             };
-        let returned_val = match returned {
-            Some((slot, expected_type)) => {
-                let Some(val) = self.values.get_dense(slot) else {
-                    return Ok(None);
-                };
-                if val.scalar_type() != expected_type || !terminal_scalar_belongs_to_type(val) {
-                    return Ok(None);
-                }
-                Some(val.clone())
+        if let Some((slot, expected_type)) = returned {
+            let Some(value) = self.values.get_dense(slot) else {
+                return Ok(None);
+            };
+            if value.scalar_type() != expected_type || !terminal_scalar_belongs_to_type(value) {
+                return Ok(None);
             }
-            None => None,
-        };
+        }
         if let Err(error) = meter.charge_terminator(terminator) {
             return crate::boundary::results::meter_status(error)
                 .map(crate::engine::execution::TerminatorFlow::Yield)
                 .map(Some);
         }
+        let returned_val = match returned {
+            Some((slot, _)) => Some(self.values.take_return(slot).ok_or_else(malformed)?),
+            None => None,
+        };
         let caller = self.call_stack.pop().expect("checked non-empty");
         let _expected = self.restore_return_caller(caller);
         self.mark_retired_storage_dirty_if_needed();

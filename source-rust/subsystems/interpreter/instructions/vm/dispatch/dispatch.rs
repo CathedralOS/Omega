@@ -14,6 +14,33 @@ mod records_and_descriptors;
 
 use super::*;
 
+// Temporary operands never belong to a suspended frame. Stack in reverse
+// source order so committing in declaration order moves each value once.
+#[derive(Default)]
+pub(crate) struct DispatchScratch {
+    pub(crate) scalars: arena::IdTable<ValueId, TerminalScalarValue>,
+    pub(crate) arrivals: crate::storage::scalar_slots::SparseScalarBindings,
+    borrowed: arena::IdTable<PlaceId, calls::FastBorrowedValue>,
+}
+
+impl DispatchScratch {
+    #[inline]
+    fn reset(&mut self) {
+        while self.scalars.pop().is_some() {}
+        while self.borrowed.pop().is_some() {}
+    }
+}
+
+impl TerminalExecution<'_> {
+    // Reset on success, rejection, trap and meter yield alike.
+    #[inline]
+    fn with_scratch<Output>(&mut self, execute: impl FnOnce(&mut Self) -> Output) -> Output {
+        let output = execute(self);
+        self.scratch.reset();
+        output
+    }
+}
+
 impl TerminalExecution<'_> {
     #[inline]
     pub(crate) fn reserve_cell_budget(
@@ -329,14 +356,16 @@ impl TerminalExecution<'_> {
                 scalar_args,
                 structural_args,
                 dst,
-            } => self.exec_fast_borrowed_call(
-                *callee_idx,
-                scalar_args.slice(&pools.slot_indices),
-                structural_args.slice(&pools.structural_args),
-                dst,
-                pools,
-                program,
-            ),
+            } => self.with_scratch(|execution| {
+                execution.exec_fast_borrowed_call(
+                    *callee_idx,
+                    scalar_args.slice(&pools.slot_indices),
+                    structural_args.slice(&pools.structural_args),
+                    dst,
+                    pools,
+                    program,
+                )
+            }),
             CompiledOp::FastEstablishScalarRecord {
                 place,
                 structural_type,
@@ -377,17 +406,19 @@ impl TerminalExecution<'_> {
                 result_type,
                 is_affine,
                 fields,
-            } => {
-                self.exec_fast_copy_scalar_record(records_and_descriptors::FastCopyScalarRecordOp {
-                    source: *source,
-                    expected_source_type: *expected_source_type,
-                    parent_field: *parent_field,
-                    result_place: *result_place,
-                    result_type: *result_type,
-                    is_affine: *is_affine,
-                    fields: fields.slice(&pools.field_ids),
-                })
-            }
+            } => self.with_scratch(|execution| {
+                execution.exec_fast_copy_scalar_record(
+                    records_and_descriptors::FastCopyScalarRecordOp {
+                        source: *source,
+                        expected_source_type: *expected_source_type,
+                        parent_field: *parent_field,
+                        result_place: *result_place,
+                        result_type: *result_type,
+                        is_affine: *is_affine,
+                        fields: fields.slice(&pools.field_ids),
+                    },
+                )
+            }),
             CompiledOp::FastStoreScalarRecord {
                 destination,
                 expected_destination_type,
@@ -398,19 +429,21 @@ impl TerminalExecution<'_> {
                 destination_is_affine,
                 source_is_affine,
                 fields,
-            } => self.exec_fast_store_scalar_record(
-                records_and_descriptors::FastStoreScalarRecordOp {
-                    destination: *destination,
-                    expected_destination_type: *expected_destination_type,
-                    parent_field: *parent_field,
-                    source: *source,
-                    expected_source_type: *expected_source_type,
-                    is_vacant: *is_vacant,
-                    destination_is_affine: *destination_is_affine,
-                    source_is_affine: *source_is_affine,
-                    fields: fields.slice(&pools.field_ids),
-                },
-            ),
+            } => self.with_scratch(|execution| {
+                execution.exec_fast_store_scalar_record(
+                    records_and_descriptors::FastStoreScalarRecordOp {
+                        destination: *destination,
+                        expected_destination_type: *expected_destination_type,
+                        parent_field: *parent_field,
+                        source: *source,
+                        expected_source_type: *expected_source_type,
+                        is_vacant: *is_vacant,
+                        destination_is_affine: *destination_is_affine,
+                        source_is_affine: *source_is_affine,
+                        fields: fields.slice(&pools.field_ids),
+                    },
+                )
+            }),
             CompiledOp::FastByteSequenceSubslice {
                 source,
                 expected_source_type,

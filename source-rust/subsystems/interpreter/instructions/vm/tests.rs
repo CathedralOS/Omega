@@ -377,8 +377,8 @@ fn lazy_vm_compilation_compiles_only_visited_machines_and_handles_overflow_ids()
 #[test]
 fn fast_array_table_reuses_slots_across_version_turnover() {
     let mut table = FastArrayTable::default();
-    let field_a = terminal_psi::TerminalIdentityIndex(1);
-    let field_b = terminal_psi::TerminalIdentityIndex(2);
+    let field_a = (1, u64::MAX - 1);
+    let field_b = (u32::MAX, 2);
     let val_one = TerminalScalarValue::Integer {
         scalar_type: u64_ty(),
         value: IntegerValue::Unsigned(11),
@@ -387,20 +387,20 @@ fn fast_array_table_reuses_slots_across_version_turnover() {
         scalar_type: u64_ty(),
         value: IntegerValue::Unsigned(22),
     };
-    table.set(1, 100, field_a, 0, 4, val_one.clone());
-    table.set(1, 100, field_b, 2, 4, val_two.clone());
-    assert_eq!(table.get(1, 100, field_a, 0), Some(&val_one));
-    assert_eq!(table.get(1, 100, field_b, 2), Some(&val_two));
-    assert_eq!(table.active_count, 2);
-    assert_eq!(table.arrays.len(), 2);
+    table.set(1, 100, field_a, val_one.clone());
+    table.set(1, 100, field_b, val_two.clone());
+    assert_eq!(table.get(1, 100, field_a), Some(&val_one));
+    assert_eq!(table.get(1, 100, field_b), Some(&val_two));
+    let capacity = table.cells.capacity();
 
-    // Version turnover resets active_count while keeping backing Vec slots.
-    table.set(2, 100, field_b, 1, 4, val_one.clone());
-    assert_eq!(table.active_count, 1);
-    assert_eq!(table.arrays.len(), 2);
-    assert_eq!(table.get(2, 100, field_a, 0), None);
-    assert_eq!(table.get(2, 100, field_b, 2), None);
-    assert_eq!(table.get(2, 100, field_b, 1), Some(&val_one));
+    table.set(2, 100, (field_b.0, 1), val_one.clone());
+    assert_eq!(table.cells.capacity(), capacity);
+    assert_eq!(table.get(2, 100, field_a), None);
+    assert_eq!(table.get(2, 100, field_b), None);
+    assert_eq!(table.get(2, 100, (field_b.0, 1)), Some(&val_one));
+    table.set(2, 101, field_b, val_two.clone());
+    assert_eq!(table.get(2, 101, (field_b.0, 1)), None);
+    assert_eq!(table.get(2, 101, field_b), Some(&val_two));
 }
 
 #[test]
@@ -567,6 +567,59 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
         } => {
             assert!(when_true.has_self_rebind);
             assert!(!when_false.has_self_rebind);
+            // Fixture execution normally uses the reference dispatcher. Drive
+            // the checked fast edge explicitly, including a denied charge.
+            let mut execution = TerminalExecution::start_with_program(
+                program.clone(),
+                &[],
+                Default::default(),
+                None,
+                None,
+            )
+            .unwrap();
+            execution.current = swap_block;
+            let integer = |value| TerminalScalarValue::Integer {
+                scalar_type: u64_ty(),
+                value: IntegerValue::Unsigned(value),
+            };
+            execution.values.insert(loop_a.id, integer(10)).unwrap();
+            execution.values.insert(loop_b.id, integer(30)).unwrap();
+            let terminator = &module.machines[0].blocks[1].terminator;
+            let mut exhausted = WorkMeter::with_budget(0);
+            let denied = execution
+                .try_execute_fast_edge(
+                    when_true,
+                    &compiled_machine.pools,
+                    terminator,
+                    &mut exhausted,
+                )
+                .unwrap();
+            assert!(matches!(
+                denied,
+                Some(crate::engine::execution::TerminatorFlow::Yield(_))
+            ));
+            assert_eq!(execution.values.get(&loop_a.id), Some(&integer(10)));
+            let mut meter = WorkMeter::with_budget(1000);
+            for expected in [30, 10, 30] {
+                let flow = execution
+                    .try_execute_fast_edge(
+                        when_true,
+                        &compiled_machine.pools,
+                        terminator,
+                        &mut meter,
+                    )
+                    .unwrap();
+                assert!(matches!(
+                    flow,
+                    Some(crate::engine::execution::TerminatorFlow::Continue)
+                ));
+                assert!(execution.scratch.scalars.is_empty());
+                assert_eq!(execution.values.get(&loop_a.id), Some(&integer(expected)));
+                assert_eq!(
+                    execution.values.get(&loop_b.id),
+                    Some(&integer(40 - expected))
+                );
+            }
         }
         other @ CompiledTerminator::FastJump(_)
         | other @ CompiledTerminator::FastReturnScalar { .. }
@@ -1902,4 +1955,159 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
             }
         ))
     );
+}
+
+#[test]
+fn wide_scalar_frames_preserve_caller_values_across_denied_returns() {
+    let mut module = (**empty_program().catalogs).clone();
+    let mut callee = module.machines[0].clone();
+    callee.id = MachineId::new(2).unwrap();
+    callee.contract.parameters = (1..=16).map(val_decl).collect();
+    callee.contract.result = TerminalMachineResult::Scalar(val_decl(16));
+    let terminator = Terminator::Return {
+        edge: EdgeId::new(2).unwrap(),
+        value: val_decl(16).id,
+        cleanup_actions: Vec::new(),
+    };
+    callee.blocks[0].terminator = terminator.clone();
+    module.machines.push(callee);
+    let program = Arc::new(AdmittedTerminalProgram::new(
+        terminal_codec::TerminalExecutionIdentity::portable(
+            terminal_codec::terminal_psi_identity(&module).unwrap(),
+        ),
+        Arc::new(crate::embedding::program::ProgramStorage::Fixture(module)),
+        None,
+        None,
+    ));
+    let mut execution =
+        TerminalExecution::start_with_program(program.clone(), &[], Default::default(), None, None)
+            .unwrap();
+    let compiled = CompiledProgram::compile(&program);
+    let callee = compiled.machine(&program, 1).unwrap();
+    let arguments: Vec<_> = (0..16).rev().collect();
+    let integer = |value| TerminalScalarValue::Integer {
+        scalar_type: u64_ty(),
+        value: IntegerValue::Unsigned(value),
+    };
+    let destination = val_decl(17).id;
+    for seed in [10, 100] {
+        for slot in 0..16 {
+            execution
+                .values
+                .set_dense(slot, integer(seed + slot as u128))
+                .unwrap();
+        }
+        execution
+            .enter_scalar_frame(callee, &arguments, Some((16, destination)))
+            .unwrap()
+            .unwrap();
+        for slot in 0..16 {
+            assert_eq!(
+                execution.values.get_dense(slot),
+                Some(&integer(seed + 15 - slot as u128))
+            );
+        }
+        let mut exhausted = WorkMeter::with_budget(0);
+        let returned = Some((15, ScalarType::Integer(u64_ty())));
+        let denied = execution
+            .try_execute_fast_return(returned, false, &[], &terminator, &mut exhausted)
+            .unwrap();
+        assert!(matches!(
+            denied,
+            Some(crate::engine::execution::TerminatorFlow::Yield(_))
+        ));
+        assert_eq!(execution.values.get_dense(15), Some(&integer(seed)));
+        let mut meter = WorkMeter::with_budget(1000);
+        execution
+            .try_execute_fast_return(returned, false, &[], &terminator, &mut meter)
+            .unwrap()
+            .unwrap();
+        assert_eq!(execution.values.get(&destination), Some(&integer(seed)));
+        assert_eq!(execution.values.get_dense(15), Some(&integer(seed + 15)));
+        assert_eq!(execution.free_scalar_slabs.len(), 1);
+    }
+}
+
+// Measure only frame entry, unit return and notification draining. No module
+// decoding, host effects or storage-account setup in the measured interval.
+#[cfg(target_os = "linux")]
+#[test]
+fn wide_round_trip() {
+    let mut module = (**empty_program().catalogs).clone();
+    let mut callee = module.machines[0].clone();
+    callee.id = MachineId::new(2).unwrap();
+    let scalar_type = u64_ty();
+    callee.contract.parameters = (1..=16).map(val_decl).collect();
+    let terminator = callee.blocks[0].terminator.clone();
+    module.machines.push(callee);
+    let program = Arc::new(AdmittedTerminalProgram::new(
+        terminal_codec::TerminalExecutionIdentity::portable(
+            terminal_codec::terminal_psi_identity(&module).unwrap(),
+        ),
+        Arc::new(crate::embedding::program::ProgramStorage::Fixture(module)),
+        None,
+        None,
+    ));
+    let mut execution =
+        TerminalExecution::start_with_program(program.clone(), &[], Default::default(), None, None)
+            .unwrap();
+    let mut meter = WorkMeter::with_budget(u64::MAX);
+    execution
+        .values
+        .set_dense(
+            0,
+            TerminalScalarValue::Integer {
+                scalar_type,
+                value: IntegerValue::Unsigned(11),
+            },
+        )
+        .unwrap();
+    let compiled = CompiledProgram::compile(&program);
+    let callee = compiled.machine(&program, 1).unwrap();
+    let rounds = std::env::var("PSI_ROUNDS").map_or(16, |text| text.parse::<u64>().unwrap());
+    assert!(rounds > 0);
+    for count in [1000, rounds, rounds, rounds, rounds, rounds] {
+        let stats = || {
+            let row = std::fs::read_to_string("/proc/thread-self/stat").unwrap();
+            let (_, counters) = row.rsplit_once(')').unwrap();
+            let number = |index| {
+                counters
+                    .split_whitespace()
+                    .nth(index)
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap()
+            };
+            // Linux proc_pid_stat fields 10, 14 and 15 after pid and comm.
+            (number(7), number(11), number(12))
+        };
+        let before = stats();
+        let start = std::time::Instant::now();
+        for _ in 0..count {
+            execution.next_operation = 0;
+            execution
+                .enter_scalar_frame(callee, std::hint::black_box(&[0; 16]), None)
+                .unwrap()
+                .unwrap();
+            execution
+                .try_execute_fast_return(None, false, &[], &terminator, &mut meter)
+                .unwrap()
+                .unwrap();
+            // Consume the frame notifications normally drained by storage transfer.
+            while execution.call_stack.take_changed_slot().is_some() {}
+        }
+        let elapsed = start.elapsed();
+        assert!(execution.call_stack.is_empty());
+        assert_eq!(execution.free_scalar_slabs.len(), 1);
+        assert!(execution.scratch.scalars.is_empty());
+        let after = stats();
+        eprintln!(
+            "{} iterations {} ns/round trip minflt {} user {} sys {}",
+            count,
+            elapsed.as_nanos() / u128::from(count),
+            after.0 - before.0,
+            after.1 - before.1,
+            after.2 - before.2
+        );
+    }
 }

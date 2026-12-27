@@ -235,50 +235,53 @@ impl<'artifact> TerminalExecution<'artifact> {
         structural_arguments: &[terminal_psi::StructuralArgument],
         claim_transfers: &[ClaimTransfer],
     ) -> Result<OperationFlow, TerminalInterpretError> {
-        let scalar_arguments = self.scalar_values_at(arguments).map_err(|error| {
-            if matches!(operation.kind, OperationKind::CallUnit { .. }) {
-                error
-            } else {
-                error.in_argument_preparation("read scalar call arguments")
-            }
-        })?;
-        let program = self.program.clone();
-        let opened = program
-            .package_sites()?
-            .invocation_contract(self.current_machine, operation.id)
-            .and_then(|contract| program.catalogs.execution.callables.contract(contract))
-            .map(|contract| (operation, contract));
-        let prepared_arguments =
-            self.prepare_structural_call_at(callee, structural_arguments, opened)?;
-        match &operation.result {
-            terminal_psi::OperationResult::Unit => self.begin_unit_call(
-                callee,
-                &scalar_arguments,
-                structural_arguments,
-                prepared_arguments,
-                claim_transfers,
-            )?,
-            terminal_psi::OperationResult::Scalar(result) => self.begin_structural_scalar_call(
-                callee,
-                *result,
-                &scalar_arguments,
-                structural_arguments,
-                prepared_arguments,
-                claim_transfers,
-            )?,
-            terminal_psi::OperationResult::Structural(result) => self
-                .begin_structural_result_call(
+        self.with_scalar_arguments(arguments, |execution, arguments| {
+            let scalar_arguments = arguments.map_err(|error| {
+                if matches!(operation.kind, OperationKind::CallUnit { .. }) {
+                    error
+                } else {
+                    error.in_argument_preparation("read scalar call arguments")
+                }
+            })?;
+            let program = execution.program.clone();
+            let opened = program
+                .package_sites()?
+                .invocation_contract(execution.current_machine, operation.id)
+                .and_then(|contract| program.catalogs.execution.callables.contract(contract))
+                .map(|contract| (operation, contract));
+            let prepared_arguments =
+                execution.prepare_structural_call_at(callee, structural_arguments, opened)?;
+            match &operation.result {
+                terminal_psi::OperationResult::Unit => execution.begin_unit_call(
                     callee,
-                    (**result).clone(),
-                    &scalar_arguments,
+                    scalar_arguments,
                     structural_arguments,
                     prepared_arguments,
                     claim_transfers,
-                    crate::engine::execution::ResultClaimOrigin::CalleeReturn,
-                    opened.map(|(_, contract)| contract),
                 )?,
-        }
-        Ok(OperationFlow::Redispatch)
+                terminal_psi::OperationResult::Scalar(result) => execution
+                    .begin_structural_scalar_call(
+                        callee,
+                        *result,
+                        scalar_arguments,
+                        structural_arguments,
+                        prepared_arguments,
+                        claim_transfers,
+                    )?,
+                terminal_psi::OperationResult::Structural(result) => execution
+                    .begin_structural_result_call(
+                        callee,
+                        (**result).clone(),
+                        scalar_arguments,
+                        structural_arguments,
+                        prepared_arguments,
+                        claim_transfers,
+                        crate::engine::execution::ResultClaimOrigin::CalleeReturn,
+                        opened.map(|(_, contract)| contract),
+                    )?,
+            }
+            Ok(OperationFlow::Redispatch)
+        })
     }
 
     pub(crate) fn execute_boundary_call(
@@ -1285,21 +1288,14 @@ impl<'artifact> TerminalExecution<'artifact> {
         {
             return Err(malformed());
         }
-        let arguments = if arguments.is_empty() {
-            Vec::new()
-        } else {
-            arguments
-                .iter()
-                .map(|argument| self.scalar_value(*argument))
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        let recycled_slab = self.free_scalar_slabs.pop();
-        let values = bind_arguments_with_slab(
-            &callee.parameters,
-            &arguments,
-            self.account.as_ref(),
-            recycled_slab,
-        )?;
+        let values = self.with_scalar_arguments(arguments, |execution, arguments| {
+            let arguments = arguments?;
+            let slab = crate::storage::scalar_slots::ScalarSlots::acquire(
+                &mut execution.free_scalar_slabs,
+                execution.local_account.as_ref(),
+            );
+            bind_arguments_with_slab(&callee.parameters, arguments, slab)
+        })?;
         self.suspend_with_values(SuspendedCallResult::Scalar(result.id), Vec::new(), values)?;
         self.structural_values =
             crate::storage::runtime_rows::DensePlaceRows::new_local(self.local_account.as_ref());
