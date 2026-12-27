@@ -1701,18 +1701,18 @@ mod tests {
         assert!(closed.semantic_bytes() == received.semantic_bytes());
         assert_eq!(
             hex(&content_identity(closed.semantic_bytes())),
-            "7e57713f23489879ba6c46c1fc8f8c6319097c69f6ee6f703f6e582ec968f46f"
+            "c0dec5e129f1530b94187d29688f1dff8a6fd4c23c48b0cfa41c1dab33f8b91d"
         );
         assert_eq!(
             closed.identity().program_fingerprint.to_string(),
-            "6e92eac56cd47e73ae28d336becbee8fc580a75af97cc24e22b949cd5e0abcbf"
+            "5708e3d9be0705bf241a181463d06b63ca85564f19335454f31a5198116ffd7e"
         );
         let debug = received
             .debug_bytes()
             .map(|bytes| decode_debug_map(closed.module(), bytes))
             .transpose()
             .unwrap();
-        let rebuilt = CanonicalTerminalArtifact::from_closed_parts(
+        let mut rebuilt = CanonicalTerminalArtifact::from_closed_parts(
             closed,
             received.optimization().clone(),
             debug.as_ref(),
@@ -1723,14 +1723,20 @@ mod tests {
             received.published_evidence().cloned(),
         )
         .unwrap();
+        if let Some(ledger) = received.proof_ledger() {
+            rebuilt = rebuilt.with_proof_ledger(crate::proof_ledger::ProofLedger::new(
+                ledger.index.clone(),
+                ledger.evidence.clone(),
+            ));
+        }
         assert_eq!(
             rebuilt.manifest().identity().to_string(),
-            "3dee9e1b85c69e4d37186281d52cf110452571ed843961106e6d56bcc26b154c"
+            "5aa2d9e18b99b020f8f90ce78c3a6ef495ce409d40bc7d7aef000120d61dbe6a"
         );
         let encoded = rebuilt.to_bytes();
         assert_eq!(
             hex(&content_identity(&encoded)),
-            "d03d44b391b4889417f6f3508deef17c6b8bfe31b5cf059489795f4be28928e3"
+            "dd66090c421c534a66796ba4fe8a54326e2a26403e3e6dc0c38530e283de8fd7"
         );
         assert!(encoded.as_slice() == bytes);
     }
