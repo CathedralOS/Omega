@@ -92,6 +92,114 @@ public machine assume(
     outcome
 }
 
+const REFUTED_STOP_FALSE: u8 = 0u8;
+const REFUTED_STOP_TRUE: u8 = 1u8;
+const REFUTED_POP: u8 = 2u8;
+const REFUTED_DESCEND_LEFT: u8 = 3u8;
+const REFUTED_WALK_FUEL: u64 = 256u64;
+
+machine relation_contradicted(
+    rows: @mutable [|graph|::Cell],
+    current: u64,
+    node: |graph|::Node
+) -> bool8 {
+    let left: u64 = node.left.subject as u64;
+    let right: u64 = node.right.subject as u64;
+    let valid_rel: bool8 = left < current && right < current && left < rows.length && right < rows.length && !rows[left].pruned && !rows[right].pruned
+        && |transport|::compatible(rows[left].node, rows[right].node, node.kind);
+    let outcome: bool8 = match valid_rel {
+        false -> false,
+        true ->
+            match {
+                node.kind == |tables|::PROP_LESS_THAN -> |graph|::proves_order(rows, node.right, node.left, false),
+                node.kind == |tables|::PROP_LESS_OR_EQUAL -> |graph|::proves_order(rows, node.right, node.left, true),
+                node.kind == |tables|::PROP_EQUAL ->
+                    |graph|::proves_order(rows, node.left, node.right, true) || |graph|::proves_order(rows, node.right, node.left, true),
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine refuted_walk(
+    rows: @mutable [|graph|::Cell],
+    pending: @mutable [u64],
+    top: u64,
+    current: u64,
+    fuel: u64
+) -> bool8
+    requires top <= pending.length
+    terminates by fuel
+{
+    let verdict: u8 = match {
+        fuel == 0u64 -> REFUTED_STOP_FALSE,
+        current >= rows.length || rows[current].pruned -> REFUTED_POP,
+        _ -> {
+            let node: |graph|::Node = rows[current].node;
+            let left: u64 = node.left.subject as u64;
+            let right: u64 = node.right.subject as u64;
+            match {
+                node.kind == |tables|::PROP_FALSEHOOD -> REFUTED_STOP_TRUE,
+                node.kind == |tables|::PROP_IMPLICATION -> {
+                    let valid_refs: bool8 = left < current && right < current && node.left.offset == 0i64 && node.right.offset == 0i64;
+                    let is_negated: bool8 = valid_refs && !rows[left].pruned && !rows[right].pruned && rows[left].node.kind != |graph|::TERM && rows[right].node.kind == |tables|::PROP_FALSEHOOD
+                        && rows[left].node.kind != |tables|::PROP_FALSEHOOD && (rows[left].level != 0u64 || rows[left].node.kind == |tables|::PROP_TRUTH);
+                    match is_negated {
+                        true -> REFUTED_STOP_TRUE,
+                        false -> REFUTED_POP
+                    }
+                },
+                node.kind == |tables|::PROP_CONJUNCTION -> {
+                    match left < current && right < current && node.left.offset == 0i64 && node.right.offset == 0i64 && top < pending.length {
+                        true -> {
+                            pending[top] = right;
+                            REFUTED_DESCEND_LEFT
+                        },
+                        false -> REFUTED_POP
+                    }
+                },
+                node.kind == |tables|::PROP_LESS_THAN || node.kind == |tables|::PROP_LESS_OR_EQUAL || node.kind == |tables|::PROP_EQUAL -> {
+                    match relation_contradicted(rows, current, node) {
+                        true -> REFUTED_STOP_TRUE,
+                        false -> REFUTED_POP
+                    }
+                },
+                _ -> REFUTED_POP
+            }
+        }
+    };
+    let should_descend: bool8 = verdict == REFUTED_DESCEND_LEFT && fuel > 0u64 && top < pending.length && current < rows.length;
+    let should_pop: bool8 = verdict == REFUTED_POP && fuel > 0u64 && top > 0u64;
+    let next_top: u64 = match {
+        should_descend -> top + 1u64,
+        should_pop -> top - 1u64,
+        _ -> 0u64
+    };
+    let next_current: u64 = match {
+        should_descend && current < rows.length -> rows[current].node.left.subject as u64,
+        should_pop && top > 0u64 -> pending[top - 1u64],
+        _ -> 0u64
+    };
+    transition {
+        verdict == REFUTED_STOP_TRUE -> true,
+        (should_descend || should_pop) && fuel > 0u64 -> refuted_walk(rows, pending, next_top, next_current, fuel - 1u64),
+        _ -> false
+    }
+}
+
+machine refuted(
+    rows: @mutable [|graph|::Cell],
+    prop: u32
+) -> bool8 {
+    mutable pending: [u64; 16];
+    let slot: u64 = prop as u64;
+    let outcome: bool8 = match slot < rows.length && !rows[slot].pruned {
+        false -> false,
+        true -> refuted_walk(rows, @mutable pending[..], 0u64, slot, REFUTED_WALK_FUEL)
+    };
+    outcome
+}
+
 machine step(
     rows: @mutable [|graph|::Cell],
     index: u64,
@@ -110,9 +218,13 @@ machine step(
             let second: bool8 = assume(rows, node.right.subject, level);
             first || second
         },
-        row.level != 0u64 && node.kind == |tables|::PROP_DISJUNCTION && rows[left].node.kind == |tables|::PROP_FALSEHOOD ->
+        row.level != 0u64 && node.kind == |tables|::PROP_DISJUNCTION && node.left.offset == 0i64 && node.right.offset == 0i64 && !rows[left].pruned && rows[left].node.kind == |tables|::PROP_FALSEHOOD ->
             assume(rows, node.right.subject, level),
-        row.level != 0u64 && node.kind == |tables|::PROP_DISJUNCTION && rows[right].node.kind == |tables|::PROP_FALSEHOOD ->
+        row.level != 0u64 && node.kind == |tables|::PROP_DISJUNCTION && node.left.offset == 0i64 && node.right.offset == 0i64 && !rows[right].pruned && rows[right].node.kind == |tables|::PROP_FALSEHOOD ->
+            assume(rows, node.left.subject, level),
+        row.level != 0u64 && node.kind == |tables|::PROP_DISJUNCTION && node.left.offset == 0i64 && node.right.offset == 0i64 && rows[left].level == 0u64 && rows[right].level == 0u64 && !rows[right].pruned && refuted(rows, node.left.subject) ->
+            assume(rows, node.right.subject, level),
+        row.level != 0u64 && node.kind == |tables|::PROP_DISJUNCTION && node.left.offset == 0i64 && node.right.offset == 0i64 && rows[left].level == 0u64 && rows[right].level == 0u64 && !rows[left].pruned && refuted(rows, node.right.subject) ->
             assume(rows, node.left.subject, level),
         row.level != 0u64 && node.kind == |tables|::PROP_IMPLICATION && rows[left].level != 0u64 -> assume(rows, node.right.subject, level),
         row.level != 0u64 -> false,
