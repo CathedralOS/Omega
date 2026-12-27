@@ -190,7 +190,9 @@ machine encode_terminator(
     patch_text_offsets: @mutable [u64],
     patch_target_blocks: @mutable [u64],
     patch_kinds: @mutable [u8],
-    patch_cond_codes: @mutable [u8]
+    patch_cond_codes: @mutable [u8],
+    epi_offsets: @mutable [u32],
+    epi_cursor: @mutable |frames|::PeEpilogueCursor
 ) -> |text|::EncodeCursor
     requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length {
     let kind: u8 = term.terminator_kind;
@@ -944,6 +946,7 @@ machine encode_terminator(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
+                            |frames|::record_epilogue_offset(epi_offsets, epi_cursor, after_move, frame_bytes);
                             let after_epi: u64 = |frames|::emit_function_epilogue_mode(
                                 text_store,
                                 target_arch,

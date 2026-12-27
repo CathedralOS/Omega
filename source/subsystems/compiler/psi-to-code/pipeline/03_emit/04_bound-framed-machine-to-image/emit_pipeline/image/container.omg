@@ -873,6 +873,8 @@ machine run_pe_with_unwind_no_imports(
     empty_slice: @[u8],
     unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
     prologue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_offsets: @[u32],
     pdata_slice: @mutable [|pe_unwind|::PePdataRow],
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
@@ -886,8 +888,6 @@ machine run_pe_with_unwind_no_imports(
     mutable empty_next: [u64; 0] = [];
     mutable empty_hints: [u64; 0] = [];
     mutable empty_iat: [u64; 0] = [];
-    mutable empty_epi_steps: [|pe_unwind|::FrameProtocolStep; 0] = [];
-    mutable empty_epi_offs: [u32; 0] = [];
     |pe_emit|::emit_pe_executable_with_imports_and_unwind(
         pe_isa,
         subsystem,
@@ -908,8 +908,8 @@ machine run_pe_with_unwind_no_imports(
         @mutable empty_iat[..],
         unwind_functions,
         prologue_steps,
-        @empty_epi_steps[..],
-        @empty_epi_offs[..],
+        epilogue_steps,
+        epilogue_offsets,
         pdata_slice,
         container_scratch,
         image_output
@@ -931,6 +931,8 @@ machine emit_pe_no_imports_with_unwind(
     empty_slice: @[u8],
     unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
     prologue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_offsets: @[u32],
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage
@@ -955,6 +957,8 @@ machine emit_pe_no_imports_with_unwind(
                         empty_slice,
                         unwind_functions,
                         prologue_steps,
+                        epilogue_steps,
+                        epilogue_offsets,
                         pdata_slice,
                         container_scratch,
                         image_output
@@ -1007,6 +1011,8 @@ machine run_pe_with_imports_and_unwind(
     scratch: @mutable PeImportScratch,
     unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
     prologue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_offsets: @[u32],
     pdata_slice: @mutable [|pe_unwind|::PePdataRow],
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
@@ -1036,8 +1042,6 @@ machine run_pe_with_imports_and_unwind(
         false -> {
             build_pe_import_specs(imports, @mutable specs[..import_count], 0u64);
             mutable empty_thunks: [|pe_imports|::PeImportThunkRecord; 0] = [];
-            mutable empty_epi_steps: [|pe_unwind|::FrameProtocolStep; 0] = [];
-            mutable empty_epi_offs: [u32; 0] = [];
             |pe_emit|::emit_pe_executable_with_imports_and_unwind(
                 pe_isa,
                 subsystem,
@@ -1058,8 +1062,8 @@ machine run_pe_with_imports_and_unwind(
                 @mutable out_iat_offsets[..import_count],
                 unwind_functions,
                 prologue_steps,
-                @empty_epi_steps[..],
-                @empty_epi_offs[..],
+                epilogue_steps,
+                epilogue_offsets,
                 pdata_slice,
                 container_scratch,
                 image_output
@@ -1087,6 +1091,8 @@ machine emit_pe_imports_with_unwind(
     iat_count: u64,
     unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
     prologue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_offsets: @[u32],
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage
@@ -1128,6 +1134,8 @@ machine emit_pe_imports_with_unwind(
                                 @mutable scratch,
                                 unwind_functions,
                                 prologue_steps,
+                                epilogue_steps,
+                                epilogue_offsets,
                                 pdata_slice,
                                 container_scratch,
                                 image_output
@@ -1183,6 +1191,8 @@ machine emit_pe_coff_container(
     workspace: @mutable |pipeline|::EmitScratch,
     unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
     prologue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_offsets: @[u32],
     empty_slice: @[u8],
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
@@ -1219,6 +1229,8 @@ machine emit_pe_coff_container(
                 iat_count,
                 unwind_functions,
                 prologue_steps,
+                epilogue_steps,
+                epilogue_offsets,
                 container_scratch,
                 image_output
             ),
@@ -1238,6 +1250,8 @@ machine emit_pe_coff_container(
                 empty_slice,
                 unwind_functions,
                 prologue_steps,
+                epilogue_steps,
+                epilogue_offsets,
                 container_scratch,
                 image_output
             ),
@@ -1317,6 +1331,8 @@ machine emit_container(
     reaches |vm|::OsPageMemory {
     mutable empty_unwind: [|pe_unwind|::PeFunctionUnwindSpan; 0] = [];
     mutable empty_steps: [|pe_unwind|::FrameProtocolStep; 0] = [];
+    mutable empty_epi_steps: [|pe_unwind|::FrameProtocolStep; 0] = [];
+    mutable empty_epi_offs: [u32; 0] = [];
     emit_container_with_unwind(
         functions,
         function_offsets,
@@ -1332,6 +1348,8 @@ machine emit_container(
         workspace,
         @empty_unwind[..],
         @empty_steps[..],
+        @empty_epi_steps[..],
+        @empty_epi_offs[..],
         signature_scratch,
         container_scratch,
         image_output
@@ -1353,6 +1371,8 @@ machine emit_container_with_unwind(
     workspace: @mutable |pipeline|::EmitScratch,
     unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
     prologue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_offsets: @[u32],
     signature_scratch: @mutable [u8],
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
@@ -1439,6 +1459,8 @@ machine emit_container_with_unwind(
                 workspace,
                 unwind_functions,
                 prologue_steps,
+                epilogue_steps,
+                epilogue_offsets,
                 empty_slice,
                 container_scratch,
                 image_output

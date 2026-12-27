@@ -61,6 +61,149 @@ machine record_prologue_step(
     }
 }
 
+data PeEpilogueCursor [copy] {
+    enabled: bool8;
+    fn_start: u64;
+    count: u64;
+    overflow: bool8;
+}
+
+machine record_epilogue_offset(
+    offsets: @mutable [u32],
+    cursor: @mutable PeEpilogueCursor,
+    text_len: u64,
+    frame_bytes: u64
+) {
+    transition !cursor.enabled || frame_bytes == 0u64 || text_len > |text|::REL32_SPAN {
+        true -> {},
+        false -> {
+            transition text_len < cursor.fn_start || text_len - cursor.fn_start > 4294967295u64 || cursor.count >= offsets.length {
+                true -> {
+                    cursor.overflow = true;
+                },
+                false -> {
+                    offsets[cursor.count] = (text_len - cursor.fn_start) as u32;
+                    cursor.count = cursor.count + 1u64;
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `emit_function_epilogue_mode` for Windows ARM64 (non-paired):
+// saved-register restores in forward order followed by `arm64_adjust_sp`.
+// Returns `18446744073709551615u64` on invalid bounds or capacity overflow.
+machine build_arm64_epilogue_steps(
+    pro_steps: @[|pe_unwind|::FrameProtocolStep],
+    pro_start: u64,
+    pro_end: u64,
+    frame_bytes: u64,
+    epi_steps: @mutable [|pe_unwind|::FrameProtocolStep],
+    epi_start: u64
+) -> u64 {
+    transition pro_start > pro_end || pro_end > pro_steps.length || epi_start > epi_steps.length {
+        true -> 18446744073709551615u64,
+        false -> {
+            transition frame_bytes == 0u64 {
+                true -> epi_start,
+                false -> {
+                    let after_regs: u64 = copy_saved_regs(pro_steps, pro_start, pro_end, epi_steps, epi_start);
+                    transition after_regs == 18446744073709551615u64 {
+                        true -> 18446744073709551615u64,
+                        false -> append_adjust_steps(frame_bytes, epi_steps, after_regs)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_saved_regs(
+        src: @[|pe_unwind|::FrameProtocolStep],
+        src_idx: u64,
+        src_end: u64,
+        dst: @mutable [|pe_unwind|::FrameProtocolStep],
+        dst_idx: u64
+    ) -> u64
+        requires src_idx <= src_end && src_end <= src.length && dst_idx <= dst.length
+        ensures result == 18446744073709551615u64 || result <= dst.length
+        terminates by src_end - src_idx {
+        transition src_idx >= src_end {
+            true -> dst_idx,
+            false -> {
+                let step: |pe_unwind|::FrameProtocolStep = src[src_idx];
+                transition step.effect_kind != |pe_unwind|::EFFECT_REGISTER {
+                    true -> copy_saved_regs(src, src_idx + 1u64, src_end, dst, dst_idx),
+                    false -> {
+                        transition dst_idx >= dst.length {
+                            true -> 18446744073709551615u64,
+                            false -> {
+                                dst[dst_idx] = |pe_unwind|::FrameProtocolStep {
+                                    end_offset: 0u32,
+                                    effect_kind: step.effect_kind,
+                                    bytes_or_offset: step.bytes_or_offset,
+                                    reg_class: step.reg_class,
+                                    reg_num: step.reg_num,
+                                    reg2_class: step.reg2_class,
+                                    reg2_num: step.reg2_num
+                                };
+                                copy_saved_regs(src, src_idx + 1u64, src_end, dst, dst_idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_adjust_steps(
+        bytes: u64,
+        dst: @mutable [|pe_unwind|::FrameProtocolStep],
+        dst_idx: u64
+    ) -> u64
+        requires dst_idx <= dst.length {
+        let high: u64 = ((bytes >> 12u64) & 4095u64) << 12u64;
+        let low: u64 = bytes & 4095u64;
+        let after_high: u64 = match high == 0u64 {
+            true -> dst_idx,
+            false ->
+                match dst_idx >= dst.length {
+                    true -> 18446744073709551615u64,
+                    false -> {
+                        dst[dst_idx] = |pe_unwind|::FrameProtocolStep {
+                            end_offset: 0u32,
+                            effect_kind: |pe_unwind|::EFFECT_ADJUST_STACK,
+                            bytes_or_offset: high as u32,
+                            reg_class: 0u8,
+                            reg_num: 0u8,
+                            reg2_class: 0u8,
+                            reg2_num: 0u8
+                        };
+                        dst_idx + 1u64
+                    }
+                }
+        };
+        transition after_high == 18446744073709551615u64 || low == 0u64 {
+            true -> after_high,
+            false ->
+                match after_high >= dst.length {
+                    true -> 18446744073709551615u64,
+                    false -> {
+                        dst[after_high] = |pe_unwind|::FrameProtocolStep {
+                            end_offset: 0u32,
+                            effect_kind: |pe_unwind|::EFFECT_ADJUST_STACK,
+                            bytes_or_offset: low as u32,
+                            reg_class: 0u8,
+                            reg_num: 0u8,
+                            reg2_class: 0u8,
+                            reg2_num: 0u8
+                        };
+                        after_high + 1u64
+                    }
+                }
+        }
+    }
+}
+
 machine count_prologue_step_budget(
     target_arch: u8,
     frame_bytes: u64,

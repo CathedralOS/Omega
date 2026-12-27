@@ -12572,9 +12572,13 @@ public machine test_live_emit_pipeline_pe_unwind_arm64(
         @mutable child_x64[..],
         @mutable epi_tmp[..]
     );
-    require_ok(arm_dec.status == |pe_ur|::PE_UW_OK && arm_dec.frame_count == 1u64 && arm_dec.saved_count == 1u64);
-    require_ok(frames[0u64].frame_bytes == 16u64);
+    require_ok(arm_dec.status == |pe_ur|::PE_UW_OK && arm_dec.frame_count == 1u64 && arm_dec.saved_count == 1u64 && arm_dec.epilogue_count == 1u64);
+    require_ok(frames[0u64].frame_bytes == 16u64 && frames[0u64].epilogue_count == 1u64);
     require_ok(saved[0u64].reg_class == |pe_ur|::PE_REG_AARCH64_X && saved[0u64].reg_num == 30u8 && saved[0u64].offset == 8u64);
+    let epi_off: u64 = epis[0u64] as u64;
+    require_ok(epi_off > 0u64 && (epi_off & 3u64) == 0u64 && epi_off <= arm_img.image_byte_length && arm_img.text_file_offset <= arm_img.image_byte_length - epi_off);
+    // Epilogue starts directly at `ldr x30, [sp, #8]` (`0xf940_07fe`).
+    require_ok(checked_word(arm_bytes, arm_img.text_file_offset + epi_off) == 0xf940_07feu32);
 }
 
 public machine test_live_emit_pipeline_pe_unwind_frameless_twin(
@@ -12721,4 +12725,51 @@ public machine test_live_emit_a64_anchor_refuses_base_value_store(
     require_ok(|hosted|::optimize_a64_block_text(code, 0u64, b4) == 16u64);
     require_ok(checked_word(@code[..], 4u64) == 0x9140_1e69u32);
     require_ok(checked_word(@code[..], 8u64) == 0xf908_0529u32);
+}
+
+public machine test_live_emit_a64_q_copy_direct_fmov_fold(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
+    // str q0, [x1, #0]; ldr x2, [x1, #0]; ldr x3, [x1, #8]
+    // -> str q0, [x1, #0]; fmov x2, d0; mov x3, v0.d[1].
+    let q1: u64 = |text|::append_u32_le_text(0x3d80_0020u32, 0u64, code);
+    let q2: u64 = |text|::append_u32_le_text(0xf940_0022u32, q1, code);
+    let q3: u64 = |text|::append_u32_le_text(0xf940_0423u32, q2, code);
+    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, q3) == 12u64);
+    require_ok(checked_word(@code[..], 0u64) == 0x3d80_0020u32);
+    require_ok(checked_word(@code[..], 4u64) == 0x9e66_0002u32);
+    require_ok(checked_word(@code[..], 8u64) == 0x4e18_3c03u32);
+}
+
+public machine test_live_emit_a64_q_copy_disjoint_load_forward(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
+    // ldr q0, [x1, #0]; str q0, [x1, #16]; ldr x2, [x1, #16]
+    // -> ldr q0, [x1, #0]; str q0, [x1, #16]; ldr x2, [x1, #0].
+    let q1: u64 = |text|::append_u32_le_text(0x3dc0_0020u32, 0u64, code);
+    let q2: u64 = |text|::append_u32_le_text(0x3d80_0420u32, q1, code);
+    let q3: u64 = |text|::append_u32_le_text(0xf940_0822u32, q2, code);
+    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, q3) == 12u64);
+    require_ok(checked_word(@code[..], 8u64) == 0xf940_0022u32);
+}
+
+public machine test_live_emit_a64_q_copy_refuses_aliasing_store(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
+    // str q0, [x1, #0]; str x5, [x4, #0]; ldr x2, [x1, #0]
+    // Unknown cross-base store invalidates pending q-store -> load stays untouched.
+    let q1: u64 = |text|::append_u32_le_text(0x3d80_0020u32, 0u64, code);
+    let q2: u64 = |text|::append_u32_le_text(0xf900_0085u32, q1, code);
+    let q3: u64 = |text|::append_u32_le_text(0xf940_0022u32, q2, code);
+    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, q3) == 12u64);
+    require_ok(checked_word(@code[..], 8u64) == 0xf940_0022u32);
 }
