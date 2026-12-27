@@ -71,10 +71,8 @@ pub(crate) fn stage_target_frame_layout(
                 .model()
                 .view_named("ymm0")
                 .map(|view| view.class);
-            let function_refs: Vec<&selected_instructions::SelectedFunction> =
-                selected_functions.iter().collect();
-            selected_instruction_analyses::compute_x86_entry_avx_proven(
-                &function_refs,
+            selected_instruction_analyses::feature_availability::frame_avx_entries(
+                selected_functions,
                 contracts,
                 vec256_class,
             )

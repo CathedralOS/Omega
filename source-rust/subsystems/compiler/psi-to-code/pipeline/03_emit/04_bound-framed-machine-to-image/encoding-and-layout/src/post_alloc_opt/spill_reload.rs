@@ -318,6 +318,11 @@ pub(super) struct ForwardReloadScratch {
 }
 
 impl ForwardReloadScratch {
+    pub(super) fn buffer_bytes(&self) -> usize {
+        self.blocks.capacity() * size_of::<ForwardReloadBlock>()
+            + self.queue.capacity() * size_of::<u32>()
+    }
+
     pub(super) fn forward_reloads(
         &mut self,
         fragment: &mut FunctionFragment,

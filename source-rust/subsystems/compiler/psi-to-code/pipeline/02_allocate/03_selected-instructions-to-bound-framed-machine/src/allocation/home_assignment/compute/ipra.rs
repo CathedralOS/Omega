@@ -28,7 +28,7 @@ use selected_instruction_analyses::{
 };
 use selected_instructions::{
     ArchitecturalUnitActionKind, FunctionLiveRanges, LiveRangePoint, SelectedBlockId,
-    SelectedFunction, SelectedInstructionKind, SelectedInstructionPlan, terminator_instruction,
+    SelectedFunction, SelectedInstructionPlan, terminator_instruction,
 };
 use semantic_vocabulary::MachineId;
 use target::Architecture;
@@ -60,123 +60,55 @@ pub(crate) struct CallGraphOrderEntry {
 
 impl CallGraphOrder {
     pub(crate) fn compute(plan: &SelectedInstructionPlan) -> Self {
-        let count = plan.functions.len();
-        if count == 0 {
-            return Self {
-                entries: Vec::new(),
-            };
+        let summaries: Vec<_> = plan.functions.call_summaries().collect();
+        Self::order(&summaries, &plan.contracts)
+    }
+
+    fn order(
+        summaries: &[&selected_instructions::SelectedCallSummary],
+        contracts: &selected_instructions::SelectedProgramContracts,
+    ) -> Self {
+        let count = summaries.len();
+        let mut positions: Vec<_> = summaries
+            .iter()
+            .enumerate()
+            .map(|(index, summary)| (summary.machine, index))
+            .collect();
+        if !positions.is_sorted() {
+            positions.sort_unstable();
         }
-        if count == 1 {
-            let func = &plan.functions[0];
-            let mut has_self_loop = false;
-            for block in &func.blocks {
-                let term = terminator_instruction(&block.terminator);
-                for inst in block.instructions.iter().chain(std::iter::once(term)) {
-                    if let Some(target) = inst.kind.call_target()
-                        && target.machine() == Some(func.machine)
-                    {
-                        has_self_loop = true;
-                        break;
-                    }
-                }
-                if has_self_loop {
-                    break;
-                }
-            }
-            let is_hw_entry = plan
-                .contracts
-                .function_abi(func.machine)
-                .is_some_and(|abi| abi.assembly_hardware_entry.is_some());
-            return Self {
-                entries: vec![CallGraphOrderEntry {
-                    index: 0,
-                    ipra_eligible: !has_self_loop && !is_hw_entry,
-                    preserve_arg_regs: false,
-                }],
-            };
-        }
-        let functions_sorted = plan.functions.iter().is_sorted_by_key(|func| func.machine);
-        let machine_to_index: Vec<(MachineId, usize)> = if functions_sorted {
-            Vec::new()
-        } else {
-            let mut pairs: Vec<(MachineId, usize)> = plan
-                .functions
-                .iter()
-                .enumerate()
-                .map(|(func_index, func)| (func.machine, func_index))
-                .collect();
-            pairs.sort_unstable_by_key(|&(machine, _)| machine);
-            pairs
-        };
-        // Flat CSR call graph (2 Vecs total instead of `count` heap Vecs).
-        let mut adj_offsets: Vec<usize> = Vec::with_capacity(count + 1);
-        let mut adj_targets: Vec<usize> = Vec::with_capacity(count.saturating_mul(2));
-        let mut has_any_call = vec![false; count];
-        let mut has_self_loop = vec![false; count];
+        let mut adj_offsets = Vec::with_capacity(count + 1);
+        let mut adj_targets = Vec::with_capacity(count);
+        let mut self_loop = vec![false; count];
         let mut has_direct_internal_nontail_caller = vec![false; count];
-        for (caller_index, func) in plan.functions.iter().enumerate() {
-            let edge_start = adj_targets.len();
-            adj_offsets.push(edge_start);
-            for block in &func.blocks {
-                let term = terminator_instruction(&block.terminator);
-                for inst in block.instructions.iter().chain(std::iter::once(term)) {
-                    let Some(target) = inst.kind.call_target() else {
-                        if matches!(
-                            inst.kind,
-                            SelectedInstructionKind::NormalizedForeignCall { .. }
-                        ) {
-                            has_any_call[caller_index] = true;
-                        }
-                        continue;
-                    };
-                    has_any_call[caller_index] = true;
-                    let callee_index = target.machine().and_then(|callee_machine| {
-                        if functions_sorted {
-                            let mut low = 0usize;
-                            let mut high = plan.functions.len();
-                            while low < high {
-                                let mid = low + (high - low) / 2;
-                                match plan.functions[mid].machine.cmp(&callee_machine) {
-                                    std::cmp::Ordering::Equal => return Some(mid),
-                                    std::cmp::Ordering::Less => low = mid + 1,
-                                    std::cmp::Ordering::Greater => high = mid,
-                                }
-                            }
-                            None
-                        } else {
-                            machine_to_index
-                                .binary_search_by_key(&callee_machine, |&(machine, _)| machine)
-                                .ok()
-                                .map(|position| machine_to_index[position].1)
-                        }
-                    });
-                    if let Some(callee_index) = callee_index {
-                        if callee_index == caller_index {
-                            has_self_loop[caller_index] = true;
-                        } else {
-                            adj_targets.push(callee_index);
-                            if !matches!(inst.kind, SelectedInstructionKind::TailCall { .. }) {
-                                has_direct_internal_nontail_caller[callee_index] = true;
-                            }
-                        }
-                    }
+        for (caller, summary) in summaries.iter().enumerate() {
+            let start = adj_targets.len();
+            adj_offsets.push(start);
+            for &(machine, non_tail) in &summary.direct {
+                if machine == summary.machine {
+                    self_loop[caller] = true;
+                    continue;
+                }
+                if let Ok(position) = positions.binary_search_by_key(&machine, |row| row.0) {
+                    let index = positions[position].1;
+                    has_direct_internal_nontail_caller[index] |= non_tail;
+                    adj_targets.push(index);
                 }
             }
-            let edge_slice = &mut adj_targets[edge_start..];
-            if edge_slice.len() > 1 {
-                if !edge_slice.is_sorted() {
-                    edge_slice.sort_unstable();
-                }
-                let mut write = 1usize;
-                for read in 1..edge_slice.len() {
-                    if edge_slice[read] != edge_slice[write - 1] {
-                        edge_slice[write] = edge_slice[read];
-                        write += 1;
-                    }
-                }
-                adj_targets.truncate(edge_start + write);
+            let targets = &mut adj_targets[start..];
+            if !targets.is_sorted() {
+                targets.sort_unstable();
             }
+            let mut write = start;
+            for read in start..adj_targets.len() {
+                if write == start || adj_targets[read] != adj_targets[write - 1] {
+                    adj_targets[write] = adj_targets[read];
+                    write += 1;
+                }
+            }
+            adj_targets.truncate(write);
         }
+        drop(positions);
         adj_offsets.push(adj_targets.len());
 
         // Iterative Tarjan's SCC produces components in reverse topological order
@@ -228,18 +160,18 @@ impl CallGraphOrder {
                         };
                         on_stack[first_member] = false;
                         if first_member == node {
-                            let is_hw_entry = plan
-                                .contracts
-                                .function_abi(plan.functions[node].machine)
+                            let summary = &summaries[node];
+                            let hardware_entry = contracts
+                                .function_abi(summary.machine)
                                 .is_some_and(|abi| abi.assembly_hardware_entry.is_some());
-                            let eligible = !has_self_loop[node] && !is_hw_entry;
+                            let eligible = !self_loop[node] && !hardware_entry;
                             entries.push(CallGraphOrderEntry {
                                 index: node,
                                 ipra_eligible: eligible,
                                 preserve_arg_regs: eligible
                                     && has_direct_internal_nontail_caller[node]
-                                    && !has_any_call[node]
-                                    && plan.functions[node].virtual_registers.len() <= 16,
+                                    && !summary.has_call
+                                    && summary.register_count <= 16,
                             });
                         } else {
                             cycle_scc.clear();

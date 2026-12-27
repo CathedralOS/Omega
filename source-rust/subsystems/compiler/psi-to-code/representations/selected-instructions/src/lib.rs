@@ -120,7 +120,7 @@ pub use liveness::{
 };
 pub use operations::atomic::{AtomicForm, AtomicOperation, AtomicWidth};
 pub use program::blocks::{BlockSlotEvent, BlockSlotSummary, SelectedBlocks};
-pub use program::functions::SelectedFunctions;
+pub use program::functions::{SelectedCallSummary, SelectedFunctions};
 pub use program::program_contracts::{
     InlinedCalleeRecord, SelectedProgramContracts, SpecializedCalleeRecord,
 };

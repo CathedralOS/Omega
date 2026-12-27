@@ -260,6 +260,18 @@ pub fn publish_function_body(
     let program = &layout.program;
     fragments_entered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let selections = program.context.publication.selections().identity();
+    let tail_call_trampoline_bypass = program
+        .context
+        .publication
+        .selections()
+        .contains(optimization_core::Optimization::TailCallTrampolineBypass);
+    let finish_body = frame_application::prepare_placed_body_evidence(program);
+    let (program, retained) = if contracts.retain_original {
+        (program.clone(), Some((layout, exits)))
+    } else {
+        drop(exits);
+        (layout.program, None)
+    };
     let fragment_emission::FramedFunctions {
         application,
         unframed,
@@ -270,18 +282,26 @@ pub fn publish_function_body(
         contracts.check_installed_branches,
     )?;
     let application = Arc::new(application);
-    let tail_call_trampoline_bypass = program
-        .context
-        .publication
-        .selections()
-        .contains(optimization_core::Optimization::TailCallTrampolineBypass);
-    // Both read the framed fragments and neither reads the other's result.
-    let body = Arc::new(frame_application::capture_placed_body_evidence(
-        program,
+    let body = Arc::new(finish_body(
         &application,
         &branches,
         contracts.check_installed_branches,
     ));
+    let frame_application = match (retained, unframed) {
+        (Some((layout, exits)), Some(unframed)) => Some(RetainedFrameApplication::from_placement(
+            published_object::placed_body::issuer::PLACER,
+            layout,
+            exits,
+            unframed,
+            Arc::clone(&body),
+        )),
+        (None, None) => None,
+        (None, Some(_)) | (Some(_), None) => {
+            return Err(Placement(
+                RelocationFreeTextSectionPlacementError::ArtifactMismatch,
+            ));
+        }
+    };
     let section =
         text_placement::place_fixed_frame(&application.fragments, tail_call_trampoline_bypass);
     let section = section.map_err(Placement)?;
@@ -291,25 +311,12 @@ pub fn publish_function_body(
         published_object::placed_body::issuer::PLACER,
         contracts.publication,
         contracts.encoded,
-        Arc::clone(&body),
+        body,
         Arc::new(section),
         native_layouts,
         fixed_activations,
         selections,
     );
-    let frame_application = if let Some(unframed) = unframed {
-        Some(RetainedFrameApplication::from_placement(
-            published_object::placed_body::issuer::PLACER,
-            layout,
-            exits,
-            unframed,
-            body,
-        ))
-    } else {
-        drop(body);
-        parallel_drop_layout_and_exits(layout, exits);
-        None
-    };
     let published =
         fragment_container::publish_function_object(text, frame_application).map_err(Object)?;
     Ok(PublishedBodyResolution {
@@ -323,14 +330,6 @@ pub fn publish_function_body(
         published,
         baseline_for_audit,
     })
-}
-
-fn parallel_drop_layout_and_exits(
-    layout: machine_code::OptimizedMachineLayout,
-    exits: crate::exit_contract::WholeFunctionExitContract,
-) {
-    drop(exits);
-    drop(layout);
 }
 
 #[derive(Debug)]

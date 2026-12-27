@@ -81,8 +81,7 @@ pub(crate) fn validate_function_fragment_frame_application(
         },
         staged.application(),
     )?;
-    let expected = capture_placed_body_evidence(
-        program,
+    let expected = prepare_placed_body_evidence(program)(
         &staged.placed_body().code().frame_application,
         &branches,
         staged.placed_body().has_installed_branch_checks(),
@@ -93,35 +92,48 @@ pub(crate) fn validate_function_fragment_frame_application(
     Ok(())
 }
 
-pub(super) fn capture_placed_body_evidence(
+/// Project the readback before consuming the selected roster. The returned
+/// finisher owns only evidence required by publication.
+pub(super) fn prepare_placed_body_evidence(
     program: &machine_code::ResolvedMachineProgram,
-    application: &Arc<FunctionFragmentFrameApplication>,
-    branches: &[FunctionFrameBranchOrigins],
-    check_installed_branches: bool,
-) -> PlacedBodyEvidence {
-    let installed_branches = check_installed_branches.then(|| {
-        relative_branches::validate_all_published_relative_branches(
-            &application.fragments,
-            branches,
+) -> impl FnOnce(
+    &Arc<FunctionFragmentFrameApplication>,
+    &[FunctionFrameBranchOrigins],
+    bool,
+) -> PlacedBodyEvidence
++ use<> {
+    let bindings = program.bindings.clone();
+    let environment = program.context.environment.clone();
+    let instruction_effects = machine_code::placed_body::placed_instruction_effects_from_source(
+        &program.encoding,
+        &program.source.functions,
+    );
+    let layout = Arc::clone(&program.layout);
+    let frame = Arc::clone(&program.frame);
+    let protocol = Arc::clone(&program.protocol);
+    let allocation = Arc::clone(&program.context.publication);
+    move |application, branches, check_installed_branches| {
+        let installed_branches = check_installed_branches.then(|| {
+            relative_branches::validate_all_published_relative_branches(
+                &application.fragments,
+                branches,
+            )
+        });
+        PlacedBodyEvidence::from_placement(
+            PLACER,
+            bindings,
+            Arc::new(machine_code::placed_body::NativeBodyReadback {
+                environment,
+                instruction_effects,
+                layout,
+                frame,
+                protocol,
+                frame_application: Arc::clone(application),
+                allocation,
+            }),
+            installed_branches,
         )
-    });
-    PlacedBodyEvidence::from_placement(
-        PLACER,
-        program.bindings.clone(),
-        Arc::new(machine_code::placed_body::NativeBodyReadback {
-            environment: program.context.environment.clone(),
-            instruction_effects: machine_code::placed_body::placed_instruction_effects_from_source(
-                &program.encoding,
-                &program.source.functions,
-            ),
-            layout: Arc::clone(&program.layout),
-            frame: Arc::clone(&program.frame),
-            protocol: Arc::clone(&program.protocol),
-            frame_application: Arc::clone(application),
-            allocation: Arc::clone(&program.context.publication),
-        }),
-        installed_branches,
-    )
+    }
 }
 
 #[cfg(test)]

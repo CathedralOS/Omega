@@ -92,8 +92,8 @@ pub(crate) fn selected_call(
                 owner: target_vocabulary::CallSiteOwner::Operation(OperationId::new(1).unwrap()),
                 call: std::sync::Arc::new(target_vocabulary::LegalizedScalarCall {
                     suspension_crossing: None,
-                    descriptor_origins: Vec::new(),
-                    access_bindings: Vec::new(),
+                    descriptor_origins: Default::default(),
+                    access_bindings: Default::default(),
                     source: target_vocabulary::NativeCallOrigin::Authored,
                     target: callee,
                     call_plan: calling_conventions::evaluate_call_plan(
@@ -101,12 +101,12 @@ pub(crate) fn selected_call(
                         &calling_conventions::CallSignature::default(),
                     )
                     .unwrap(),
-                    arguments: Vec::new(),
+                    arguments: Default::default(),
                     result_placement: None,
                     structural_result: None,
-                    claim_transfers: Vec::new(),
-                    requirement_obligations: Vec::new(),
-                    crash_continuations: Vec::new(),
+                    claim_transfers: Default::default(),
+                    requirement_obligations: Default::default(),
+                    crash_continuations: Default::default(),
                 }),
                 effect: operation_evidence::provenance::EffectLink {
                     input: 0,

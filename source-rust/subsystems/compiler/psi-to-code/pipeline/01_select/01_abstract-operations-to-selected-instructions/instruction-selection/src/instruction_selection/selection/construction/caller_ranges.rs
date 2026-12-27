@@ -47,6 +47,31 @@ struct DirectCall<'a> {
     operation: OperationId, // Psi operation ID that pairs with `caller.function.machine` to identify the site.
 }
 
+struct Formal {
+    parameter: Parameter,
+    slot: usize,
+    view: Option<register_model::RegisterViewId>,
+    class: register_model::RegisterClassId,
+    scalar: semantic_vocabulary::ScalarType,
+    existing: ValueRange,
+}
+
+struct Input {
+    view: register_model::RegisterViewId,
+    class: register_model::RegisterClassId,
+    scalar: semantic_vocabulary::ScalarType,
+    argument: Argument,
+}
+
+impl Input {
+    fn checked(&self, formal: &Formal) -> Option<Argument> {
+        (formal.view == Some(self.view)
+            && formal.class == self.class
+            && formal.scalar == self.scalar)
+            .then_some(self.argument)
+    }
+}
+
 impl DirectCall<'_> {
     fn site(&self) -> Site {
         (self.caller.function.machine, self.operation)
@@ -54,15 +79,13 @@ impl DirectCall<'_> {
 
     fn input(
         &self,
-        formal: &VirtualRegister,
         slot: usize,
         environment: &ValidatedTargetRegisterEnvironment,
-    ) -> Option<Argument> {
+    ) -> Option<Input> {
         let LegalizedScalarArgument::Scalar { source, placement } = self.arguments.get(slot)?
         else {
             return None;
         };
-        let view = formal.entry_fixed_view?;
         let [
             ValueLocation::Register {
                 register,
@@ -73,9 +96,8 @@ impl DirectCall<'_> {
         else {
             return None;
         };
-        if *byte_size != placement.shape.byte_size
-            || environment.fixed_register_view(*register) != Some(view)
-        {
+        let view = environment.fixed_register_view(*register)?;
+        if *byte_size != placement.shape.byte_size {
             return None;
         }
         let mut inputs = self
@@ -84,20 +106,22 @@ impl DirectCall<'_> {
             .iter()
             .filter(|operand| operand.access.reads() && operand.fixed_view == Some(view));
         let input = inputs.next()?;
-        if inputs.next().is_some()
-            || input.access != RegisterOperandAccess::Use
-            || input.class != formal.class
-        {
+        if inputs.next().is_some() || input.access != RegisterOperandAccess::Use {
             return None;
         }
         let register = self
             .caller
             .function
             .virtual_register(input.virtual_register)?;
-        if source.scalar_type != formal.scalar_type {
+        if source.scalar_type != register.scalar_type || input.class != register.class {
             return None;
         }
-        Argument::from_register(self.caller, self.block, register, source.value, formal)
+        Some(Input {
+            view,
+            class: register.class,
+            scalar: register.scalar_type,
+            argument: Argument::from_register(self.caller, self.block, register, source.value)?,
+        })
     }
 }
 
@@ -107,7 +131,6 @@ impl Argument {
         block: SelectedBlockId,
         register: &VirtualRegister,
         value: semantic_vocabulary::ValueId,
-        formal: &VirtualRegister,
     ) -> Option<Self> {
         let (VirtualRegisterOrigin::EntryParameter { source_value, .. }
         | VirtualRegisterOrigin::InstructionResult { source_value, .. }
@@ -115,10 +138,7 @@ impl Argument {
         else {
             return None;
         };
-        if source_value != value
-            || register.scalar_type != formal.scalar_type
-            || register.class != formal.class
-        {
+        if source_value != value {
             return None;
         }
         // A guard applies only at this call or transfer. The selected table
@@ -261,12 +281,10 @@ fn join_inputs<Key: Ord>(
     Some(range)
 }
 
-pub(super) fn refine(
-    bundles: &mut [SelectedFunctionBundle],
+pub(super) fn expected_sites(
     contracts: &SelectedProgramContracts,
     legalized: &BoundExecutionPlan<'_>,
-    environment: &ValidatedTargetRegisterEnvironment,
-) {
+) -> Vec<MachineId> {
     let reach = legalized.callable_invocations();
     if reach.invocations.is_empty()
         || reach
@@ -274,7 +292,7 @@ pub(super) fn refine(
             .iter()
             .any(|call| !call.targets_are_resolved())
     {
-        return;
+        return Vec::new();
     }
     // Every selected call must match a distinct checked site. Count the sites
     // independently so a deleted call cannot strengthen a universal bound.
@@ -286,15 +304,54 @@ pub(super) fn refine(
             expected.push(machine);
         }
     }
-    if expected.is_empty() {
-        return;
-    }
     expected.sort_unstable();
-    let mut incoming = Vec::new();
-    let mut records = Vec::new();
-    for caller in bundles.iter() {
-        records.clear();
-        records.extend(caller.function.calls.iter());
+    expected
+}
+
+type CallRecord = (MachineId, Option<(Site, std::ops::Range<usize>)>);
+
+/// A range owns its call records and scalar argument slab. No references to
+/// selected instructions cross the selection worker boundary in these facts.
+#[derive(Default)]
+pub(super) struct CallerFacts {
+    calls: Vec<CallRecord>,
+    inputs: Vec<Option<Input>>,
+    formals: Vec<Formal>,
+    blocks: Vec<(MachineId, Forwarding)>,
+}
+
+impl CallerFacts {
+    pub(super) fn record(
+        &mut self,
+        caller: &SelectedFunctionBundle,
+        contracts: &SelectedProgramContracts,
+        legalized: &BoundExecutionPlan<'_>,
+        environment: &ValidatedTargetRegisterEnvironment,
+    ) {
+        let machine = caller.function.machine;
+        if !contracts.requires_entry_integer_normalization(machine)
+            && let Some(ranges) = &caller.transport.selected_value_ranges
+        {
+            for &(id, existing) in ranges.register_ranges.iter() {
+                if let Some(register) = caller.function.virtual_register(id)
+                    && let VirtualRegisterOrigin::EntryParameter {
+                        parameter_index, ..
+                    } = register.origin
+                    && let Some(parameter) = Parameter::of(machine, register)
+                {
+                    self.formals.push(Formal {
+                        parameter,
+                        slot: parameter_index,
+                        view: register.entry_fixed_view,
+                        class: register.class,
+                        scalar: register.scalar_type,
+                        existing,
+                    });
+                }
+            }
+        }
+        let first = self.inputs.len();
+        let mut records: Vec<_> = caller.function.calls.iter().collect();
         records.sort_unstable_by_key(|row| row.instruction);
         for block in &caller.function.blocks {
             let terminator = terminator_instruction(&block.terminator);
@@ -318,73 +375,98 @@ pub(super) fn refine(
                         let abi = contracts.function_abi(callee)?;
                         direct_call(caller, block.id, instruction, row, abi, legalized)
                     });
-                incoming.push((callee, call));
+                let site = call.map(|call| {
+                    let start = self.inputs.len();
+                    self.inputs.extend(
+                        (0..call.arguments.len()).map(|slot| call.input(slot, environment)),
+                    );
+                    (call.site(), start..self.inputs.len())
+                });
+                self.calls.push((callee, site));
             }
         }
+        if self.inputs[first..]
+            .iter()
+            .flatten()
+            .any(|input| input.argument.parameter.is_some_and(Parameter::is_block))
+        {
+            let mut transfers = Forwarding::default();
+            block_inputs::record(caller, &mut transfers);
+            self.blocks.push((machine, transfers));
+        }
     }
-    incoming.sort_unstable_by_key(|(id, call)| (*id, call.as_ref().map(DirectCall::site)));
+}
+
+pub(super) struct Updates(Vec<(Parameter, ValueRange)>);
+
+/// Only compact records participate in the global solve. Graph ownership
+/// stays with the producer until individual functions consume the result.
+pub(super) fn resolve(expected: &[MachineId], facts: Vec<CallerFacts>) -> Option<Updates> {
+    if expected.is_empty() {
+        return Some(Updates(Vec::new()));
+    }
+    let mut formals: Vec<_> = facts.iter().flat_map(|part| &part.formals).collect();
+    formals.sort_unstable_by_key(|formal| formal.parameter.machine);
+    let mut incoming: Vec<_> = facts
+        .iter()
+        .flat_map(|part| {
+            part.calls.iter().map(|(machine, record)| {
+                (
+                    *machine,
+                    record
+                        .as_ref()
+                        .map(|(site, span)| (*site, &part.inputs[span.clone()])),
+                )
+            })
+        })
+        .collect();
+    incoming.sort_unstable_by_key(|(id, call)| (*id, call.map(|(site, _)| site)));
 
     let mut forwarding = Forwarding::default();
     for calls in incoming.chunk_by(|left_entry, right_entry| left_entry.0 == right_entry.0) {
         let machine = calls[0].0;
         let start = expected.partition_point(|&id| id < machine);
         let count = expected[start..].partition_point(|&id| id == machine);
-        let Ok(index) = bundles.binary_search_by_key(&machine, |bundle| bundle.function.machine)
-        else {
-            continue;
-        };
-        let callee = &bundles[index];
-        let Some(ranges) = callee.transport.selected_value_ranges.as_ref() else {
-            continue;
-        };
-        for &(id, existing) in ranges.register_ranges.iter() {
-            let Some(formal) = callee.function.virtual_register(id) else {
-                continue;
-            };
-            let VirtualRegisterOrigin::EntryParameter {
-                parameter_index, ..
-            } = formal.origin
-            else {
-                continue;
-            };
-            let Some(parameter) = Parameter::of(machine, formal) else {
-                continue;
-            };
+        let start = formals.partition_point(|formal| formal.parameter.machine < machine);
+        for formal in formals[start..]
+            .iter()
+            .take_while(|formal| formal.parameter.machine == machine)
+        {
             forwarding.record(
-                parameter,
-                existing,
+                formal.parameter,
+                formal.existing,
                 count,
                 calls.iter().map(|(_, call)| {
-                    let call = call.as_ref()?;
-                    Some((
-                        call.site(),
-                        call.input(formal, parameter_index, environment)?,
-                    ))
+                    let (site, inputs) = (*call)?;
+                    Some((site, inputs.get(formal.slot)?.as_ref()?.checked(formal)?))
                 }),
             );
         }
     }
-
-    for caller in forwarding.block_callers() {
-        if let Ok(index) = bundles.binary_search_by_key(&caller, |bundle| bundle.function.machine) {
-            block_inputs::record(&bundles[index], &mut forwarding);
+    let callers = forwarding.block_callers();
+    let mut blocks: Vec<_> = facts.into_iter().flat_map(|part| part.blocks).collect();
+    blocks.sort_unstable_by_key(|row| row.0);
+    for (machine, block) in blocks {
+        if callers.binary_search(&machine).is_ok() {
+            forwarding.append(block)?;
         }
     }
+    Some(Updates(forwarding.resolve()))
+}
 
+impl Updates {
     // Refine a parameter and its canonical, single-definition copies together.
     // Never introduce a new register into the projected range table.
-    let updates = forwarding.resolve();
-    for changes in
-        updates.chunk_by(|left_entry, right_entry| left_entry.0.machine == right_entry.0.machine)
-    {
-        let machine = changes[0].0.machine;
-        let Ok(index) = bundles.binary_search_by_key(&machine, |bundle| bundle.function.machine)
-        else {
-            continue;
-        };
-        let bundle = &mut bundles[index];
+    pub(super) fn apply(&self, bundle: &mut SelectedFunctionBundle) {
+        let machine = bundle.function.machine;
+        let start = self.0.partition_point(|row| row.0.machine < machine);
+        let count = self.0[start..].partition_point(|row| row.0.machine == machine);
+        if count == 0 {
+            return;
+        }
+        let changes = &self.0[start..start + count];
         let Some(ranges) = &mut bundle.transport.selected_value_ranges else {
-            continue;
+            return;
         };
         for (id, range) in Arc::make_mut(&mut Arc::make_mut(ranges).register_ranges) {
             let Some(parameter) = bundle

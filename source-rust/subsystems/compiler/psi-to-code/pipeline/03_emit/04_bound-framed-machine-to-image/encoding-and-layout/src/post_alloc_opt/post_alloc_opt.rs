@@ -107,9 +107,22 @@ pub(crate) struct PostAllocScratch {
     forward_reload: spill_reload::ForwardReloadScratch,
     liveness: LivenessScratch,
     sched: scheduler::SchedulerScratch,
+    row_transfers: Vec<(u32, u32)>,
+    live_after_row: Vec<u32>,
+    aarch64_words: Vec<Option<u32>>,
 }
 
 impl PostAllocScratch {
+    pub(crate) fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.foreign_sites.sites.capacity() * size_of::<ForeignSiteKey>()
+            + self.forward_reload.buffer_bytes()
+            + self.liveness.blocks.capacity() * size_of::<LivenessBlock>()
+            + self.row_transfers.capacity() * size_of::<(u32, u32)>()
+            + self.live_after_row.capacity() * size_of::<u32>()
+            + self.aarch64_words.capacity() * size_of::<Option<u32>>()
+    }
+
     /// Optimize a framed `FunctionFragment` in place, reusing `self` scratch
     /// buffers across functions.
     pub(crate) fn optimize_function_fragment(
@@ -284,7 +297,7 @@ fn optimize_fragment_into(
             entry_avx_proven,
         );
     }
-    let mut row_transfers: Vec<(u32, u32)> = Vec::new();
+    scratch.row_transfers.clear();
     scratch.liveness.has_row_transfers = false;
     if architecture == Architecture::X86_64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
@@ -293,7 +306,7 @@ fn optimize_fragment_into(
             contracts,
             ipra_enabled,
             &mut scratch.liveness,
-            &mut row_transfers,
+            &mut scratch.row_transfers,
         );
     } else if architecture != Architecture::Aarch64 {
         scratch.liveness.clear_blocks();
@@ -333,7 +346,7 @@ fn optimize_fragment_into(
                 contracts,
                 ipra_enabled,
                 &mut scratch.liveness,
-                &mut row_transfers,
+                &mut scratch.row_transfers,
             );
         }
     }
@@ -352,14 +365,14 @@ fn optimize_fragment_into(
             return_live,
             ipra_enabled,
             &mut scratch.liveness,
-            &mut row_transfers,
+            &mut scratch.row_transfers,
         );
         return_live
     } else {
         AARCH64_ALL_GPRS
     };
-    let mut live_after_row: Vec<u32> = Vec::new();
-    let mut aarch64_words: Vec<Option<u32>> = Vec::new();
+    scratch.live_after_row.clear();
+    scratch.aarch64_words.clear();
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
         let block_liveness = scratch.liveness.blocks.get(block_idx);
         let block_live_out = block_liveness.map(|b| b.live_out).unwrap_or(
@@ -373,7 +386,7 @@ fn optimize_fragment_into(
             block_liveness.map(|b| {
                 let start = b.row_transfer_start as usize;
                 let end = b.row_transfer_end as usize;
-                &row_transfers[start..end]
+                &scratch.row_transfers[start..end]
             })
         } else {
             None
@@ -387,8 +400,8 @@ fn optimize_fragment_into(
             deployment,
             &mut scratch.foreign_sites,
             single_block,
-            &mut live_after_row,
-            &mut aarch64_words,
+            &mut scratch.live_after_row,
+            &mut scratch.aarch64_words,
             &mut scratch.sched,
             block_row_transfers,
         );

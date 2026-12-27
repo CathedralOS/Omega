@@ -171,6 +171,9 @@ pub fn select_instructions_in<Workers: FunctionRanges>(
     } else {
         drop(plan);
     }
+    if selections.contains(optimization_core::Optimization::InterproceduralRegisterAllocation) {
+        selected_plan.functions.prepare_call_summaries();
+    }
     let selected_program = selected_instructions::SelectedProgram {
         plan: std::sync::Arc::new(selected_plan),
         optimization_unit: receipt.optimization_unit(),

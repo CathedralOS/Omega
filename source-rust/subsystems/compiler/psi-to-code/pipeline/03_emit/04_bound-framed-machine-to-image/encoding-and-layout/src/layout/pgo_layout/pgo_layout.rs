@@ -468,6 +468,13 @@ pub(crate) struct PgoScratch {
 }
 
 impl PgoScratch {
+    pub(crate) fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.weights.buffer_bytes()
+            + self.plan.order.capacity() * size_of::<usize>()
+            + self.plan.flipped_conditionals.capacity()
+    }
+
     /// Reorder basic blocks of `fragment` in place using static priors or
     /// empirical PGO weights, reusing `self` buffers across functions.
     pub(crate) fn reorder_function_fragment<'controls>(

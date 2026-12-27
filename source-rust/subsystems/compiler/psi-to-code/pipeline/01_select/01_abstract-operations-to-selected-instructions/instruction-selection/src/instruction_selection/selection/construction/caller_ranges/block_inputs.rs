@@ -89,12 +89,14 @@ pub(super) fn record(bundle: &SelectedFunctionBundle, forwarding: &mut Forwardin
                         return None;
                     }
                     let input = function.virtual_register(argument)?;
+                    if input.scalar_type != formal.scalar_type || input.class != formal.class {
+                        return None;
+                    }
                     let argument = Argument::from_register(
                         bundle,
                         predecessor.id,
                         input,
                         binding.semantic.argument,
-                        formal,
                     )?;
                     Some((site, argument))
                 }),
