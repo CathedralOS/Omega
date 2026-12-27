@@ -48,7 +48,8 @@ machine publish(
     bufs: @mutable |fixtures|::CanonicalNativeTestBufs
 ) -> u64
     ensures result > 0 && result <= 16384
-    crashes? Trap {
+    crashes? Trap
+{
     let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,
@@ -65,7 +66,8 @@ machine compile(
     optimizations: |selections|::OptimizationSelections
 ) -> |driver|::CanonicalNativeResult
     requires length <= 16384
-    crashes? Trap {
+    crashes? Trap
+{
     mutable request: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(target);
     request.optimizations = optimizations;
     let image: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi(
@@ -87,7 +89,8 @@ machine same_image(
     remaining: u64
 ) -> bool8
     requires remaining <= left.length && remaining <= right.length
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining > 0 {
         false -> true,
         true ->
@@ -109,7 +112,8 @@ machine little_endian(
         value: u64
     ) -> u64
         requires remaining <= bytes.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 {
             false -> value,
             true -> read(bytes, remaining - 1, (value <<% 8u64) | (bytes[remaining - 1] as u64))
@@ -123,7 +127,8 @@ machine check_elf(
     arch: u64
 )
     requires 32 <= bytes.length
-    crashes? Trap {
+    crashes? Trap
+{
     |fixtures|::require_ok(image.object_format == |profile|::FMT_ELF && little_endian(@bytes[..4]) == 1179403647);
     |fixtures|::require_ok(little_endian(@bytes[16..18]) == 2 && little_endian(@bytes[18..20]) == arch);
     |fixtures|::require_ok(little_endian(@bytes[24..32]) == image.entry_address);
@@ -134,7 +139,8 @@ machine check_pe(
     arch: u64
 )
     requires 154 <= bytes.length
-    crashes? Trap {
+    crashes? Trap
+{
     |fixtures|::require_ok(little_endian(@bytes[..2]) == 23117 && little_endian(@bytes[60..64]) == 128);
     |fixtures|::require_ok(little_endian(@bytes[128..132]) == 17744 && little_endian(@bytes[132..134]) == arch);
     |fixtures|::require_ok(little_endian(@bytes[152..154]) == 523);
@@ -145,7 +151,8 @@ machine check_macho(
     cpu: u64
 )
     requires 16 <= bytes.length
-    crashes? Trap {
+    crashes? Trap
+{
     |fixtures|::require_ok(little_endian(@bytes[..4]) == 4277009103 && little_endian(@bytes[4..8]) == cpu);
     |fixtures|::require_ok(little_endian(@bytes[12..16]) == 2);
 }
@@ -153,7 +160,8 @@ machine check_macho(
 machine seed_expression(
     bufs: @mutable |fixtures|::CanonicalNativeTestBufs
 )
-    crashes? Trap {
+    crashes? Trap
+{
     |fixtures|::seed_published_sum(bufs);
     // ((7 *% 8) +% 19) & 255
     bufs.publish_input.ops[0] = operation(1, |scalar|::INTEGER_CONSTANT, 7, 0, 0);
@@ -173,7 +181,8 @@ public machine test_saved_expression_on_all_hosted_targets(
     bufs: @mutable |fixtures|::CanonicalNativeTestBufs
 )
     satisfies SavedPsiPipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     seed_expression(bufs);
     let length: u64 = publish(bufs);
     let linux: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_X64, |fixtures|::all_opt_selections());
@@ -207,7 +216,8 @@ public machine test_saved_expression_on_all_hosted_targets(
 machine seed_calls(
     bufs: @mutable |fixtures|::CanonicalNativeTestBufs
 )
-    crashes? Trap {
+    crashes? Trap
+{
     |fixtures|::seed_published_sum(bufs);
     bufs.publish_input.ops[0] = operation(1, |scalar|::INTEGER_CONSTANT, 12, 0, 0);
     bufs.publish_input.ops[1] = operation(2, |scalar|::INTEGER_CONSTANT, 30, 0, 0);
@@ -260,7 +270,8 @@ public machine test_runtime_calls_after_constant_and_missing_entry(
     bufs: @mutable |fixtures|::CanonicalNativeTestBufs
 )
     satisfies SavedPsiPipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     seed_expression(bufs);
     let constant_length: u64 = publish(bufs);
     _ = compile(bufs, constant_length, |profile|::PROFILE_WINDOWS_X64, |selections|::opt_selections_empty());
@@ -293,7 +304,8 @@ public machine test_linux_external_registration(
     bufs: @mutable |fixtures|::CanonicalNativeTestBufs
 )
     satisfies SavedPsiPipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable kinds: [u8; 8];
     let boundary: |bridge|::BoundaryImport = |bridge|::BoundaryImport { id: 17, param_count: 0, param_kinds: kinds };
     mutable linux: |bridge|::ExternalImports = |bridge|::no_imports();
@@ -308,12 +320,29 @@ public machine test_arm64_process_exit_imports(
     bufs: @mutable |fixtures|::CanonicalNativeTestBufs
 )
     satisfies SavedPsiPipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a real ProcessExit completion carrying the signed status 42.
     |fixtures|::seed_published_sum(bufs);
     let input: @mutable |canonical_publish|::CanonicalPublishInput = @mutable bufs.publish_input;
     let owner: u64 = |canonical_publish|::push_name_bytes(input, "{omega}::ProcessExit");
     let name: u64 = |canonical_publish|::push_name_bytes(input, "{omega}::ProcessExit::exit_process");
+    let never_name: u64 = |canonical_publish|::push_name_bytes(input, "Never");
+    let never_slot: u64 = input.structural_type_count;
+    |fixtures|::require_ok(never_slot < input.structural_types.length);
+    let never_id: u64 = never_slot + 1;
+    input.structural_types[never_slot] = |canonical_publish|::PublishedStructuralTypeSpec {
+        id: never_id,
+        name_start: never_name,
+        name_len: 5,
+        shape_tag: 1,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        ..
+    };
+    input.structural_type_count = never_id;
+    |fixtures|::require_ok(|canonical_publish|::push_empty_domain(input, never_id) == true);
     input.services[0] = |canonical_publish|::PublishedServiceSpec { id: 1, name_start: owner, name_len: 20, .. };
     input.service_count = 1;
     let status: |canonical_publish|::PublishedScalarSpec = |canonical_publish|::PublishedScalarSpec { kind: |canonical_publish|::SCALAR_KIND_SIGNED, width: 32 };
@@ -334,7 +363,12 @@ public machine test_arm64_process_exit_imports(
         unconditional_termination: true,
         param_order_count: 1,
         scalar_param_count: 1,
-        result: |calling|::BoundaryCallResultWire { tag: |decl_tags|::CALL_RESULT_UNIT, .. },
+        result: |calling|::BoundaryCallResultWire {
+            tag: |decl_tags|::CALL_RESULT_STRUCTURAL,
+            structural_type: never_id,
+            multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+            ..
+        },
         fixed_reach_count: 1,
         has_owning_service: true,
         owning_service: 1,
@@ -484,7 +518,8 @@ public machine test_saved_psi_incremental_reuse_and_tamper(
     bufs: @mutable |fixtures|::CanonicalNativeTestBufs
 )
     satisfies SavedPsiPipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     seed_expression(bufs);
     let length: u64 = publish(bufs);
     mutable inc_ws: |bridge|::IncrementalBridgeWorkspace;
