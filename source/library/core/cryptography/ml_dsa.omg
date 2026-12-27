@@ -489,6 +489,7 @@ machine ntt(
             ensures result < 256u64
             reaches none
             terminates by fuel
+            requires step == half_len + half_len
             requires fuel > 0u64 && start + step <= 256u64 && zeta_cursor + 1u64 < 256u64
         {
             let next_cursor: u64 = zeta_cursor + 1u64;
@@ -635,6 +636,7 @@ machine inv_ntt(
             ensures result <= 256u64
             reaches none
             terminates by fuel
+            requires step == half_len + half_len
             requires fuel > 0u64 && start + step <= 256u64 && zeta_cursor > 0u64
         {
             let next_cursor: u64 = zeta_cursor - 1u64;
@@ -2571,6 +2573,7 @@ machine verify_with_mu(
                     reaches none
                     terminates by poly_index -> |nat|::Nat::IncreasingTo(6u64)
                     requires poly_index < 6u64
+                    requires cursor <= limit && limit <= 55u64
                 {
                     let selected_branch: bool8 = check_poly(encoded, cursor, limit, 0u64, true);
                     transition selected_branch {
