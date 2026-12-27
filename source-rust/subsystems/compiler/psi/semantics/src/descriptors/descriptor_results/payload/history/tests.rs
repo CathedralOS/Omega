@@ -624,7 +624,7 @@ fn content_writes_keep_only_existing_content_independent_memberships() {
 }
 
 #[test]
-fn writing_incoming_storage_preserves_only_private_content_independent_grants() {
+fn incoming_writes_without_a_shape_proof_keep_only_private_content_independent_grants() {
     let (mut machine, mut contract) = forked_history(&[]);
     let owned = machine.places[0].place;
     let borrowed = PlaceId::new(2).unwrap();
@@ -653,7 +653,7 @@ fn writing_incoming_storage_preserves_only_private_content_independent_grants() 
 }
 
 #[test]
-fn unknown_calls_preserve_only_unexposed_owned_images_without_native_writes() {
+fn private_memberships_require_an_owned_image_and_a_disjoint_write() {
     use retirement::{GrantSource, filter_private_grants};
     use terminal_psi::{StructuralPathQualification, TerminalIdentityIndex};
     let (mut machine, mut contract) = forked_history(&[]);
@@ -688,29 +688,22 @@ fn unknown_calls_preserve_only_unexposed_owned_images_without_native_writes() {
         path: [StructuralPathSegment::FixedIndex(0)].into(),
         domain: grant,
     }];
-    for (typed, safe, private, call, keep) in [
-        (true, true, true, true, true),
-        (false, true, true, true, false),
-        (true, false, true, true, false),
-        (true, true, false, true, false),
-        (true, true, true, false, false),
+    use GrantSource::{ExternalStore, Store, UnknownCall};
+    for (typed, safe, private, source, keep) in [
+        (true, true, true, UnknownCall, true),
+        (false, true, true, UnknownCall, false),
+        (true, false, true, UnknownCall, false),
+        (true, true, false, UnknownCall, false),
+        (true, true, true, Store, false),
+        (true, true, false, ExternalStore, true),
+        (false, true, true, ExternalStore, false),
+        (true, false, true, ExternalStore, false),
     ] {
         machine.private_storage.typed_memory = typed;
         machine.private_storage.no_native_write_reach = safe;
         machine.private_storage.unexposed_locals = if private { vec![root] } else { vec![] };
         let mut values = PayloadContracts::from([(root, contract.clone())]);
-        filter_private_grants(
-            &types,
-            &machine,
-            &[],
-            &mut values,
-            |_| false,
-            if call {
-                GrantSource::UnknownCall
-            } else {
-                GrantSource::Store
-            },
-        );
+        filter_private_grants(&types, &machine, &[], &mut values, |_| false, source);
         assert_eq!(
             values.get(&root).unwrap().projected_qualifications.len(),
             usize::from(keep)

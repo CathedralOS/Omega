@@ -296,20 +296,18 @@ pub(super) fn payload_contract_at_cut(
                             retirement::writes_provider_access_view(
                                 machine, analysis, current, query,
                             )
+                        }) || step.byte_write.as_ref().is_some_and(|destination| {
+                            writes_incoming_bytes(types, machine, analysis, current, destination)
                         }) =>
                         {
-                            retirement::filter_private_grants(
+                            retirement::retire_external_write(
                                 types,
                                 machine,
                                 content_independent,
                                 &mut after.values,
-                                |_| true,
-                                retirement::GrantSource::ProviderAccessViewStore,
                             );
                         }
-                        None if step.byte_write.as_ref().is_some_and(|destination| {
-                            writes_incoming_bytes(types, machine, analysis, current, destination)
-                        }) || query.as_ref().is_some_and(|query| {
+                        None if query.as_ref().is_some_and(|query| {
                             writes_provider_referent(machine, analysis, current, query)
                         }) =>
                         {
