@@ -1,6 +1,6 @@
 // Runs selected target-neutral Psi optimization passes over each machine of the
-// already-checked root closure before Pass 2 re-verifies the rewritten IR from
-// scratch. Passes execute in the caller's selection order (`ControlFlowCleanup`,
+// accepted root. The checker revisits affected machines after the passes
+// execute in the caller's selection order (`ControlFlowCleanup`,
 // `SparseConditionalConstantPropagation`, `CopyPropagation`, `GlobalValueNumbering`,
 // `DeadPureScalarElimination`, `ProofCheckElision`, `LoopInvariantScalarMotion`,
 // `StateSpecialization`, and `RepresentationSpecialization`). Every pass keeps
@@ -33,7 +33,7 @@ use ::optimization::{PsiOptimization, PsiOptimizationSelections};
 use arena::{IdSet, IdTable};
 use cfg_cleanup_and_copies::*;
 use constant_propagation::*;
-use diagnostics::{CheckingRefusalKind, Diagnostic};
+use diagnostics::Diagnostic;
 use gvn_and_dce::*;
 use loop_hoisting::*;
 use proof_elision::*;
@@ -50,217 +50,279 @@ use terminal_check_tables::values::{Justification, ValueOrigin};
 use terminal_check_tables::{MachineTables, ProgramPoint};
 use terminal_psi::{Block, OperationKind, SuccessorEdge, TerminalMachine, Terminator};
 
-/// Per-machine mutation summary produced by `apply_closure` so Pass 2 can
-/// mechanically verify which machines remain untouched by optimization.
-pub(super) struct OptimizationChangeReport {
-    /// Indexed by dense `machine_id.get() - 1`; true when any pass or suspension
-    /// frontier refresh mutated the machine or its obligations table.
-    pub(super) changed_machines: std::sync::Arc<[bool]>,
-    /// Indexed by dense `machine_id.get() - 1`; true when any control-flow edge,
-    /// non-pure-scalar operation, block/parameter shape, or suspension plan changed.
-    pub(super) changed_cfg_or_non_scalar: Vec<bool>,
-}
+use crate::verdict::Recheck;
 
-fn obligations_equal(
-    left: &terminal_check_tables::CheckingRows<
-        semantic_vocabulary::ObligationId,
-        terminal_check_tables::obligations::ObligationRow,
-    >,
-    right: &terminal_check_tables::CheckingRows<
-        semantic_vocabulary::ObligationId,
-        terminal_check_tables::obligations::ObligationRow,
-    >,
-) -> bool {
-    left.len() == right.len() && left.iter().eq(right.iter())
-}
-
-fn is_pure_scalar_operation(kind: &OperationKind) -> bool {
-    if pure_expr_key(kind, GvnOperand::Value).is_some() {
-        return true;
-    }
-    matches!(
-        kind,
-        OperationKind::IeeeFloatConstant { .. }
-            | OperationKind::FloatResultPolicy { .. }
-            | OperationKind::IeeeFloatCompare { .. }
-            | OperationKind::ScalarRepresentationView { .. }
-            | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | OperationKind::IntegerExactCast { .. }
-            | OperationKind::ExactIntegerShiftLeft { .. }
-            | OperationKind::ExactIntegerShiftRight { .. }
-            | OperationKind::ExactIntegerAdd { .. }
-            | OperationKind::ExactIntegerSubtract { .. }
-            | OperationKind::ExactIntegerMultiply { .. }
-            | OperationKind::ExactIntegerDivide { .. }
-            | OperationKind::ExactIntegerRemainder { .. }
-            | OperationKind::WrappingIntegerDivide { .. }
-            | OperationKind::WrappingIntegerRemainder { .. }
-            | OperationKind::SaturatingIntegerDivide { .. }
-            | OperationKind::SaturatingIntegerRemainder { .. }
-            | OperationKind::TrappingInteger { .. }
-    )
-}
-
-fn same_successor_edge_structure(before: &SuccessorEdge, after: &SuccessorEdge) -> bool {
-    before.edge == after.edge
-        && before.target == after.target
-        && before.structural_arguments == after.structural_arguments
-        && before.cleanup_actions == after.cleanup_actions
-}
-
-fn same_terminator_structure(before: &Terminator, after: &Terminator) -> bool {
-    match before {
-        Terminator::Jump {
-            edge: before_edge,
-            target: before_target,
-            structural_arguments: before_struct,
-            cleanup_actions: before_cleanup,
-            ..
-        } => matches!(
-            after,
-            Terminator::Jump {
-                edge: after_edge,
-                target: after_target,
-                structural_arguments: after_struct,
-                cleanup_actions: after_cleanup,
-                ..
-            } if before_edge == after_edge
-                && before_target == after_target
-                && before_struct == after_struct
-                && before_cleanup == after_cleanup
-        ),
+/// A negation can move from a pure definition to the polarity of a branch.
+/// Recognize only a direct complement with both complete edge records intact.
+/// The body still needs new branch proofs and its own affine walk.
+fn inverted_test(before: &Block, after: &Block) -> bool {
+    let (
         Terminator::Conditional {
-            when_true: before_true,
-            when_false: before_false,
-            ..
-        } => matches!(
-            after,
-            Terminator::Conditional {
-                when_true: after_true,
-                when_false: after_false,
-                ..
-            } if same_successor_edge_structure(before_true, after_true)
-                && same_successor_edge_structure(before_false, after_false)
-        ),
-        Terminator::Return {
-            edge: before_edge,
-            cleanup_actions: before_cleanup,
-            ..
-        } => matches!(
-            after,
-            Terminator::Return {
-                edge: after_edge,
-                cleanup_actions: after_cleanup,
-                ..
-            } if before_edge == after_edge && before_cleanup == after_cleanup
-        ),
-        Terminator::EliminateEmpty { .. }
-        | Terminator::InvokeNoNormal { .. }
-        | Terminator::ExternalCompletion { .. }
-        | Terminator::StructuralCase { .. }
-        | Terminator::ReturnUnit { .. }
-        | Terminator::ReturnStructural { .. }
-        | Terminator::Crash { .. }
-        | Terminator::PrivilegeExit { .. } => false,
-    }
+            condition,
+            when_true,
+            when_false,
+        },
+        Terminator::Conditional {
+            condition: test,
+            when_true: taken,
+            when_false: otherwise,
+        },
+    ) = (&before.terminator, &after.terminator)
+    else {
+        return false;
+    };
+    when_true == otherwise && when_false == taken && before.operations.iter().any(|operation| {
+        operation
+            .result
+            .scalar()
+            .is_some_and(|result| result.id == *condition)
+            && matches!(operation.kind, OperationKind::BooleanNot { operand } if operand == *test)
+    })
 }
 
-fn same_non_scalar_operation_modulo_scalar_uses(
-    before: &OperationKind,
-    after: &OperationKind,
-) -> bool {
-    if std::mem::discriminant(before) != std::mem::discriminant(after) {
-        return false;
-    }
-    // Keep any structural projection path change (including `RuntimeIndex`
-    // operand changes) fail-closed as a non-scalar change.
-    if before.structural_projections() != after.structural_projections() {
-        return false;
-    }
-    let sentinel = ValueId::new(1).expect("one is a valid ValueId");
-    let mut before_norm = before.clone();
-    let mut after_norm = after.clone();
-    before_norm.map_scalar_uses(&mut |_| sentinel);
-    after_norm.map_scalar_uses(&mut |_| sentinel);
-    before_norm == after_norm
-}
-
-fn same_terminator_modulo_scalar_uses(before: &Terminator, after: &Terminator) -> bool {
-    if std::mem::discriminant(before) != std::mem::discriminant(after) {
-        return false;
-    }
-    if before.storage_uses() != after.storage_uses() {
-        return false;
-    }
-    let sentinel = ValueId::new(1).expect("one is a valid ValueId");
-    let mut before_norm = before.clone();
-    let mut after_norm = after.clone();
-    before_norm.map_scalar_uses(&mut |_| sentinel);
-    after_norm.map_scalar_uses(&mut |_| sentinel);
-    before_norm == after_norm
-}
-
-fn same_cfg_and_non_scalar(before: &TerminalMachine, after: &TerminalMachine) -> bool {
-    if before.blocks.len() != after.blocks.len()
-        || before.ranked_scc != after.ranked_scc
-        || before.parameters != after.parameters
-        || before.structural_parameters != after.structural_parameters
-        || before.entry != after.entry
-    {
-        return false;
-    }
-    for (before_block, after_block) in before.blocks.iter().zip(&after.blocks) {
-        if before_block.id != after_block.id
-            || before_block.parameters != after_block.parameters
-            || before_block.structural_parameters != after_block.structural_parameters
-            || before_block.operations.len() != after_block.operations.len()
+/// Scalar transfers do not change an edge's identity, destination, erased
+/// arguments, storage transfers or cleanup. Compare the rest of each record
+/// exactly after replacing only its runtime scalar fields.
+fn scalar_transfers(before: &mut Terminator, after: &Terminator) -> bool {
+    match (before, after) {
+        (Terminator::Return { value, .. }, Terminator::Return { value: new, .. }) => {
+            *value = *new;
+        }
+        (Terminator::Jump { arguments, .. }, Terminator::Jump { arguments: new, .. })
+            if arguments.len() == new.len() =>
         {
-            return false;
+            arguments.clone_from(new);
         }
-        for (before_op, after_op) in before_block.operations.iter().zip(&after_block.operations) {
-            if before_op == after_op {
-                continue;
-            }
-            if before_op.id != after_op.id
-                || before_op.result != after_op.result
-                || before_op.suspension_crossing != after_op.suspension_crossing
-            {
-                return false;
-            }
-            if is_pure_scalar_operation(&before_op.kind) && is_pure_scalar_operation(&after_op.kind)
-            {
-                continue;
-            }
-            if same_non_scalar_operation_modulo_scalar_uses(&before_op.kind, &after_op.kind) {
-                continue;
-            }
-            return false;
+        (
+            Terminator::Conditional {
+                condition,
+                when_true,
+                when_false,
+            },
+            Terminator::Conditional {
+                condition: new,
+                when_true: taken,
+                when_false: otherwise,
+            },
+        ) if when_true.arguments.len() == taken.arguments.len()
+            && when_false.arguments.len() == otherwise.arguments.len() =>
+        {
+            *condition = *new;
+            when_true.arguments.clone_from(&taken.arguments);
+            when_false.arguments.clone_from(&otherwise.arguments);
         }
-        if before_block.terminator != after_block.terminator {
-            if same_terminator_structure(&before_block.terminator, &after_block.terminator) {
-                continue;
-            }
-            if same_terminator_modulo_scalar_uses(&before_block.terminator, &after_block.terminator)
-            {
-                continue;
-            }
-            return false;
-        }
+        _ => return false,
     }
     true
 }
 
+/// Checked arithmetic has a scalar result but can still owe safety proofs.
+/// Only operand replacement is local. Every opcode and obligation stays put.
+fn arithmetic_inputs(before: &mut OperationKind, after: &OperationKind) -> bool {
+    if !matches!(
+        before,
+        terminal_psi::integer_arithmetic_operations!()
+            | OperationKind::IntegerExactCast { .. }
+            | OperationKind::ExactIntegerShiftLeft { .. }
+            | OperationKind::ExactIntegerShiftRight { .. }
+    ) || std::mem::discriminant(before) != std::mem::discriminant(after)
+    {
+        return false;
+    }
+    let mut operands = [None; 2];
+    let mut inputs = operands.iter_mut();
+    let mut overflow = false;
+    after.clone().map_scalar_uses(&mut |operand| {
+        if let Some(input) = inputs.next() {
+            *input = Some(operand);
+        } else {
+            overflow = true;
+        }
+        operand
+    });
+    let mut replacements = operands.into_iter().flatten();
+    before.map_scalar_uses(&mut |operand| replacements.next().unwrap_or(operand));
+    !overflow && before == after
+}
+
+/// Check the actual edits, independent of pass selection. A locally typed
+/// constant replacing a total, unqualified scalar has no operand, qualification
+/// or safety precondition of its own. Other pure scalar edits still need
+/// scalar formation and proof checking. Any unknown edit needs the full body.
+pub(super) fn classify_changes(
+    mut before: TerminalMachine,
+    after: &TerminalMachine,
+    tables: &MachineTables,
+    qualifications: &terminal_psi::ScalarQualificationCatalog,
+) -> Recheck {
+    if before == *after {
+        return Recheck::None;
+    }
+    let mut replaced = IdSet::default();
+    let mut folded_operations = IdSet::default();
+    let mut changed_operands = false;
+    let mut inverted = false;
+    for (old_block, block) in before.blocks.iter_mut().zip(&after.blocks) {
+        if old_block.terminator != block.terminator {
+            if inverted_test(old_block, block) {
+                inverted = true;
+                old_block.terminator.clone_from(&block.terminator);
+            } else if scalar_transfers(&mut old_block.terminator, &block.terminator) {
+                changed_operands = true;
+            } else {
+                return Recheck::Body;
+            }
+        }
+        for (old, new) in old_block.operations.iter_mut().zip(&block.operations) {
+            if old.kind == new.kind {
+                continue;
+            }
+            let Some(result) = old.result.scalar() else {
+                return Recheck::Body;
+            };
+            let valid_constant = matches!(
+                (&new.kind, result.scalar_type),
+                (
+                    OperationKind::BooleanConstant { .. },
+                    ScalarType::BooleanBits(_)
+                )
+            ) || matches!(
+                (&new.kind, result.scalar_type),
+                (OperationKind::IntegerConstant { value }, ScalarType::Integer(integer)) if integer.admits(*value)
+            );
+            if result.qualifications != ScalarQualificationSetId::ZERO {
+                return Recheck::Body;
+            }
+            if pure_expr_key(&old.kind, GvnOperand::Value).is_none() {
+                if !arithmetic_inputs(&mut old.kind, &new.kind) {
+                    return Recheck::Body;
+                }
+                changed_operands = true;
+                continue;
+            }
+            if valid_constant && is_dead_eliminable_pure_scalar(&old.kind) {
+                replaced.insert(result.id);
+                folded_operations.insert(old.id);
+            } else if is_dead_eliminable_pure_scalar(&new.kind) || valid_constant {
+                changed_operands = true;
+            } else {
+                return Recheck::Body;
+            }
+            old.kind = new.kind.clone();
+        }
+    }
+    // Exact equality after accounting for the edited kinds also checks new
+    // header fields, operation identities, result types and suspension flags.
+    if before != *after {
+        return Recheck::Body;
+    }
+    if inverted {
+        return Recheck::BranchPolarity;
+    }
+    if changed_operands {
+        return Recheck::ScalarInputs;
+    }
+    // A definition can govern an obligation through a chain of scalar uses,
+    // a branch, a call argument, a runtime index or a non-executable proof
+    // row. Only discard a chain when every use was itself folded away.
+    // The lowering inputs contain no inferred knowledge. Keep all nonlocal
+    // proof terms and opaque storage facts outside this local argument.
+    if !tables.knowledge.is_empty()
+        || !tables.applied_operations.is_empty()
+        || !tables.realized_guarantees.is_empty()
+        || tables.index_arguments.is_some()
+        || !tables.quotient_soundness.is_empty()
+        || !tables.record_index_equalities.is_empty()
+        || !tables.erased_field_terms.is_empty()
+    {
+        return Recheck::Proofs;
+    }
+    // Runtime value walkers omit erased call and edge terms. Keep the
+    // checker responsible for those terms and structural projections.
+    if after.module_invocations().any(|call| {
+        !call.inputs.erased_arguments.is_empty() || !call.inputs.erased_proof_arguments.is_empty()
+    }) || after.blocks.iter().any(|block| match &block.terminator {
+        Terminator::Jump {
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            ..
+        } => {
+            !erased_arguments.is_empty()
+                || !erased_proof_arguments.is_empty()
+                || !structural_arguments.is_empty()
+        }
+        Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => [when_true, when_false].iter().any(|edge| {
+            !edge.erased_arguments.is_empty()
+                || !edge.erased_proof_arguments.is_empty()
+                || !edge.structural_arguments.is_empty()
+        }),
+        Terminator::Return { .. } | Terminator::ReturnUnit { .. } => false,
+        Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::EliminateEmpty { .. }
+        | Terminator::StructuralCase { .. }
+        | Terminator::ReturnStructural { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. } => true,
+    }) {
+        return Recheck::Proofs;
+    }
+    let protected = protected_values(after, tables, qualifications);
+    for (_, row) in tables.obligations.iter() {
+        use terminal_check_tables::obligations::ExecutionSite;
+        if matches!(row.created_at, ProgramPoint::AfterOperation(operation) if folded_operations.contains(operation))
+            || matches!(row.kind,
+                ObligationKind::OperationSafety { site: ExecutionSite::Operation(operation) }
+                | ObligationKind::AssemblyInstructionContract { site: ExecutionSite::Operation(operation), .. }
+                | ObligationKind::CrashCoverage { site: ExecutionSite::Operation(operation), .. }
+                | ObligationKind::DataDomain { operation, .. } if folded_operations.contains(operation))
+        {
+            return Recheck::Proofs;
+        }
+        if let ObligationKind::ExecutableMembership {
+            subject: terminal_check_tables::obligations::MembershipSubject::Scalar { value, .. },
+        } = row.kind
+            && replaced.contains(value)
+        {
+            return Recheck::Proofs;
+        }
+    }
+    let mut used = false;
+    for block in &mut before.blocks {
+        block
+            .terminator
+            .visit_scalar_uses(&mut |value| used |= replaced.contains(value));
+        for operation in &mut block.operations {
+            if let Some(result) = operation.result.scalar()
+                && replaced.contains(result.id)
+                && protected.contains(result.id)
+            {
+                return Recheck::Proofs;
+            }
+            operation.kind.map_scalar_uses(&mut |operand| {
+                used |= replaced.contains(operand);
+                operand
+            });
+        }
+    }
+    if used { Recheck::Proofs } else { Recheck::None }
+}
+
 pub(super) fn apply_closure(
-    mut closure: Elaboration,
+    closure: &mut Elaboration,
     selections: &PsiOptimizationSelections,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
-) -> Result<(Elaboration, OptimizationChangeReport), Vec<Diagnostic>> {
+) -> Result<Vec<Recheck>, Vec<Diagnostic>> {
     let machine_count = closure.module.machines.len();
     let scalar_qualifications = &closure.module.types.scalar_qualifications;
     let passes = selections.as_slice();
-    let workers = worker_budget::current_workers();
-    let dense_ids = closure.module.machines.len() == closure.tables.machines.len()
-        && closure
+    if machine_count != closure.tables.machines.len()
+        || !closure
             .module
             .machines
             .iter()
@@ -268,104 +330,53 @@ pub(super) fn apply_closure(
             .zip(closure.tables.machines.keys())
             .all(|((slot, machine), table_id)| {
                 machine.id == table_id && usize::try_from(machine.id.get() - 1) == Ok(slot)
-            });
-    let aligned_dense = workers > 1 && machine_count >= 16 && dense_ids;
-    let mut changed_machines = vec![true; machine_count];
-    let mut changed_cfg_or_non_scalar = vec![true; machine_count];
-
-    if aligned_dense {
-        use worker_budget::prelude::*;
-        let _phase = monitor.phase("apply_passes");
-        let mut paired: Vec<(
-            &mut TerminalMachine,
-            &mut MachineTables,
-            &mut bool,
-            &mut bool,
-        )> = closure
-            .module
-            .machines
-            .iter_mut()
-            .zip(closure.tables.machines.iter_mut().map(|(_, tables)| tables))
-            .zip(changed_machines.iter_mut())
-            .zip(changed_cfg_or_non_scalar.iter_mut())
-            .map(|(((machine, tables), changed), cfg_changed)| {
-                (machine, tables, changed, cfg_changed)
             })
-            .collect();
-        paired
-            .par_iter_mut()
-            .for_each(|(machine, tables, changed, cfg_changed)| {
-                let before_machine = (*machine).clone();
-                let before_obligations = tables.obligations.clone();
-                for &pass in passes {
-                    apply_pass_to_machine(pass, machine, tables, scalar_qualifications);
-                }
-                let obligations_same = obligations_equal(&tables.obligations, &before_obligations);
-                let is_changed = **machine != before_machine || !obligations_same;
-                **changed = is_changed;
-                **cfg_changed = is_changed && !same_cfg_and_non_scalar(&before_machine, machine);
-            });
-    } else if dense_ids {
-        let _phase = monitor.phase("apply_passes_per_machine");
-        for (slot, machine) in closure.module.machines.iter_mut().enumerate() {
-            let tables = closure.tables.machines.get_mut(machine.id).ok_or_else(|| {
-                vec![
-                    Diagnostic::error("compiler defect: checked machine lost its value table")
-                        .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
-                ]
-            })?;
-            let before_machine = machine.clone();
-            let before_obligations = tables.obligations.clone();
+    {
+        return Err(super::optimization_publication_failure(
+            "checked machines and checking tables disagree on dense identities",
+        ));
+    }
+    let mut changes = {
+        let _phase = monitor.phase("apply_passes");
+        let optimize = |(machine, tables): (&mut TerminalMachine, &mut MachineTables)| {
+            let before = machine.clone();
+            let obligations = tables.obligations.clone();
             for &pass in passes {
                 apply_pass_to_machine(pass, machine, tables, scalar_qualifications);
             }
-            let obligations_same = obligations_equal(&tables.obligations, &before_obligations);
-            let is_changed = *machine != before_machine || !obligations_same;
-            changed_machines[slot] = is_changed;
-            changed_cfg_or_non_scalar[slot] =
-                is_changed && !same_cfg_and_non_scalar(&before_machine, machine);
-        }
-    } else {
-        for &pass in passes {
-            let _phase = monitor.phase(pass.name());
-            for machine in &mut closure.module.machines {
-                let tables = closure.tables.machines.get_mut(machine.id).ok_or_else(|| {
-                    vec![
-                        Diagnostic::error("compiler defect: checked machine lost its value table")
-                            .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
-                    ]
-                })?;
-                apply_pass_to_machine(pass, machine, tables, scalar_qualifications);
+            if !obligations.iter().eq(tables.obligations.iter()) {
+                return Recheck::Body;
             }
+            classify_changes(before, machine, tables, scalar_qualifications)
+        };
+        let machines = closure
+            .module
+            .machines
+            .iter_mut()
+            .zip(closure.tables.machines.iter_mut().map(|(_, tables)| tables));
+        if worker_budget::current_workers() > 1 && machine_count >= 16 {
+            use worker_budget::prelude::*;
+            machines
+                .collect::<Vec<_>>()
+                .into_par_iter()
+                .map(optimize)
+                .collect::<Vec<_>>()
+        } else {
+            machines.map(optimize).collect()
         }
-    }
+    };
     let _phase = monitor.phase("refresh_suspension_frontiers");
-    let before_suspension_plans = closure.module.execution.suspension_call_plans.clone();
-    refresh_suspension_frontiers(&mut closure.module)?;
-    if closure.module.execution.suspension_call_plans != before_suspension_plans {
-        // Conservatively mark every machine with a suspension crossing as changed
-        // whenever any refreshed frontier plan changed.
-        for (slot, machine) in closure.module.machines.iter().enumerate() {
+    if refresh_suspension_frontiers(&mut closure.module)? {
+        for (machine, change) in closure.module.machines.iter().zip(&mut changes) {
             if machine
                 .operations()
                 .any(|operation| operation.suspension_crossing.is_some())
             {
-                if let Some(flag) = changed_machines.get_mut(slot) {
-                    *flag = true;
-                }
-                if let Some(flag) = changed_cfg_or_non_scalar.get_mut(slot) {
-                    *flag = true;
-                }
+                *change = Recheck::Body;
             }
         }
     }
-    Ok((
-        closure,
-        OptimizationChangeReport {
-            changed_machines: std::sync::Arc::from(changed_machines),
-            changed_cfg_or_non_scalar,
-        },
-    ))
+    Ok(changes)
 }
 
 fn apply_pass_to_machine(
@@ -419,13 +430,14 @@ fn apply_pass_to_machine(
 /// Keep each crossing and its operation identity for the independent recheck.
 fn refresh_suspension_frontiers(
     module: &mut terminal_psi::TerminalModule,
-) -> Result<(), Vec<Diagnostic>> {
+) -> Result<bool, Vec<Diagnostic>> {
     use terminal_semantics::suspension_frontier::{MachineFrontiers, call_site};
 
-    if module.execution.suspension_call_plans.is_empty() {
-        return Ok(());
+    let plan_count = module.execution.suspension_call_plans.len();
+    if plan_count == 0 {
+        return Ok(false);
     }
-    let mut plans = Vec::with_capacity(module.execution.suspension_call_plans.len());
+    let mut plans = Vec::with_capacity(plan_count);
     for machine in &module.machines {
         let mut frontiers = None;
         for operation in machine.operations() {
@@ -438,7 +450,7 @@ fn refresh_suspension_frontiers(
             }
         }
     }
-    if plans.len() != module.execution.suspension_call_plans.len() {
+    if plans.len() != plan_count {
         return Err(super::optimization_publication_failure(
             "rewrite changed suspension crossing count",
         ));
@@ -446,6 +458,7 @@ fn refresh_suspension_frontiers(
     plans.sort_by_key(|plan| (plan.operation, plan.crossing));
     module.execution.suspension_call_sites =
         plans.iter().map(|plan| call_site(module, plan)).collect();
+    let changed = module.execution.suspension_call_plans != plans;
     module.execution.suspension_call_plans = plans;
 
     // Caller storage and its fingerprint depend on every reachable frontier.
@@ -466,7 +479,7 @@ fn refresh_suspension_frontiers(
         )
     });
     module.execution.task_activation_demands = demands;
-    Ok(())
+    Ok(changed)
 }
 
 enum CseSlot {
@@ -603,6 +616,185 @@ impl CseMap {
 mod tests {
     use super::{ParamSource, solve_loop_param_sources_worklist};
     use semantic_vocabulary::ValueId;
+
+    #[test]
+    fn scalar_reuse_requires_dead_results_and_exact_control_and_storage() {
+        use super::{OperationKind, Recheck, Terminator, classify_changes};
+        let lowered = crate::test_pipeline::lower_entry_with_core(
+            "machine entry(input: bool8) -> bool8 { !input }",
+        );
+        let machine = lowered
+            .module
+            .machines
+            .iter()
+            .find(|machine| {
+                machine
+                    .operations()
+                    .any(|operation| matches!(operation.kind, OperationKind::BooleanNot { .. }))
+            })
+            .expect("boolean negation");
+        let tables = lowered.tables.machines.get(machine.id).unwrap();
+        let classify = |before: &terminal_psi::TerminalMachine,
+                        after: &terminal_psi::TerminalMachine| {
+            classify_changes(
+                before.clone(),
+                after,
+                tables,
+                &lowered.module.types.scalar_qualifications,
+            )
+        };
+        let mut folded = machine.clone();
+        let block = folded
+            .blocks
+            .iter_mut()
+            .find(|block| {
+                block
+                    .operations
+                    .iter()
+                    .any(|operation| matches!(operation.kind, OperationKind::BooleanNot { .. }))
+            })
+            .unwrap();
+        let operation = block
+            .operations
+            .iter_mut()
+            .find(|operation| matches!(operation.kind, OperationKind::BooleanNot { .. }))
+            .unwrap();
+        operation.kind = OperationKind::BooleanConstant { value: false };
+        assert_eq!(classify(machine, machine), Recheck::None);
+        assert_eq!(classify(machine, &folded), Recheck::Proofs);
+
+        let mut dead = machine.clone();
+        let returned = dead.parameters[0].id;
+        let exit = dead
+            .blocks
+            .iter_mut()
+            .find(|block| matches!(block.terminator, Terminator::Return { .. }))
+            .unwrap();
+        let Terminator::Return { value, .. } = &mut exit.terminator else {
+            unreachable!()
+        };
+        *value = returned;
+        assert_eq!(classify(machine, &dead), Recheck::ScalarInputs);
+        let mut changed_edge = dead.clone();
+        for block in &mut changed_edge.blocks {
+            if let Terminator::Return { edge, .. } = &mut block.terminator {
+                *edge = semantic_vocabulary::EdgeId::new(edge.get() + 1).unwrap();
+            }
+        }
+        assert_eq!(classify(&dead, &changed_edge), Recheck::Body);
+        let mut eliminated = dead.clone();
+        for block in &mut eliminated.blocks {
+            for operation in &mut block.operations {
+                if matches!(operation.kind, OperationKind::BooleanNot { .. }) {
+                    operation.kind = OperationKind::BooleanConstant { value: false };
+                }
+            }
+        }
+        assert_eq!(classify(&dead, &eliminated), Recheck::None);
+        let mut proof_inputs = tables.clone();
+        proof_inputs.index_arguments = Some(Default::default());
+        assert_eq!(
+            classify_changes(
+                dead.clone(),
+                &eliminated,
+                &proof_inputs,
+                &lowered.module.types.scalar_qualifications,
+            ),
+            Recheck::Proofs
+        );
+        eliminated
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.operations)
+            .next()
+            .unwrap()
+            .static_reach_binding = Some(1);
+        assert_eq!(classify(&dead, &eliminated), Recheck::Body);
+    }
+
+    #[test]
+    fn complement_preserves_both_edges_but_still_requires_local_verification() {
+        use super::{OperationKind, Recheck, Terminator, classify_changes};
+        let lowered = crate::test_pipeline::lower_entry_with_core(
+            "machine entry(input: bool8) -> u64 { match !input { true -> 1u64, false -> 2u64, } }",
+        );
+        // A source match may test a Boolean through a comparison. Build
+        // the direct complement in Psi so the test is independent of that
+        // lowering choice. Swapping the arms preserves the original behavior.
+        let (mut machine, position) = lowered
+            .module
+            .machines
+            .iter()
+            .find_map(|machine| {
+                machine
+                    .blocks
+                    .iter()
+                    .position(|block| matches!(block.terminator, Terminator::Conditional { .. }))
+                    .map(|position| (machine.clone(), position))
+            })
+            .expect("branch");
+        let tables = lowered.tables.machines.get(machine.id).unwrap();
+        let mut result = machine.parameters[0];
+        result.id = ValueId::new(tables.values.len() as u64 + 1).unwrap();
+        let operation = semantic_vocabulary::OperationId::new(
+            machine
+                .operations()
+                .map(|row| row.id.get())
+                .max()
+                .unwrap_or(0)
+                + 1,
+        )
+        .unwrap();
+        let block = &mut machine.blocks[position];
+        let Terminator::Conditional {
+            condition,
+            when_true,
+            when_false,
+        } = &mut block.terminator
+        else {
+            unreachable!()
+        };
+        let operand = std::mem::replace(condition, result.id);
+        block.operations.push(terminal_psi::Operation::unsuspended(
+            operation,
+            terminal_psi::OperationResult::Scalar(result),
+            OperationKind::BooleanNot { operand },
+        ));
+        std::mem::swap(when_true, when_false);
+        let mut changed = machine.clone();
+        let Terminator::Conditional {
+            condition,
+            when_true,
+            when_false,
+        } = &mut changed.blocks[position].terminator
+        else {
+            unreachable!()
+        };
+        *condition = operand;
+        std::mem::swap(when_true, when_false);
+        let classify = |body: &terminal_psi::TerminalMachine| {
+            classify_changes(
+                machine.clone(),
+                body,
+                lowered.tables.machines.get(machine.id).unwrap(),
+                &lowered.module.types.scalar_qualifications,
+            )
+        };
+        assert_eq!(classify(&changed), Recheck::BranchPolarity);
+        let Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } = &mut changed.blocks[position].terminator
+        else {
+            unreachable!()
+        };
+        when_true.target = semantic_vocabulary::BlockId::new(
+            when_true.target.get().max(when_false.target.get()) + 1,
+        )
+        .unwrap();
+        assert_eq!(classify(&changed), Recheck::Body);
+    }
 
     #[test]
     fn loop_param_sources_worklist_resolves_chains_cycles_and_conflicts() {

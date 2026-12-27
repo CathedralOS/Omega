@@ -920,7 +920,7 @@ requires input < 50u64
                     )
                 },
             );
-            owner::accept_compilation_judgment(outcome.judgment, None)
+            owner::accept_compilation_judgment(outcome.judgment)
                 .expect("the closure is accepted")
                 .closure
         };

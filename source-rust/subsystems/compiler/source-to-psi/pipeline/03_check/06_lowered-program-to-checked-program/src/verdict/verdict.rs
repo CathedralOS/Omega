@@ -58,7 +58,7 @@ use terminal_check_tables::{Checked, Refusal};
 pub(crate) use accepted::AcceptedProgram;
 pub use compilation::CompilationRefusal;
 pub(crate) use compilation::{
-    CompilationJudgment, CompilationJudgmentOptions, CompilationJudgmentRequest, PassOneReuse,
+    CompilationJudgment, CompilationJudgmentOptions, CompilationJudgmentRequest, Recheck,
     judge_compilation_judgment, rejudge_optimized_closure,
 };
 #[cfg(any(test, feature = "test-support"))]
