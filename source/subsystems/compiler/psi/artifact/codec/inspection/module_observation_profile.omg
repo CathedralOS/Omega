@@ -1829,18 +1829,21 @@ machine bytes_equal_loop(
     requires left_slice.length == bytes.length
     requires index <= left_slice.length
     terminates by left_slice.length - index {
-    transition {
-        left_slice.length >= 8u64 && index <= left_slice.length - 8u64 ->
-            match |byte_obs|::load_u64_le(left_slice, index) == |byte_obs|::load_u64_le(bytes, index) {
-                false -> false,
-                true -> bytes_equal_loop(left_slice, bytes, index + 8u64)
-            },
-        index < left_slice.length ->
-            match left_slice[index] == bytes[index] {
-                false -> false,
-                true -> bytes_equal_loop(left_slice, bytes, index + 1u64)
-            },
-        _ -> true
+    transition index < left_slice.length {
+        false -> true,
+        true ->
+            match left_slice.length >= 8u64 && index <= left_slice.length - 8u64 {
+                true ->
+                    match |byte_obs|::load_u64_le(left_slice, index) == |byte_obs|::load_u64_le(bytes, index) {
+                        false -> false,
+                        true -> bytes_equal_loop(left_slice, bytes, index + 8u64)
+                    },
+                false ->
+                    match left_slice[index] == bytes[index] {
+                        false -> false,
+                        true -> bytes_equal_loop(left_slice, bytes, index + 1u64)
+                    }
+            }
     }
 }
 

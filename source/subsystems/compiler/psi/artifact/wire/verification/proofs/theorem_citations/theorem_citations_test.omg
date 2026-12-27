@@ -145,6 +145,18 @@ public machine test_supply_sites_and_parameters_roster()
     require_true(|tc|::validate_instantiation_supply_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], 10, 20, 0, |tc|::SOURCE_NAMED, 20, 0, 3) == |tc|::STATUS_SELF_INSTANTIATION);
     formals[0].type_identity = 200;
     require_true(|tc|::validate_instantiation_supply_flat(@machines[..], @formals[..], @carriers[..], @parameters[..], 10, 20, 0, |tc|::SOURCE_FORMAL, 0, 0, 0) == |tc|::STATUS_CARRIER_KEY_MISMATCH);
+    formals[0].type_identity = 100;
+
+    // Negative twin 4: fewer actual call arguments than cited proof_position refuses.
+    let short_ops: [|tc|::CallOperation; 1] = [|tc|::CallOperation { op_id: 7, is_call: true, has_required_contract: false, callee_machine_id: 20, actual_count: 1 }];
+    require_true(|tc|::validate_theorem_supply_sites_flat(
+        @machines[..],
+        @formals[..],
+        @short_ops[..],
+        @parameters[..],
+        @citations[..],
+        @mutable logical_callees[..]
+    ) == |tc|::STATUS_MISSING_ACTUAL_ARG);
 }
 
 public machine test_application_subjects_and_recorded_roles()

@@ -569,21 +569,27 @@ public machine opt_exec_record_encode(
     )
         requires byte_index <= buffer.length
         terminates by buffer.length - byte_index {
-        transition {
-            buffer.length >= 16u64 && byte_index <= buffer.length - 16u64 -> {
-                |byte_obs|::store_u64_le(buffer, byte_index, 0u64);
-                |byte_obs|::store_u64_le(buffer, byte_index + 8u64, 0u64);
-                zero_111(buffer, byte_index + 16u64)
-            },
-            buffer.length >= 8u64 && byte_index <= buffer.length - 8u64 -> {
-                |byte_obs|::store_u64_le(buffer, byte_index, 0u64);
-                zero_111(buffer, byte_index + 8u64)
-            },
-            byte_index < buffer.length -> {
-                buffer[byte_index] = 0u8;
-                zero_111(buffer, byte_index + 1u64)
-            },
-            _ -> {}
+        transition byte_index < buffer.length {
+            false -> {},
+            true ->
+                match buffer.length >= 16u64 && byte_index <= buffer.length - 16u64 {
+                    true -> {
+                        |byte_obs|::store_u64_le(buffer, byte_index, 0u64);
+                        |byte_obs|::store_u64_le(buffer, byte_index + 8u64, 0u64);
+                        zero_111(buffer, byte_index + 16u64)
+                    },
+                    false ->
+                        match buffer.length >= 8u64 && byte_index <= buffer.length - 8u64 {
+                            true -> {
+                                |byte_obs|::store_u64_le(buffer, byte_index, 0u64);
+                                zero_111(buffer, byte_index + 8u64)
+                            },
+                            false -> {
+                                buffer[byte_index] = 0u8;
+                                zero_111(buffer, byte_index + 1u64)
+                            }
+                        }
+                }
         }
     }
 
@@ -595,16 +601,19 @@ public machine opt_exec_record_encode(
     )
         requires destination.length == 111u64 && source.length == 25u64 && count <= 25u64 && byte_index <= count
         terminates by count - byte_index {
-        transition {
-            count >= 8u64 && byte_index <= count - 8u64 -> {
-                |byte_obs|::store_u64_le(destination, OPT_EXEC_HEADER_LEN + byte_index, |byte_obs|::load_u64_le(source, byte_index));
-                copy_sel(destination, source, byte_index + 8u64, count)
-            },
-            byte_index < count -> {
-                destination[OPT_EXEC_HEADER_LEN + byte_index] = source[byte_index];
-                copy_sel(destination, source, byte_index + 1u64, count)
-            },
-            _ -> {}
+        transition byte_index < count {
+            false -> {},
+            true ->
+                match count >= 8u64 && byte_index <= count - 8u64 {
+                    true -> {
+                        |byte_obs|::store_u64_le(destination, OPT_EXEC_HEADER_LEN + byte_index, |byte_obs|::load_u64_le(source, byte_index));
+                        copy_sel(destination, source, byte_index + 8u64, count)
+                    },
+                    false -> {
+                        destination[OPT_EXEC_HEADER_LEN + byte_index] = source[byte_index];
+                        copy_sel(destination, source, byte_index + 1u64, count)
+                    }
+                }
         }
     }
 }
