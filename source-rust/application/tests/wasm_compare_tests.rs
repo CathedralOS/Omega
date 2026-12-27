@@ -2175,3 +2175,84 @@ machine main() reaches |vm|::OsPageMemory + |io|::StandardOutput {
         assert_omega_run_agrees_with_wasmtime("page-custody", build, main, target, "page-ok");
     }
 }
+
+#[test]
+fn wasi_byte_predicates_match_psi_on_exact_windows() {
+    let _wasmtime = require_wasmtime();
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "byte_windows" };
+    Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry);
+    Build::bind(builder, wasm64_wasi::ProgramEntry, |app|::entry);
+    _ = builder.tests.group::<|app|::Checks::run>();
+}
+"#;
+    let main = r#"use {omega}/language/core/collections/byte_observation.omg as bytes;
+trait Checks { machine run() crashes? Trap; }
+machine entry() {}
+
+machine check(passed: bool8) crashes? Trap {
+    match passed { true -> {}, false -> { crash Trap; } };
+}
+
+machine observe(view: @[u8], non_empty: bool8, no_nul: bool8, ascii: bool8, utf8: bool8) crashes? Trap {
+    check(|bytes|::non_empty(view) == non_empty);
+    check(|bytes|::no_nul(view) == no_nul);
+    check(|bytes|::ascii_only(view) == ascii);
+    check(|bytes|::valid_utf8(view) == utf8);
+}
+
+machine windows() satisfies Checks::run crashes? Trap {
+    let data: [u8; 8] = [255, 0, 65, 127, 0, 194, 128, 255];
+    observe(@data[2..2], false, true, true, true);
+    observe(@data[2..4], true, true, true, true);
+    observe(@data[1..4], true, false, true, true);
+    observe(@data[2..5], true, false, true, true);
+    observe(@data[5..7], true, true, false, true);
+    observe(@data[5..6], true, true, false, false);
+    observe(@data[6..7], true, true, false, false);
+    observe(@data[..], true, false, false, false);
+}
+
+machine unicode_limits() satisfies Checks::run crashes? Trap {
+    let valid: [u8; 15] = [224, 160, 128, 237, 159, 191, 240, 144, 128, 128, 244, 143, 191, 191, 65];
+    observe(@valid[..], true, true, false, true);
+    observe(@valid[0..2], true, true, false, false);
+    observe(@valid[6..9], true, true, false, false);
+    let invalid: [u8; 22] = [192, 128, 224, 159, 191, 237, 160, 128, 240, 143, 191, 191, 244, 144, 128, 128, 245, 128, 128, 128, 194, 65];
+    observe(@invalid[0..2], true, true, false, false);
+    observe(@invalid[2..5], true, true, false, false);
+    observe(@invalid[5..8], true, true, false, false);
+    observe(@invalid[8..12], true, true, false, false);
+    observe(@invalid[12..16], true, true, false, false);
+    observe(@invalid[16..20], true, true, false, false);
+    observe(@invalid[20..22], true, true, false, false);
+}
+
+data Packet<'a> {
+    prefix: @'a [u8];
+    payload: @'a [u8];
+}
+
+machine inspect(packet: @Packet) crashes? Trap {
+    check(!|bytes|::no_nul(packet.prefix));
+    check(|bytes|::no_nul(packet.payload));
+    check(!|bytes|::ascii_only(packet.payload));
+}
+
+machine fields() satisfies Checks::run crashes? Trap {
+    let sample: [u8; 3] = [0, 194, 128];
+    let packet: Packet = Packet { prefix: @sample[0..1], payload: @sample[1..3] };
+    inspect(@packet);
+}
+"#;
+    for target in ["wasm32_wasi", "wasm64_wasi"] {
+        let (_directory, output) = omega_compare_tests("byte-windows", build, main, target, &[]);
+        assert_compare_passed(
+            "byte-windows",
+            target,
+            &output,
+            &["windows", "unicode_limits", "fields"],
+        );
+    }
+}
