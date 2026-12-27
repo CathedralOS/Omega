@@ -44,6 +44,27 @@ impl record_storage::Record for TerminalMachineProvenance {
 }
 
 impl TerminalMachineProvenance {
+    pub(super) fn references_known_machines(&self, module: &terminal_psi::TerminalModule) -> bool {
+        // Both catalogs are ordered in a closed module. An inlined machine
+        // can survive only in the retained behavior used by for_root.
+        let known = |machine| {
+            module
+                .machines
+                .binary_search_by_key(&machine, |row| row.id)
+                .is_ok()
+                || module
+                    .execution
+                    .unoptimized_behavior
+                    .binary_search_by_key(&machine, |body| body.machine)
+                    .is_ok()
+        };
+        self.machines.iter().all(|&(machine, _)| known(machine))
+            && self
+                .callers
+                .iter()
+                .all(|&(callee, caller)| known(callee) && known(caller))
+    }
+
     fn machine_entry(&self, machine: MachineId) -> Option<&(Box<str>, Option<SourceSpan>)> {
         let first = self.machines.first()?;
         if machine <= first.0 {
@@ -545,6 +566,43 @@ mod tests {
     struct RawTerminalMachineProvenance {
         machines: Vec<(MachineId, (String, Option<source_text::SourceSpan>))>,
         callers: Vec<(MachineId, MachineId)>,
+    }
+
+    #[test]
+    fn publication_checks_names_and_both_ends_of_retained_caller_edges() {
+        let entry = MachineId::new(1).unwrap();
+        let helper = MachineId::new(17).unwrap();
+        let unknown = MachineId::new(0xffff_ffff_0000_0001).unwrap();
+        let mut module = TerminalModule::declarations();
+        module.execution.unoptimized_behavior = vec![
+            UnoptimizedMachineBehavior {
+                machine: entry,
+                operations: vec![UnoptimizedBehaviorOperation::Invocation {
+                    block: BlockId::new(1).unwrap(),
+                    site: InvocationSite::Operation(OperationId::new(1).unwrap()),
+                    callee: helper,
+                }],
+            },
+            UnoptimizedMachineBehavior {
+                machine: helper,
+                operations: Vec::new(),
+            },
+        ];
+        let valid =
+            TerminalMachineProvenance::default().for_root(&module, entry, Some(("entry", None)));
+        let accepts = |provenance| {
+            crate::PublishedEntryMetadata::new(provenance, false, vec![], Ok(vec![]), vec![])
+                .validate_declarations(&module)
+        };
+        assert!(accepts(valid.clone()));
+        for edge in [(helper, unknown), (unknown, entry)] {
+            let mut invalid = valid.clone();
+            invalid.callers[0] = edge;
+            assert!(!accepts(invalid));
+        }
+        let mut invalid = valid;
+        invalid.name(unknown, "missing", None);
+        assert!(!accepts(invalid));
     }
 
     #[test]
