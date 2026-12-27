@@ -913,28 +913,7 @@ impl<'a> Prover<'a> {
                 self.evidence(second, opposite)?,
             ],
         };
-        let root =
-            Proposition::Conjunction(parts.iter().map(|part| part.conclusion.clone()).collect());
-        let witness = IntegerAffineWitness {
-            root: first.clone(),
-            target,
-            definition_axioms: Vec::new(),
-            literal_axioms: Vec::new(),
-        };
-        let form = check_integer_affine_witness(self.context, self.axioms, &witness)
-            .map_err(|_| "the kernel refuses the operation's witness")?;
-        let image = map_integer_affine_bound(&form, &root)
-            .map_err(|_| "the kernel maps no bound through the operation")?;
-        Ok(node(
-            image,
-            ProofRule::IntegerAffineBound {
-                root_bound: Arc::new(node(
-                    root,
-                    ProofRule::ConjunctionIntroduction(parts.into_iter().map(Arc::new).collect()),
-                )),
-                witness: std::sync::Arc::new(witness),
-            },
-        ))
+        affine_image(self.context, self.axioms, first.clone(), target, parts)
     }
 
     /// `left <= right` over mathematical integers, where one side is an

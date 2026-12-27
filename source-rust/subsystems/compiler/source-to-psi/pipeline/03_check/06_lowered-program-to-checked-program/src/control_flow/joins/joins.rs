@@ -53,6 +53,7 @@ use terminal_check_tables::{
 use terminal_psi::TerminalMachine;
 
 pub(crate) use checking::check;
+pub(crate) use description::DescriptionScratch;
 pub(crate) use inference::arrival_goal;
 pub(crate) use scope::BlockPredicates;
 use scope::arrival;

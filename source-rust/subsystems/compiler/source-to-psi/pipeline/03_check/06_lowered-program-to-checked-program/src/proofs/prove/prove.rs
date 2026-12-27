@@ -49,18 +49,16 @@ type CandidateHash = arena::BuildIndexHasher;
 
 enum CandidateSlot<K, V> {
     Empty,
-    Tombstone,
     Occupied(K, V),
 }
 
 // Flat open-addressed hash table keyed by `CandidateHash` for prover caches
 // and temporary traversal tables. `dirty_slots` lets `clear` reset only
-// touched slots in O(filled) while keeping the warm backing allocation.
+// touched slots in O(len) while keeping the warm backing allocation.
 pub(in crate::proofs::prove) struct CandidateMap<K, V> {
-    slots: Vec<CandidateSlot<K, V>>, // Power-of-two capacity (`0` or `>= 16`); grown at 70% `filled`.
+    slots: Vec<CandidateSlot<K, V>>, // Power-of-two capacity (`0` or `>= 16`); grown at 70% load.
     dirty_slots: Vec<usize>,         // Indices transitioned from `Empty`, drained on `clear()`.
     len: usize,                      // Live `Occupied` entries.
-    filled: usize,                   // `Occupied` + `Tombstone` slots; drives rehash threshold.
 }
 
 impl<K, V> Default for CandidateMap<K, V> {
@@ -69,7 +67,6 @@ impl<K, V> Default for CandidateMap<K, V> {
             slots: Vec::new(),
             dirty_slots: Vec::new(),
             len: 0,
-            filled: 0,
         }
     }
 }
@@ -81,12 +78,11 @@ impl<K, V> CandidateMap<K, V> {
     }
 
     pub(in crate::proofs::prove) fn clear(&mut self) {
-        if self.filled > 0 {
+        if self.len > 0 {
             for index in self.dirty_slots.drain(..) {
                 self.slots[index] = CandidateSlot::Empty;
             }
             self.len = 0;
-            self.filled = 0;
         }
     }
 }
@@ -97,18 +93,13 @@ impl<K: Eq + std::hash::Hash, V> CandidateMap<K, V> {
     }
 
     fn grow(&mut self) {
-        let target_len = if self.len * 2 >= self.slots.len() {
-            (self.slots.len() * 2).max(16)
-        } else {
-            self.slots.len().max(16)
-        };
+        let target_len = (self.slots.len() * 2).max(16);
         let old = std::mem::replace(
             &mut self.slots,
             (0..target_len).map(|_| CandidateSlot::Empty).collect(),
         );
         self.dirty_slots.clear();
         self.len = 0;
-        self.filled = 0;
         let mask = target_len - 1;
         for slot in old {
             if let CandidateSlot::Occupied(key, value) = slot {
@@ -118,7 +109,6 @@ impl<K: Eq + std::hash::Hash, V> CandidateMap<K, V> {
                         self.slots[index] = CandidateSlot::Occupied(key, value);
                         self.dirty_slots.push(index);
                         self.len += 1;
-                        self.filled += 1;
                         break;
                     }
                     index = (index + 1) & mask;
@@ -140,7 +130,6 @@ impl<K: Eq + std::hash::Hash, V> CandidateMap<K, V> {
         loop {
             match &self.slots[index] {
                 CandidateSlot::Empty => return None,
-                CandidateSlot::Tombstone => {}
                 CandidateSlot::Occupied(existing, value) if existing.borrow() == key => {
                     return Some(value);
                 }
@@ -159,59 +148,21 @@ impl<K: Eq + std::hash::Hash, V> CandidateMap<K, V> {
     }
 
     pub(in crate::proofs::prove) fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if self.slots.is_empty() || (self.filled + 1) * 10 >= self.slots.len() * 7 {
+        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
             self.grow();
         }
         let mask = self.slots.len() - 1;
         let mut index = Self::hash_key(&key) & mask;
-        let mut first_tombstone = None;
         loop {
             match &mut self.slots[index] {
                 CandidateSlot::Empty => {
-                    let target = first_tombstone.unwrap_or(index);
-                    if first_tombstone.is_none() {
-                        self.filled += 1;
-                        self.dirty_slots.push(target);
-                    }
-                    self.slots[target] = CandidateSlot::Occupied(key, value);
+                    self.dirty_slots.push(index);
+                    self.slots[index] = CandidateSlot::Occupied(key, value);
                     self.len += 1;
                     return None;
                 }
-                CandidateSlot::Tombstone => {
-                    if first_tombstone.is_none() {
-                        first_tombstone = Some(index);
-                    }
-                }
                 CandidateSlot::Occupied(existing, existing_value) if existing == &key => {
                     return Some(std::mem::replace(existing_value, value));
-                }
-                CandidateSlot::Occupied(_, _) => {}
-            }
-            index = (index + 1) & mask;
-        }
-    }
-
-    pub(in crate::proofs::prove) fn remove<Q>(&mut self, key: &Q) -> Option<V>
-    where
-        K: std::borrow::Borrow<Q>,
-        Q: ?Sized + Eq + std::hash::Hash,
-    {
-        if self.len == 0 {
-            return None;
-        }
-        let mask = self.slots.len() - 1;
-        let mut index = Self::hash_key(key) & mask;
-        loop {
-            match &self.slots[index] {
-                CandidateSlot::Empty => return None,
-                CandidateSlot::Tombstone => {}
-                CandidateSlot::Occupied(existing, _) if existing.borrow() == key => {
-                    let old = std::mem::replace(&mut self.slots[index], CandidateSlot::Tombstone);
-                    self.len -= 1;
-                    if let CandidateSlot::Occupied(_, value) = old {
-                        return Some(value);
-                    }
-                    unreachable!("checked occupied slot");
                 }
                 CandidateSlot::Occupied(_, _) => {}
             }
@@ -234,7 +185,10 @@ use semantic_vocabulary::{
 mod arithmetic;
 #[path = "counterexample/counterexample.rs"]
 mod counterexample;
+mod flat;
 mod floats;
+pub(crate) use flat::FlatFacts;
+use terminal_check_tables::PropId;
 mod ordering;
 mod search;
 #[cfg(test)]
@@ -818,7 +772,7 @@ pub(crate) struct Prover<'a> {
     /// `[upper, lower]` in the exact declared value namespace, allocated on
     /// first bound write so goals proved from exact facts or closed arithmetic
     /// do not allocate dense value tables.
-    bounds: Option<ValueRows<[Slot; 2]>>,
+    bounds: Option<Box<BoundTable>>,
     /// Memoized bounds for non-zero `assumptions.scoped_depth`, keyed by
     /// `(value, direction, scoped_depth)` so in-place branch/implication
     /// refutation stays memoized without mixing assumption indices with
@@ -912,7 +866,7 @@ pub(crate) struct Prover<'a> {
     initial_active_cuts: usize,
     /// An auxiliary sign query can revisit its parent through contradiction
     /// search. The same goal under these unchanged premises supplies no proof.
-    active_goals: Vec<Proposition>,
+    active_goals: Vec<PropId>,
     /// Bitmask of `active_goals` indices (`< 128`) hit directly or via a
     /// cycle-scoped memo entry during the current subgoal.
     active_goal_hit_mask: u128,
@@ -925,7 +879,7 @@ pub(crate) struct Prover<'a> {
     /// Entries with `ancestor_hit_mask == 0` are unconditional; entries with a
     /// nonzero mask are valid while all ancestors in the mask stay on
     /// `active_goals` and are evicted when the deepest ancestor pops.
-    failed_goals: [CandidateMap<Proposition, (Unproven, u128)>; 8],
+    failed_goals: FailedGoals,
     /// Per-fact unit-disjunction classification (`0` = unknown, `1` = unit,
     /// `2` = non-unit), allocated lazily on first `split_candidate` check so
     /// repeated goals and case splits never re-test the same disjunction.
@@ -934,7 +888,7 @@ pub(crate) struct Prover<'a> {
     /// `failed_goals` depends on; stored as a lazy intrusive `u32` list into
     /// `scoped_failed_nodes` and drained when that `active_goals` frame pops.
     scoped_failed_head: Vec<u32>,
-    scoped_failed_nodes: Vec<(u8, Proposition, u32)>,
+    scoped_failed_nodes: Vec<(u8, PropId, u32)>,
     scoped_failed_live: usize,
     /// A direct Falsehood or unreachable query already searches these premises
     /// for a contradiction. Repeating that search for another conclusion adds
@@ -1705,34 +1659,94 @@ const SPECULATIVE_BOUND_CASE_COMBINATIONS: usize = 16;
 const COMPACT_ARRIVAL_STEP_BUDGET: usize = 512;
 const COMPACT_ARRIVAL_CASE_COMBINATIONS: usize = 2;
 
+/// Goal IDs identify structure only. Each premise scope owns its own eight
+/// mode columns. The common miss costs one index and no tree hash. Clearing
+/// only the inserted entries keeps a large machine from penalizing its tail.
+#[derive(Default)]
+struct FailedGoals {
+    positions: Vec<[u32; 8]>,
+    entries: Vec<(PropId, u8, Unproven, u128)>,
+}
+
+impl FailedGoals {
+    fn get(&self, key: PropId, mode: usize) -> Option<(Unproven, u128)> {
+        let position = self.positions.get(key.offset())?[mode];
+        let &(_, _, reason, dependencies) = self.entries.get(position as usize)?;
+        Some((reason, dependencies))
+    }
+
+    fn insert(&mut self, key: PropId, mode: u8, reason: Unproven, dependencies: u128) {
+        if self.positions.len() <= key.offset() {
+            self.positions.resize(key.offset() + 1, [u32::MAX; 8]);
+        }
+        let position = &mut self.positions[key.offset()][usize::from(mode)];
+        if let Some(entry) = self.entries.get_mut(*position as usize) {
+            entry.2 = reason;
+            entry.3 = dependencies;
+        } else {
+            *position = u32::try_from(self.entries.len()).expect("bounded proof search");
+            self.entries.push((key, mode, reason, dependencies));
+        }
+    }
+
+    fn remove(&mut self, key: PropId, mode: u8) {
+        self.positions[key.offset()][usize::from(mode)] = u32::MAX;
+    }
+
+    fn clear(&mut self) {
+        for (key, mode, _, _) in self.entries.drain(..) {
+            self.positions[key.offset()][usize::from(mode)] = u32::MAX;
+        }
+    }
+}
+
+/// The ordinary bound table follows the same compact fact family as
+/// definitions. Outside-family writes append one row, even in a huge machine.
+#[derive(Default)]
+struct BoundTable {
+    family: crate::known::ValueFamily,
+    rows: Vec<[Slot; 2]>,
+    extra: CandidateMap<ValueId, usize>,
+}
+
+impl BoundTable {
+    fn get(&self, value: ValueId) -> Option<&[Slot; 2]> {
+        let index = self
+            .family
+            .index(value)
+            .or_else(|| self.extra.get(&value).copied())?;
+        self.rows.get(index)
+    }
+
+    fn set(&mut self, value: ValueId, direction: Direction, slot: Slot) {
+        let index = self
+            .family
+            .index(value)
+            .or_else(|| self.extra.get(&value).copied())
+            .unwrap_or_else(|| {
+                let index = self.rows.len();
+                self.extra.insert(value, index);
+                self.rows.push([Slot::Unknown, Slot::Unknown]);
+                index
+            });
+        self.rows[index][direction.index()] = slot;
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct ProverScratchPool {
+    exact_facts: ExactFacts,
     pub(in crate::proofs::prove) scoped_bounds: CandidateMap<(ValueId, u8, u32), Slot>,
     pub(in crate::proofs::prove) facts_bounding:
         [CandidateMap<IntegerMathTerm, Option<Arc<[usize]>>>; 2],
     pub(in crate::proofs::prove) arithmetic_image_table:
         [CandidateMap<IntegerMathTerm, Result<ProofNode, Unproven>>; 2],
-    pub(in crate::proofs::prove) failed_goals: [CandidateMap<Proposition, (Unproven, u128)>; 8],
+    pub(in crate::proofs::prove) failed_goals: FailedGoals,
     pub(in crate::proofs::prove) active_cuts: Vec<ActiveCut>,
-    pub(in crate::proofs::prove) active_goals: Vec<Proposition>,
+    pub(in crate::proofs::prove) active_goals: Vec<PropId>,
     pub(in crate::proofs::prove) unit_disjunction_state: Vec<u8>,
     pub(in crate::proofs::prove) scoped_failed_head: Vec<u32>,
-    pub(in crate::proofs::prove) scoped_failed_nodes: Vec<(u8, Proposition, u32)>,
-}
-
-impl Default for ProverScratchPool {
-    fn default() -> Self {
-        Self {
-            scoped_bounds: CandidateMap::default(),
-            facts_bounding: std::array::from_fn(|_| CandidateMap::default()),
-            arithmetic_image_table: std::array::from_fn(|_| CandidateMap::default()),
-            failed_goals: std::array::from_fn(|_| CandidateMap::default()),
-            active_cuts: Vec::new(),
-            active_goals: Vec::new(),
-            unit_disjunction_state: Vec::new(),
-            scoped_failed_head: Vec::new(),
-            scoped_failed_nodes: Vec::new(),
-        }
-    }
+    pub(in crate::proofs::prove) scoped_failed_nodes: Vec<(u8, PropId, u32)>,
 }
 
 pub(crate) const MAX_PROVER_SCRATCH_POOL_SLOTS: usize = 4;
@@ -1740,6 +1754,7 @@ const MAX_RETAINED_PROVER_MAP_SLOTS: usize = 2048;
 
 impl ProverScratchPool {
     pub(crate) fn clear_for_reuse(&mut self) {
+        self.exact_facts.clear();
         if self.scoped_bounds.slots.len() > MAX_RETAINED_PROVER_MAP_SLOTS {
             self.scoped_bounds = CandidateMap::default();
         } else {
@@ -1759,13 +1774,7 @@ impl ProverScratchPool {
                 map.clear();
             }
         }
-        for map in &mut self.failed_goals {
-            if map.slots.len() > MAX_RETAINED_PROVER_MAP_SLOTS {
-                *map = CandidateMap::default();
-            } else {
-                map.clear();
-            }
-        }
+        self.failed_goals.clear();
         self.active_cuts.clear();
         self.active_goals.clear();
         self.unit_disjunction_state.clear();
@@ -1776,7 +1785,14 @@ impl ProverScratchPool {
 
 impl<'a> Prover<'a> {
     pub(crate) fn recycle_scratch(&mut self) {
+        if let Some(mut bounds) = self.bounds.take() {
+            bounds.rows.clear();
+            bounds.extra.clear();
+            bounds.family = Default::default();
+            self.activity.scratch.worker().spare_bounds = Some(bounds);
+        }
         let scratch = ProverScratchPool {
+            exact_facts: std::mem::take(&mut self.exact_facts),
             scoped_bounds: std::mem::take(&mut self.scoped_bounds),
             facts_bounding: std::mem::take(&mut self.facts_bounding),
             arithmetic_image_table: std::mem::take(&mut self.arithmetic_image_table),
@@ -1872,9 +1888,11 @@ impl<'a> Prover<'a> {
             axioms,
             values,
             Some(&mut branch),
-            &mut activity.scratch.known,
+            &mut activity.scratch.worker().known,
         );
-        let exact_facts = ExactFacts::new(&facts);
+        let mut scratch = activity.scratch.acquire_prover();
+        scratch.exact_facts.prepare(&facts);
+        let exact_facts = scratch.exact_facts;
         #[cfg(test)]
         {
             activity.normalization_checks += normalization_checks;
@@ -1901,7 +1919,6 @@ impl<'a> Prover<'a> {
             .iter()
             .any(|fact| matches!(fact.proposition(), Proposition::Implication { .. }));
         let mode = activity.mode();
-        let scratch = activity.scratch.acquire_prover();
         Self {
             mode,
             activity,
@@ -2417,7 +2434,8 @@ impl<'a> Prover<'a> {
             self.found_scalar_counterexample = true;
             return Err("scalar counterexample");
         }
-        self.active_goals.push(Proposition::Falsehood);
+        self.active_goals
+            .push(self.activity.scratch.intern_goal(goal));
         let direct = self.prove_direct(goal);
         if let Ok(proof) = direct {
             self.active_goals.pop();
@@ -2457,14 +2475,6 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
         classify_false_order: bool,
     ) -> Result<ProofNode, Unproven> {
-        if let Some(index) = self.active_goals.iter().position(|active| active == goal) {
-            if index < 128 {
-                self.active_goal_hit_mask |= 1u128 << index;
-            } else {
-                self.active_goal_hit_overflow = true;
-            }
-            return Err("recursive goal under unchanged premises");
-        }
         let top_level = !self.branch && self.active_goals.is_empty();
         let default_budget = if self.activity.exhausted_steps < EXHAUSTED_SCOPE_ALLOWANCE {
             PROOF_STEP_BUDGET
@@ -2476,6 +2486,34 @@ impl<'a> Prover<'a> {
             self.remaining_steps = budget;
             self.steps_exhausted = false;
             self.step_limit = budget;
+        }
+        let depth = self.active_goals.len();
+        // A leaf never enters the recursive search or the interner. Charge
+        // exactly one step, as for any other successfully entered goal.
+        if self.remaining_steps != 0 {
+            let direct = if let Some(index) = self.exact_fact(goal) {
+                Some(self.facts[index].proof(&self.facts))
+            } else if let Some(index) = self.exact_facts.falsehood_fact() {
+                Some(ex_falso(self.facts[index].proof(&self.facts), goal))
+            } else {
+                self.direct_leaf_proof(goal)
+            };
+            if let Some(proof) = direct {
+                self.remaining_steps -= 1;
+                if depth == 0 {
+                    self.found_scalar_counterexample = false;
+                }
+                return Ok(proof);
+            }
+        }
+        let key = self.activity.scratch.intern_goal(goal);
+        if let Some(index) = self.active_goals.iter().position(|&active| active == key) {
+            if index < 128 {
+                self.active_goal_hit_mask |= 1u128 << index;
+            } else {
+                self.active_goal_hit_overflow = true;
+            }
+            return Err("recursive goal under unchanged premises");
         }
         let failed_bucket = (usize::from(self.case_split) << 2)
             | (usize::from(self.refuting) << 1)
@@ -2492,7 +2530,7 @@ impl<'a> Prover<'a> {
                 ));
         if !top_level
             && cuts_unchanged_or_unused
-            && let Some(&(reason, dep_mask)) = self.failed_goals[failed_bucket].get(goal)
+            && let Some((reason, dep_mask)) = self.failed_goals.get(key, failed_bucket)
         {
             self.active_goal_hit_mask |= dep_mask;
             return Err(reason);
@@ -2502,34 +2540,14 @@ impl<'a> Prover<'a> {
             return Err(STEPS_EXHAUSTED);
         };
         self.remaining_steps = remaining;
-        let depth = self.active_goals.len();
-        // Discharge direct hits without cloning `goal` into `active_goals`.
-        if let Some(index) = self.exact_fact(goal) {
-            if depth == 0 {
-                self.found_scalar_counterexample = false;
-            }
-            return Ok(self.facts[index].proof(&self.facts));
-        }
-        if let Some(index) = self.exact_facts.falsehood_fact() {
-            if depth == 0 {
-                self.found_scalar_counterexample = false;
-            }
-            return Ok(ex_falso(self.facts[index].proof(&self.facts), goal));
-        }
-        if let Some(proof) = self.direct_leaf_proof(goal) {
-            if depth == 0 {
-                self.found_scalar_counterexample = false;
-            }
-            return Ok(proof);
-        }
         let saved_hit_mask = std::mem::replace(&mut self.active_goal_hit_mask, 0);
         let saved_hit_overflow = std::mem::replace(&mut self.active_goal_hit_overflow, false);
         let saved_case_exhausted = std::mem::replace(&mut self.subgoal_case_exhausted, false);
         let saved_landing_truncated = std::mem::replace(&mut self.subgoal_landing_truncated, false);
         let saved_found_ce = std::mem::replace(&mut self.found_scalar_counterexample, false);
-        self.active_goals.push(goal.clone());
+        self.active_goals.push(key);
         let result = self.prove_goal(goal);
-        let popped_goal = self.active_goals.pop();
+        self.active_goals.pop();
         if depth > 0 {
             self.found_scalar_counterexample = saved_found_ce;
         } else if result.is_ok() {
@@ -2539,7 +2557,7 @@ impl<'a> Prover<'a> {
             let mut cursor = std::mem::replace(head, u32::MAX);
             while cursor != u32::MAX {
                 let (slot, ref key, next) = self.scoped_failed_nodes[cursor as usize];
-                self.failed_goals[usize::from(slot)].remove(key);
+                self.failed_goals.remove(*key, slot);
                 self.scoped_failed_live -= 1;
                 cursor = next;
             }
@@ -2568,7 +2586,6 @@ impl<'a> Prover<'a> {
             && !inner_hit_overflow
             && depth < 128
         {
-            let key = popped_goal.unwrap_or_else(|| goal.clone());
             let slot = (u8::from(self.case_split) << 2)
                 | (u8::from(self.refuting) << 1)
                 | u8::from(self.interior_sum_search);
@@ -2581,12 +2598,11 @@ impl<'a> Prover<'a> {
                     .expect("scoped failed goal count fits in u32");
                 assert!(node_id != u32::MAX, "scoped failed goal sentinel overflow");
                 let prev_head = self.scoped_failed_head[owner_depth];
-                self.scoped_failed_nodes
-                    .push((slot, key.clone(), prev_head));
+                self.scoped_failed_nodes.push((slot, key, prev_head));
                 self.scoped_failed_head[owner_depth] = node_id;
                 self.scoped_failed_live += 1;
             }
-            self.failed_goals[usize::from(slot)].insert(key, (reason, dep_mask));
+            self.failed_goals.insert(key, slot, reason, dep_mask);
         }
         if top_level && self.steps_exhausted {
             self.activity.exhausted_steps = self.activity.exhausted_steps.saturating_add(budget);
@@ -2777,6 +2793,38 @@ impl<'a> Prover<'a> {
     }
 }
 
+/// Use the same checked mapping and evidence layout for flat and recursive bounds.
+fn affine_image(
+    context: &PropositionContext,
+    axioms: &[Proposition],
+    root: ScalarTerm,
+    target: ScalarTerm,
+    parts: Vec<ProofNode>,
+) -> Result<ProofNode, Unproven> {
+    let evidence =
+        Proposition::Conjunction(parts.iter().map(|part| part.conclusion.clone()).collect());
+    let witness = IntegerAffineWitness {
+        root,
+        target,
+        definition_axioms: Vec::new(),
+        literal_axioms: Vec::new(),
+    };
+    let form = check_integer_affine_witness(context, axioms, &witness)
+        .map_err(|_| "the kernel refuses the operation's witness")?;
+    let image = map_integer_affine_bound(&form, &evidence)
+        .map_err(|_| "the kernel maps no bound through the operation")?;
+    Ok(node(
+        image,
+        ProofRule::IntegerAffineBound {
+            root_bound: Arc::new(node(
+                evidence,
+                ProofRule::ConjunctionIntroduction(parts.into_iter().map(Arc::new).collect()),
+            )),
+            witness: std::sync::Arc::new(witness),
+        },
+    ))
+}
+
 /// Reconstruct an executable arithmetic term only when its operands share the
 /// existing scalar signature. Unbounded sums use mathematical bounds directly.
 fn arithmetic_target(
@@ -2919,16 +2967,17 @@ mod candidate_map_dirty_reset_tests {
         for key in 0..80u32 {
             assert_eq!(map.insert(key, key * 10), None);
         }
-        // Create tombstones before clearing.
+        // Replacing existing keys must not duplicate dirty positions.
         for key in (0..40u32).step_by(2) {
-            assert_eq!(map.remove(&key), Some(key * 10));
+            assert_eq!(map.insert(key, key * 20), Some(key * 10));
         }
+        assert_eq!(map.dirty_slots.len(), 80);
         let warm_slot_len = map.slots.len();
         assert!(warm_slot_len >= 128);
 
         map.clear();
         assert!(map.is_empty());
-        assert_eq!(map.filled, 0);
+        assert_eq!(map.len, 0);
         assert!(map.dirty_slots.is_empty());
         assert_eq!(map.slots.len(), warm_slot_len);
         assert!(
@@ -2951,5 +3000,35 @@ mod candidate_map_dirty_reset_tests {
                 .iter()
                 .all(|slot| matches!(slot, CandidateSlot::Empty))
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn dense_failure_removal_and_reset_are_mode_and_scope_local() {
+    let mut keys = terminal_check_tables::MachinePropositions::default();
+    let first = keys.intern_ref(&Proposition::Truth);
+    let second = keys.intern_ref(&Proposition::Falsehood);
+    let mut table = FailedGoals::default();
+    for mode in 0..8 {
+        table.insert(first, mode, "cycle", 1 << mode);
+        table.insert(second, mode, "other premise", 0);
+    }
+    let capacity = table.positions.capacity();
+    for mode in 0..8 {
+        table.remove(first, mode);
+        assert_eq!(table.get(first, usize::from(mode)), None);
+        assert_eq!(
+            table.get(second, usize::from(mode)),
+            Some(("other premise", 0))
+        );
+        table.insert(first, mode, "scoped", 2);
+        assert_eq!(table.get(first, usize::from(mode)), Some(("scoped", 2)));
+    }
+    table.clear();
+    assert_eq!(table.positions.capacity(), capacity);
+    for mode in 0..8 {
+        assert_eq!(table.get(first, mode), None);
+        assert_eq!(table.get(second, mode), None);
     }
 }

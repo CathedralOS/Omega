@@ -359,7 +359,7 @@ pub(crate) fn check<'a>(
                 if item.target_can_weaken && will_weaken.contains(block_position(item.target)) {
                     continue;
                 }
-                let mut local_activity = item.target_can_weaken.then(|| activity.continuation());
+                let mut local_activity = item.target_can_weaken.then(|| activity.take_probe());
                 let verdict = item.formed.and_then(|goal| {
                     let mut certify = |goal| {
                         let knowledge = match &mut sequential_knowledge {
@@ -492,12 +492,8 @@ pub(crate) fn check<'a>(
                     }
                     certify(goal)
                 });
-                if let Some(mut searched) = local_activity {
-                    if verdict.is_err() {
-                        activity.record_continuation_work(&mut searched);
-                    } else {
-                        activity.merge(searched);
-                    }
+                if let Some(searched) = local_activity {
+                    activity.finish_probe(searched, verdict.is_ok());
                 }
                 record_outcome(
                     item.slot,
