@@ -153,7 +153,9 @@ pub use sliding_window::{
     patch_relocations_sliding_window_slice,
 };
 pub use slot_thunk::SlotThunkIsa;
-pub use stream_emit::{Fixup, FixupKind, FixupSection, OutputBuffer};
+pub use stream_emit::{
+    Fixup, FixupKind, FixupSection, ImportTarget, OutputBuffer, relocate_sections,
+};
 pub use symbols::{
     final_image_entry_symbol, final_image_imports_symbol, final_image_symbol_address,
     final_image_symbol_name,

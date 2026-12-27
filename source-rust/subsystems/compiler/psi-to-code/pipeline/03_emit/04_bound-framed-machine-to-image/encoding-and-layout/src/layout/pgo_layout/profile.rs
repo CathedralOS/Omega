@@ -711,7 +711,8 @@ impl FunctionBranchWeights {
                         1 => {
                             back_edges.push((src_block, dst_block));
                         }
-                        _ => {}
+                        2 => {}
+                        _ => unreachable!("invalid depth-first traversal state"),
                     }
                 } else {
                     state[src_block as usize] = 2;
@@ -811,7 +812,8 @@ impl FunctionBranchWeights {
                     EMPIRICAL_NONZERO => is_cold[blk] = false,
                     // Explicitly zero empirical count on a profiled block marks it cold.
                     EMPIRICAL_ZERO => is_cold[blk] = true,
-                    _ => {}
+                    EMPIRICAL_UNPROFILED => {}
+                    _ => unreachable!("invalid empirical count state"),
                 }
             }
             finalize_sorted_last_wins(&mut edge_weights);

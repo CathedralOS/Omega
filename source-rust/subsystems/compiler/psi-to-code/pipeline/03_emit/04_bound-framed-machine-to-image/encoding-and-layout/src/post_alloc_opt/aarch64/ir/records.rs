@@ -184,51 +184,40 @@ impl Graph {
         let second_register = ((instruction_word >> 10) & 31) as usize;
         let word_offset = i64::from((instruction_word >> 10) & 4095);
         let load = instruction_word & 0x0040_0000 != 0;
-        match instruction_word & 0xff80_0000 {
-            0x3d80_0000 => {
-                return self.vector(load, destination_register, base_register, word_offset * 16);
-            }
-            0xad00_0000
-                if instruction_word & 0x0020_0000 == 0
-                    && destination_register != second_register =>
-            {
-                let base = i64::from((instruction_word >> 15) & 63) * 16;
-                self.vector(load, destination_register, base_register, base)?;
-                return self.vector(load, second_register, base_register, base + 16);
-            }
-            _ => {}
+        if instruction_word & 0xff80_0000 == 0x3d80_0000 {
+            return self.vector(load, destination_register, base_register, word_offset * 16);
+        } else if instruction_word & 0xff80_0000 == 0xad00_0000
+            && instruction_word & 0x0020_0000 == 0
+            && destination_register != second_register
+        {
+            let base = i64::from((instruction_word >> 15) & 63) * 16;
+            self.vector(load, destination_register, base_register, base)?;
+            return self.vector(load, second_register, base_register, base + 16);
         }
         if base_register == 31 {
-            match instruction_word & 0xffc0_0000 {
-                0x2900_0000 if instruction_word & 0x0020_0000 == 0 => {
-                    let slot_index = ((instruction_word >> 15) & 63) as usize;
-                    *self.slots.get_mut(slot_index)? =
-                        Some((self.general_registers[destination_register], false));
-                    *self.slots.get_mut(slot_index + 1)? =
-                        Some((self.general_registers[second_register], false));
-                    return Some(());
-                }
-                0xf900_0000 => {
-                    return self.write(
-                        word_offset as usize * 2,
-                        self.general_registers[destination_register],
-                    );
-                }
-                _ => {}
+            if instruction_word & 0xffc0_0000 == 0x2900_0000 && instruction_word & 0x0020_0000 == 0
+            {
+                let slot_index = ((instruction_word >> 15) & 63) as usize;
+                *self.slots.get_mut(slot_index)? =
+                    Some((self.general_registers[destination_register], false));
+                *self.slots.get_mut(slot_index + 1)? =
+                    Some((self.general_registers[second_register], false));
+                return Some(());
+            } else if instruction_word & 0xffc0_0000 == 0xf900_0000 {
+                return self.write(
+                    word_offset as usize * 2,
+                    self.general_registers[destination_register],
+                );
             }
         }
-        match instruction_word & 0xffff_fc00 {
-            0x9e67_0000 => {
-                self.vector_registers[destination_register] =
-                    Some([self.general_registers[base_register], ZERO]);
-                return Some(());
-            }
-            0x4e18_1c00 => {
-                self.vector_registers[destination_register].as_mut()?[1] =
-                    self.general_registers[base_register];
-                return Some(());
-            }
-            _ => {}
+        if instruction_word & 0xffff_fc00 == 0x9e67_0000 {
+            self.vector_registers[destination_register] =
+                Some([self.general_registers[base_register], ZERO]);
+            return Some(());
+        } else if instruction_word & 0xffff_fc00 == 0x4e18_1c00 {
+            self.vector_registers[destination_register].as_mut()?[1] =
+                self.general_registers[base_register];
+            return Some(());
         }
         if destination_register == 31 {
             return None;

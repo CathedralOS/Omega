@@ -42,9 +42,9 @@ pub(crate) fn canonical_referenced_imports(
         .filter(|&(_, import)| symbols.is_valid(import.symbol_handle))
         .map(|(_, import)| import.symbol_handle.arena_index() as usize)
         .max();
-    // Dense map from symbol arena index to `requests` row (`usize::MAX` = absent).
+    // Dense map from symbol arena index to `requests` row (`u32::MAX` = absent).
     let mut row_by_slot = match max_valid_slot {
-        Some(max_slot) => vec![usize::MAX; max_slot + 1],
+        Some(max_slot) => vec![u32::MAX; max_slot + 1],
         None => Vec::new(),
     };
     let mut normalized_imports: Vec<(
@@ -62,13 +62,19 @@ pub(crate) fn canonical_referenced_imports(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
             })?;
         let slot = import.symbol_handle.arena_index() as usize;
-        if row_by_slot[slot] != usize::MAX {
+        if row_by_slot[slot] != u32::MAX {
             return Err(Diagnostic::error(
                 "ELF final image retains duplicate import rows for one symbol handle",
             )
             .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
         }
-        row_by_slot[slot] = row;
+        row_by_slot[slot] = u32::try_from(row)
+            .ok()
+            .filter(|&index| index != u32::MAX)
+            .ok_or_else(|| {
+                Diagnostic::error("ELF import row exceeds the u32 table")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+            })?;
         if symbol.kind != SymbolKind::Import
             || symbol.section != FinalImageSection::None
             || symbol.offset != 0
@@ -182,7 +188,7 @@ pub(crate) fn canonical_referenced_imports(
             let row = row_by_slot
                 .get(relocation.symbol_handle.arena_index() as usize)
                 .copied()
-                .filter(|&row| row != usize::MAX)
+                .filter(|&row| row != u32::MAX)
                 .ok_or_else(|| {
                     Diagnostic::error(format!(
                         "ELF relocation references import `{}` without one exact import row",
@@ -190,7 +196,7 @@ pub(crate) fn canonical_referenced_imports(
                     ))
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
                 })?;
-            requests[row].relocations.push(relocation.clone());
+            requests[row as usize].relocations.push(relocation.clone());
         }
     }
     requests.retain(|request| !request.relocations.is_empty());

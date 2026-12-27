@@ -57,7 +57,7 @@ image::rejection_carrier!(
 );
 
 pub fn emit_pe_shared_component(
-    image: FinalImage,
+    mut image: FinalImage,
     exports: Vec<PeComponentExport>,
 ) -> Result<PeSharedComponentImage, Box<PeSharedComponentEmissionError>> {
     if ![
@@ -72,13 +72,9 @@ pub fn emit_pe_shared_component(
             "shared component requires a Windows x86-64 or ARM64 PE container",
         ));
     }
-    match emit_pe(
-        image.clone(),
-        3,
-        PeImageKind::SharedComponent {
-            exports: exports.clone(),
-        },
-    ) {
+    match image.with_temporary_import_thunks(|image| {
+        emit_pe(image, 3, PeImageKind::SharedComponent { exports: &exports })
+    }) {
         Ok(output) => Ok(PeSharedComponentImage {
             image,
             exports,
@@ -144,7 +140,7 @@ image::rejection_carrier!(
 );
 
 pub fn emit_pe_foreign_shared_library(
-    image: FinalImage,
+    mut image: FinalImage,
     library_name: Vec<u8>,
     exports: Vec<SharedLibraryExport>,
 ) -> Result<PeForeignSharedLibraryImage, Box<PeForeignSharedLibraryEmissionError>> {
@@ -172,14 +168,16 @@ pub fn emit_pe_foreign_shared_library(
     if let Err(reason) = validate_shared_library_exports(&image, &exports, true) {
         return Err(foreign_failure(image, library_name, exports, reason));
     }
-    match emit_pe(
-        image.clone(),
-        3,
-        PeImageKind::ForeignSharedLibrary {
-            library_name: library_name.clone(),
-            exports: exports.clone(),
-        },
-    ) {
+    match image.with_temporary_import_thunks(|image| {
+        emit_pe(
+            image,
+            3,
+            PeImageKind::ForeignSharedLibrary {
+                library_name: &library_name,
+                exports: &exports,
+            },
+        )
+    }) {
         Ok(output) => Ok(PeForeignSharedLibraryImage {
             image,
             library_name,

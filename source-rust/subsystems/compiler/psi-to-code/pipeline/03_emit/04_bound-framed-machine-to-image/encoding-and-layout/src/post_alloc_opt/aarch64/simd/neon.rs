@@ -260,11 +260,12 @@ fn ends_lifetime(word: u32, temp_reg: u32) -> Option<bool> {
     let destination = word & REG;
     let source = (word >> 5) & REG;
     // FMOV Dd, Xn clears the high half. INS Vd.D[1], Xn preserves the low half.
-    match word & 0xffff_fc00 {
-        0x9e66_0000 | 0x4e18_3c00 => return (source == temp_reg).then_some(false),
-        0x9e67_0000 => return (destination == temp_reg).then_some(true),
-        0x4e18_1c00 => return (destination == temp_reg).then_some(false),
-        _ => {}
+    let transfer = word & 0xffff_fc00;
+    if matches!(transfer, 0x9e66_0000 | 0x4e18_3c00) {
+        return (source == temp_reg).then_some(false);
+    }
+    if matches!(transfer, 0x9e67_0000 | 0x4e18_1c00) {
+        return (destination == temp_reg).then_some(transfer == 0x9e67_0000);
     }
     if is_vec_shr_imm(word).is_some() || is_vec_shl_imm(word) {
         return if source == temp_reg {

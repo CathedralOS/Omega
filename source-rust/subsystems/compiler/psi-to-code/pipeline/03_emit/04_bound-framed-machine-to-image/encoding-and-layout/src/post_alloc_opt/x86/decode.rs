@@ -47,10 +47,10 @@ pub(in crate::post_alloc_opt) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
         && (m >> 6) == 3
     {
         let reg = (m & 7) | ((rex & 1) << 3);
-        match (m >> 3) & 7 {
-            2 => return DecodedInsn::pure(x86_gpr(reg), x86_gpr(reg), 1),
-            3 => return DecodedInsn::pure(x86_gpr(reg), x86_gpr(reg) | REG_FLAGS, 1),
-            _ => {}
+        let extension = (m >> 3) & 7;
+        if matches!(extension, 2 | 3) {
+            let flags = if extension == 3 { REG_FLAGS } else { 0 };
+            return DecodedInsn::pure(x86_gpr(reg), x86_gpr(reg) | flags, 1);
         }
     }
     // Baseline bit-scan sequence: `[REX]? 0x0f (0xbc|0xbd) modrm 0x75 skip [REX]? 0xb8+r imm32 ([REX]? 0x83 0xf0+r imm8)?`.

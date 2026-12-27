@@ -124,7 +124,11 @@ pub(crate) fn schedule_region_into(
                     {
                         dep_latency = Some(dep_latency.map_or(1, |current| current.max(1)));
                     }
-                    _ => {}
+                    (MemAccess::None, _)
+                    | (_, MemAccess::None)
+                    | (MemAccess::Load(_), MemAccess::Load(_))
+                    | (MemAccess::Load(_), MemAccess::Store(_))
+                    | (MemAccess::Store(_), MemAccess::Load(_) | MemAccess::Store(_)) => {}
                 }
                 modified_between |= second_insn.writes;
             }

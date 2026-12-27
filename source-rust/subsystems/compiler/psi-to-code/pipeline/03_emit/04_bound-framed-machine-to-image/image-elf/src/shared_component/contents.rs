@@ -2,8 +2,8 @@
 
 use diagnostics::Diagnostic;
 use image::{
-    FinalImage, FinalImageLayout, FinalImageSection, FinalImageSymbol, FinalImageSymbolHandle,
-    SharedLibraryExport, final_image_symbol_address, validate_shared_library_exports,
+    FinalImage, FinalImageLayout, FinalImageSection, FinalImageSymbolHandle, SharedLibraryExport,
+    final_image_symbol_address, validate_shared_library_exports,
 };
 use native_object::{RelocationKind, SymbolKind};
 use target::{Architecture, NativeTarget};
@@ -36,7 +36,7 @@ struct Section {
 pub(super) fn emit(
     image: &FinalImage,
     exports: &[ElfComponentExport],
-) -> Result<(Vec<u8>, Vec<u8>), Diagnostic> {
+) -> Result<(Vec<u8>, std::ops::Range<usize>), Diagnostic> {
     if exports.is_empty() {
         return Err(invalid("shared component has no selected exports"));
     }
@@ -103,7 +103,7 @@ pub(super) fn emit_foreign(
     image: &FinalImage,
     soname: &[u8],
     exports: &[SharedLibraryExport],
-) -> Result<(Vec<u8>, Vec<u8>), Diagnostic> {
+) -> Result<(Vec<u8>, std::ops::Range<usize>), Diagnostic> {
     if soname.is_empty() || soname.contains(&0) {
         return Err(invalid(
             "foreign shared library name must be non-empty and NUL-free",
@@ -127,7 +127,7 @@ fn emit_shared_entries(
     image: &FinalImage,
     soname: Option<&[u8]>,
     exports: &[(FinalImageSymbolHandle, &[u8])],
-) -> Result<(Vec<u8>, Vec<u8>), Diagnostic> {
+) -> Result<(Vec<u8>, std::ops::Range<usize>), Diagnostic> {
     let machine = if image.target == NativeTarget::linux_x64() {
         62
     } else if image.target == NativeTarget::linux_arm64() {
@@ -416,56 +416,6 @@ fn emit_shared_entries(
         data_address: data_offset as u64,
         bss_address: bss_offset as u64,
     };
-    let mut relocated = image.clone();
-    relocated.memory.text.resize(text_size, 0);
-    let mut import_remap: Vec<Option<(FinalImageSymbolHandle, FinalImageSymbolHandle)>> =
-        if imports.is_empty() {
-            Vec::new()
-        } else {
-            vec![None; relocated.symbol_table.symbols.len()]
-        };
-    for (index, import) in imports.iter().enumerate() {
-        let procedure = procedure_offset + index * 16;
-        let got = got_offset + (index + 3) * 8;
-        emit_procedure(
-            &mut relocated.memory.text[procedure..procedure + 16],
-            image.target.architecture,
-            text_offset + procedure,
-            got,
-        )?;
-        let symbol = relocated.symbol_table.symbols.insert(FinalImageSymbol {
-            name: format!("__omega_component_import_{index}").into(),
-            section: FinalImageSection::Text,
-            offset: procedure,
-            size: 16,
-            kind: SymbolKind::Function,
-        });
-        let slot = import.symbol_handle.arena_index() as usize;
-        if slot >= import_remap.len() {
-            import_remap.resize(slot + 1, None);
-        }
-        import_remap[slot] = Some((import.symbol_handle, symbol));
-    }
-    if !import_remap.is_empty() {
-        let updates: Vec<_> = relocated
-            .relocation_table
-            .relocations
-            .iter()
-            .filter_map(|(handle, row)| {
-                let (expected, replacement) =
-                    (*import_remap.get(row.symbol_handle.arena_index() as usize)?)?;
-                (expected == row.symbol_handle).then_some((handle, replacement))
-            })
-            .collect();
-        for (handle, replacement) in updates {
-            relocated
-                .relocation_table
-                .relocations
-                .get_mut(handle)
-                .symbol_handle = replacement;
-        }
-    }
-    image::apply_relocations(&mut relocated, &layout, "shared ELF component")?;
     // @Volatile: `SHARED_SECTION_NAME_OFFSETS` below indexes directly into this NUL-delimited byte string.
     const SHARED_SECTION_NAMES: &[u8] = b"\0.text\0.data\0.bss\0.dynstr\0.dynsym\0.hash\0.gnu.version\0.gnu.version_r\0.rela.plt\0.got.plt\0.dynamic\0.rela.dyn\0.shstrtab\0";
     let predicted_shstrtab_end = initialized_end
@@ -480,9 +430,49 @@ fn emit_shared_entries(
     }
     output.resize(initialized_end, 0);
     put64(&mut output, got_offset, dynamic_offset as u64);
-    output[text_offset..text_offset + text_size].copy_from_slice(&relocated.memory.text);
-    output[data_offset..data_offset + relocated.memory.data.len()]
-        .copy_from_slice(&relocated.memory.data);
+    let text = text_offset..text_offset + text_size;
+    output[text_offset..text_offset + image.memory.text.len()].copy_from_slice(&image.memory.text);
+    output[data_offset..data_offset + image.memory.data.len()].copy_from_slice(&image.memory.data);
+
+    // Store the procedure ordinal, not a synthetic symbol and a rewritten relocation.
+    let slots = imports
+        .iter()
+        .map(|import| import.symbol_handle.arena_index() as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut procedures = vec![u32::MAX; slots];
+    for (index, import) in imports.iter().enumerate() {
+        let procedure = text_offset + procedure_offset + index * 16;
+        let got = got_offset + (index + 3) * 8;
+        emit_procedure(
+            &mut output[procedure..procedure + 16],
+            image.target.architecture,
+            procedure,
+            got,
+        )?;
+        procedures[import.symbol_handle.arena_index() as usize] =
+            u32::try_from(index).map_err(|_| invalid("procedure ordinal overflow"))?;
+    }
+    image::relocate_sections(
+        &mut output,
+        image,
+        &layout,
+        text_offset,
+        data_offset,
+        "shared ELF component",
+        |handle| {
+            if let Some(&ordinal) = procedures.get(handle.arena_index() as usize)
+                && let Some(import) = imports.get(ordinal as usize)
+                && import.symbol_handle == handle
+            {
+                image::ImportTarget::Procedure(
+                    (text_offset + procedure_offset + ordinal as usize * 16) as u64,
+                )
+            } else {
+                image::ImportTarget::Local
+            }
+        },
+    )?;
     for symbol in &mut tables.dynsym {
         if symbol.section_index == 1 {
             symbol.value = symbol
@@ -508,9 +498,8 @@ fn emit_shared_entries(
     };
     for (index, reloc) in data_relatives.iter().enumerate() {
         let entry_offset = rela_dyn_offset + index * 24;
-        let target_address =
-            final_image_symbol_address(&relocated, reloc.symbol_handle, &layout)
-                .ok_or_else(|| invalid("component relative relocation target symbol missing"))?;
+        let target_address = final_image_symbol_address(image, reloc.symbol_handle, &layout)
+            .ok_or_else(|| invalid("component relative relocation target symbol missing"))?;
         let addend = target_address
             .checked_add_signed(reloc.addend)
             .ok_or_else(|| invalid("component relative relocation addend overflows"))?;
@@ -650,7 +639,7 @@ fn emit_shared_entries(
             return Err(invalid("component export escaped its load segment"));
         }
     }
-    Ok((output, relocated.memory.text))
+    Ok((output, text))
 }
 
 fn invalid(reason: &str) -> Diagnostic {

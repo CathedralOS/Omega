@@ -113,14 +113,14 @@ pub fn emit_macho_program(
 
 /// Finalize the stack request and emit a Mach-O executable for `platform`.
 pub fn emit_macho_program_for_platform(
-    image: FinalImage,
+    mut image: FinalImage,
     identifier: Option<&str>,
     stack_size: u64,
     platform: target::MachoPlatform,
 ) -> Result<ExecutableImageOutput, Diagnostic> {
     let isa = isa::macho_isa_for(image.target)?;
     emit_macho_container_contents(
-        image,
+        &mut image,
         identifier.unwrap_or(OMEGA_EXECUTABLE_LEAF),
         isa,
         platform,
@@ -341,7 +341,7 @@ fn write_macho_symtab_into(
 }
 
 fn emit_macho_container_contents(
-    mut image: FinalImage,
+    image: &mut FinalImage,
     code_signature_identifier: &str,
     isa: MachoIsa,
     platform: target::MachoPlatform,
@@ -384,12 +384,12 @@ fn emit_macho_container_contents(
         ))
         .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
     }
-    let imports = install_import_thunks(&mut image, isa, platform)?;
+    let imports = install_import_thunks(image, isa, platform)?;
     let import_thunks = imports.thunks;
     let dylibs = imports.dylibs;
-    let data_segment = file_layout::plan::macho_data_segment_index(&image, identity.is_some());
+    let data_segment = file_layout::plan::macho_data_segment_index(image, identity.is_some());
     let segment = data_segment.unwrap_or(0);
-    let rebase_info = macho_rebase_info_for_segment(&image, segment)?;
+    let rebase_info = macho_rebase_info_for_segment(image, segment)?;
     let mut dyld_bytes =
         Vec::with_capacity(rebase_info.encoded_capacity() + bind_info_size(&import_thunks) + 16);
     rebase_info.write_to(&mut dyld_bytes);
@@ -417,7 +417,7 @@ fn emit_macho_container_contents(
         ..Default::default()
     };
     let mut plan = file_layout::plan::plan_macho_container(
-        &image,
+        image,
         linkedit,
         &dylibs,
         code_signature_identifier,
@@ -425,9 +425,9 @@ fn emit_macho_container_contents(
         identity,
     )?;
     let export_bytes =
-        shared_component::export_trie(&image, exports, plan.text_offset, plan.data_offset)?;
+        shared_component::export_trie(image, exports, plan.text_offset, plan.data_offset)?;
     let (symtab_len, strtab_len, nsyms) = if identity.is_none() {
-        measure_macho_symtab(&image)?
+        measure_macho_symtab(image)?
     } else {
         (0, 0, 0)
     };
@@ -439,7 +439,7 @@ fn emit_macho_container_contents(
         let text_offset = plan.text_offset;
         let data_offset = plan.data_offset;
         plan = file_layout::plan::plan_macho_container(
-            &image,
+            image,
             file_layout::plan::MachoLinkeditSizes {
                 export_size: export_bytes.len(),
                 symtab_size: symtab_len,
@@ -462,7 +462,7 @@ fn emit_macho_container_contents(
         }
     }
     let entry_offset = if identity.is_none() {
-        let entry_symbol = image::final_image_entry_symbol(&image, "Mach-O")?;
+        let entry_symbol = image::final_image_entry_symbol(image, "Mach-O")?;
         let entry_align = isa.entry_alignment() as usize;
         if !entry_symbol.offset.is_multiple_of(entry_align) {
             return Err(macho_emission_error(format!(
@@ -491,14 +491,13 @@ fn emit_macho_container_contents(
     };
     let layout = plan.final_image_layout();
 
-    patch_import_thunks(&mut image, &layout, &import_thunks)?;
+    patch_import_thunks(image, &layout, &import_thunks)?;
 
     let file_size = plan
         .code_signature_offset
         .checked_add(plan.code_signature_size)
         .ok_or_else(|| macho_emission_error("Mach-O output file size overflows usize"))?;
-    let mut output =
-        OutputBuffer::with_capacity(file_size, image.relocation_table.relocations.len());
+    let mut output = OutputBuffer::with_exact_capacity(file_size);
     if identity.is_some() {
         write_macho_dylib_header(&mut output, plan.command_count, plan.sizeofcmds, isa)?;
     } else {
@@ -585,17 +584,11 @@ fn emit_macho_container_contents(
         output.pad_to(plan.data_offset);
         output.write_bytes(&image.memory.data);
     }
-    output.record_final_image_relocations(
-        &image,
+    output.relocate(
+        image,
         &layout,
         text.start,
         data.start,
-        "Mach-O direct executable",
-    )?;
-    output.apply_fixups(
-        image.target.architecture,
-        [0, text.start, data.start],
-        [0, layout.text_address, layout.data_address],
         "Mach-O direct executable",
     )?;
     let relocated_data: &[u8] = if plan.has_data_segment {
@@ -604,9 +597,9 @@ fn emit_macho_container_contents(
         &[]
     };
     let rebase_pointers =
-        rebase_info.validate_patched_preferred_pointers_in_data(&image, relocated_data, &layout)?;
+        rebase_info.validate_patched_preferred_pointers_in_data(image, relocated_data, &layout)?;
     validate_import_thunk_footprints_in_bytes(
-        &image,
+        image,
         &output.as_bytes()[text.clone()],
         &import_thunks,
     )?;
@@ -619,7 +612,7 @@ fn emit_macho_container_contents(
     if nsyms > 0 {
         write_macho_symtab_into(
             &mut output,
-            &image,
+            image,
             &layout,
             plan.symtab_offset,
             plan.strtab_offset,
@@ -700,7 +693,7 @@ fn emit_macho_container_contents(
         if identity.is_some() {
             shared_component::validate_export_trie(
                 container_bytes,
-                &image,
+                image,
                 exports,
                 plan.text_offset,
                 plan.data_offset,
