@@ -1,3 +1,4 @@
+use {psi_packed_tables}/columns.omg;
 use codec_test.omg as fixtures330;
 // End-to-end positive and negative-twin tests for `module_psi_report.omg`:
 // 1. Populated non-scalar v4 published artifact -> exact byte-for-byte
@@ -1093,6 +1094,80 @@ machine verify_populated_report(
     verify_populated_report_with_header(actual, fingerprint, false, ReportFixture::Populated);
 }
 
+// Malformed rows cannot pass the column writer. Locate the field by comparing
+// two valid variants, change just that byte, then repack the six columns.
+machine malformed_report(
+    output: @mutable [u8],
+    first: ReportFixture,
+    second: ReportFixture,
+    invalid: u8
+) -> u64
+    ensures result <= 4096
+    crashes? Trap
+{
+    mutable page: |prefix|::PageScratch;
+    mutable left: [u8; 4096];
+    mutable right: [u8; 4096];
+    let layout: |columns|::Columns = expand(first, @mutable left[..], @mutable page);
+    let other: |columns|::Columns = expand(second, @mutable right[..], @mutable page);
+    let declarations: u64 = layout.declarations;
+    let proofs: u64 = layout.proofs;
+    let machines: u64 = layout.machines;
+    let blocks: u64 = layout.blocks;
+    let operations: u64 = layout.operations;
+    let end: u64 = layout.end;
+    require_ok(layout.ok && other.ok && end == other.end && end <= left.length);
+    require_ok(declarations < proofs && proofs < machines && machines < blocks && blocks < operations && operations < end);
+    require_ok(replace_one(@mutable left[..end], @right[..end], invalid, 0, false));
+    let written: u64 = |columns|::write(
+        @left[..declarations],
+        @left[declarations..proofs],
+        @left[proofs..machines],
+        @left[machines..blocks],
+        @left[blocks..operations],
+        @left[operations..end],
+        output,
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
+    );
+    require_ok(written > 0 && written <= 4096);
+    written
+
+    machine expand(
+        fixture: ReportFixture,
+        rows: @mutable [u8],
+        page: @mutable |prefix|::PageScratch
+    ) -> |columns|::Columns
+        crashes? Trap
+    {
+        mutable packed: [u8; 4096];
+        let length: u64 = build_report_semantic(@mutable packed[..], fixture);
+        |columns|::read(@packed[..length], rows, @mutable page.dictionary[..], @mutable page.model[..], @mutable page.stream[..])
+    }
+
+    machine replace_one(
+        left: @mutable [u8],
+        right: @[u8],
+        invalid: u8,
+        index: u64,
+        changed: bool8
+    ) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index
+    {
+        transition {
+            index == left.length -> changed,
+            left[index] == right[index] -> replace_one(left, right, invalid, index + 1, changed),
+            changed || left[index] == invalid || right[index] == invalid -> false,
+            _ -> {
+                left[index] = invalid;
+                replace_one(left, right, invalid, index + 1, true)
+            }
+        }
+    }
+}
+
 machine check_operation_report(
     bufs: @mutable ModuleReportTestBufs,
     fixture: ReportFixture,
@@ -1100,7 +1175,28 @@ machine check_operation_report(
 )
     crashes? Trap
 {
-    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], fixture);
+    let sem_len: u64 = match valid {
+        true -> build_report_semantic(@mutable bufs.semantic[..], fixture),
+        false ->
+            match fixture {
+                ReportFixture::Membership { variant } -> {
+                    require_ok(variant == 0);
+                    malformed_report(@mutable bufs.semantic[..], ReportFixture::Membership { variant: 5 }, ReportFixture::Membership { variant: 6 }, 0)
+                },
+                ReportFixture::Trapping { primitive } ->
+                    malformed_report(@mutable bufs.semantic[..], ReportFixture::Trapping { primitive: 6 }, ReportFixture::Trapping { primitive: 7 }, primitive),
+                ReportFixture::Crash { cause } ->
+                    malformed_report(
+                        @mutable bufs.semantic[..],
+                        ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_TRAP },
+                        ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_ABORT },
+                        cause
+                    ),
+                _ -> {
+                    crash Trap;
+                }
+            }
+    };
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
     let artifact: @[u8] = @bufs.artifact[0..art_len];
     let limits: |cm|::PsiLoadLimits = |cm|::default_load_limits();

@@ -1087,17 +1087,48 @@ public machine test_module_inspection_non_scalar_populated(
 
 // Both seals have valid fingerprints and claim machine 1, obligation 101.
 // Only the first goal actually names the right operand in that operation.
-public machine test_integer_seal_must_match_the_site(
+public machine test_integer_seal_matches_divide_site(
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
     crashes? Trap
 {
-    check(bufs, |op|::OP_EXACT_INTEGER_DIVIDE);
-    check(bufs, |op|::OP_EXACT_INTEGER_ADD);
-    check(bufs, |op|::OP_EXACT_INTEGER_SHIFT_LEFT);
-    check(bufs, |op|::OP_EXACT_INTEGER_SHIFT_RIGHT);
+    check_integer_site(bufs, |op|::OP_EXACT_INTEGER_DIVIDE);
+}
 
+public machine test_integer_seal_matches_add_site(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    check_integer_site(bufs, |op|::OP_EXACT_INTEGER_ADD);
+}
+
+public machine test_integer_seal_matches_shift_left_site(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    check_integer_site(bufs, |op|::OP_EXACT_INTEGER_SHIFT_LEFT);
+}
+
+public machine test_integer_seal_matches_shift_right_site(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    check_integer_site(bufs, |op|::OP_EXACT_INTEGER_SHIFT_RIGHT);
+}
+
+public machine test_truth_seal_requires_the_exact_input_declaration(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
     // An identity cast and a u5 count on u32 both have the Truth
     // goal. Change only the input declaration and the seal no longer fits.
     let truth: EvidenceSpec = EvidenceSpec {
@@ -1124,80 +1155,80 @@ public machine test_integer_seal_must_match_the_site(
     expect_declaration(bufs, spec, truth, true);
     spec.safety_tag = |op|::OP_EXACT_INTEGER_SHIFT_LEFT;
     expect_declaration(bufs, spec, truth, false);
+}
 
-    machine check(
-        bufs: @mutable ModuleInspectionTestBufs,
-        operation: u8
-    )
-        crashes? Trap
-    {
-        mutable spec: SemanticBuildSpec = SemanticBuildSpec {
-            entry_machine_id: 1,
-            safety_op_count: 1,
-            safety_tag: operation,
-            parameter_sign: 2,
-            ..
-        };
-        let sem_len: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], spec);
-        require_ok(sem_len <= bufs.semantic.length);
-        mutable ev: EvidenceSpec = EvidenceSpec {
-            has_evidence: true,
-            seal_count: 1,
-            owner0: 1,
-            obligation0: 101,
-            integer_op: operation,
-            integer_rhs: 3,
-            ..
-        };
-        let valid: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
-        require_ok(valid <= bufs.artifact.length);
-        require_ok(inspect_default(bufs, valid) in |mi|::ModuleInspection::Module);
-        ev.integer_rhs = 2;
-        let other: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
-        // The packed length can change with the sealed operand.
-        require_ok(other > 0 && other <= bufs.artifact.length);
-        require_ok(is_record_refusal(inspect_default(bufs, other), REFUSAL_INVALID_EVIDENCE));
-        mutable dummy_machines: [|si|::MachineSummary; 4];
-        match |si|::read_with_arguments(
-                @bufs.artifact[..other],
-                |cm|::default_load_limits(),
-                @mutable dummy_machines[..],
-                @mutable bufs.scalar_params[..],
-                @mutable bufs.scalar_ops[..],
-                @mutable bufs.scalar_arguments[..]
-            ) {
-            |si|::Inspection::RecordRefusal { reason } -> require_ok(reason in |records|::InspectionRecords::InvalidEvidence),
-            _ -> require_ok(false)
-        };
-        // Hold the seal, operation, IDs and result type fixed. The left
-        // operand must have exactly one u32 declaration in this machine.
-        ev.integer_rhs = 3;
-        spec.parameter_sign = 1;
-        expect_declaration(bufs, spec, ev, false);
-        spec.parameter_sign = 0;
-        expect_declaration(bufs, spec, ev, false);
-        spec.block_parameter = true;
-        expect_declaration(bufs, spec, ev, true);
-        spec.parameter_sign = 2;
-        expect_declaration(bufs, spec, ev, false);
-    }
+machine check_integer_site(
+    bufs: @mutable ModuleInspectionTestBufs,
+    operation: u8
+)
+    crashes? Trap
+{
+    mutable spec: SemanticBuildSpec = SemanticBuildSpec {
+        entry_machine_id: 1,
+        safety_op_count: 1,
+        safety_tag: operation,
+        parameter_sign: 2,
+        ..
+    };
+    let sem_len: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], spec);
+    require_ok(sem_len <= bufs.semantic.length);
+    mutable ev: EvidenceSpec = EvidenceSpec {
+        has_evidence: true,
+        seal_count: 1,
+        owner0: 1,
+        obligation0: 101,
+        integer_op: operation,
+        integer_rhs: 3,
+        ..
+    };
+    let valid: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
+    require_ok(valid <= bufs.artifact.length);
+    require_ok(inspect_default(bufs, valid) in |mi|::ModuleInspection::Module);
+    ev.integer_rhs = 2;
+    let other: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
+    // The packed length can change with the sealed operand.
+    require_ok(other > 0 && other <= bufs.artifact.length);
+    require_ok(is_record_refusal(inspect_default(bufs, other), REFUSAL_INVALID_EVIDENCE));
+    mutable dummy_machines: [|si|::MachineSummary; 4];
+    match |si|::read_with_arguments(
+            @bufs.artifact[..other],
+            |cm|::default_load_limits(),
+            @mutable dummy_machines[..],
+            @mutable bufs.scalar_params[..],
+            @mutable bufs.scalar_ops[..],
+            @mutable bufs.scalar_arguments[..]
+        ) {
+        |si|::Inspection::RecordRefusal { reason } -> require_ok(reason in |records|::InspectionRecords::InvalidEvidence),
+        _ -> require_ok(false)
+    };
+    // Hold the seal, operation, IDs and result type fixed. The left
+    // operand must have exactly one u32 declaration in this machine.
+    ev.integer_rhs = 3;
+    spec.parameter_sign = 1;
+    expect_declaration(bufs, spec, ev, false);
+    spec.parameter_sign = 0;
+    expect_declaration(bufs, spec, ev, false);
+    spec.block_parameter = true;
+    expect_declaration(bufs, spec, ev, true);
+    spec.parameter_sign = 2;
+    expect_declaration(bufs, spec, ev, false);
+}
 
-    machine expect_declaration(
-        bufs: @mutable ModuleInspectionTestBufs,
-        spec: SemanticBuildSpec,
-        evidence: EvidenceSpec,
-        valid: bool8
-    )
-        crashes? Trap
-    {
-        let length: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], spec);
-        require_ok(length <= bufs.semantic.length);
-        let size: u64 = wrap_artifact(bufs, length, false, true, true, evidence);
-        require_ok(size <= bufs.artifact.length);
-        transition valid {
-            true -> require_ok(inspect_default(bufs, size) in |mi|::ModuleInspection::Module),
-            false -> require_ok(is_record_refusal(inspect_default(bufs, size), REFUSAL_INVALID_EVIDENCE))
-        }
+machine expect_declaration(
+    bufs: @mutable ModuleInspectionTestBufs,
+    spec: SemanticBuildSpec,
+    evidence: EvidenceSpec,
+    valid: bool8
+)
+    crashes? Trap
+{
+    let length: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], spec);
+    require_ok(length <= bufs.semantic.length);
+    let size: u64 = wrap_artifact(bufs, length, false, true, true, evidence);
+    require_ok(size <= bufs.artifact.length);
+    transition valid {
+        true -> require_ok(inspect_default(bufs, size) in |mi|::ModuleInspection::Module),
+        false -> require_ok(is_record_refusal(inspect_default(bufs, size), REFUSAL_INVALID_EVIDENCE))
     }
 }
 
