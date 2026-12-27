@@ -291,3 +291,67 @@ test('keeps ? attached on effect clauses and aligns satisfies/crashes?/blocks? c
   assert.equal(formatDocument(input), expected);
   assert.equal(formatDocument(expected), expected);
 });
+
+test('preserves move spacing and indents multiline access and stack clauses', () => {
+  const input = [
+    'public data Handle [linear]',
+    'access',
+    'HandlePolicy;',
+    '',
+    'public machine transfer(erased count: u64, handle: Handle) -> Handle',
+    'stack 1024 bytes',
+    'reaches none',
+    '{',
+    'let next: Handle = move (handle);',
+    'move next',
+    '}',
+  ].join('\n');
+
+  const expected = [
+    'public data Handle [linear]',
+    '    access',
+    '        HandlePolicy;',
+    '',
+    'public machine transfer(erased count: u64, handle: Handle) -> Handle',
+    '    stack 1024 bytes',
+    '    reaches none',
+    '{',
+    '    let next: Handle = move (handle);',
+    '    move next',
+    '}',
+    '',
+  ].join('\n');
+
+  assert.equal(formatDocument(input), expected);
+  assert.equal(formatDocument(expected), expected);
+});
+
+test('TextMate grammar is valid JSON with working contextual keyword rules', () => {
+  const grammarPath = path.resolve(__dirname, '../syntaxes/omega.tmLanguage.json');
+  const grammar = JSON.parse(fs.readFileSync(grammarPath, 'utf8'));
+  const patterns = [];
+  const collect = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.match === 'string') patterns.push(node.match);
+    if (typeof node.begin === 'string') patterns.push(node.begin);
+    if (typeof node.end === 'string') patterns.push(node.end);
+    for (const value of Object.values(node)) collect(value);
+  };
+  collect(grammar);
+  for (const source of patterns) {
+    assert.doesNotThrow(() => new RegExp(source), `invalid regex in grammar: ${source}`);
+  }
+  const control = new RegExp(grammar.repository.keywords.patterns.find((p) => p.name === 'keyword.control.omega').match);
+  assert.ok(control.test('move handle'));
+  assert.ok(control.test('move (handle)'));
+  assert.ok(!control.test('move(handle)'));
+  const contract = new RegExp(grammar.repository.keywords.patterns.find((p) => p.name === 'keyword.other.contract.omega').match);
+  assert.ok(contract.test('access Policy'));
+  assert.ok(!contract.test('access: u64'));
+  const stackRule = new RegExp(grammar.repository['clause-values'].patterns[1].match);
+  assert.ok(stackRule.test('stack 1024 bytes'));
+  assert.ok(!stackRule.test('let stack: u64 = bytes;'));
+  const utf16Rule = new RegExp(grammar.repository.keywords.patterns.find((p) => p.match && p.match.includes('utf16')).match);
+  assert.ok(utf16Rule.test('utf16 "hello"'));
+  assert.ok(!utf16Rule.test('|utf16|::to_utf8'));
+});

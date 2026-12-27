@@ -123,13 +123,15 @@ test('no reference inside comments, strings, keywords or lifetimes', () => {
   assert.equal(at('plan.sta$te').identifier.name, 'state');
 });
 
-test('local bindings: let, parameter and generic parameter', () => {
+test('local bindings: let, mutable, parameter and generic parameter', () => {
   const source = (body) => [
     'machine view_from_profile<View, const Bound: u64>(main: @mutable Main, length: u64) -> u64 {',
     '    let base: address = main.base;',
+    '    mutable cursor: u64 = 0u64;',
     '    if length > 0 {',
     '        let inner: u64 = 1;',
     '    }',
+    '    touch(@mutable cursor);',
     `    ${body}`,
     '}',
   ].join('\n');
@@ -139,6 +141,7 @@ test('local bindings: let, parameter and generic parameter', () => {
     return offset < 0 ? null : text.slice(offset, offset + identifier.name.length) + '@' + text.slice(0, offset).split('\n').length;
   };
   assert.equal(find('return ba$se;'), 'base@2');
+  assert.equal(find('return cur$sor;'), 'cursor@3');
   assert.equal(find('return len$gth;'), 'length@1');
   assert.equal(find('return ma$in.base;'), 'main@1');
   assert.equal(find('let v: Vi$ew = x;'), 'View@1');

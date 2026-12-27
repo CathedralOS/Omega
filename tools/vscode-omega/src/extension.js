@@ -176,6 +176,15 @@ async function dependencyRoots(packageRoot, libraryRoot, name) {
   }
 
   const roots = [];
+  const seen = new Set();
+  const addRoot = (uri) => {
+    const key = uri.toString();
+    if (!seen.has(key)) {
+      seen.add(key);
+      roots.push(uri);
+    }
+  };
+  const namedDescriptions = new Map();
   for (const match of build.matchAll(/\bSource::Path\s*\{\s*location\s*:\s*"([^"]+)"/g)) {
     const location = match[1];
     const root = vscode.Uri.joinPath(packageRoot, location);
@@ -187,11 +196,23 @@ async function dependencyRoots(packageRoot, libraryRoot, name) {
     } catch {
       // A source tree can use its directory name without an explicit package Build.
     }
-    if (packageName === name) roots.push(root);
+    if (packageName === name) addRoot(root);
+    const statement = build.slice(Math.max(0, match.index - 240), match.index);
+    const binding = /(?:^|[;{}])\s*(?:let\s+)?mutable\s+([A-Za-z_][A-Za-z_0-9]*)\b[^;{}]*=\s*[^;{}]*$/.exec(statement);
+    if (binding) namedDescriptions.set(binding[1], root);
   }
   if (libraryRoot) {
     for (const match of build.matchAll(/\bSource::Bundled\s*\{\s*name\s*:\s*"([^"]+)"/g)) {
-      if (match[1] === name) roots.push(vscode.Uri.joinPath(libraryRoot, name));
+      const root = vscode.Uri.joinPath(libraryRoot, match[1]);
+      if (match[1] === name) addRoot(root);
+      const statement = build.slice(Math.max(0, match.index - 240), match.index);
+      const binding = /(?:^|[;{}])\s*(?:let\s+)?mutable\s+([A-Za-z_][A-Za-z_0-9]*)\b[^;{}]*=\s*[^;{}]*$/.exec(statement);
+      if (binding) namedDescriptions.set(binding[1], root);
+    }
+  }
+  for (const match of build.matchAll(/\bwith_alias\s*\(\s*@mutable\s+([A-Za-z_][A-Za-z_0-9]*)\s*,\s*"([^"]+)"\s*\)/g)) {
+    if (match[2] === name && namedDescriptions.has(match[1])) {
+      addRoot(namedDescriptions.get(match[1]));
     }
   }
   return roots;
