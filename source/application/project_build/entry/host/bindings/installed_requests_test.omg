@@ -979,14 +979,9 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     // Empty name refused.
     buffers.vm.waiting.serial = 3;
     buffers.vm.waiting.call.serial = 3;
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 1);
-            tmp_v.len = 0;
-            |fixtures|::set_tmp_place(@mutable buffers.vm, 1, tmp_v);
-        },
-        false -> {}
-    };
+    mutable tmp_v_1: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 1);
+    tmp_v_1.len = 0;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 1, tmp_v_1);
     |fixtures|::check(|dependencies|::filesystem_require(
         @mutable buffers.session.host,
         @mutable buffers.session_buffers.host_bufs,

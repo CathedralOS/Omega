@@ -209,17 +209,9 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
         @mutable buffers.vm
     );
     buffers.vm.waiting.call.aggregate = false;
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-
-            tmp_v.root_id = 42;
-
-            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_1: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    tmp_v_1.root_id = 42;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_1);
     refused(
         @mutable host,
         @mutable buffers.session_buffers.host_bufs,
@@ -227,28 +219,12 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
         @mutable buffers.session_buffers.host_deps,
         @mutable buffers.vm
     );
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-
-            tmp_v.root_id = 41;
-
-            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-
-            tmp_v.path.len = 1;
-
-            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_2: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    tmp_v_2.root_id = 41;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_2);
+    mutable tmp_v_3: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    tmp_v_3.path.len = 1;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_3);
     refused(
         @mutable host,
         @mutable buffers.session_buffers.host_bufs,
@@ -256,17 +232,9 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
         @mutable buffers.session_buffers.host_deps,
         @mutable buffers.vm
     );
-    match true {
-        true -> {
-            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
-
-            tmp_v.path.len = 0;
-
-            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_4: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+    tmp_v_4.path.len = 0;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v_4);
     buffers.vm.waiting.summary.identity.program_fingerprint[31] = 1;
     refused(
         @mutable host,
@@ -305,17 +273,9 @@ public machine test_unused_ticket_revokes_dependency_registration(
     );
     host.registrations.count = 1;
     host.used = 4;
-    match true {
-        true -> {
-            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(@buffers.vm, 0);
-
-            tmp_v.hi = 1;
-
-            |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, tmp_v);
-        },
-
-        false -> {}
-    };
+    mutable tmp_v_5: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(@buffers.vm, 0);
+    tmp_v_5.hi = 1;
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, tmp_v_5);
     refused(
         @mutable host,
         @mutable buffers.session_buffers.host_bufs,

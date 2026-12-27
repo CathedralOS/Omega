@@ -230,20 +230,15 @@ public machine capture(
                     _ -> {
                         let next_pos: u64 = table_bufs.names.length;
                         let services_mut: @mutable [Service] = |db|::as_mut_slice::<Service>(@mutable table_bufs.services);
-                        transition slot >= services_mut.length {
-                            true -> Capture::Capacity,
-                            false -> {
-                                services_mut[slot] = Service {
-                                    identity: match index < identities.length {
-                                        true -> Identity::Reflected,
-                                        false -> Identity::Deferred
-                                    },
-                                    name: |views|::FieldSpan { offset: position, length: name.len },
-                                    ..
-                                };
-                                copy_names(table, table_bufs, host, identities, deferred, names, first, next_pos, count, index + 1)
-                            }
-                        }
+                        services_mut[slot] = Service {
+                            identity: match index < identities.length {
+                                true -> Identity::Reflected,
+                                false -> Identity::Deferred
+                            },
+                            name: |views|::FieldSpan { offset: position, length: name.len },
+                            ..
+                        };
+                        copy_names(table, table_bufs, host, identities, deferred, names, first, next_pos, count, index + 1)
                     }
                 }
             }
