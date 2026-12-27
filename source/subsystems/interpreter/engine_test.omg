@@ -6631,8 +6631,8 @@ public machine test_store_payload_respects_the_destination_window(
     require_ok(!|st|::store_payload(@mutable bufs.vm, 2, root, 1, left, false));
     require_ok(|st|::store_payload(@mutable bufs.vm, 1, left, 3, root, false));
     require_ok(|st|::byte_field_get(@bufs.vm, 3, root).found);
-    mutable full: |st|::PathKey = root;
-    full.len = 8;
+    let full: |st|::PathKey = append_field_chain(root, |st|::MAX_PATH_DEPTH, 1);
+    require_ok(|st|::path_is_valid(@full) && full.len as u64 == |st|::MAX_PATH_DEPTH);
     require_ok(!|st|::store_payload(@mutable bufs.vm, 1, root, 4, full, false));
     require_ok(!|st|::cell_get(@bufs.vm, 4, full).found);
     require_ok(|dyn|::ensure_len_zeroed_in_place::<|st|::ByteFieldCell>(@mutable bufs.vm.byte_fields, |st|::MAX_BYTE_FIELDS));
