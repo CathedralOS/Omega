@@ -2190,11 +2190,17 @@ machine close_specialized_types(
             true -> {},
             false -> {
                 let kind: u8 = |rside|::symbol_kind_get(resolved, id - 1u64);
-                match {
-                    kind == |rside|::KIND_FIELD -> retain_field(resolved, typed, receiver, cursor),
-                    kind == |rside|::KIND_VARIANT ->
-                        retain_variant_fields_chain(resolved, typed, receiver, |rside|::first_child_symbol(resolved, cursor), |rside|::MAX_SYMBOLS),
-                    _ -> {}
+                match kind == |rside|::KIND_FIELD {
+                    true -> retain_field(resolved, typed, receiver, cursor),
+                    false ->
+                        match kind == |rside|::KIND_VARIANT {
+                            true -> retain_variant_fields_chain(resolved, typed, receiver, |rside|::first_child_symbol(resolved, cursor), |rside|::MAX_SYMBOLS),
+                            false ->
+                                match kind == 23u8 || kind > |rside|::KIND_REQUIREMENT_SELECTION {
+                                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, cursor, receiver),
+                                    false -> {}
+                                }
+                        }
                 };
                 retain_owner_fields_chain(resolved, typed, receiver, |rside|::next_sibling_symbol(resolved, cursor), fuel - 1u64)
             }

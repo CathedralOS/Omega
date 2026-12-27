@@ -48,45 +48,54 @@ machine check_pattern(
                             // integer scrutinee lands at the policy carrier if it fits in range.
                             let policy_int_literal: bool8 = actual == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, subject) == |tside|::TY_KIND_POLICY_INTEGER
                                 && |domains|::policy_operand(tables, value, actual, subject, typed) != actual;
-                            match {
-                                policy_int_literal -> {},
-                                terminal && !|tside|::types_compatible(@typed.pool, subject, actual) -> {
-                                    // A transition compares a saved value. Unlike a match
-                                    // destination this can compare distinct fixed widths.
-                                    let equality: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
-                                        left: original,
-                                        right: value,
-                                        operator: |exprs|::BinaryOperator::Equal,
-                                        policy: |numeric|::ARITH_EXACT,
-                                        ..
-                                    };
-                                    _ = |ops|::comparison(
-                                        tables,
-                                        resolved,
-                                        parameters,
-                                        subject,
-                                        actual,
-                                        equality,
-                                        false,
-                                        false,
-                                        |queries|::expr_span_start(tables, value),
-                                        |queries|::expr_span_end(tables, value),
-                                        typed
-                                    );
-                                },
-                                !terminal && !|tside|::types_compatible(@typed.pool, subject, actual) ->
-                                    |tside|::record_refusal(
-                                        typed,
-                                        |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                                        |queries|::expr_span_start(tables, value),
-                                        |queries|::expr_span_end(tables, value),
-                                        subject,
-                                        actual
-                                    ),
-                                slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT) -> {
-                                    |tside|::expr_types_set(typed, slot, subject);
-                                },
-                                _ -> {}
+                            match policy_int_literal {
+                                true -> {},
+                                false ->
+                                    match |tside|::types_compatible(@typed.pool, subject, actual) {
+                                        false ->
+                                            match terminal {
+                                                true -> {
+                                                    // A transition compares a saved value. Unlike a match
+                                                    // destination this can compare distinct fixed widths.
+                                                    let equality: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+                                                        left: original,
+                                                        right: value,
+                                                        operator: |exprs|::BinaryOperator::Equal,
+                                                        policy: |numeric|::ARITH_EXACT,
+                                                        ..
+                                                    };
+                                                    _ = |ops|::comparison(
+                                                        tables,
+                                                        resolved,
+                                                        parameters,
+                                                        subject,
+                                                        actual,
+                                                        equality,
+                                                        false,
+                                                        false,
+                                                        |queries|::expr_span_start(tables, value),
+                                                        |queries|::expr_span_end(tables, value),
+                                                        typed
+                                                    );
+                                                },
+                                                false ->
+                                                    |tside|::record_refusal(
+                                                        typed,
+                                                        |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                                        |queries|::expr_span_start(tables, value),
+                                                        |queries|::expr_span_end(tables, value),
+                                                        subject,
+                                                        actual
+                                                    )
+                                            },
+                                        true ->
+                                            match slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT) {
+                                                true -> {
+                                                    |tside|::expr_types_set(typed, slot, subject);
+                                                },
+                                                false -> {}
+                                            }
+                                    }
                             };
                         }
                     };
@@ -178,7 +187,8 @@ machine check_destructure(
                                 match field.action {
                                     |exprs|::MatchFieldAction::Bind { binding } ->
                                         check_field_binding(resolved, typed, symbol, id as u32, binding.source_span.span),
-                                    _ -> {}
+                                    |exprs|::MatchFieldAction::Waive -> {},
+                                    |exprs|::MatchFieldAction::Equal { .. } -> {}
                                 };
                             },
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, site.start as u64, site.end as u64, owner, name)

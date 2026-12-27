@@ -572,6 +572,30 @@ public machine test_default_domain_clause_pruning()
     mutable clause_vals: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     require_true(|domains|::eval_clauses_for_case(@nodes[..], @mutable clause_vals[..], 6u64, 10u32) == 1u8);
     require_true(|domains|::eval_clauses_for_case(@nodes[..], @mutable clause_vals[..], 6u64, 20u32) == 2u8);
+
+    let unknown_nodes: [|domains|::ClauseNode; 2] = [
+        |domains|::ClauseNode {
+            kind: 99u8,
+            left: 0u64,
+            right: 0u64,
+            bool_val: false,
+            case_id: 0u32,
+            type_a: 0u32,
+            type_b: 0u32
+        },
+        |domains|::ClauseNode {
+            kind: 1u8,
+            left: 0u64,
+            right: 5u64,
+            bool_val: false,
+            case_id: 0u32,
+            type_a: 0u32,
+            type_b: 0u32
+        }
+    ];
+    mutable unknown_vals: [u8; 2] = [0u8, 0u8];
+    require_true(|domains|::eval_clauses_for_case(@unknown_nodes[..], @mutable unknown_vals[..], 0u64, 10u32) == 0u8);
+    require_true(|domains|::eval_clauses_for_case(@unknown_nodes[..], @mutable unknown_vals[..], 1u64, 10u32) == 0u8);
 }
 
 public machine test_shared_read_scalar_and_index_element_types()

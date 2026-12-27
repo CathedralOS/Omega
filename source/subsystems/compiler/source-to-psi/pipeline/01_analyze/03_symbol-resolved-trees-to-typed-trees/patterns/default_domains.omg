@@ -1,5 +1,17 @@
 // ClauseNode kind codes: 0 = Bool, 1 = And, 2 = Or, 3 = EqType, 4 = NeqType, 5 = SelfInCase, 6 = Unknown
+const CLAUSE_KIND_BOOL: u8 = 0u8;
+const CLAUSE_KIND_AND: u8 = 1u8;
+const CLAUSE_KIND_OR: u8 = 2u8;
+const CLAUSE_KIND_EQ_TYPE: u8 = 3u8;
+const CLAUSE_KIND_NEQ_TYPE: u8 = 4u8;
+const CLAUSE_KIND_SELF_IN_CASE: u8 = 5u8;
+const CLAUSE_KIND_UNKNOWN: u8 = 6u8;
+
 // ClauseVal codes: 0 = Unknown, 1 = False, 2 = True
+const CLAUSE_VAL_UNKNOWN: u8 = 0u8;
+const CLAUSE_VAL_FALSE: u8 = 1u8;
+const CLAUSE_VAL_TRUE: u8 = 2u8;
+
 public data ClauseNode [copy] {
     kind: u8;
     left: u64;
@@ -19,7 +31,7 @@ public machine eval_clauses_for_case(
     variant_case_id: u32
 ) -> u8 {
     match nodes.length > vals.length || root >= nodes.length {
-        true -> 0u8,
+        true -> CLAUSE_VAL_UNKNOWN,
         false -> walk(nodes, vals, root, variant_case_id, nodes.length)
     }
 
@@ -38,35 +50,36 @@ public machine eval_clauses_for_case(
             false -> vals[root],
             true -> {
                 let index: u64 = nodes.length - remaining;
-                let count: ClauseNode = nodes[index];
+                let node: ClauseNode = nodes[index];
                 let value: u8 = match {
-                    count.kind == 0u8 && count.bool_val -> 2u8,
-                    count.kind == 0u8 -> 1u8,
-                    count.kind == 5u8 && count.case_id == variant_case_id -> 2u8,
-                    count.kind == 5u8 -> 1u8,
-                    count.kind == 3u8 && count.type_a == count.type_b -> 2u8,
-                    count.kind == 3u8 -> 1u8,
-                    count.kind == 4u8 && count.type_a != count.type_b -> 2u8,
-                    count.kind == 4u8 -> 1u8,
-                    count.kind == 1u8 && count.left < index && count.right < index -> {
-                        let lv: u8 = vals[count.left];
-                        let rv: u8 = vals[count.right];
+                    node.kind == CLAUSE_KIND_BOOL && node.bool_val -> CLAUSE_VAL_TRUE,
+                    node.kind == CLAUSE_KIND_BOOL -> CLAUSE_VAL_FALSE,
+                    node.kind == CLAUSE_KIND_SELF_IN_CASE && node.case_id == variant_case_id -> CLAUSE_VAL_TRUE,
+                    node.kind == CLAUSE_KIND_SELF_IN_CASE -> CLAUSE_VAL_FALSE,
+                    node.kind == CLAUSE_KIND_EQ_TYPE && node.type_a == node.type_b -> CLAUSE_VAL_TRUE,
+                    node.kind == CLAUSE_KIND_EQ_TYPE -> CLAUSE_VAL_FALSE,
+                    node.kind == CLAUSE_KIND_NEQ_TYPE && node.type_a != node.type_b -> CLAUSE_VAL_TRUE,
+                    node.kind == CLAUSE_KIND_NEQ_TYPE -> CLAUSE_VAL_FALSE,
+                    node.kind == CLAUSE_KIND_AND && node.left < index && node.right < index -> {
+                        let left_value: u8 = vals[node.left];
+                        let right_value: u8 = vals[node.right];
                         match {
-                            lv == 1u8 || rv == 1u8 -> 1u8,
-                            lv == 2u8 && rv == 2u8 -> 2u8,
-                            _ -> 0u8
+                            left_value == CLAUSE_VAL_FALSE || right_value == CLAUSE_VAL_FALSE -> CLAUSE_VAL_FALSE,
+                            left_value == CLAUSE_VAL_TRUE && right_value == CLAUSE_VAL_TRUE -> CLAUSE_VAL_TRUE,
+                            _ -> CLAUSE_VAL_UNKNOWN
                         }
                     },
-                    count.kind == 2u8 && count.left < index && count.right < index -> {
-                        let lv: u8 = vals[count.left];
-                        let rv: u8 = vals[count.right];
+                    node.kind == CLAUSE_KIND_OR && node.left < index && node.right < index -> {
+                        let left_value: u8 = vals[node.left];
+                        let right_value: u8 = vals[node.right];
                         match {
-                            lv == 2u8 || rv == 2u8 -> 2u8,
-                            lv == 1u8 && rv == 1u8 -> 1u8,
-                            _ -> 0u8
+                            left_value == CLAUSE_VAL_TRUE || right_value == CLAUSE_VAL_TRUE -> CLAUSE_VAL_TRUE,
+                            left_value == CLAUSE_VAL_FALSE && right_value == CLAUSE_VAL_FALSE -> CLAUSE_VAL_FALSE,
+                            _ -> CLAUSE_VAL_UNKNOWN
                         }
                     },
-                    _ -> 0u8
+                    node.kind == CLAUSE_KIND_UNKNOWN -> CLAUSE_VAL_UNKNOWN,
+                    _ -> CLAUSE_VAL_UNKNOWN
                 };
                 vals[index] = value;
                 walk(nodes, vals, root, variant_case_id, remaining - 1u64)
