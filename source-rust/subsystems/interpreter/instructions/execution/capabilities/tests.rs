@@ -117,21 +117,8 @@ fn machine(selected_origins: usize, operations: Vec<OperationKind>) -> TerminalM
 fn program() -> AdmittedTerminalProgram<'static> {
     let entry = MachineId::new(1).unwrap();
     let mut module = TerminalModule::for_entry(entry);
-    let declaration = |id, shape| terminal_psi::StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        id: StructuralTypeId::new(id).unwrap(),
-        identity: terminal_psi::TerminalIdentityIndex(0),
-        owns_linear_claim: false,
-        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        no_code_affine_cleanup: true,
-        descriptor_cleanup: true,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape,
-        scalar_restriction: None,
-    };
+    let declaration =
+        |id, shape| type_decl(id, terminal_psi::StructuralMultiplicity::Affine, shape);
     module.types.structural_types = vec![
         declaration(
             1,
@@ -180,6 +167,59 @@ macro_rules! set {
     ($program:expr => $identity:expr => $machine:expr) => {
         set_machine($program, $identity, $machine)
     };
+}
+
+fn type_decl(
+    id: u64,
+    multiplicity: terminal_psi::StructuralMultiplicity,
+    shape: terminal_psi::StructuralTypeShape,
+) -> terminal_psi::StructuralTypeDeclaration {
+    terminal_psi::StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        id: StructuralTypeId::new(id).unwrap(),
+        identity: terminal_psi::TerminalIdentityIndex(0),
+        owns_linear_claim: false,
+        multiplicity,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+    }
+}
+
+fn default_supplies(program: &AdmittedTerminalProgram<'_>) -> TerminalRuntimeSupplies {
+    TerminalRuntimeSupplies {
+        provider_selections: None,
+        x86_flags: None,
+        memory_ordering: None,
+        processor_state: None,
+        require_all_exit_sites: false,
+        code_identity: program.identity.clone(),
+        entry: None,
+        supplies: crate::SortedIdMap::new(),
+        folded_constant_target: None,
+        target_machines: None,
+        target_layouts: None,
+        native_code_layouts: None,
+    }
+}
+
+fn provider_supplies(
+    program: &AdmittedTerminalProgram<'_>,
+    boundary: BoundaryMachineId,
+    target: MachineId,
+) -> TerminalRuntimeSupplies {
+    TerminalRuntimeSupplies {
+        supplies: crate::SortedIdMap::from([(
+            boundary,
+            AdmittedBoundarySupply::CheckedProvider(target),
+        )]),
+        ..default_supplies(program)
+    }
 }
 
 fn intern_identity(
@@ -442,18 +482,9 @@ fn processor_state_serves_system_control_registers_msrs_ports_and_interrupt_cont
         )
         .unwrap();
     let partial_supplies = TerminalRuntimeSupplies {
-        provider_selections: None,
         x86_flags: Some(crate::TerminalX86FlagsEnvironment::new(0x202).unwrap()),
-        memory_ordering: None,
         processor_state: Some(partial_state),
-        require_all_exit_sites: false,
-        code_identity: prog.identity.clone(),
-        entry: None,
-        supplies: crate::SortedIdMap::new(),
-        folded_constant_target: None,
-        target_machines: None,
-        target_layouts: None,
-        native_code_layouts: None,
+        ..default_supplies(&prog)
     };
     assert!(matches!(
         check(&prog, Some(&partial_supplies)),
@@ -485,18 +516,9 @@ fn processor_state_serves_system_control_registers_msrs_ports_and_interrupt_cont
         .with_interrupt_control()
         .unwrap();
     let full_supplies = TerminalRuntimeSupplies {
-        provider_selections: None,
         x86_flags: Some(crate::TerminalX86FlagsEnvironment::new(0x202).unwrap()),
-        memory_ordering: None,
         processor_state: Some(full_state),
-        require_all_exit_sites: false,
-        code_identity: prog.identity.clone(),
-        entry: None,
-        supplies: crate::SortedIdMap::new(),
-        folded_constant_target: None,
-        target_machines: None,
-        target_layouts: None,
-        native_code_layouts: None,
+        ..default_supplies(&prog)
     };
     check(&prog, Some(&full_supplies)).unwrap();
 
@@ -665,18 +687,9 @@ fn processor_state_serves_descriptor_tables_segments_and_task_register() {
         .with_descriptor_tables(tables)
         .unwrap();
     let supplies = TerminalRuntimeSupplies {
-        provider_selections: None,
         x86_flags: Some(crate::TerminalX86FlagsEnvironment::new(0x002).unwrap()),
-        memory_ordering: None,
         processor_state: Some(state),
-        require_all_exit_sites: false,
-        code_identity: prog.identity.clone(),
-        entry: None,
-        supplies: crate::SortedIdMap::new(),
-        folded_constant_target: None,
-        target_machines: None,
-        target_layouts: None,
-        native_code_layouts: None,
+        ..default_supplies(&prog)
     };
     check(&prog, Some(&supplies)).unwrap();
 
@@ -1128,44 +1141,31 @@ fn opaque_inputs_retain_write_only_authority_through_stored_descriptors() {
     let descriptor = StructuralTypeId::new(2).unwrap();
     let array = StructuralTypeId::new(3).unwrap();
     let borrowed = StructuralTypeId::new(4).unwrap();
-    let declaration = |id, shape| terminal_psi::StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        id,
-        identity: terminal_psi::TerminalIdentityIndex(0),
-        owns_linear_claim: false,
-        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        no_code_affine_cleanup: true,
-        descriptor_cleanup: true,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape,
-        scalar_restriction: None,
-    };
+    let declaration =
+        |id, shape| type_decl(id, terminal_psi::StructuralMultiplicity::Affine, shape);
     catalogs.types.structural_types = vec![
         declaration(
-            scalar,
+            scalar.get(),
             terminal_psi::StructuralTypeShape::PrimitiveScalar(
                 semantic_vocabulary::ScalarType::Boolean,
             ),
         ),
         declaration(
-            descriptor,
+            descriptor.get(),
             terminal_psi::StructuralTypeShape::Reference {
                 referent: scalar,
                 access: StructuralAccess::WriteOnlyBorrow,
             },
         ),
         declaration(
-            array,
+            array.get(),
             terminal_psi::StructuralTypeShape::FixedArray {
                 element: descriptor,
                 length: terminal_psi::ArrayExtent::Literal(0),
             },
         ),
         declaration(
-            borrowed,
+            borrowed.get(),
             terminal_psi::StructuralTypeShape::Reference {
                 referent: descriptor,
                 access: StructuralAccess::SharedBorrow,
@@ -1271,23 +1271,7 @@ fn installation_bound_calls_require_a_selected_row_within_the_bound() {
     // Even without a catalog candidate, an abstract requirement is
     // an unresolved installation obligation, never an implicit import.
     assert_eq!(check(&program, None).unwrap().missing_providers, [boundary]);
-    let installation = TerminalRuntimeSupplies {
-        provider_selections: None,
-        x86_flags: None,
-        memory_ordering: None,
-        processor_state: None,
-        require_all_exit_sites: false,
-        code_identity: program.identity.clone(),
-        entry: None,
-        supplies: crate::SortedIdMap::from([(
-            boundary,
-            AdmittedBoundarySupply::CheckedProvider(selected),
-        )]),
-        folded_constant_target: None,
-        target_machines: None,
-        target_layouts: None,
-        native_code_layouts: None,
-    };
+    let installation = provider_supplies(&program, boundary, selected);
     check(&program, Some(&installation)).expect("the selected empty row fits");
     let body = &mut program.fixture_module_mut().machines[1];
     body.contract.declared_service_reach = Some(vec![service]);
@@ -1435,23 +1419,7 @@ fn native_address_formation_is_refused_only_when_reachable() {
 
     let boundary = BoundaryMachineId::new(1).unwrap();
     add_provider(&mut program, boundary);
-    let installation = TerminalRuntimeSupplies {
-        provider_selections: None,
-        x86_flags: None,
-        memory_ordering: None,
-        processor_state: None,
-        require_all_exit_sites: false,
-        code_identity: program.identity.clone(),
-        entry: None,
-        supplies: crate::SortedIdMap::from([(
-            boundary,
-            AdmittedBoundarySupply::CheckedProvider(helper),
-        )]),
-        folded_constant_target: None,
-        target_machines: None,
-        target_layouts: None,
-        native_code_layouts: None,
-    };
+    let installation = provider_supplies(&program, boundary, helper);
     for (entry_body, refused, supplies) in [
         (machine(0, vec![unit_call(helper)]), helper, None),
         (
@@ -1744,26 +1712,22 @@ fn import_cleanup_program() -> (
         .types
         .structural_types
         .push(terminal_psi::StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            id: structural_type,
             identity,
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Affine,
             no_code_affine_cleanup: false,
             descriptor_cleanup: false,
-            has_erased_lifetimes: false,
             nominal_cleanup: Some(terminal_psi::NominalCleanupSelection {
                 declaration: NominalDeclarationIdentity::new(identity),
                 cleanup_machine: Some(cleanup_machine),
                 authorized_consumers: vec![cleanup_machine],
             }),
-            shape: terminal_psi::StructuralTypeShape::Record {
-                fields: Vec::new(),
-                storage: terminal_psi::StructuralRecordStorage::Packed,
-            },
-            scalar_restriction: None,
-            requires: Vec::new(),
+            ..type_decl(
+                structural_type.get(),
+                StructuralMultiplicity::Affine,
+                terminal_psi::StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+            )
         });
 
     // Each test keeps construction on the same block as the cleanup.
@@ -1984,23 +1948,7 @@ fn capability_graph_separates_imports_and_provider_installations() {
     assert!(requirements.imports.is_empty());
     assert_eq!(requirements.missing_providers, vec![boundary]);
     set_machine(&mut program, target, machine(2, Vec::new()));
-    let mut installation = TerminalRuntimeSupplies {
-        provider_selections: None,
-        x86_flags: None,
-        memory_ordering: None,
-        processor_state: None,
-        require_all_exit_sites: false,
-        code_identity: program.identity.clone(),
-        entry: None,
-        supplies: crate::SortedIdMap::from([(
-            boundary,
-            AdmittedBoundarySupply::CheckedProvider(target),
-        )]),
-        folded_constant_target: None,
-        target_machines: None,
-        target_layouts: None,
-        native_code_layouts: None,
-    };
+    let mut installation = provider_supplies(&program, boundary, target);
     assert_eq!(
         check(&program, Some(&installation)).unwrap(),
         TerminalExecutionRequirements {
@@ -2042,23 +1990,7 @@ fn capability_check_over_a_prepared_callable_analysis_answers_as_a_fresh_one() {
         program
     };
     let supplies = |program: &AdmittedTerminalProgram<'_>, provided: BoundaryMachineId| {
-        TerminalRuntimeSupplies {
-            provider_selections: None,
-            x86_flags: None,
-            memory_ordering: None,
-            processor_state: None,
-            require_all_exit_sites: false,
-            code_identity: program.identity.clone(),
-            entry: None,
-            supplies: crate::SortedIdMap::from([(
-                provided,
-                AdmittedBoundarySupply::CheckedProvider(MachineId::new(2).unwrap()),
-            )]),
-            folded_constant_target: None,
-            target_machines: None,
-            target_layouts: None,
-            native_code_layouts: None,
-        }
+        provider_supplies(program, provided, MachineId::new(2).unwrap())
     };
     let reused = |terminal: &crate::TerminalProgram<'_>,
                   analysis: &TerminalCallableAnalysis<'_, '_>,

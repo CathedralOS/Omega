@@ -314,37 +314,43 @@ impl CompiledProgram {
         }
     }
 
-    pub(super) fn is_pure_scalar_callee(
-        &self,
-        program: &AdmittedTerminalProgram<'_>,
-        idx: usize,
+    fn cached_machine_flag(
+        slot: &std::sync::atomic::AtomicU8,
+        compute: impl FnOnce() -> bool,
     ) -> bool {
-        let slot = &self.pure_scalar_states[idx];
-        let state = slot.load(std::sync::atomic::Ordering::Relaxed);
-        if state == 1 {
-            return false;
+        match slot.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => return false,
+            2 => return true,
+            _ => {}
         }
-        if state == 2 {
-            return true;
-        }
-        let machine = &program.catalogs.machines[idx];
-        let eligible = machine.structural_parameters.is_empty()
-            && machine.entry_claims.is_empty()
-            && machine.content_entry_claims.is_empty()
-            && machine.block_entry_claims.is_empty()
-            && matches!(
-                machine.result,
-                TerminalMachineResult::Scalar(_) | TerminalMachineResult::Unit
-            )
-            && machine
-                .parameters
-                .iter()
-                .all(|param| ScalarSlots::dense_index(param.id).is_some());
+        let eligible = compute();
         slot.store(
             if eligible { 2 } else { 1 },
             std::sync::atomic::Ordering::Relaxed,
         );
         eligible
+    }
+
+    pub(super) fn is_pure_scalar_callee(
+        &self,
+        program: &AdmittedTerminalProgram<'_>,
+        idx: usize,
+    ) -> bool {
+        Self::cached_machine_flag(&self.pure_scalar_states[idx], || {
+            let machine = &program.catalogs.machines[idx];
+            machine.structural_parameters.is_empty()
+                && machine.entry_claims.is_empty()
+                && machine.content_entry_claims.is_empty()
+                && machine.block_entry_claims.is_empty()
+                && matches!(
+                    machine.result,
+                    TerminalMachineResult::Scalar(_) | TerminalMachineResult::Unit
+                )
+                && machine
+                    .parameters
+                    .iter()
+                    .all(|param| ScalarSlots::dense_index(param.id).is_some())
+        })
     }
 
     pub(super) fn is_fast_structural_callee(
@@ -356,49 +362,38 @@ impl CompiledProgram {
         >,
         idx: usize,
     ) -> bool {
-        let slot = &self.borrowed_callable_states[idx];
-        let state = slot.load(std::sync::atomic::Ordering::Relaxed);
-        if state == 1 {
-            return false;
-        }
-        if state == 2 {
-            return true;
-        }
-        let machine = &program.catalogs.machines[idx];
-        let eligible = machine.entry_claims.is_empty()
-            && machine.content_entry_claims.is_empty()
-            && machine.block_entry_claims.is_empty()
-            && match &machine.result {
-                TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => {
-                    !machine.structural_parameters.is_empty()
+        Self::cached_machine_flag(&self.borrowed_callable_states[idx], || {
+            let machine = &program.catalogs.machines[idx];
+            machine.entry_claims.is_empty()
+                && machine.content_entry_claims.is_empty()
+                && machine.block_entry_claims.is_empty()
+                && match &machine.result {
+                    TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => {
+                        !machine.structural_parameters.is_empty()
+                    }
+                    TerminalMachineResult::Structural(signature) => {
+                        signature.multiplicity != StructuralMultiplicity::Linear
+                            && signature.projected_qualifications.is_empty()
+                            && signature.reference_sources.is_empty()
+                            && program_structural_type_is_claim_free(
+                                program,
+                                types,
+                                signature.structural_type,
+                            )
+                            && types.get(&signature.structural_type).is_some_and(|decl| {
+                                !matches!(decl.shape, StructuralTypeShape::Reference { .. })
+                            })
+                    }
                 }
-                TerminalMachineResult::Structural(signature) => {
-                    signature.multiplicity != StructuralMultiplicity::Linear
-                        && signature.projected_qualifications.is_empty()
-                        && signature.reference_sources.is_empty()
-                        && program_structural_type_is_claim_free(
-                            program,
-                            types,
-                            signature.structural_type,
-                        )
-                        && types.get(&signature.structural_type).is_some_and(|decl| {
-                            !matches!(decl.shape, StructuralTypeShape::Reference { .. })
-                        })
-                }
-            }
-            && machine
-                .parameters
-                .iter()
-                .all(|param| ScalarSlots::dense_index(param.id).is_some())
-            && machine
-                .structural_parameters
-                .iter()
-                .all(|parameter| classify_fast_parameter(parameter, types, program).is_some());
-        slot.store(
-            if eligible { 2 } else { 1 },
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        eligible
+                && machine
+                    .parameters
+                    .iter()
+                    .all(|param| ScalarSlots::dense_index(param.id).is_some())
+                && machine
+                    .structural_parameters
+                    .iter()
+                    .all(|parameter| classify_fast_parameter(parameter, types, program).is_some())
+        })
     }
 
     /// Returns the compiled representation of `module.machines[idx]`,
@@ -840,181 +835,31 @@ pub(super) fn compile_op(
                 };
             }
         }
-        OperationKind::ExactIntegerAdd {
-            left,
-            right,
-            obligation,
-        } => {
-            return compile_int_binop(
-                operation,
-                FastIntBinOp::ExactAdd,
-                *left,
-                *right,
-                Some(*obligation),
-            );
-        }
-        OperationKind::WrappingIntegerAdd { left, right } => {
-            return compile_int_binop(operation, FastIntBinOp::WrappingAdd, *left, *right, None);
-        }
-        OperationKind::ExactIntegerSubtract {
-            left,
-            right,
-            obligation,
-        } => {
-            return compile_int_binop(
-                operation,
-                FastIntBinOp::ExactSub,
-                *left,
-                *right,
-                Some(*obligation),
-            );
-        }
-        OperationKind::WrappingIntegerSubtract { left, right } => {
-            return compile_int_binop(operation, FastIntBinOp::WrappingSub, *left, *right, None);
-        }
-        OperationKind::ExactIntegerMultiply {
-            left,
-            right,
-            obligation,
-        } => {
-            return compile_int_binop(
-                operation,
-                FastIntBinOp::ExactMul,
-                *left,
-                *right,
-                Some(*obligation),
-            );
-        }
-        OperationKind::WrappingIntegerMultiply { left, right } => {
-            return compile_int_binop(operation, FastIntBinOp::WrappingMul, *left, *right, None);
-        }
-        OperationKind::ExactIntegerDivide {
-            left,
-            right,
-            obligation,
-        } => {
-            return compile_int_binop(
-                operation,
-                FastIntBinOp::ExactDiv,
-                *left,
-                *right,
-                Some(*obligation),
-            );
-        }
-        OperationKind::ExactIntegerRemainder {
-            left,
-            right,
-            obligation,
-        } => {
-            return compile_int_binop(
-                operation,
-                FastIntBinOp::ExactRem,
-                *left,
-                *right,
-                Some(*obligation),
-            );
-        }
-        OperationKind::WrappingIntegerDivide {
-            left,
-            right,
-            obligation,
-        } => {
-            return compile_int_binop(
-                operation,
-                FastIntBinOp::WrappingDiv,
-                *left,
-                *right,
-                Some(*obligation),
-            );
-        }
-        OperationKind::WrappingIntegerRemainder {
-            left,
-            right,
-            obligation,
-        } => {
-            return compile_int_binop(
-                operation,
-                FastIntBinOp::WrappingRem,
-                *left,
-                *right,
-                Some(*obligation),
-            );
-        }
-        OperationKind::SaturatingIntegerDivide {
-            left,
-            right,
-            obligation,
-        } => {
-            return compile_int_binop(
-                operation,
-                FastIntBinOp::SatDiv,
-                *left,
-                *right,
-                Some(*obligation),
-            );
-        }
-        OperationKind::SaturatingIntegerRemainder {
-            left,
-            right,
-            obligation,
-        } => {
-            return compile_int_binop(
-                operation,
-                FastIntBinOp::SatRem,
-                *left,
-                *right,
-                Some(*obligation),
-            );
-        }
-        OperationKind::SaturatingIntegerAdd { left, right } => {
-            return compile_int_binop(operation, FastIntBinOp::SatAdd, *left, *right, None);
-        }
-        OperationKind::SaturatingIntegerSubtract { left, right } => {
-            return compile_int_binop(operation, FastIntBinOp::SatSub, *left, *right, None);
-        }
-        OperationKind::SaturatingIntegerMultiply { left, right } => {
-            return compile_int_binop(operation, FastIntBinOp::SatMul, *left, *right, None);
-        }
-        OperationKind::IntegerBitwiseAnd { left, right } => {
-            return compile_int_binop(operation, FastIntBinOp::BitAnd, *left, *right, None);
-        }
-        OperationKind::IntegerBitwiseOr { left, right } => {
-            return compile_int_binop(operation, FastIntBinOp::BitOr, *left, *right, None);
-        }
-        OperationKind::IntegerBitwiseXor { left, right } => {
-            return compile_int_binop(operation, FastIntBinOp::BitXor, *left, *right, None);
-        }
-        OperationKind::WrappingIntegerShiftLeft { value, count } => {
-            return compile_int_binop(operation, FastIntBinOp::WrapShl, *value, *count, None);
-        }
-        OperationKind::WrappingIntegerShiftRight { value, count } => {
-            return compile_int_binop(operation, FastIntBinOp::WrapShr, *value, *count, None);
-        }
-        OperationKind::ExactIntegerShiftLeft {
-            value,
-            count,
-            obligation,
-        } => {
-            return compile_int_binop(
-                operation,
-                FastIntBinOp::ExactShl,
-                *value,
-                *count,
-                Some(*obligation),
-            );
-        }
-        OperationKind::ExactIntegerShiftRight {
-            value,
-            count,
-            obligation,
-        } => {
-            return compile_int_binop(
-                operation,
-                FastIntBinOp::ExactShr,
-                *value,
-                *count,
-                Some(*obligation),
-            );
+        OperationKind::ExactIntegerAdd { .. }
+        | OperationKind::WrappingIntegerAdd { .. }
+        | OperationKind::ExactIntegerSubtract { .. }
+        | OperationKind::WrappingIntegerSubtract { .. }
+        | OperationKind::ExactIntegerMultiply { .. }
+        | OperationKind::WrappingIntegerMultiply { .. }
+        | OperationKind::ExactIntegerDivide { .. }
+        | OperationKind::ExactIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerDivide { .. }
+        | OperationKind::WrappingIntegerRemainder { .. }
+        | OperationKind::SaturatingIntegerDivide { .. }
+        | OperationKind::SaturatingIntegerRemainder { .. }
+        | OperationKind::SaturatingIntegerAdd { .. }
+        | OperationKind::SaturatingIntegerSubtract { .. }
+        | OperationKind::SaturatingIntegerMultiply { .. }
+        | OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::IntegerBitwiseXor { .. }
+        | OperationKind::WrappingIntegerShiftLeft { .. }
+        | OperationKind::WrappingIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerShiftLeft { .. }
+        | OperationKind::ExactIntegerShiftRight { .. } => {
+            if let Some(fast) = compile_fast_int_binop(operation) {
+                return fast;
+            }
         }
         OperationKind::Call {
             callee,
@@ -1057,7 +902,6 @@ pub(super) fn compile_op(
         }
         OperationKind::CallUnit {
             callee,
-            arguments,
             structural_arguments,
             claim_transfers,
             crash_continuations,
@@ -1065,7 +909,6 @@ pub(super) fn compile_op(
         }
         | OperationKind::CallStructuralScalar {
             callee,
-            arguments,
             structural_arguments,
             claim_transfers,
             crash_continuations,
@@ -1073,12 +916,28 @@ pub(super) fn compile_op(
         }
         | OperationKind::CallStructuralWithScalarArguments {
             callee,
-            arguments,
+            structural_arguments,
+            claim_transfers,
+            crash_continuations,
+            ..
+        }
+        | OperationKind::CallStructural {
+            callee,
             structural_arguments,
             claim_transfers,
             crash_continuations,
             ..
         } => {
+            let arguments =
+                if let OperationKind::CallUnit { arguments, .. }
+                | OperationKind::CallStructuralScalar { arguments, .. }
+                | OperationKind::CallStructuralWithScalarArguments { arguments, .. } =
+                    &operation.kind
+                {
+                    arguments.as_slice()
+                } else {
+                    &[]
+                };
             if let Some(fast) = compile_fast_borrowed_call(
                 FastBorrowedCallEnv {
                     operation,
@@ -1092,35 +951,6 @@ pub(super) fn compile_op(
                 FastBorrowedCallArgs {
                     callee: *callee,
                     arguments,
-                    structural_arguments,
-                    claim_transfers,
-                    crash_continuations,
-                },
-                pools,
-            ) {
-                return fast;
-            }
-        }
-        OperationKind::CallStructural {
-            callee,
-            structural_arguments,
-            claim_transfers,
-            crash_continuations,
-            ..
-        } => {
-            if let Some(fast) = compile_fast_borrowed_call(
-                FastBorrowedCallEnv {
-                    operation,
-                    machine,
-                    module,
-                    types,
-                    program,
-                    compiled_program,
-                    lookup_machine,
-                },
-                FastBorrowedCallArgs {
-                    callee: *callee,
-                    arguments: &[],
                     structural_arguments,
                     claim_transfers,
                     crash_continuations,
@@ -2399,45 +2229,13 @@ pub(super) fn compile_fast_cleanup_actions(
     ))
 }
 
-pub(super) fn record_field_structural_type(
+fn record_field_structural(
     types: &crate::embedding::program::ProgramDeclarations<
         '_,
         terminal_psi::StructuralTypeDeclaration,
     >,
     record_type: StructuralTypeId,
-    field_identity: terminal_psi::TerminalIdentityIndex,
-) -> Option<StructuralTypeId> {
-    let decl = types.get(&record_type)?;
-    if decl.quotient_carrier.is_some() {
-        return None;
-    }
-    let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
-        return None;
-    };
-    let field = fields.iter().find(|candidate| {
-        candidate.identity == field_identity && !candidate.relevance.is_erased()
-    })?;
-    match &field.field_type {
-        terminal_psi::StructuralFieldType::Structural(structural_type) => Some(*structural_type),
-        terminal_psi::StructuralFieldType::Scalar(_)
-        | terminal_psi::StructuralFieldType::BoundedInteger(_)
-        | terminal_psi::StructuralFieldType::RefinedScalar(_)
-        | terminal_psi::StructuralFieldType::IeeeFloat(_)
-        | terminal_psi::StructuralFieldType::ByteSequence(_)
-        | terminal_psi::StructuralFieldType::PredicateByteSequence { .. }
-        | terminal_psi::StructuralFieldType::Atomic(_)
-        | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
-        | terminal_psi::StructuralFieldType::Erased { .. } => None,
-    }
-}
-
-pub(super) fn record_field_identity_and_structural_type(
-    types: &crate::embedding::program::ProgramDeclarations<
-        '_,
-        terminal_psi::StructuralTypeDeclaration,
-    >,
-    record_type: StructuralTypeId,
-    field_id: StructuralFieldId,
+    matches_field: impl Fn(&terminal_psi::StructuralFieldDeclaration) -> bool,
 ) -> Option<(terminal_psi::TerminalIdentityIndex, StructuralTypeId)> {
     let decl = types.get(&record_type)?;
     if decl.quotient_carrier.is_some() {
@@ -2448,21 +2246,36 @@ pub(super) fn record_field_identity_and_structural_type(
     };
     let field = fields
         .iter()
-        .find(|candidate| candidate.id == field_id && !candidate.relevance.is_erased())?;
-    match &field.field_type {
-        terminal_psi::StructuralFieldType::Structural(structural_type) => {
-            Some((field.identity, *structural_type))
-        }
-        terminal_psi::StructuralFieldType::Scalar(_)
-        | terminal_psi::StructuralFieldType::BoundedInteger(_)
-        | terminal_psi::StructuralFieldType::RefinedScalar(_)
-        | terminal_psi::StructuralFieldType::IeeeFloat(_)
-        | terminal_psi::StructuralFieldType::ByteSequence(_)
-        | terminal_psi::StructuralFieldType::PredicateByteSequence { .. }
-        | terminal_psi::StructuralFieldType::Atomic(_)
-        | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
-        | terminal_psi::StructuralFieldType::Erased { .. } => None,
-    }
+        .find(|candidate| matches_field(candidate) && !candidate.relevance.is_erased())?;
+    let terminal_psi::StructuralFieldType::Structural(structural_type) = &field.field_type else {
+        return None;
+    };
+    Some((field.identity, *structural_type))
+}
+
+pub(super) fn record_field_structural_type(
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    record_type: StructuralTypeId,
+    field_identity: terminal_psi::TerminalIdentityIndex,
+) -> Option<StructuralTypeId> {
+    record_field_structural(types, record_type, |candidate| {
+        candidate.identity == field_identity
+    })
+    .map(|(_, structural_type)| structural_type)
+}
+
+pub(super) fn record_field_identity_and_structural_type(
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    record_type: StructuralTypeId,
+    field_id: StructuralFieldId,
+) -> Option<(terminal_psi::TerminalIdentityIndex, StructuralTypeId)> {
+    record_field_structural(types, record_type, |candidate| candidate.id == field_id)
 }
 
 pub(super) fn plain_scalar_record_fields(
@@ -2910,6 +2723,56 @@ pub(super) fn structural_type_is_claim_free<
     })
 }
 
+fn compile_fast_int_binop(operation: &Operation) -> Option<CompiledOp> {
+    macro_rules! binop_cases {
+        ($kind:expr; $($variant:ident($op:ident: $lhs:ident, $rhs:ident $(, $obl:ident)?)),+ $(,)?) => {
+            binop_cases!(@chain $kind; $($variant($op: $lhs, $rhs $(, $obl)?)),+)
+        };
+        (@chain $kind:expr; $variant:ident($op:ident: $lhs:ident, $rhs:ident $(, $obl:ident)?)) => {
+            if let OperationKind::$variant { $lhs, $rhs $(, $obl)? } = $kind {
+                Some((FastIntBinOp::$op, *$lhs, *$rhs, binop_cases!(@obl $($obl)?)))
+            } else {
+                None
+            }
+        };
+        (@chain $kind:expr; $variant:ident($op:ident: $lhs:ident, $rhs:ident $(, $obl:ident)?), $($rest:tt)+) => {
+            if let OperationKind::$variant { $lhs, $rhs $(, $obl)? } = $kind {
+                Some((FastIntBinOp::$op, *$lhs, *$rhs, binop_cases!(@obl $($obl)?)))
+            } else {
+                binop_cases!(@chain $kind; $($rest)+)
+            }
+        };
+        (@obl) => { None };
+        (@obl $obl:ident) => { Some(*$obl) };
+    }
+    let (op, left, right, obligation) = binop_cases!(
+        &operation.kind;
+        ExactIntegerAdd(ExactAdd: left, right, obligation),
+        WrappingIntegerAdd(WrappingAdd: left, right),
+        ExactIntegerSubtract(ExactSub: left, right, obligation),
+        WrappingIntegerSubtract(WrappingSub: left, right),
+        ExactIntegerMultiply(ExactMul: left, right, obligation),
+        WrappingIntegerMultiply(WrappingMul: left, right),
+        ExactIntegerDivide(ExactDiv: left, right, obligation),
+        ExactIntegerRemainder(ExactRem: left, right, obligation),
+        WrappingIntegerDivide(WrappingDiv: left, right, obligation),
+        WrappingIntegerRemainder(WrappingRem: left, right, obligation),
+        SaturatingIntegerDivide(SatDiv: left, right, obligation),
+        SaturatingIntegerRemainder(SatRem: left, right, obligation),
+        SaturatingIntegerAdd(SatAdd: left, right),
+        SaturatingIntegerSubtract(SatSub: left, right),
+        SaturatingIntegerMultiply(SatMul: left, right),
+        IntegerBitwiseAnd(BitAnd: left, right),
+        IntegerBitwiseOr(BitOr: left, right),
+        IntegerBitwiseXor(BitXor: left, right),
+        WrappingIntegerShiftLeft(WrapShl: value, count),
+        WrappingIntegerShiftRight(WrapShr: value, count),
+        ExactIntegerShiftLeft(ExactShl: value, count, obligation),
+        ExactIntegerShiftRight(ExactShr: value, count, obligation),
+    )?;
+    Some(compile_int_binop(operation, op, left, right, obligation))
+}
+
 pub(super) fn compile_int_binop(
     operation: &Operation,
     op: FastIntBinOp,
@@ -3066,30 +2929,39 @@ pub(super) fn compile_terminator(
     return_type_is_claim_free: bool,
     pools: &mut CompiledMachinePoolsBuilder,
 ) -> CompiledTerminator {
+    let mut edge = |edge, target, arguments, structural_arguments, cleanup_actions| {
+        compile_fast_edge(
+            edge,
+            target,
+            arguments,
+            structural_arguments,
+            cleanup_actions,
+            machine,
+            program,
+            module,
+            types,
+            find_block_idx,
+            block_scalar_params,
+            block_scalar_params_dense,
+            block_retire_places,
+            pools,
+        )
+    };
     match terminator {
         Terminator::Jump {
-            edge,
+            edge: edge_id,
             target,
             arguments,
             structural_arguments,
             cleanup_actions,
             ..
         } => {
-            if let Some(fast) = compile_fast_edge(
-                *edge,
+            if let Some(fast) = edge(
+                *edge_id,
                 *target,
                 arguments,
                 structural_arguments,
                 cleanup_actions,
-                machine,
-                program,
-                module,
-                types,
-                find_block_idx,
-                block_scalar_params,
-                block_scalar_params_dense,
-                block_retire_places,
-                pools,
             ) {
                 return CompiledTerminator::FastJump(fast);
             }
@@ -3100,37 +2972,19 @@ pub(super) fn compile_terminator(
             when_false,
         } => {
             if let Some(cond_slot) = ScalarSlots::dense_index(*condition)
-                && let Some(true_edge) = compile_fast_edge(
+                && let Some(true_edge) = edge(
                     when_true.edge,
                     when_true.target,
                     &when_true.arguments,
                     &when_true.structural_arguments,
                     &when_true.cleanup_actions,
-                    machine,
-                    program,
-                    module,
-                    types,
-                    find_block_idx,
-                    block_scalar_params,
-                    block_scalar_params_dense,
-                    block_retire_places,
-                    pools,
                 )
-                && let Some(false_edge) = compile_fast_edge(
+                && let Some(false_edge) = edge(
                     when_false.edge,
                     when_false.target,
                     &when_false.arguments,
                     &when_false.structural_arguments,
                     &when_false.cleanup_actions,
-                    machine,
-                    program,
-                    module,
-                    types,
-                    find_block_idx,
-                    block_scalar_params,
-                    block_scalar_params_dense,
-                    block_retire_places,
-                    pools,
                 )
             {
                 return CompiledTerminator::FastConditional {

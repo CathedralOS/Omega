@@ -323,70 +323,59 @@ impl BinaryContext<'_, '_, '_> {
         )
     }
 
+    fn pair_i64_lanes<const INPUT_COUNT: usize, T>(
+        &self,
+        in_lanes: bool,
+        map: impl Fn(i64) -> T,
+    ) -> Result<Vec<T>, TerminalInterpretError> {
+        let left_lanes: [i64; INPUT_COUNT] = self.input_i64(self.left, PackedArrayRole::Input)?;
+        let right_lanes: [i64; INPUT_COUNT] = self.input_i64(self.right, PackedArrayRole::Input)?;
+        let half = INPUT_COUNT / 2;
+        Ok(if in_lanes {
+            left_lanes[..half]
+                .iter()
+                .chain(&right_lanes[..half])
+                .chain(&left_lanes[half..])
+                .chain(&right_lanes[half..])
+                .map(|&raw| map(raw))
+                .collect()
+        } else {
+            left_lanes
+                .iter()
+                .chain(&right_lanes)
+                .map(|&raw| map(raw))
+                .collect()
+        })
+    }
+
     fn pack_i32_pair<const INPUT_COUNT: usize>(
         &mut self,
         in_lanes: bool,
     ) -> Result<(), TerminalInterpretError> {
-        let left_lanes: [i64; INPUT_COUNT] = self.input_i64(self.left, PackedArrayRole::Input)?;
-        let right_lanes: [i64; INPUT_COUNT] = self.input_i64(self.right, PackedArrayRole::Input)?;
-        let half = INPUT_COUNT / 2;
-        let count = (INPUT_COUNT * 2) as u64;
-        if in_lanes {
-            self.execution.publish_signed_lanes(
-                self.result,
-                self.result_int,
-                count,
-                left_lanes[..half]
-                    .iter()
-                    .chain(&right_lanes[..half])
-                    .chain(&left_lanes[half..])
-                    .chain(&right_lanes[half..])
-                    .map(|&raw| i64::from(clamp_i32_to_i16(raw as i32))),
-            )
-        } else {
-            self.execution.publish_signed_lanes(
-                self.result,
-                self.result_int,
-                count,
-                left_lanes
-                    .iter()
-                    .chain(&right_lanes)
-                    .map(|&raw| i64::from(clamp_i32_to_i16(raw as i32))),
-            )
-        }
+        let output = self.pair_i64_lanes::<INPUT_COUNT, _>(in_lanes, |raw| {
+            i64::from(clamp_i32_to_i16(raw as i32))
+        })?;
+        self.execution.publish_signed_lanes(
+            self.result,
+            self.result_int,
+            (INPUT_COUNT * 2) as u64,
+            output,
+        )
     }
 
     fn narrow_i16_pair<const INPUT_COUNT: usize>(
         &mut self,
         in_lanes: bool,
     ) -> Result<(), TerminalInterpretError> {
-        let left_lanes: [i64; INPUT_COUNT] = self.input_i64(self.left, PackedArrayRole::Input)?;
-        let right_lanes: [i64; INPUT_COUNT] = self.input_i64(self.right, PackedArrayRole::Input)?;
-        let half = INPUT_COUNT / 2;
-        let count = (INPUT_COUNT * 2) as u64;
-        if in_lanes {
-            self.execution.publish_unsigned_lanes(
-                self.result,
-                self.result_int,
-                count,
-                left_lanes[..half]
-                    .iter()
-                    .chain(&right_lanes[..half])
-                    .chain(&left_lanes[half..])
-                    .chain(&right_lanes[half..])
-                    .map(|&raw| u64::from(clamp_i16_to_u8(raw as i16))),
-            )
-        } else {
-            self.execution.publish_unsigned_lanes(
-                self.result,
-                self.result_int,
-                count,
-                left_lanes
-                    .iter()
-                    .chain(&right_lanes)
-                    .map(|&raw| u64::from(clamp_i16_to_u8(raw as i16))),
-            )
-        }
+        let output = self.pair_i64_lanes::<INPUT_COUNT, _>(in_lanes, |raw| {
+            u64::from(clamp_i16_to_u8(raw as i16))
+        })?;
+        self.execution.publish_unsigned_lanes(
+            self.result,
+            self.result_int,
+            (INPUT_COUNT * 2) as u64,
+            output,
+        )
     }
 
     fn concat_u64<const INPUT_COUNT: usize>(
@@ -866,237 +855,61 @@ impl TerminalExecution<'_> {
     }
 }
 
+macro_rules! i16x8_lanes_dispatch {
+    ($op:expr, $left:expr, $right:expr, $($variant:ident => $lane:expr),+ $(,)?) => {
+        i16x8_lanes_dispatch!(@chain $op, $left, $right, $($variant => $lane),+)
+    };
+    (@chain $op:expr, $left:expr, $right:expr, $variant:ident => $lane:expr) => {
+        if let PackedIntegerBinaryOperation::$variant = $op {
+            Ok(std::array::from_fn(|index| ($lane)($left[index], $right[index])))
+        } else {
+            Err(malformed())
+        }
+    };
+    (@chain $op:expr, $left:expr, $right:expr, $variant:ident => $lane:expr, $($rest:tt)+) => {
+        if let PackedIntegerBinaryOperation::$variant = $op {
+            Ok(std::array::from_fn(|index| ($lane)($left[index], $right[index])))
+        } else {
+            i16x8_lanes_dispatch!(@chain $op, $left, $right, $($rest)+)
+        }
+    };
+}
+
 fn compute_i16x8_lanes(
     binary_operation: PackedIntegerBinaryOperation,
     left: [i16; 8],
     right: [i16; 8],
 ) -> Result<[i16; 8], TerminalInterpretError> {
-    use PackedIntegerBinaryOperation::*;
-    Ok(match binary_operation {
-        WrappingAddI16x8 => std::array::from_fn(|index| left[index].wrapping_add(right[index])),
-        WrappingSubI16x8 => std::array::from_fn(|index| left[index].wrapping_sub(right[index])),
-        ShuffleI16x8 { lanes } => shuffle_i16x8(left, right, lanes)?,
-        MinI16x8 => std::array::from_fn(|index| left[index].min(right[index])),
-        MaxI16x8 => std::array::from_fn(|index| left[index].max(right[index])),
-        CmpEqI16x8 => std::array::from_fn(|index| if left[index] == right[index] { -1 } else { 0 }),
-        CmpGtI16x8 => std::array::from_fn(|index| if left[index] > right[index] { -1 } else { 0 }),
-        SaturatingAddI16x8 => std::array::from_fn(|index| left[index].saturating_add(right[index])),
-        SaturatingSubI16x8 => std::array::from_fn(|index| left[index].saturating_sub(right[index])),
-        SaturatingAddU16x8 => std::array::from_fn(|index| {
-            (left[index] as u16).saturating_add(right[index] as u16) as i16
-        }),
-        SaturatingSubU16x8 => std::array::from_fn(|index| {
-            (left[index] as u16).saturating_sub(right[index] as u16) as i16
-        }),
-        MinU16x8 => {
-            std::array::from_fn(|index| (left[index] as u16).min(right[index] as u16) as i16)
-        }
-        MaxU16x8 => {
-            std::array::from_fn(|index| (left[index] as u16).max(right[index] as u16) as i16)
-        }
-        AvgU16x8 => {
-            std::array::from_fn(|index| avg_u16(left[index] as u16, right[index] as u16) as i16)
-        }
-        MulHighU16x8 => std::array::from_fn(|index| {
-            mul_high_u16(left[index] as u16, right[index] as u16) as i16
-        }),
-        BitAndI16x8 => std::array::from_fn(|index| left[index] & right[index]),
-        BitAndNotI16x8 => std::array::from_fn(|index| (!left[index]) & right[index]),
-        BitOrI16x8 => std::array::from_fn(|index| left[index] | right[index]),
-        BitXorI16x8 => std::array::from_fn(|index| left[index] ^ right[index]),
-        AbsDiffI16x8 => std::array::from_fn(|index| abs_diff_i16(left[index], right[index])),
-        WrappingMulI16x8 => std::array::from_fn(|index| left[index].wrapping_mul(right[index])),
-        MulHighI16x8 => std::array::from_fn(|index| mul_high_i16(left[index], right[index])),
-        MulHighRoundScaleI16x8 => {
-            std::array::from_fn(|index| mul_high_round_scale_i16(left[index], right[index]))
-        }
-        WrappingAddU8x16
-        | WrappingAddU32x4
-        | UdotU8x16ToU32x4
-        | BitXorU64x2
-        | ClmulStepU64x2
-        | ShuffleBytesU8x16
-        | BitOrU8x16
-        | WrappingAddI32x4
-        | WrappingMulI32x4
-        | WrappingSubI32x4
-        | PackI32x4PairToI16x8Saturating
-        | ConcatU8x8
-        | NarrowPairI16x8ToU8x16Saturating
-        | CmpEqU8x16
-        | CmpGtI8x16
-        | BitAndU8x16
-        | BitAndU32x4
-        | BitAndNotU32x4
-        | BitXorU32x4
-        | BitOrU32x4
-        | UnpackLowDoublewordsU32x4
-        | UnpackHighDoublewordsU32x4
-        | UnpackLowQuadwordsU32x4
-        | UnpackHighQuadwordsU32x4
-        | WrappingSubU8x16
-        | MinU8x16
-        | MaxU8x16
-        | CmpEqU32x4
-        | CmpGtI32x4
-        | WrappingAddU64x2
-        | WrappingSubU64x2
-        | WrappingSubU32x4
-        | SaturatingAddU8x16
-        | SaturatingSubU8x16
-        | SaturatingAddI8x16
-        | SaturatingSubI8x16
-        | MinI8x16
-        | MaxI8x16
-        | MinI32x4
-        | MaxI32x4
-        | MinU32x4
-        | MaxU32x4
-        | AvgU8x16
-        | AvgU8x8
-        | MulAddWordsToI32x4
-        | CmpEqU64x2
-        | CmpGtI64x2
-        | AlignRightBytesU8x16 { .. }
-        | UnpackLowDoublewordsI32x4
-        | UnpackHighDoublewordsI32x4
-        | UnpackLowQuadwordsI32x4
-        | UnpackHighQuadwordsI32x4
-        | BitAndI32x4
-        | BitAndNotI32x4
-        | BitOrI32x4
-        | BitXorI32x4
-        | BitAndU16x8
-        | BitAndNotU16x8
-        | BitOrU16x8
-        | BitXorU16x8
-        | BitAndI8x16
-        | BitAndNotI8x16
-        | BitOrI8x16
-        | BitXorI8x16
-        | BitAndNotU8x16
-        | WidenAddU8x8ToI16x8
-        | WidenAddLowU8x16ToI16x8
-        | WidenAddHighU8x16ToI16x8
-        | WidenMulU8x8ToU16x8
-        | WrappingAddI16x16
-        | WrappingSubI16x16
-        | MulAddWordsI16x16ToI32x8
-        | WrappingAddI32x8
-        | WrappingSubI32x8
-        | WrappingMulI32x8
-        | PackI32x8PairToI16x16Saturating
-        | NarrowPairI16x16ToU8x32Saturating
-        | WrappingAddU8x32
-        | WrappingSubU8x32
-        | SaturatingAddU8x32
-        | SaturatingAddI8x32
-        | WrappingAddU16x16
-        | WrappingSubU16x16
-        | WrappingMulU16x16
-        | SaturatingAddU16x16
-        | SaturatingSubU16x16
-        | MinU16x16
-        | MaxU16x16
-        | CmpEqU16x16
-        | BitAndU16x16
-        | BitOrU16x16
-        | BitXorU16x16
-        | WrappingAddI64x4
-        | WrappingSubI64x4
-        | CmpEqI64x4
-        | CmpGtI64x4
-        | BitAndI64x4
-        | BitOrI64x4
-        | BitXorI64x4
-        | WrappingAddU16x32
-        | WrappingSubU16x32
-        | WrappingMulU16x32
-        | SaturatingAddU16x32
-        | SaturatingSubU16x32
-        | MinU16x32
-        | MaxU16x32
-        | BitAndU16x32
-        | BitOrU16x32
-        | BitXorU16x32
-        | WrappingAddI64x8
-        | WrappingSubI64x8
-        | BitAndI64x8
-        | BitOrI64x8
-        | BitXorI64x8
-        | WrappingAddI8x64
-        | WrappingSubI8x64
-        | SaturatingAddI8x64
-        | SaturatingSubI8x64
-        | MinI8x64
-        | MaxI8x64
-        | BitAndI8x64
-        | BitOrI8x64
-        | BitXorI8x64
-        | SaturatingSubI8x32
-        | MinI8x32
-        | MaxI8x32
-        | CmpGtI8x32
-        | BitAndNotU8x32
-        | SaturatingSubU8x32
-        | BitXorU8x32
-        | BitAndU8x32
-        | BitOrU8x32
-        | MinU8x32
-        | ShuffleBytesU8x32
-        | MaxU8x32
-        | EqualU8x32
-        | UnpackLowWordsInLanesI16x16
-        | UnpackHighWordsInLanesI16x16
-        | PackI32x8PairInLanesToI16x16Saturating
-        | UnpackLowDoublewordsInLanesI16x16
-        | UnpackHighDoublewordsInLanesI16x16
-        | UnpackLowQuadwordsInLanesI16x16
-        | UnpackHighQuadwordsInLanesI16x16
-        | NarrowPairInLanesI16x16ToU8x32Saturating
-        | BroadcastPairI16x4ToI16x16
-        | ConcatPairU8x16ToU8x32
-        | CmpGeU16x8
-        | CmpGtU16x8
-        | SubHalvingU16x8
-        | ShiftLanesI16x8
-        | ShiftLanesU16x8
-        | WrappingMulI16x16
-        | MulHighRoundScaleI16x16
-        | UnpackLowDwordsInLanesI32x8
-        | UnpackHighDwordsInLanesI32x8
-        | UnpackLowBytesInLanesU8x32
-        | UnpackHighBytesInLanesU8x32
-        | UnpackLowWordsInLanesU8x32
-        | UnpackHighWordsInLanesU8x32
-        | MinI32x8
-        | MaxI32x8
-        | BitAndI32x8
-        | BitOrI32x8
-        | PermuteVarI32x8
-        | MinI16x16
-        | MaxI16x16
-        | BitOrI16x16
-        | CmpGtI16x16
-        | BitAndI16x16
-        | BitAndNotI16x16
-        | AbsDiffI16x16
-        | ConcatPairI16x8ToI16x16
-        | ConcatPairI32x4ToI32x8
-        | MulHighI16x16
-        | MulAddBytesU8x16I8x16SaturatingToI16x8
-        | MulAddBytesU8x32I8x32SaturatingToI16x16
-        | AlignRightBytesU8x32 { .. }
-        | Permute2x128I16x16 { .. }
-        | UnpackLowBytesU8x16
-        | UnpackHighBytesU8x16
-        | UnpackLowWordsU8x16
-        | UnpackHighWordsU8x16
-        | UnpackLowDoublewordsU8x16
-        | UnpackHighDoublewordsU8x16
-        | UnpackLowQuadwordsU8x16
-        | UnpackHighQuadwordsU8x16 => return Err(malformed()),
-    })
+    if let PackedIntegerBinaryOperation::ShuffleI16x8 { lanes } = binary_operation {
+        return shuffle_i16x8(left, right, lanes);
+    }
+    i16x8_lanes_dispatch!(
+        binary_operation,
+        left,
+        right,
+        WrappingAddI16x8 => i16::wrapping_add,
+        WrappingSubI16x8 => i16::wrapping_sub,
+        MinI16x8 => i16::min,
+        MaxI16x8 => i16::max,
+        CmpEqI16x8 => |first: i16, second: i16| if first == second { -1 } else { 0 },
+        CmpGtI16x8 => |first: i16, second: i16| if first > second { -1 } else { 0 },
+        SaturatingAddI16x8 => i16::saturating_add,
+        SaturatingSubI16x8 => i16::saturating_sub,
+        SaturatingAddU16x8 => |first: i16, second: i16| (first as u16).saturating_add(second as u16) as i16,
+        SaturatingSubU16x8 => |first: i16, second: i16| (first as u16).saturating_sub(second as u16) as i16,
+        MinU16x8 => |first: i16, second: i16| (first as u16).min(second as u16) as i16,
+        MaxU16x8 => |first: i16, second: i16| (first as u16).max(second as u16) as i16,
+        AvgU16x8 => |first: i16, second: i16| avg_u16(first as u16, second as u16) as i16,
+        MulHighU16x8 => |first: i16, second: i16| mul_high_u16(first as u16, second as u16) as i16,
+        BitAndI16x8 => |first: i16, second: i16| first & second,
+        BitAndNotI16x8 => |first: i16, second: i16| (!first) & second,
+        BitOrI16x8 => |first: i16, second: i16| first | second,
+        BitXorI16x8 => |first: i16, second: i16| first ^ second,
+        AbsDiffI16x8 => abs_diff_i16,
+        WrappingMulI16x8 => i16::wrapping_mul,
+        MulHighI16x8 => mul_high_i16,
+        MulHighRoundScaleI16x8 => mul_high_round_scale_i16,
+    )
 }
 
 #[cfg(test)]

@@ -274,6 +274,59 @@ fn read(
     full.extend_from_slice(path);
     execution.read_primitive_place(result.place, &full, scalar)
 }
+fn resident_mut(
+    supply: &mut TerminalReferenceResult,
+) -> (
+    &mut TerminalAggregateValue,
+    &mut Vec<TerminalReferenceScalarBacking>,
+) {
+    let TerminalReferencePayload::Resident { aggregate, scalars } = &mut supply.referent else {
+        panic!("expected resident reference payload");
+    };
+    (aggregate, scalars)
+}
+fn single_resident(root: u64, value: u128) -> (Rc<Backing>, TerminalReferenceResult) {
+    let home = backing(word(scalar(), value));
+    let supply = resident(
+        root,
+        vec![(vec![], word(scalar(), value), scalar(), home.clone())],
+    );
+    (home, supply)
+}
+fn single_handler(value: u128) -> (Rc<Backing>, ReferenceHandler) {
+    let (home, returned) = single_resident(1, value);
+    (home, ReferenceHandler { returned, calls: 0 })
+}
+fn field_decl(
+    id: u64,
+    identity: u32,
+    field_type: StructuralFieldType,
+    inline_carrier: Option<StructuralTypeId>,
+    storage: Option<semantic_vocabulary::AuthoredFieldStorage>,
+) -> StructuralFieldDeclaration {
+    StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        inline_carrier,
+        id: StructuralFieldId::new(id).unwrap(),
+        identity: TerminalIdentityIndex(identity),
+        relevance: BindingRelevance::Relevant,
+        field_type,
+        storage,
+    }
+}
+fn resident_backing_rc(
+    execution: &TerminalExecution<'_>,
+    owner: &crate::TerminalStructuralValue,
+) -> crate::TerminalScalarBackingHandle {
+    let crate::storage::scalar_storage::ScalarCell::Resident { backing, .. } = execution
+        .structural_primitive_storage
+        .get(&owner.into())
+        .unwrap()
+    else {
+        panic!("expected resident scalar backing");
+    };
+    backing.clone()
+}
 
 #[test]
 fn resident_payload_clone_and_equality_keep_identity_without_observing_backing() {
@@ -452,34 +505,21 @@ fn resident_primitive_and_packed_array_recheck_restrictions_on_every_read() {
 fn resident_record_rechecks_stored_representation_and_field_restrictions() {
     let wide = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let field_id = StructuralFieldId::new(1).unwrap();
-    let field = StructuralFieldDeclaration {
-        declaration_identity: Default::default(),
-        inline_carrier: None,
-        identity: TerminalIdentityIndex(1),
-        id: field_id,
-        relevance: BindingRelevance::Relevant,
-        field_type: StructuralFieldType::Scalar(wide),
-        storage: Some(semantic_vocabulary::AuthoredFieldStorage::Scalar {
+    let field = field_decl(
+        1,
+        1,
+        StructuralFieldType::Scalar(wide),
+        None,
+        Some(semantic_vocabulary::AuthoredFieldStorage::Scalar {
             byte_offset: 0,
             stored_scalar: Some(scalar()),
         }),
-    };
+    );
     let (mut execution, boundary, result) = setup(
         vec![ty(
             1,
             StructuralTypeShape::Record {
-                fields: vec![
-                    StructuralFieldDeclaration {
-                        declaration_identity: Default::default(),
-                        inline_carrier: None,
-                        identity: TerminalIdentityIndex(2),
-                        id: StructuralFieldId::new(2).unwrap(),
-                        relevance: BindingRelevance::Relevant,
-                        field_type: bounded(),
-                        storage: None,
-                    },
-                    field,
-                ],
+                fields: vec![field_decl(2, 2, bounded(), None, None), field],
                 storage: StructuralRecordStorage::Packed,
             },
         )],
@@ -504,10 +544,7 @@ fn resident_record_rechecks_stored_representation_and_field_restrictions() {
             ),
         ],
     );
-    let TerminalReferencePayload::Resident { aggregate, .. } = &mut supply.referent else {
-        unreachable!()
-    };
-    aggregate.fields.reverse(); // declaration order differs from canonical field-ID order
+    resident_mut(&mut supply).0.fields.reverse(); // declaration order differs from canonical field-ID order
     commit(&mut execution, &boundary, &result, supply).unwrap();
     let path = [StructuralPathSegment::Field(TerminalIdentityIndex(1))];
     *home.value.borrow_mut() = word(wide, 255);
@@ -564,9 +601,7 @@ fn resident_roster_and_initial_values_refuse_before_storage_publication() {
                 ),
             ],
         );
-        let TerminalReferencePayload::Resident { aggregate, scalars } = &mut supply.referent else {
-            unreachable!()
-        };
+        let (aggregate, scalars) = resident_mut(&mut supply);
         match invalid {
             0 => {
                 scalars.pop();
@@ -596,7 +631,7 @@ fn resident_roster_and_initial_values_refuse_before_storage_publication() {
                     stored_scalar: ScalarType::Boolean,
                 }
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected invalid case {invalid}"),
         }
         assert!(
             commit(&mut execution, &boundary, &result, supply).is_err(),
@@ -632,11 +667,11 @@ fn unknown_or_malformed_provider_frontiers_still_refuse() {
             ),
             5 => {
                 let BoundaryMachineResult::Structural(declared) = &mut boundary.result else {
-                    unreachable!()
+                    panic!("expected structural boundary result");
                 };
                 declared.structural_type = StructuralTypeId::new(1).unwrap();
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected invalid case {invalid}"),
         }
         assert!(
             execution
@@ -806,12 +841,8 @@ fn nested_reference_fixture() -> (
 fn nested_resident_backing_cannot_bypass_the_outer_completion_contract() {
     let (mut execution, boundary, result, supplied) = nested_reference_fixture();
     let mut materialized = supplied.clone();
-    let TerminalReferencePayload::Resident { aggregate, .. } =
-        &materialized.references[0].1.referent
-    else {
-        unreachable!()
-    };
-    materialized.references[0].1.referent = TerminalReferencePayload::Aggregate(aggregate.clone());
+    let aggregate = resident_mut(&mut materialized.references[0].1).0.clone();
+    materialized.references[0].1.referent = TerminalReferencePayload::Aggregate(aggregate);
     // The root reference's existing materialized route itself is supported.
     execution
         .preflight_boundary_result(
@@ -868,14 +899,7 @@ fn dispatch(
 #[test]
 fn ordinary_dispatch_keeps_canonical_provider_reference_live() {
     let (mut execution, _, result) = fixture();
-    let home = backing(word(scalar(), 37));
-    let mut handler = ReferenceHandler {
-        returned: resident(
-            1,
-            vec![(vec![], word(scalar(), 37), scalar(), home.clone())],
-        ),
-        calls: 0,
-    };
+    let (home, mut handler) = single_handler(37);
     let outcome = dispatch(&mut execution, &mut handler);
     assert_eq!(
         handler.calls, 1,
@@ -999,24 +1023,13 @@ fn ordinary_dispatch_refuses_missing_and_forged_provider_frontiers_before_the_ha
                 .push(vec![]),
             4 => {
                 let BoundaryMachineResult::Structural(declared) = &mut boundary.result else {
-                    unreachable!()
+                    panic!("expected structural boundary result");
                 };
                 declared.structural_type = StructuralTypeId::new(1).unwrap();
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected invalid case {invalid}"),
         });
-        let mut handler = ReferenceHandler {
-            returned: resident(
-                1,
-                vec![(
-                    vec![],
-                    word(scalar(), 37),
-                    scalar(),
-                    backing(word(scalar(), 37)),
-                )],
-            ),
-            calls: 0,
-        };
+        let (_, mut handler) = single_handler(37);
         assert!(
             dispatch(&mut execution, &mut handler).is_err(),
             "invalid {invalid}"
@@ -1038,19 +1051,8 @@ fn ordinary_dispatch_preserves_materialized_reference_contracts() {
             if legacy {
                 legacy_invocation(&mut execution, 1);
             }
-            let TerminalReferencePayload::Resident { aggregate, .. } = resident(
-                1,
-                vec![(
-                    vec![],
-                    word(scalar(), 37),
-                    scalar(),
-                    backing(word(scalar(), 37)),
-                )],
-            )
-            .referent
-            else {
-                unreachable!()
-            };
+            let (_, mut sample) = single_resident(1, 37);
+            let aggregate = resident_mut(&mut sample).0.clone();
             let mut handler = ReferenceHandler {
                 returned: TerminalReferenceResult {
                     referent: if zeroed {
@@ -1122,15 +1124,9 @@ impl crate::TerminalEffectHandler for WaitingReferenceHandler {
 #[test]
 fn ordinary_dispatch_resumes_the_same_live_provider_reference_completion() {
     let (mut execution, _, result) = fixture();
-    let home = backing(word(scalar(), 37));
+    let (home, inner) = single_handler(37);
     let mut handler = WaitingReferenceHandler {
-        inner: ReferenceHandler {
-            returned: resident(
-                1,
-                vec![(vec![], word(scalar(), 37), scalar(), home.clone())],
-            ),
-            calls: 0,
-        },
+        inner,
         waiting: true,
     };
     assert!(matches!(
@@ -1256,14 +1252,7 @@ fn original_storage_sink(
 #[test]
 fn resident_reference_reaches_original_storage_handoff_without_owned_authority() {
     let (mut execution, _, result) = fixture();
-    let home = backing(word(scalar(), 37));
-    let mut producer = ReferenceHandler {
-        returned: resident(
-            1,
-            vec![(vec![], word(scalar(), 37), scalar(), home.clone())],
-        ),
-        calls: 0,
-    };
+    let (home, mut producer) = single_handler(37);
     assert!(matches!(
         dispatch(&mut execution, &mut producer).unwrap(),
         crate::engine::execution::OperationFlow::Advance
@@ -1281,16 +1270,9 @@ fn resident_reference_reaches_original_storage_handoff_without_owned_authority()
             "storage source has no live supplying allocation"
         ))
     ));
-    let crate::storage::scalar_storage::ScalarCell::Resident { backing, .. } = execution
-        .structural_primitive_storage
-        .get(&(&owner).into())
-        .unwrap()
-    else {
-        panic!("the provider result must remain resident")
-    };
     let mut handler = OriginalStorageHandoff {
+        backing: resident_backing_rc(&execution, &owner),
         owner,
-        backing: backing.clone(),
         value: word(scalar(), 91),
         path: vec![],
         allocation_contents: 0,
@@ -1339,14 +1321,7 @@ fn published_scalar_reference() -> (
     ReferenceHandler,
 ) {
     let (mut execution, _, result) = fixture();
-    let home = backing(word(scalar(), 37));
-    let mut producer = ReferenceHandler {
-        returned: resident(
-            1,
-            vec![(vec![], word(scalar(), 37), scalar(), home.clone())],
-        ),
-        calls: 0,
-    };
+    let (home, mut producer) = single_handler(37);
     dispatch(&mut execution, &mut producer).unwrap();
     (execution, result, home, producer)
 }
@@ -1773,17 +1748,8 @@ fn live_reference_owner_preserves_guest_allocation_authority_and_competing_error
         Err(crate::TerminalInterpretError::VerifiedOperationMalformed { .. })
     ));
     let mut handler = OriginalStorageHandoff {
+        backing: resident_backing_rc(&execution, &owner),
         owner: owner.clone(),
-        backing: {
-            let crate::storage::scalar_storage::ScalarCell::Resident { backing, .. } = execution
-                .structural_primitive_storage
-                .get(&(&owner).into())
-                .unwrap()
-            else {
-                unreachable!()
-            };
-            backing.clone()
-        },
         value: word(scalar(), 37),
         path: vec![],
         allocation_contents: 0,
@@ -1812,15 +1778,9 @@ fn live_reference_owner_preserves_guest_allocation_authority_and_competing_error
 fn live_reference_owner_keeps_stale_resident_reads_from_reaching_the_storage_handler() {
     let (mut execution, result, home, _producer) = published_scalar_reference();
     let owner = reference_owner(&execution, result.place);
-    let root = crate::boundary::values::StructuralRuntimePlace::from(&owner);
-    let crate::storage::scalar_storage::ScalarCell::Resident { backing, .. } =
-        execution.structural_primitive_storage.get(&root).unwrap()
-    else {
-        unreachable!()
-    };
     let mut handler = OriginalStorageHandoff {
+        backing: resident_backing_rc(&execution, &owner),
         owner,
-        backing: backing.clone(),
         value: word(scalar(), 37),
         path: vec![],
         allocation_contents: 0,
@@ -2071,7 +2031,7 @@ fn check_aggregate_reference_formation(control: AggregateReferenceControl) {
         },
     ];
     let StructuralTypeShape::Record { fields, .. } = &mut types[3].shape else {
-        unreachable!()
+        panic!("expected record shape at types[3]");
     };
     if plain {
         fields.remove(0);
@@ -2094,7 +2054,7 @@ fn check_aggregate_reference_formation(control: AggregateReferenceControl) {
             )
         });
         let StructuralTypeShape::Record { fields, .. } = &mut types[5].shape else {
-            unreachable!()
+            panic!("expected record shape at types[5]");
         };
         fields[0].field_type = StructuralFieldType::Structural(type_id(10));
         fields[0].inline_carrier = None;
@@ -2775,7 +2735,7 @@ fn repeated_zeroed_records_share_initial_cases_and_require_zeroable_fields() {
         access: StructuralAccess::SharedBorrow,
     };
     let StructuralTypeShape::Mixed { fields, .. } = &mut declarations[1].shape else {
-        unreachable!()
+        panic!("expected mixed shape at declarations[1]");
     };
     fields[0].field_type = StructuralFieldType::Structural(StructuralTypeId::new(1).unwrap());
     assert!(
@@ -2789,7 +2749,7 @@ fn repeated_zeroed_elements_reject_a_first_case_containing_itself() {
     let mut types = repeated_zeroed_record_types(2);
     let record = types[1].id;
     let StructuralTypeShape::Mixed { fields, cases } = &mut types[1].shape else {
-        unreachable!()
+        panic!("expected mixed shape at types[1]");
     };
     let mut child = fields[0].clone();
     child.identity = TerminalIdentityIndex(7);
@@ -2808,7 +2768,7 @@ fn repeated_zeroed_record_fields_follow_copies_and_element_vacancies() {
     let second = semantic_vocabulary::StructuralCaseId::new(2).unwrap();
     let mut declarations = repeated_zeroed_record_types(3);
     let StructuralTypeShape::Mixed { fields, cases } = &mut declarations[1].shape else {
-        unreachable!()
+        panic!("expected mixed shape at declarations[1]");
     };
     let mut payload = fields[0].clone();
     payload.identity = TerminalIdentityIndex(7);
@@ -2957,7 +2917,7 @@ fn repeated_zeroed_record_storage_is_reclaimed_when_its_array_leaves_scope() {
     use crate::boundary::values::StructuralRuntimePlace;
     let mut declarations = repeated_zeroed_record_types(3);
     let StructuralTypeShape::Mixed { fields, .. } = &mut declarations[1].shape else {
-        unreachable!()
+        panic!("expected mixed shape at declarations[1]");
     };
     declarations[1].shape = StructuralTypeShape::Record {
         fields: std::mem::take(fields),
