@@ -4405,6 +4405,8 @@ machine normalize_bitwise_kb_width(
     }
 }
 
+// Return the selected callee so the block can refine the normal continuation
+// after releasing the instruction's read-only view of dominance scratch.
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -4418,8 +4420,9 @@ machine check_instruction(
     states: @mutable |check_workspace|::LocalStateTable,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
-)
+) -> u32
     requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    mutable completed_callee: u32 = |lpir|::MACHINE_NONE;
     let inst_id: u32 = (inst_slot + 1u64) as u32;
     let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, inst_slot);
     let op: u8 = inst.op;
@@ -7209,6 +7212,7 @@ machine check_instruction(
                                                 },
                                                 false -> {}
                                             };
+                                            completed_callee = callee_id;
                                             |result_checks|::apply_call_deref_ensures(program, callee, callee_slot, inst.arg_b, states);
                                             |embed_equations|::record_call_ensures(
                                                 program,
@@ -7401,6 +7405,7 @@ machine check_instruction(
         },
         false -> {}
     };
+    completed_callee
 }
 
 // A same-carrier OP_CAST (domain addition or removal) preserves collection
