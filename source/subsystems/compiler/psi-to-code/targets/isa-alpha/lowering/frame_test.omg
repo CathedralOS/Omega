@@ -11089,6 +11089,95 @@ public machine test_packed_128_bit_ops_on_alpha_vm()
     };
 }
 
+public machine test_byte_sequence_register_overlap()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable program: |tape|::Tape;
+    mutable code: [u8; 4096];
+    program.writing = true;
+    program.const_tracking = true;
+    let source: u64 = |tape|::FRAME_STACK_ORIGIN +% 64u64;
+    let destination: u64 = |tape|::FRAME_STACK_ORIGIN +% 128u64;
+    |tape|::immediate(@mutable program, @mutable code[..], 16u8, source);
+    |tape|::immediate(@mutable program, @mutable code[..], 17u8, destination);
+    |tape|::immediate(@mutable program, @mutable code[..], 18u8, 16961u64);
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::STORE, 16u8, 18u8);
+
+    // The output overlaps the old length scratch. A second call puts
+    // the length in the old pointer scratch and aliases it with the result.
+    |tape|::immediate(@mutable program, @mutable code[..], 19u8, 2u64);
+    require_true(|byte_sequences|::emit_byte_sequence_predicate(
+        @mutable program,
+        @mutable code[..],
+        |byte_sequences|::ALPHA_BYTE_PRED_NON_EMPTY,
+        16u8,
+        19u8,
+        12u8
+    ));
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 12u8, 1u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 11u8, 0u64);
+    require_true(|byte_sequences|::emit_byte_sequence_predicate(
+        @mutable program,
+        @mutable code[..],
+        |byte_sequences|::ALPHA_BYTE_PRED_NON_EMPTY,
+        16u8,
+        11u8,
+        11u8
+    ));
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 11u8, 0u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 12u8, 1u64);
+    require_true(|byte_sequences|::emit_byte_sequence_read(@mutable program, @mutable code[..], 16u8, 12u8, 1u8, 12u8));
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 12u8, 66u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 13u8, 1u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 20u8, 42u64);
+    require_true(|byte_sequences|::emit_byte_sequence_write(@mutable program, @mutable code[..], 16u8, 13u8, 20u8, 1u8, false));
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOAD, 21u8, 16u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 21u8, 10817u64);
+
+    // Concat the same input twice, then check an owned length and payload.
+    |tape|::immediate(@mutable program, @mutable code[..], 11u8, source);
+    require_true(|byte_sequences|::emit_byte_sequence_concat(@mutable program, @mutable code[..], 17u8, 11u8, 19u8, 11u8, 19u8));
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOAD, 21u8, 17u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 21u8, 708913729u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 11u8, 2u64);
+    require_true(|byte_sequences|::emit_byte_sequence_store(@mutable program, @mutable code[..], 17u8, 16u8, 11u8));
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOAD, 21u8, 17u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 21u8, 2u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 22u8, destination +% 8u64);
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::LOAD, 21u8, 22u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 21u8, 10817u64);
+
+    // Both failure blocks are reached by backward branches. The loop
+    // replaces the zero known on entry with a nonzero input byte.
+    |tape|::immediate(@mutable program, @mutable code[..], 18u8, 49344u64);
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::STORE, 17u8, 18u8);
+    |tape|::immediate(@mutable program, @mutable code[..], 3u8, 0u64);
+    require_true(|byte_sequences|::emit_byte_sequence_equal(@mutable program, @mutable code[..], 16u8, 19u8, 17u8, 19u8, 3u8));
+    |tape|::pair(@mutable program, @mutable code[..], |tape|::MOV, 21u8, 3u8);
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 21u8, 0u64);
+    |tape|::immediate(@mutable program, @mutable code[..], 13u8, 0u64);
+    require_true(|byte_sequences|::emit_byte_sequence_predicate(
+        @mutable program,
+        @mutable code[..],
+        |byte_sequences|::ALPHA_BYTE_PRED_VALID_UTF8,
+        17u8,
+        19u8,
+        13u8
+    ));
+    emit_assert_reg_eq(@mutable program, @mutable code[..], 13u8, 0u64);
+    |tape|::byte(@mutable program, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable program, @mutable code[..], 13u8);
+    let empty: [u8; 0] = [];
+    transition program.length <= code.length {
+        false -> require_true(false),
+        true -> {
+            let outcome: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], program.length, @empty[..]);
+            require_true(outcome.halted && !outcome.trapped && outcome.exit_code == 0u64);
+        }
+    }
+}
+
 public machine test_memory_operands_in_scratch_registers()
     satisfies AlphaFrameTests::run
     crashes? Trap
