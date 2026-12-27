@@ -481,10 +481,13 @@ machine path_steps_cmp(
         terminates by len_a - step_index {
         match {
             step_index >= len_a || step_index >= len_b ->
-                match {
-                    len_a < len_b -> 1u8,
-                    len_a > len_b -> 2u8,
-                    _ -> 0u8
+                match len_a < len_b {
+                    true -> 1u8,
+                    false ->
+                        match len_a > len_b {
+                            true -> 2u8,
+                            false -> 0u8
+                        }
                 },
             _ -> {
                 let left_step: NativeStoragePathStep = paths[start_a + step_index];

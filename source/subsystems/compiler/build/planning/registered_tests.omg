@@ -146,7 +146,7 @@ public machine native_termination_expect_return(
         true -> {
             match term.can_exit {
                 true -> EXPECT_INCOMPLETE,
-                _ -> EXPECT_OK
+                false -> EXPECT_OK
             }
         },
         _ -> EXPECT_FAILED
