@@ -384,7 +384,7 @@ pub(super) fn visit_terminator_targets(terminator: &Terminator, mut visit: impl 
             visit(when_false.target);
         }
         Terminator::StructuralCase { cases, .. } => {
-            for case in cases {
+            for case in cases.iter() {
                 visit(case.target);
             }
         }

@@ -293,7 +293,7 @@ pub(super) fn successor_with_known_condition(
         source_target: next.target,
         structural_bindings,
         bindings,
-        work: next.work.clone(),
+        work: next.work.to_vec(),
     };
     if preparation_start < builder.instructions.len() {
         let preparation = builder.instructions[preparation_start..].to_vec();

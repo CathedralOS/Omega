@@ -514,7 +514,7 @@ pub(crate) fn emit_wide_call(
         target_vocabulary::CallSiteOwner::Operation(operation.operation),
         call,
         operation.effect,
-        operation.ownership.clone(),
+        operation.ownership.to_vec(),
         SelectedInstructionKind::CallAggregate {
             target: selected_instructions::SelectedCallTarget::from_native(call.target),
         },
@@ -525,7 +525,7 @@ pub(crate) fn emit_wide_call(
                 operations: vec![operation.operation],
                 values: provenance_values,
                 obligations: call.requirement_obligations.clone(),
-                work: operation.work.clone(),
+                work: operation.work.to_vec(),
                 ..Default::default()
             },
         ),
@@ -589,7 +589,7 @@ pub(crate) fn emit_wide_return(
         selected_instructions::SelectedInstructionProvenanceData {
             edges: vec![returned.edge],
             values: vec![value],
-            work: returned.work.clone(),
+            work: returned.work.to_vec(),
             ..Default::default()
         },
     );

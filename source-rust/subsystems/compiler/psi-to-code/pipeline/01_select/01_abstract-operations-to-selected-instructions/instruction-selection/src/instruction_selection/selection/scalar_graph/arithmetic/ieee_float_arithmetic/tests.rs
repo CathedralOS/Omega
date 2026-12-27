@@ -48,12 +48,12 @@ fn fp_inst(
             },
             arguments: arguments.into(),
         },
-        work: vec![],
+        work: vec![].into(),
         effect: EffectLink {
             input: 0,
             output: 0,
         },
-        ownership: vec![],
+        ownership: vec![].into(),
     }
 }
 
@@ -87,12 +87,12 @@ fn scalar_float_plan_keeps_intra_segment_intermediates_vec_only_on_aarch64_and_x
                 value: v_add,
                 scalar_type: f64_ty(),
             },
-            work: vec![],
+            work: vec![].into(),
             effect: EffectLink {
                 input: 0,
                 output: 0,
             },
-            ownership: vec![],
+            ownership: vec![].into(),
         }),
     };
     let arm_target = NativeTarget::macos_arm64();
@@ -201,23 +201,23 @@ fn scalar_float_plan_keeps_entry_param_and_return_vec_only_when_barrier_free() {
                         edge: EdgeId::new(1).unwrap(),
                         target: b2,
                         bindings: vec![],
-                        work: vec![],
+                        work: vec![].into(),
                         structural_bindings: vec![],
-                        cleanup_calls: vec![],
+                        cleanup_calls: vec![].into(),
                     },
                     when_false: LegalizedScalarSuccessor {
                         edge: EdgeId::new(2).unwrap(),
                         target: b3,
                         bindings: vec![],
-                        work: vec![],
+                        work: vec![].into(),
                         structural_bindings: vec![],
-                        cleanup_calls: vec![],
+                        cleanup_calls: vec![].into(),
                     },
                     effect: EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: vec![],
+                    ownership: vec![].into(),
                 },
             },
             LegalizedScalarBlock {
@@ -231,12 +231,12 @@ fn scalar_float_plan_keeps_entry_param_and_return_vec_only_when_barrier_free() {
                         value: v_param,
                         scalar_type: f64_ty(),
                     },
-                    work: vec![],
+                    work: vec![].into(),
                     effect: EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: vec![],
+                    ownership: vec![].into(),
                 }),
             },
             LegalizedScalarBlock {
@@ -255,12 +255,12 @@ fn scalar_float_plan_keeps_entry_param_and_return_vec_only_when_barrier_free() {
                         value: v_sum,
                         scalar_type: f64_ty(),
                     },
-                    work: vec![],
+                    work: vec![].into(),
                     effect: EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: vec![],
+                    ownership: vec![].into(),
                 }),
             },
         ],
@@ -332,12 +332,12 @@ fn scalar_float_plan_rejects_entry_param_used_after_barrier() {
             requirement_obligations: vec![],
             crash_continuations: vec![],
         }),
-        work: vec![],
+        work: vec![].into(),
         effect: EffectLink {
             input: 0,
             output: 0,
         },
-        ownership: vec![],
+        ownership: vec![].into(),
     };
     let func = LegalizedScalarFunction {
         machine: MachineId::new(1).unwrap(),
@@ -373,12 +373,12 @@ fn scalar_float_plan_rejects_entry_param_used_after_barrier() {
                     value: v_sum,
                     scalar_type: f64_ty(),
                 },
-                work: vec![],
+                work: vec![].into(),
                 effect: EffectLink {
                     input: 0,
                     output: 0,
                 },
-                ownership: vec![],
+                ownership: vec![].into(),
             }),
         }],
     };
@@ -427,12 +427,12 @@ fn scalar_float_plan_admits_encodable_float_constants_only_on_aarch64() {
             kind: LegalizedScalarInstructionKind::Constant(
                 semantic_vocabulary::IntegerValue::Unsigned(u128::from(bits)),
             ),
-            work: vec![],
+            work: vec![].into(),
             effect: EffectLink {
                 input: 0,
                 output: 0,
             },
-            ownership: vec![],
+            ownership: vec![].into(),
         };
     let func = LegalizedScalarFunction {
         machine: MachineId::new(1).unwrap(),
@@ -470,12 +470,12 @@ fn scalar_float_plan_admits_encodable_float_constants_only_on_aarch64() {
                     value: v_s3,
                     scalar_type: f64_ty(),
                 },
-                work: vec![],
+                work: vec![].into(),
                 effect: EffectLink {
                     input: 0,
                     output: 0,
                 },
-                ownership: vec![],
+                ownership: vec![].into(),
             }),
         }],
     };
@@ -567,14 +567,14 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
                             scalar_type: f64_ty().as_checking(),
                         }],
                         structural_bindings: vec![],
-                        cleanup_calls: vec![],
-                        work: vec![],
+                        cleanup_calls: vec![].into(),
+                        work: vec![].into(),
                     },
                     effect: EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: vec![],
+                    ownership: vec![].into(),
                 },
             },
             LegalizedScalarBlock {
@@ -620,12 +620,12 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
                             requirement_obligations: vec![],
                             crash_continuations: vec![],
                         }),
-                        work: vec![],
+                        work: vec![].into(),
                         effect: EffectLink {
                             input: 0,
                             output: 0,
                         },
-                        ownership: vec![],
+                        ownership: vec![].into(),
                     },
                 ],
                 terminator: LegalizedScalarTerminator::Jump {
@@ -638,14 +638,14 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
                             scalar_type: f64_ty().as_checking(),
                         }],
                         structural_bindings: vec![],
-                        cleanup_calls: vec![],
-                        work: vec![],
+                        cleanup_calls: vec![].into(),
+                        work: vec![].into(),
                     },
                     effect: EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: vec![],
+                    ownership: vec![].into(),
                 },
             },
         ],
@@ -906,14 +906,15 @@ fn scalar_float_plan_treats_edge_cleanup_calls_as_barriers_escapes_and_xmm_clobb
                                 requirement_obligations: vec![],
                                 crash_continuations: vec![],
                             },
-                        )],
-                        work: vec![],
+                        )]
+                        .into(),
+                        work: vec![].into(),
                     },
                     effect: EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: vec![],
+                    ownership: vec![].into(),
                 },
             },
             LegalizedScalarBlock {
@@ -939,12 +940,12 @@ fn scalar_float_plan_treats_edge_cleanup_calls_as_barriers_escapes_and_xmm_clobb
                         value: v_after,
                         scalar_type: f64_ty(),
                     },
-                    work: vec![],
+                    work: vec![].into(),
                     effect: EffectLink {
                         input: 0,
                         output: 0,
                     },
-                    ownership: vec![],
+                    ownership: vec![].into(),
                 }),
             },
         ],

@@ -69,7 +69,7 @@ impl Selector<'_> {
                         target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
                     ) =>
             {
-                let [argument] = arguments.as_slice() else {
+                let [argument] = arguments.as_ref() else {
                     return Err("Alpha ProcessExit expects exactly one i32 argument".into());
                 };
                 if !structural_arguments.is_empty() {
@@ -409,7 +409,7 @@ impl Selector<'_> {
     }
 
     pub(super) fn successor(&mut self, successor: &LegalizedScalarSuccessor) -> Result<(), String> {
-        for (_, cleanup) in &successor.cleanup_calls {
+        for (_, cleanup) in successor.cleanup_calls.iter() {
             self.call(cleanup, None, None)?;
         }
         if !successor.structural_bindings.is_empty() {

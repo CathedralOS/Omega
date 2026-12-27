@@ -65,7 +65,7 @@ pub(crate) fn emit(
         target_vocabulary::CallSiteOwner::Operation(operation.operation),
         call,
         operation.effect,
-        operation.ownership.clone(),
+        operation.ownership.to_vec(),
         SelectedInstructionKind::CallScalar {
             target: selected_instructions::SelectedCallTarget::from_native(call.target),
         },
@@ -90,7 +90,7 @@ pub(crate) fn emit(
                     values
                 },
                 obligations: call.requirement_obligations.clone(),
-                work: operation.work.clone(),
+                work: operation.work.to_vec(),
                 ..Default::default()
             },
         ),

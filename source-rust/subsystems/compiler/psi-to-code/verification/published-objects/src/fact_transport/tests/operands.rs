@@ -20,12 +20,12 @@ fn read_word(
             },
         }),
         kind,
-        work: vec![],
+        work: vec![].into(),
         effect: EffectLink {
             input: value,
             output: value + 1,
         },
-        ownership: vec![],
+        ownership: vec![].into(),
     }
 }
 
@@ -58,11 +58,10 @@ fn repeated_field_reads_stop_at_writes_and_do_not_cross_fields() {
     );
     assert!(collect(&[field(1, 0), field(2, 1)]).is_empty());
     let mut barrier = field(2, 1);
-    barrier
-        .ownership
-        .push(operation_evidence::provenance::OwnershipEvent::Cleanup(
+    barrier.ownership =
+        std::sync::Arc::from([operation_evidence::provenance::OwnershipEvent::Cleanup(
             vec![],
-        ));
+        )]);
     assert!(collect(&[field(1, 0), barrier, field(3, 0)]).is_empty());
     let write = read_word(
         2,
@@ -147,7 +146,7 @@ fn byte_length_reuse_requires_the_whole_descriptor_and_exact_width() {
     }
     assert_eq!(whole_byte_length(&projected), None);
     let mut changed = length(1, 3);
-    changed.ownership.push(OwnershipEvent::Cleanup(vec![]));
+    changed.ownership = std::sync::Arc::from([OwnershipEvent::Cleanup(vec![])]);
     assert_eq!(whole_byte_length(&changed), None);
     let mut narrow = length(1, 4);
     narrow.result.as_mut().unwrap().scalar_type =

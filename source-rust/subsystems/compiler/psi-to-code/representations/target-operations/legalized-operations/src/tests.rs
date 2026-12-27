@@ -275,12 +275,13 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                     work: vec![WorkSettlement {
                         site: PsiProvenance::Operation(call),
                         units: 2,
-                    }],
+                    }]
+                    .into(),
                     effect: EffectLink {
                         input: 0,
                         output: 1,
                     },
-                    ownership: vec![OwnershipEvent::ClaimTransfer(vec![id(1), id(2)])],
+                    ownership: vec![OwnershipEvent::ClaimTransfer(vec![id(1), id(2)])].into(),
                 }],
                 terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                     edge: return_edge,
@@ -288,12 +289,13 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                     work: vec![WorkSettlement {
                         site: PsiProvenance::Edge(return_edge),
                         units: 1,
-                    }],
+                    }]
+                    .into(),
                     effect: EffectLink {
                         input: 1,
                         output: 2,
                     },
-                    ownership: vec![OwnershipEvent::Cleanup(Vec::new())],
+                    ownership: vec![OwnershipEvent::Cleanup(Vec::new())].into(),
                 }),
             }],
         }],
@@ -375,7 +377,7 @@ pub(super) fn installed_provider_plan() -> LegalizedOperationPlan {
     let LegalizedScalarInstructionKind::Call(call) = &mut node.kind else {
         panic!("call fixture");
     };
-    node.ownership = vec![OwnershipEvent::ClaimCompletion(completion_receipts.clone())];
+    node.ownership = vec![OwnershipEvent::ClaimCompletion(completion_receipts.clone())].into();
     call.source = NativeCallOrigin::InstalledProvider {
         boundary,
         provider,
@@ -427,9 +429,9 @@ pub(super) fn scalar_call_unit_plan() -> LegalizedOperationPlan {
             definition_site: definition(index as u32),
         }),
         kind,
-        work: work(operations[index]),
+        work: work(operations[index]).into(),
         effect: effect(index as u64),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     };
     let call = |sources: [ValueId; 2]| {
         LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
@@ -498,9 +500,10 @@ pub(super) fn scalar_call_unit_plan() -> LegalizedOperationPlan {
                 work: vec![WorkSettlement {
                     site: PsiProvenance::Edge(edge),
                     units: 1,
-                }],
+                }]
+                .into(),
                 effect: effect(5),
-                ownership: vec![OwnershipEvent::Cleanup(Vec::new())],
+                ownership: vec![OwnershipEvent::Cleanup(Vec::new())].into(),
             }),
         }],
     });

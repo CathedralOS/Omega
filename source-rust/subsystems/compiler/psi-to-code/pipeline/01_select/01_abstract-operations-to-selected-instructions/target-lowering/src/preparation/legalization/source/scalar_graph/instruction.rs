@@ -184,8 +184,8 @@ pub(crate) fn with_metadata(
             })
             .transpose()?,
         kind,
-        work: source.metadata.work.clone(),
+        work: source.metadata.work.clone().into(),
         effect: source.metadata.effect,
-        ownership: source.metadata.ownership.clone(),
+        ownership: source.metadata.ownership.clone().into(),
     })
 }

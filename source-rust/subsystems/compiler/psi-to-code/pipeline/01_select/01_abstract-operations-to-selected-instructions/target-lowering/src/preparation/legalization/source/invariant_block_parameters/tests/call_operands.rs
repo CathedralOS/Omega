@@ -32,12 +32,12 @@ fn call(values: [ValueId; 3]) -> LegalizedScalarInstruction {
             requirement_obligations: vec![id(3), id(7)],
             crash_continuations: Vec::new(),
         }),
-        work: Vec::new(),
+        work: Vec::new().into(),
         effect: EffectLink {
             input: 8,
             output: 9,
         },
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     }
 }
 
@@ -54,8 +54,8 @@ fn edge(edge: u64, target: u64, pairs: &[(u64, u64)]) -> LegalizedScalarSuccesso
             })
             .collect(),
         structural_bindings: Vec::new(),
-        work: Vec::new(),
-        cleanup_calls: Vec::new(),
+        work: Vec::new().into(),
+        cleanup_calls: Vec::new().into(),
     }
 }
 
@@ -97,7 +97,7 @@ fn loop_call(left: u64, right: u64) -> LegalizedScalarFunction {
     let jump = |successor| Terminator::Jump {
         successor,
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     };
     // The loop swaps its two values at each backedge. Neither outer
     // parameter is equivalent to a single function parameter. Value 14

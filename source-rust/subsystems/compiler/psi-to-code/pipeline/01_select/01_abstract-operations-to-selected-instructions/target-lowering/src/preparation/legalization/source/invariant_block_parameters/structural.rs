@@ -471,7 +471,7 @@ pub(super) fn eliminate_structural(
                 visit_edge(when_false.target, &when_false.structural_bindings);
             }
             Terminator::StructuralCase { cases, .. } => {
-                for case in cases {
+                for case in cases.iter() {
                     visit_edge(case.target, &case.structural_bindings);
                 }
             }

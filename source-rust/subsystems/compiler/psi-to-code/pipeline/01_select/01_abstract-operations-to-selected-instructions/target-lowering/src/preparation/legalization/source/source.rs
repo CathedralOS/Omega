@@ -285,8 +285,8 @@ fn project_function_taking(
                 )
             })?;
             if let Some((work, ownership)) = stolen_metadata {
-                projected.work = work;
-                projected.ownership = ownership;
+                projected.work = work.into();
+                projected.ownership = ownership.into();
             }
             if let Some(stolen) = stolen_result {
                 result_transfer::restore_result_vectors(&mut projected.kind, stolen);
@@ -353,15 +353,15 @@ fn project_function_taking(
         match &mut terminator {
             legalized_operations::LegalizedScalarTerminator::Return(returned)
             | legalized_operations::LegalizedScalarTerminator::ReturnCleanup { returned, .. } => {
-                returned.work = stolen_work;
+                returned.work = stolen_work.into();
                 if let Some(ownership) = stolen_ownership {
-                    returned.ownership = ownership;
+                    returned.ownership = ownership.into();
                 }
             }
             legalized_operations::LegalizedScalarTerminator::Jump { ownership, .. }
             | legalized_operations::LegalizedScalarTerminator::Conditional { ownership, .. } => {
                 if let Some(taken) = stolen_ownership {
-                    *ownership = taken;
+                    *ownership = taken.into();
                 }
             }
             legalized_operations::LegalizedScalarTerminator::EliminateEmpty {
@@ -387,9 +387,9 @@ fn project_function_taking(
                 ownership,
                 ..
             } => {
-                *work = stolen_work;
+                *work = stolen_work.into();
                 if let Some(taken) = stolen_ownership {
-                    *ownership = taken;
+                    *ownership = taken.into();
                 }
             }
             legalized_operations::LegalizedScalarTerminator::StructuralCase {
@@ -398,9 +398,11 @@ fn project_function_taking(
                 ..
             } => {
                 if let Some(taken) = stolen_ownership {
-                    *ownership = taken;
+                    *ownership = taken.into();
                 }
                 if let Some(case_works) = stolen_case_work {
+                    let cases = std::sync::Arc::get_mut(cases)
+                        .expect("freshly legalized StructuralCase cases are uniquely owned");
                     for (case, work) in cases.iter_mut().zip(case_works) {
                         case.work = work;
                     }

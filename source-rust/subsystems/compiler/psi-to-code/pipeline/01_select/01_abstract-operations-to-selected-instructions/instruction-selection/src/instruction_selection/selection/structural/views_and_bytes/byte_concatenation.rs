@@ -113,7 +113,7 @@ pub(crate) fn establish(
         length,
         SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
-                work: row.work.clone(),
+                work: row.work.to_vec(),
                 ..evidence.into_data()
             },
         ),

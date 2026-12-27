@@ -46,7 +46,7 @@ pub(crate) fn build(
                     SelectedInstructionProvenance::from_data(
                         selected_instructions::SelectedInstructionProvenanceData {
                             edges: vec![*psi_edge],
-                            work: work.clone(),
+                            work: work.to_vec(),
                             ..Default::default()
                         },
                     ),
@@ -72,15 +72,15 @@ pub(crate) fn build(
                     SelectedInstructionProvenance::from_data(
                         selected_instructions::SelectedInstructionProvenanceData {
                             edges: vec![*psi_edge],
-                            work: work.clone(),
+                            work: work.to_vec(),
                             ..Default::default()
                         },
                     ),
                 )?,
                 psi_edge: *psi_edge,
                 cause: *cause,
-                site_guard: site_guard.clone(),
-                frontier_lower_bound: frontier_lower_bound.clone(),
+                site_guard: site_guard.to_vec(),
+                frontier_lower_bound: frontier_lower_bound.to_vec(),
             })
         }
         LegalizedScalarTerminator::PrivilegeExit {
@@ -111,7 +111,7 @@ pub(crate) fn build(
             .ok_or_else(invalid)?;
             let mut selected_operands =
                 Vec::with_capacity(operands.len() + usize::from(restored_registers.is_some()));
-            for value in operands {
+            for value in operands.iter() {
                 let (_, register, _, scalar) = builder
                     .resolve(*value)
                     .ok_or_else(SelectedInstructionError::custody)?;
@@ -216,7 +216,7 @@ pub(crate) fn build(
                     SelectedInstructionProvenance::from_data(
                         selected_instructions::SelectedInstructionProvenanceData {
                             edges: vec![*psi_edge],
-                            work: work.clone(),
+                            work: work.to_vec(),
                             ..Default::default()
                         },
                     ),
@@ -239,7 +239,7 @@ pub(crate) fn build(
                     {
                         return Err(invalid());
                     }
-                    calls.as_slice()
+                    calls.as_ref()
                 } else {
                     &[]
                 };
@@ -410,7 +410,7 @@ pub(crate) fn build(
                     selected_instructions::SelectedInstructionProvenanceData {
                         values,
                         edges: vec![returned.edge],
-                        work: returned.work.clone(),
+                        work: returned.work.to_vec(),
                         ..Default::default()
                     },
                 ),
@@ -988,7 +988,7 @@ fn visit_successor_required_values(
             &binding.semantic.argument.path,
             visit,
         );
-        for index in &binding.indices {
+        for index in binding.indices.iter() {
             visit(index.operand.value);
         }
     }
@@ -1024,10 +1024,10 @@ fn visit_terminator_required_values(
             structural_arguments,
             ..
         } => {
-            for argument in arguments {
+            for argument in arguments.iter() {
                 visit(argument.source.source_value());
             }
-            for argument in structural_arguments {
+            for argument in structural_arguments.iter() {
                 super::super::arithmetic::integer_arithmetic::visit_path_runtime_indices(
                     &argument.path,
                     &mut visit,
@@ -1045,14 +1045,14 @@ fn visit_terminator_required_values(
             restored_registers,
             ..
         } => {
-            for &operand in operands {
+            for &operand in operands.iter() {
                 visit(operand);
             }
             if let Some(regs) = restored_registers {
                 super::super::arithmetic::integer_arithmetic::visit_path_runtime_indices(
                     &regs.path, &mut visit,
                 );
-                for index in &regs.indices {
+                for index in regs.indices.iter() {
                     visit(index.operand.value);
                 }
             }
@@ -1066,16 +1066,16 @@ fn visit_terminator_required_values(
             super::super::arithmetic::integer_arithmetic::visit_path_runtime_indices(
                 path, &mut visit,
             );
-            for index in indices {
+            for index in indices.iter() {
                 visit(index.operand.value);
             }
-            for case in cases {
+            for case in cases.iter() {
                 for binding in &case.structural_bindings {
                     super::super::arithmetic::integer_arithmetic::visit_path_runtime_indices(
                         &binding.semantic.argument.path,
                         &mut visit,
                     );
-                    for index in &binding.indices {
+                    for index in binding.indices.iter() {
                         visit(index.operand.value);
                     }
                 }

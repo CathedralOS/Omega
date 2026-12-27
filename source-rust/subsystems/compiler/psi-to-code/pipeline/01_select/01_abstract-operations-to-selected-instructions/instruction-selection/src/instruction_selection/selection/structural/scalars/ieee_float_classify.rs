@@ -51,7 +51,7 @@ pub(crate) fn establish(
         .ok_or_else(invalid)?;
     let mut computation = provenance(row);
     computation.values.push(*argument);
-    computation.work = row.work.clone();
+    computation.work = row.work.to_vec();
     builder.emit(
         SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
         constraint,

@@ -365,12 +365,12 @@ mod tests {
                 indices: Vec::new().into(),
                 length_byte_offset,
             },
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: EffectLink {
                 input: 0,
                 output: 0,
             },
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         };
         let shared = StructuralAccess::SharedBorrow;
         let bytes = |access| {
@@ -540,12 +540,12 @@ mod tests {
                 indices: vec![].into(),
                 length_byte_offset: 8,
             },
-            work: vec![],
+            work: vec![].into(),
             effect: EffectLink {
                 input: op,
                 output: op + 1,
             },
-            ownership: vec![],
+            ownership: vec![].into(),
         };
         let make_block = |id, instructions| LegalizedScalarBlock {
             id,
@@ -559,8 +559,8 @@ mod tests {
                     output: 0,
                 },
                 value: LegalizedScalarReturnValue::Unit,
-                ownership: vec![],
-                work: vec![],
+                ownership: vec![].into(),
+                work: vec![].into(),
             }),
         };
         let call_plan = evaluate_call_plan(

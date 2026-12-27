@@ -478,12 +478,12 @@ mod tests {
                     operand: input,
                     source_type,
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: 0,
                     output: 0,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             })
         };
         for sign in [Unsigned, Signed] {
@@ -529,12 +529,12 @@ mod tests {
                 obligation,
                 accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
             },
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: EffectLink {
                 input: 0,
                 output: 0,
             },
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         };
         let seal = (machine, operation, obligation, [1; 32]);
         let input = (operand, Some((source.as_checking(), input_site)));

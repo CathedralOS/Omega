@@ -1518,7 +1518,7 @@ pub(crate) fn select_with_descriptors(
     for block in &function.blocks {
         match &block.terminator {
             Terminator::Jump { successor, .. } => {
-                for (_, cleanup) in &successor.cleanup_calls {
+                for (_, cleanup) in successor.cleanup_calls.iter() {
                     max_call_descriptors =
                         max_call_descriptors.max(count_call_descriptors(cleanup));
                     max_call_copy_words = max_call_copy_words.max(count_call_copy_words(cleanup)?);
@@ -1531,7 +1531,7 @@ pub(crate) fn select_with_descriptors(
                 ..
             } => {
                 for successor in [when_true, when_false] {
-                    for (_, cleanup) in &successor.cleanup_calls {
+                    for (_, cleanup) in successor.cleanup_calls.iter() {
                         max_call_descriptors =
                             max_call_descriptors.max(count_call_descriptors(cleanup));
                         max_call_copy_words =
@@ -1541,7 +1541,7 @@ pub(crate) fn select_with_descriptors(
                 }
             }
             Terminator::StructuralCase { cases, .. } => {
-                for case in cases {
+                for case in cases.iter() {
                     for (_, cleanup) in &case.cleanup_calls {
                         max_call_descriptors =
                             max_call_descriptors.max(count_call_descriptors(cleanup));
@@ -1552,7 +1552,7 @@ pub(crate) fn select_with_descriptors(
                 }
             }
             Terminator::ReturnCleanup { calls, .. } => {
-                for (_, cleanup) in calls {
+                for (_, cleanup) in calls.iter() {
                     max_call_descriptors =
                         max_call_descriptors.max(count_call_descriptors(cleanup));
                     max_call_copy_words = max_call_copy_words.max(count_call_copy_words(cleanup)?);

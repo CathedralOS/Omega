@@ -123,12 +123,12 @@ pub(crate) fn with_builder(
         operation: OperationId::new(71).unwrap(),
         result: None,
         kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0)),
-        work: vec![],
+        work: vec![].into(),
         effect: operation_evidence::provenance::EffectLink {
             input: 0,
             output: 1,
         },
-        ownership: vec![],
+        ownership: vec![].into(),
     };
     test(&mut builder, &row);
 }

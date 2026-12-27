@@ -54,7 +54,8 @@ fn bindings<'facts>(
                     machine,
                     PsiProvenance::Edge(edge),
                     indices,
-                )?,
+                )?
+                .into(),
             })
         })
         .collect()
@@ -77,8 +78,8 @@ fn successor<'facts>(
             &edge.structural_indices,
             facts,
         )?,
-        work: edge.work.clone(),
-        cleanup_calls: Vec::new(),
+        work: edge.work.clone().into(),
+        cleanup_calls: Vec::new().into(),
     })
 }
 
@@ -123,9 +124,9 @@ pub(crate) fn project<'facts>(
         LegalizedScalarTerminator::Return(LegalizedScalarReturn {
             edge,
             value,
-            work: metadata.work.clone(),
+            work: metadata.work.clone().into(),
             effect: metadata.effect,
-            ownership: metadata.ownership.clone(),
+            ownership: metadata.ownership.clone().into(),
         })
     };
     let mut result = match &block.terminator {
@@ -169,7 +170,7 @@ pub(crate) fn project<'facts>(
         TargetControlTerminator::Jump { successor: edge } => LegalizedScalarTerminator::Jump {
             successor: successor(machine, edge, facts)?,
             effect: metadata.effect,
-            ownership: metadata.ownership.clone(),
+            ownership: metadata.ownership.clone().into(),
         },
         TargetControlTerminator::Conditional {
             condition_source,
@@ -181,7 +182,7 @@ pub(crate) fn project<'facts>(
             when_true: successor(machine, when_true, facts)?,
             when_false: successor(machine, when_false, facts)?,
             effect: metadata.effect,
-            ownership: metadata.ownership.clone(),
+            ownership: metadata.ownership.clone().into(),
         },
         TargetControlTerminator::EliminateEmpty {
             psi_edge,
@@ -190,10 +191,10 @@ pub(crate) fn project<'facts>(
         } => LegalizedScalarTerminator::EliminateEmpty {
             psi_edge: *psi_edge,
             source: *source,
-            path: path.clone(),
-            work: metadata.work.clone(),
+            path: path.clone().into(),
+            work: metadata.work.clone().into(),
             effect: metadata.effect,
-            ownership: metadata.ownership.clone(),
+            ownership: metadata.ownership.clone().into(),
         },
         TargetControlTerminator::Crash {
             psi_edge,
@@ -203,11 +204,11 @@ pub(crate) fn project<'facts>(
         } => LegalizedScalarTerminator::Crash {
             psi_edge: *psi_edge,
             cause: *cause,
-            site_guard: site_guard.clone(),
-            frontier_lower_bound: frontier_lower_bound.clone(),
-            work: metadata.work.clone(),
+            site_guard: site_guard.clone().into(),
+            frontier_lower_bound: frontier_lower_bound.clone().into(),
+            work: metadata.work.clone().into(),
             effect: metadata.effect,
-            ownership: metadata.ownership.clone(),
+            ownership: metadata.ownership.clone().into(),
         },
         TargetControlTerminator::PrivilegeExit {
             psi_edge,
@@ -221,13 +222,14 @@ pub(crate) fn project<'facts>(
                 Some(regs) => Some(legalized_operations::LegalizedPrivilegeExitRegisters {
                     source: regs.source.place,
                     access: regs.source.access,
-                    path: regs.source.path.clone(),
+                    path: regs.source.path.clone().into(),
                     indices: crate::preparation::legalization::runtime_indices::retained_operands(
                         facts,
                         machine,
                         terminal_psi::ExecutionSite::Block(block.block),
                         &regs.indices,
-                    )?,
+                    )?
+                    .into(),
                 }),
                 None => None,
             };
@@ -241,9 +243,9 @@ pub(crate) fn project<'facts>(
                     .map(|operand| operand.source_value())
                     .collect(),
                 restored_registers,
-                work: metadata.work.clone(),
+                work: metadata.work.clone().into(),
                 effect: metadata.effect,
-                ownership: metadata.ownership.clone(),
+                ownership: metadata.ownership.clone().into(),
             }
         }
         TargetControlTerminator::ExternalCompletion {
@@ -259,14 +261,14 @@ pub(crate) fn project<'facts>(
             psi_edge: *psi_edge,
             boundary: *boundary,
             kind: *kind,
-            arguments: arguments.clone(),
+            arguments: arguments.clone().into(),
             binding: binding.clone(),
-            structural_arguments: structural_arguments.clone(),
-            requirement_obligations: requirement_obligations.clone(),
-            frontier_lower_bound: frontier_lower_bound.clone(),
-            work: metadata.work.clone(),
+            structural_arguments: structural_arguments.clone().into(),
+            requirement_obligations: requirement_obligations.clone().into(),
+            frontier_lower_bound: frontier_lower_bound.clone().into(),
+            work: metadata.work.clone().into(),
             effect: metadata.effect,
-            ownership: metadata.ownership.clone(),
+            ownership: metadata.ownership.clone().into(),
         },
         TargetControlTerminator::InvokeNoNormal {
             psi_edge,
@@ -307,9 +309,9 @@ pub(crate) fn project<'facts>(
                 psi_edge: *psi_edge,
                 call,
                 declared_result: declared_result.clone(),
-                work: metadata.work.clone(),
+                work: metadata.work.clone().into(),
                 effect: metadata.effect,
-                ownership: metadata.ownership.clone(),
+                ownership: metadata.ownership.clone().into(),
             }
         }
         TargetControlTerminator::StructuralCase {
@@ -419,16 +421,16 @@ pub(crate) fn project<'facts>(
             LegalizedScalarTerminator::StructuralCase {
                 psi_block: *psi_block,
                 source: selected_source,
-                path: path.clone(),
-                indices,
+                path: path.clone().into(),
+                indices: indices.into(),
                 root_shape: source.layout().shape(),
                 byte_offset: *byte_offset,
                 layout: layout.clone(),
-                pointer_slots: pointer_slots.clone(),
+                pointer_slots: pointer_slots.clone().into(),
                 region_byte_size: *region_byte_size,
-                cases,
+                cases: cases.into(),
                 effect: metadata.effect,
-                ownership: metadata.ownership.clone(),
+                ownership: metadata.ownership.clone().into(),
             }
         }
     };
@@ -484,45 +486,61 @@ pub(crate) fn project<'facts>(
         {
             return Err(LegalizationError::custody());
         }
-        return Ok(LegalizedScalarTerminator::ReturnCleanup { returned, calls });
+        return Ok(LegalizedScalarTerminator::ReturnCleanup {
+            returned,
+            calls: calls.into(),
+        });
     }
-    for (owner, call) in calls {
-        let destination = match &mut result {
-            LegalizedScalarTerminator::Jump { successor, .. }
-                if owner.edge() == Some(successor.edge) =>
+    match &mut result {
+        LegalizedScalarTerminator::Jump { successor, .. } => {
+            if calls
+                .iter()
+                .any(|(owner, _)| owner.edge() != Some(successor.edge))
             {
-                &mut successor.cleanup_calls
+                return Err(LegalizationError::custody());
             }
-            LegalizedScalarTerminator::Conditional {
-                when_true,
-                when_false,
-                ..
-            } => {
+            successor.cleanup_calls = calls.into();
+        }
+        LegalizedScalarTerminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => {
+            let mut true_calls = Vec::new();
+            let mut false_calls = Vec::new();
+            for (owner, call) in calls {
                 if owner.edge() == Some(when_true.edge) {
-                    &mut when_true.cleanup_calls
+                    true_calls.push((owner, call));
                 } else if owner.edge() == Some(when_false.edge) {
-                    &mut when_false.cleanup_calls
+                    false_calls.push((owner, call));
                 } else {
                     return Err(LegalizationError::custody());
                 }
             }
-            LegalizedScalarTerminator::StructuralCase { cases, .. } => {
-                &mut cases
+            when_true.cleanup_calls = true_calls.into();
+            when_false.cleanup_calls = false_calls.into();
+        }
+        LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+            let cases = std::sync::Arc::get_mut(cases)
+                .expect("freshly legalized StructuralCase cases are uniquely owned");
+            for (owner, call) in calls {
+                let destination = &mut cases
                     .iter_mut()
                     .find(|case| owner.edge() == Some(case.edge))
                     .ok_or(LegalizationError::custody())?
-                    .cleanup_calls
+                    .cleanup_calls;
+                destination.push((owner, call));
             }
-            LegalizedScalarTerminator::EliminateEmpty { .. }
-            | LegalizedScalarTerminator::InvokeNoNormal { .. }
-            | LegalizedScalarTerminator::ExternalCompletion { .. }
-            | LegalizedScalarTerminator::Crash { .. }
-            | LegalizedScalarTerminator::PrivilegeExit { .. }
-            | LegalizedScalarTerminator::Return(_)
-            | LegalizedScalarTerminator::ReturnCleanup { .. }
-            | LegalizedScalarTerminator::Jump { .. } => return Err(LegalizationError::custody()),
-        };
-        destination.push((owner, call));
+        }
+        LegalizedScalarTerminator::EliminateEmpty { .. }
+        | LegalizedScalarTerminator::InvokeNoNormal { .. }
+        | LegalizedScalarTerminator::ExternalCompletion { .. }
+        | LegalizedScalarTerminator::Crash { .. }
+        | LegalizedScalarTerminator::PrivilegeExit { .. }
+        | LegalizedScalarTerminator::Return(_)
+        | LegalizedScalarTerminator::ReturnCleanup { .. } => {
+            return Err(LegalizationError::custody());
+        }
     }
     Ok(result)
 }

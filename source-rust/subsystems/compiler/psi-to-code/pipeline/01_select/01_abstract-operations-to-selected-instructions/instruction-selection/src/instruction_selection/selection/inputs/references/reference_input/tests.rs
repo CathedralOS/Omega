@@ -293,12 +293,12 @@ fn storage_view_function(
             indices: Vec::new().into(),
             shape: ValueShape::integer(8, 8),
         },
-        work: Vec::new(),
+        work: Vec::new().into(),
         effect: EffectLink {
             input: 0,
             output: 0,
         },
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     };
     LegalizedScalarFunction {
         machine: MachineId::new(2).unwrap(),
@@ -347,12 +347,12 @@ fn storage_view_function(
             terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                 edge: EdgeId::new(1).unwrap(),
                 value: LegalizedScalarReturnValue::Unit,
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: 0,
                     output: 0,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             }),
         }],
     }

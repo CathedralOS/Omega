@@ -92,12 +92,12 @@ fn test_instruction(op: u64, kind: Kind) -> LegalizedScalarInstruction {
         operation: OperationId::new(op).unwrap(),
         result: None,
         kind,
-        work: Vec::new(),
+        work: Vec::new().into(),
         effect: EffectLink {
             input: op,
             output: op + 1,
         },
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     }
 }
 
@@ -155,12 +155,12 @@ fn ret_unit(edge: u64) -> LegalizedScalarTerminator {
     LegalizedScalarTerminator::Return(LegalizedScalarReturn {
         edge: EdgeId::new(edge).unwrap(),
         value: LegalizedScalarReturnValue::Unit,
-        work: Vec::new(),
+        work: Vec::new().into(),
         effect: EffectLink {
             input: edge,
             output: edge + 1,
         },
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     })
 }
 
@@ -203,15 +203,15 @@ fn deferred_local_aliases_across_single_predecessor_jump() {
                         edge: EdgeId::new(1).unwrap(),
                         target: b2,
                         bindings: Vec::new(),
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         structural_bindings: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     effect: EffectLink {
                         input: 3,
                         output: 4,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 },
             },
             LegalizedScalarBlock {
@@ -387,7 +387,7 @@ fn linear_and_block_parameter_places_never_alias() {
                         edge: EdgeId::new(1).unwrap(),
                         target: b2,
                         bindings: Vec::new(),
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         structural_bindings: vec![LegalizedStructuralBinding {
                             semantic: AbstractStructuralBinding {
                                 parameter: param,
@@ -397,15 +397,15 @@ fn linear_and_block_parameter_places_never_alias() {
                                     path: Vec::new(),
                                 },
                             },
-                            indices: Vec::new(),
+                            indices: Vec::new().into(),
                         }],
-                        cleanup_calls: Vec::new(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     effect: EffectLink {
                         input: 3,
                         output: 4,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 },
             },
             LegalizedScalarBlock {
@@ -1070,12 +1070,12 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
                                 ),
                             },
                     },
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: EffectLink {
                         input: 1,
                         output: 2,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             }],
         }
@@ -1266,14 +1266,14 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
                             edge: EdgeId::new(2).unwrap(),
                             bindings: Vec::new(),
                             structural_bindings: Vec::new(),
-                            cleanup_calls: Vec::new(),
-                            work: Vec::new(),
+cleanup_calls: Vec::new().into(),
+work: Vec::new().into(),
                         },
                         effect: EffectLink {
                             input: 0,
                             output: 1,
                         },
-                        ownership: Vec::new(),
+ownership: Vec::new().into(),
                     },
                 },
                 LegalizedScalarBlock {
@@ -1293,12 +1293,12 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
                                 ),
                             },
                         },
-                        work: Vec::new(),
+work: Vec::new().into(),
                         effect: EffectLink {
                             input: 1,
                             output: 2,
                         },
-                        ownership: Vec::new(),
+ownership: Vec::new().into(),
                     }),
                 },
             ],
@@ -1471,17 +1471,17 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
                     result: test_result(ret_target, big_ty, StructuralMultiplicity::Unrestricted),
                 },
             },
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: EffectLink {
                 input: 20,
                 output: 21,
             },
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         };
         let terminator = if cleanup_ret {
             LegalizedScalarTerminator::ReturnCleanup {
                 returned,
-                calls: Vec::new(),
+                calls: Vec::new().into(),
             }
         } else {
             LegalizedScalarTerminator::Return(returned)
@@ -1753,15 +1753,15 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
                         edge: EdgeId::new(1).unwrap(),
                         target: b2,
                         bindings: Vec::new(),
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         structural_bindings: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     effect: EffectLink {
                         input: 10,
                         output: 11,
                     },
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 },
             },
             LegalizedScalarBlock {

@@ -1614,11 +1614,12 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
             scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
         }],
         structural_bindings: vec![],
-        work: vec![],
+        work: vec![].into(),
         cleanup_calls: vec![(
             CallSiteOwner::Operation(OperationId::new(3).unwrap()),
             cleanup_call,
-        )],
+        )]
+        .into(),
     };
     let mut sel_edge = selector();
     sel_edge.successor(&succ).unwrap();
@@ -3691,7 +3692,7 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
                     path: vec![],
                 },
             },
-            indices: vec![],
+            indices: vec![].into(),
         };
     let resolver = StructuralLayoutResolver::new(&rows).unwrap();
     let mut rec_fields = Vec::new();

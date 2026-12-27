@@ -312,7 +312,7 @@ pub(super) fn detect_rvv_loops(
                 add_pred(when_false.target);
             }
             Terminator::StructuralCase { cases, .. } => {
-                for case in cases {
+                for case in cases.iter() {
                     add_pred(case.target);
                 }
             }
@@ -403,7 +403,7 @@ fn try_analyze_header(
                     place_aliases.push((sb.semantic.parameter, source));
                 }
                 [StructuralPathSegment::RuntimeIndex { .. }] => {
-                    let [runtime] = sb.indices.as_slice() else {
+                    let [runtime] = sb.indices.as_ref() else {
                         return None;
                     };
                     let kind = selector
@@ -2247,8 +2247,8 @@ mod tests {
             target: exit,
             bindings: Vec::new(),
             structural_bindings: Vec::new(),
-            work: Vec::new(),
-            cleanup_calls: Vec::new(),
+            work: Vec::new().into(),
+            cleanup_calls: Vec::new().into(),
         };
         let mut data = Vec::new();
         let mut selector = Selector {

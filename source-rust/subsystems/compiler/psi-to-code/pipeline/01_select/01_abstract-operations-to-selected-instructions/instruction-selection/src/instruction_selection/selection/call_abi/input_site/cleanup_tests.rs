@@ -53,12 +53,12 @@ fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
                         returned: LegalizedScalarReturn {
                             edge,
                             value: LegalizedScalarReturnValue::Unit,
-                            work: Vec::new(),
+                            work: Vec::new().into(),
                             effect: operation_evidence::provenance::EffectLink {
                                 input: 0,
                                 output: 1,
                             },
-                            ownership: Vec::new(),
+                            ownership: Vec::new().into(),
                         },
                         calls: vec![
                             (
@@ -75,7 +75,8 @@ fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
                                 },
                                 call(index * 2 + 1),
                             ),
-                        ],
+                        ]
+                        .into(),
                     },
                 }
             })
@@ -139,7 +140,7 @@ fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
     else {
         unreachable!()
     };
-    calls.push(calls[0].clone());
+    *calls = std::sync::Arc::from([calls[0].clone(), calls[0].clone()]);
     let source =
         crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
     assert!(

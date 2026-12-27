@@ -73,7 +73,7 @@ pub(crate) fn build(
     {
         return Err(invalid());
     }
-    let mut remaining_slots = pointer_slots.as_slice();
+    let mut remaining_slots = pointer_slots.as_ref();
     let mut dispatch_source = match subject {
         legalized_operations::LegalizedStructuralCaseSource::OperationResult {
             operation,
@@ -465,8 +465,8 @@ fn successor(
             target: case.target,
             bindings: Vec::new(),
             structural_bindings: case.structural_bindings.clone(),
-            work: case.work.clone(),
-            cleanup_calls: case.cleanup_calls.clone(),
+            work: case.work.clone().into(),
+            cleanup_calls: case.cleanup_calls.clone().into(),
         },
     )?;
     successor.structural_case = Some(SelectedStructuralCaseEdge {

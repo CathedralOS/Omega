@@ -67,7 +67,7 @@ pub(super) fn for_each_successor_place(
     for binding in &successor.structural_bindings {
         visit(binding.semantic.argument.place);
     }
-    for (_, call) in &successor.cleanup_calls {
+    for (_, call) in successor.cleanup_calls.iter() {
         for_each_call_place(call, &mut visit);
     }
 }
@@ -440,7 +440,7 @@ pub(super) fn for_each_terminator_place(
             returned, calls, ..
         } => {
             for_each_return_value_place(&returned.value, &mut visit);
-            for (_, call) in calls {
+            for (_, call) in calls.iter() {
                 for_each_call_place(call, &mut visit);
             }
         }
@@ -475,7 +475,7 @@ pub(super) fn for_each_terminator_place(
                 } => declaration.place,
             };
             visit(subject_place);
-            for case in cases {
+            for case in cases.iter() {
                 for binding in &case.structural_bindings {
                     visit(binding.semantic.argument.place);
                 }
@@ -491,7 +491,7 @@ pub(super) fn for_each_terminator_place(
             structural_arguments,
             ..
         } => {
-            for arg in structural_arguments {
+            for arg in structural_arguments.iter() {
                 visit(arg.place);
             }
         }

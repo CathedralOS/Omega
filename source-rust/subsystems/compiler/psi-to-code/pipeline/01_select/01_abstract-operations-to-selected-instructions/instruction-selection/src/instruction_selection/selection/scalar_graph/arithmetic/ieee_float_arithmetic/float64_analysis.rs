@@ -240,7 +240,7 @@ pub(super) fn analyze_float64_values(
         let mut handle_successor =
             |successor: &legalized_operations::LegalizedScalarSuccessor,
              candidates: &mut [Float64Candidate]| {
-                for (_, call) in &successor.cleanup_calls {
+                for (_, call) in successor.cleanup_calls.iter() {
                     super::super::integer_arithmetic::visit_call_values(call, &mut |value| {
                         mark_unsupported(candidates, value);
                     });
@@ -250,7 +250,7 @@ pub(super) fn analyze_float64_values(
                         &binding.semantic.argument.path,
                         &mut |value| mark_unsupported(candidates, value),
                     );
-                    for index in &binding.indices {
+                    for index in binding.indices.iter() {
                         mark_unsupported(candidates, index.operand.value);
                     }
                 }
@@ -496,7 +496,7 @@ pub(super) fn visit_terminator_live_values(
                     visit(index);
                 }
             }
-            for index in &binding.indices {
+            for index in binding.indices.iter() {
                 visit(index.operand.value);
             }
         }
@@ -510,10 +510,10 @@ pub(super) fn visit_terminator_live_values(
             structural_arguments,
             ..
         } => {
-            for argument in arguments {
+            for argument in arguments.iter() {
                 visit(argument.source.source_value());
             }
-            for argument in structural_arguments {
+            for argument in structural_arguments.iter() {
                 super::super::integer_arithmetic::visit_path_runtime_indices(
                     &argument.path,
                     &mut visit,
@@ -548,16 +548,16 @@ pub(super) fn visit_terminator_live_values(
             ..
         } => {
             super::super::integer_arithmetic::visit_path_runtime_indices(path, &mut visit);
-            for index in indices {
+            for index in indices.iter() {
                 visit(index.operand.value);
             }
-            for case in cases {
+            for case in cases.iter() {
                 for binding in &case.structural_bindings {
                     super::super::integer_arithmetic::visit_path_runtime_indices(
                         &binding.semantic.argument.path,
                         &mut visit,
                     );
-                    for index in &binding.indices {
+                    for index in binding.indices.iter() {
                         visit(index.operand.value);
                     }
                 }
@@ -572,14 +572,14 @@ pub(super) fn visit_terminator_live_values(
             restored_registers,
             ..
         } => {
-            for &value in operands {
+            for &value in operands.iter() {
                 visit(value);
             }
             if let Some(regs) = restored_registers {
                 super::super::integer_arithmetic::visit_path_runtime_indices(
                     &regs.path, &mut visit,
                 );
-                for index in &regs.indices {
+                for index in regs.indices.iter() {
                     visit(index.operand.value);
                 }
             }

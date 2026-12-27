@@ -153,7 +153,7 @@ fn structural_binding(
                 access,
             },
         },
-        indices: Vec::new(),
+        indices: Vec::new().into(),
     }
 }
 
@@ -169,11 +169,11 @@ fn jump_term(
             target,
             bindings,
             structural_bindings,
-            work: Vec::new(),
-            cleanup_calls: Vec::new(),
+            work: Vec::new().into(),
+            cleanup_calls: Vec::new().into(),
         },
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     }
 }
 
@@ -187,7 +187,7 @@ fn cond_term(
         when_true,
         when_false,
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     }
 }
 
@@ -195,9 +195,9 @@ fn return_unit(edge: EdgeId) -> Terminator {
     Terminator::Return(LegalizedScalarReturn {
         edge,
         value: LegalizedScalarReturnValue::Unit,
-        work: Vec::new(),
+        work: Vec::new().into(),
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     })
 }
 
@@ -233,9 +233,9 @@ fn make_store_instr(
             byte_size: 8,
             indices: Vec::new().into(),
         },
-        work: Vec::new(),
+        work: Vec::new().into(),
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     }
 }
 
@@ -289,9 +289,9 @@ fn make_structural_call(
             requirement_obligations: Vec::new(),
             crash_continuations: Vec::new(),
         }),
-        work: Vec::new(),
+        work: Vec::new().into(),
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     }
 }
 
@@ -332,9 +332,9 @@ fn make_bool_const(op: OperationId, value: ValueId) -> LegalizedScalarInstructio
             },
         }),
         kind: Kind::Constant(IntegerValue::Unsigned(1)),
-        work: Vec::new(),
+        work: Vec::new().into(),
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     }
 }
 
@@ -455,16 +455,16 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
                             StructuralAccess::MutableBorrow,
                             Vec::new(),
                         )],
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     LegalizedScalarSuccessor {
                         edge: id(3),
                         target: b_exit,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                 ),
             },
@@ -563,9 +563,9 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
             shape: view_shape,
             indices: Vec::new().into(),
         },
-        work: Vec::new(),
+        work: Vec::new().into(),
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     };
 
     let mut function = LegalizedScalarFunction {
@@ -668,9 +668,9 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
                             length_byte_offset: 8,
                             indices: Vec::new().into(),
                         },
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: effect(),
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                     make_copy(id(21), p_tmp1, p_b1),
                 ],
@@ -686,16 +686,16 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
                             StructuralAccess::SharedBorrow,
                             Vec::new(),
                         )],
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     LegalizedScalarSuccessor {
                         edge: id(3),
                         target: b_exit,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                 ),
             },
@@ -784,9 +784,9 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                             },
                             shape: ValueShape::integer(8, 8),
                         },
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: effect(),
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                 ],
                 terminator: jump_term(
@@ -828,9 +828,9 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                             case: None,
                             field: id(1),
                         },
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: effect(),
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     },
                     make_structural_call(
                         id(102),
@@ -856,16 +856,16 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                             StructuralAccess::SharedBorrow,
                             Vec::new(),
                         )],
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     LegalizedScalarSuccessor {
                         edge: id(3),
                         target: b_exit,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                 ),
             },
@@ -1002,8 +1002,8 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
                             StructuralAccess::SharedBorrow,
                             Vec::new(),
                         )],
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     LegalizedScalarSuccessor {
                         edge: id(2),
@@ -1015,8 +1015,8 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
                             StructuralAccess::SharedBorrow,
                             Vec::new(),
                         )],
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                 ),
             },
@@ -1076,16 +1076,16 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
                             StructuralAccess::SharedBorrow,
                             Vec::new(),
                         )],
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     LegalizedScalarSuccessor {
                         edge: id(5),
                         target: b_exit,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                 ),
             },
@@ -1245,8 +1245,8 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
                                 Vec::new(),
                             ),
                         ],
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     LegalizedScalarSuccessor {
                         edge: id(2),
@@ -1266,8 +1266,8 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
                                 Vec::new(),
                             ),
                         ],
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                 ),
             },
@@ -1390,9 +1390,9 @@ fn eliminates_invariant_scalar_block_parameter_and_renumbers_surviving() {
                         left: v_b_ctr,
                         right: v_b_inv,
                     },
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }],
                 terminator: cond_term(
                     v_cond,
@@ -1412,16 +1412,16 @@ fn eliminates_invariant_scalar_block_parameter_and_renumbers_surviving() {
                             },
                         ],
                         structural_bindings: Vec::new(),
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     LegalizedScalarSuccessor {
                         edge: id(3),
                         target: b_exit,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                 ),
             },
@@ -1619,9 +1619,9 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
                 terminator: Terminator::Return(LegalizedScalarReturn {
                     edge: id(2),
                     value: LegalizedScalarReturnValue::SharedDescriptor { place: p_ret_used },
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             },
         ],
@@ -1764,9 +1764,9 @@ fn unreachable_block_only_blocks_candidates_it_references() {
                         case: None,
                         field: id(1),
                     },
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }],
                 terminator: return_unit(id(3)),
             },
@@ -1863,9 +1863,9 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
                         shape: view_shape,
                         indices: Vec::new().into(),
                     },
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }],
                 terminator: jump_term(id(1), b1, Vec::new(), Vec::new()),
             },
@@ -1957,9 +1957,9 @@ fn rejects_scalar_candidate_used_as_runtime_index_in_unrewritten_paths() {
             operation: id::<OperationId>(1),
             result: None,
             kind,
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: effect(),
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         };
         let mut rejected = DenseIdSet::new();
         audit_unsupported_scalar_uses(&instr, &resolved, &mut rejected);
@@ -2006,11 +2006,11 @@ fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
                         target: b2,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 },
             },
             LegalizedScalarBlock {
@@ -2021,9 +2021,9 @@ fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
                 terminator: Terminator::Return(LegalizedScalarReturn {
                     edge: id(2),
                     value: LegalizedScalarReturnValue::Unit,
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             },
         ],
@@ -2057,9 +2057,9 @@ fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
                 streaming: false,
             },
         },
-        work: Vec::new(),
+        work: Vec::new().into(),
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     };
     let mut rejected = DenseIdSet::new();
     audit_instruction_places(&instr, 1, &cfg, &candidates, &resolved, &mut rejected);
@@ -2188,9 +2188,9 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
             indices: Vec::new().into(),
             calls: std::sync::Arc::new([make_call(v_sel, v_arg), make_call(v_root, v_root)]),
         },
-        work: Vec::new(),
+        work: Vec::new().into(),
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     };
     let mut rejected = DenseIdSet::new();
     audit_unsupported_scalar_uses(&install_instr, &resolved, &mut rejected);
@@ -2218,11 +2218,11 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
                         target: b2,
                         bindings: Vec::new(),
                         structural_bindings: Vec::new(),
-                        work: Vec::new(),
-                        cleanup_calls: Vec::new(),
+                        work: Vec::new().into(),
+                        cleanup_calls: Vec::new().into(),
                     },
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 },
             },
             LegalizedScalarBlock {
@@ -2233,9 +2233,9 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
                 terminator: Terminator::Return(LegalizedScalarReturn {
                     edge: id(2),
                     value: LegalizedScalarReturnValue::Unit,
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             },
             LegalizedScalarBlock {
@@ -2246,9 +2246,9 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
                 terminator: Terminator::Return(LegalizedScalarReturn {
                     edge: id(3),
                     value: LegalizedScalarReturnValue::Unit,
-                    work: Vec::new(),
+                    work: Vec::new().into(),
                     effect: effect(),
-                    ownership: Vec::new(),
+                    ownership: Vec::new().into(),
                 }),
             },
         ],
@@ -2261,7 +2261,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
         psi_edge: id(1),
         boundary: id(1),
         kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-        arguments: Vec::new(),
+        arguments: Vec::new().into(),
         binding: target_vocabulary::ExternalCompletionBinding::Checked {
             callee: id(2),
             origin: NativeCallOrigin::Authored,
@@ -2274,12 +2274,13 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
                 obligation: id(1),
             }],
             access: StructuralAccess::SharedBorrow,
-        }],
-        requirement_obligations: Vec::new(),
-        frontier_lower_bound: Vec::new(),
-        work: Vec::new(),
+        }]
+        .into(),
+        requirement_obligations: Vec::new().into(),
+        frontier_lower_bound: Vec::new().into(),
+        work: Vec::new().into(),
         effect: effect(),
-        ownership: Vec::new(),
+        ownership: Vec::new().into(),
     };
     let mut ext_rejected = DenseIdSet::new();
     audit_terminator_scalar_uses(
@@ -2297,9 +2298,9 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
         returned: LegalizedScalarReturn {
             edge: id(4),
             value: LegalizedScalarReturnValue::Unit,
-            work: Vec::new(),
+            work: Vec::new().into(),
             effect: effect(),
-            ownership: Vec::new(),
+            ownership: Vec::new().into(),
         },
         calls: vec![(
             target_vocabulary::CallSiteOwner::CleanupAction {
@@ -2307,7 +2308,8 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
                 action_ordinal: 0,
             },
             make_call(v_sel, v_root),
-        )],
+        )]
+        .into(),
     };
     let mut cleanup_rejected = DenseIdSet::new();
     audit_terminator_scalar_uses(

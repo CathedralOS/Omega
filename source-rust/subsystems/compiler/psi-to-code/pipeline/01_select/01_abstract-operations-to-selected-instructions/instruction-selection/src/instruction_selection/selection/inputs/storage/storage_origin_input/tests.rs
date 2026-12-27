@@ -157,22 +157,22 @@ fn fixture(bits: u16) -> LegalizedScalarFunction {
                 operation,
                 result: None,
                 kind: I::NormalizedForeignCall(call),
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: operation_evidence::provenance::EffectLink {
                     input: 0,
                     output: 1,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             }],
             terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                 edge: EdgeId::new(1).unwrap(),
                 value: LegalizedScalarReturnValue::Unit,
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: operation_evidence::provenance::EffectLink {
                     input: 1,
                     output: 2,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             }),
         }],
     }

@@ -336,12 +336,12 @@ mod tests {
                     },
                     shape: ValueShape::integer(length as u32, 1),
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: 0,
                     output: 1,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             };
             let call_plan = evaluate_call_plan(
                 CallingPolicy::native_for_target(target),
@@ -375,12 +375,12 @@ mod tests {
                     terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                         edge: EdgeId::new(1).unwrap(),
                         value: LegalizedScalarReturnValue::Unit,
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 1,
                             output: 2,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     }),
                 }],
             };
@@ -745,12 +745,12 @@ mod tests {
                     },
                     shape,
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: 0,
                     output: 1,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             };
             let store_row = LegalizedScalarInstruction {
                 operation: OperationId::new(11).unwrap(),
@@ -768,12 +768,12 @@ mod tests {
                     shape,
                     indices: Vec::new().into(),
                 },
-                work: Vec::new(),
+                work: Vec::new().into(),
                 effect: EffectLink {
                     input: 1,
                     output: 2,
                 },
-                ownership: Vec::new(),
+                ownership: Vec::new().into(),
             };
             let call_plan = evaluate_call_plan(
                 CallingPolicy::native_for_target(target),
@@ -807,12 +807,12 @@ mod tests {
                     terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                         edge: EdgeId::new(1).unwrap(),
                         value: LegalizedScalarReturnValue::Unit,
-                        work: Vec::new(),
+                        work: Vec::new().into(),
                         effect: EffectLink {
                             input: 2,
                             output: 3,
                         },
-                        ownership: Vec::new(),
+                        ownership: Vec::new().into(),
                     }),
                 }],
             };

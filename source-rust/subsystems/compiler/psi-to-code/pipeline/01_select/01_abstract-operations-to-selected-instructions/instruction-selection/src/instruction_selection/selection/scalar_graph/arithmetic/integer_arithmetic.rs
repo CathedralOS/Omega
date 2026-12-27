@@ -1163,7 +1163,7 @@ pub(crate) fn visit_call_values(
         } = argument
         {
             visit_path_runtime_indices(&semantic.path, visit);
-            for index in indices {
+            for index in indices.iter() {
                 visit(index.operand.value);
             }
         }
@@ -1179,7 +1179,7 @@ fn visit_successor_values(
     }
     for binding in &successor.structural_bindings {
         visit_path_runtime_indices(&binding.semantic.argument.path, visit);
-        for index in &binding.indices {
+        for index in binding.indices.iter() {
             visit(index.operand.value);
         }
     }
@@ -1202,10 +1202,10 @@ pub(crate) fn visit_terminator_values(
             structural_arguments,
             ..
         } => {
-            for argument in arguments {
+            for argument in arguments.iter() {
                 visit(argument.source.source_value());
             }
-            for argument in structural_arguments {
+            for argument in structural_arguments.iter() {
                 visit_path_runtime_indices(&argument.path, &mut visit);
             }
         }
@@ -1232,13 +1232,13 @@ pub(crate) fn visit_terminator_values(
             ..
         } => {
             visit_path_runtime_indices(path, &mut visit);
-            for index in indices {
+            for index in indices.iter() {
                 visit(index.operand.value);
             }
-            for case in cases {
+            for case in cases.iter() {
                 for binding in &case.structural_bindings {
                     visit_path_runtime_indices(&binding.semantic.argument.path, &mut visit);
-                    for index in &binding.indices {
+                    for index in binding.indices.iter() {
                         visit(index.operand.value);
                     }
                 }
@@ -1253,12 +1253,12 @@ pub(crate) fn visit_terminator_values(
             restored_registers,
             ..
         } => {
-            for value in operands {
+            for value in operands.iter() {
                 visit(*value);
             }
             if let Some(regs) = restored_registers {
                 visit_path_runtime_indices(&regs.path, &mut visit);
-                for index in &regs.indices {
+                for index in regs.indices.iter() {
                     visit(index.operand.value);
                 }
             }
@@ -2068,7 +2068,7 @@ pub(crate) fn emit(
                             .map(|(obligation, _)| obligation)
                             .into_iter()
                             .collect(),
-                        work: operation.work.clone(),
+                        work: operation.work.to_vec(),
                         ..Default::default()
                     },
                 ),
@@ -2496,7 +2496,7 @@ fn obligated_binary_provenance(
             operations: vec![operation.operation],
             values: vec![left, right, result],
             obligations: vec![obligation],
-            work: operation.work.clone(),
+            work: operation.work.to_vec(),
             ..Default::default()
         },
     )

@@ -33,7 +33,7 @@ pub(crate) fn build(
     else {
         return Ok(None);
     };
-    let [argument] = arguments.as_slice() else {
+    let [argument] = arguments.as_ref() else {
         return Err(SelectedInstructionError::custody());
     };
     let source = argument.source.source_value();
@@ -85,7 +85,7 @@ pub(crate) fn build(
             target_vocabulary::CallSiteOwner::ExternalCompletion(*psi_edge),
             &call,
             *effect,
-            ownership.clone(),
+            ownership.to_vec(),
             SelectedInstructionKind::CallUnit {
                 target: selected_instructions::SelectedCallTarget::from_native(call.target),
             },
@@ -96,7 +96,7 @@ pub(crate) fn build(
                     edges: vec![*psi_edge],
                     values: vec![source],
                     obligations: call.requirement_obligations.clone(),
-                    work: work.clone(),
+                    work: work.to_vec(),
                     ..Default::default()
                 },
             ),
@@ -129,7 +129,7 @@ pub(crate) fn build(
             boundary: *boundary,
             provider_execution,
             binding: foreign.clone(),
-            scalar_arguments: arguments.clone(),
+            scalar_arguments: arguments.to_vec(),
             structural_arguments: Vec::new(),
             structural_indices: Vec::new(),
             result: target_vocabulary::TargetBoundaryResult::Unit,
@@ -190,7 +190,7 @@ pub(crate) fn build(
             selected_instructions::SelectedInstructionProvenanceData {
                 edges: vec![*psi_edge],
                 values: vec![source],
-                work: work.clone(),
+                work: work.to_vec(),
                 ..Default::default()
             },
         ),

@@ -415,7 +415,7 @@ pub(crate) fn build(
         SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 edges: vec![returned.edge],
-                work: returned.work.clone(),
+                work: returned.work.to_vec(),
                 ..Default::default()
             },
         ),
