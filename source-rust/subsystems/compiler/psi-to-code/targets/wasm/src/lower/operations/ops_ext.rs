@@ -486,7 +486,7 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
         emit_addr_add(context.is_memory64, out);
     }
 
-    let fallback_scalar = match event {
+    let event_scalar = match event {
         AbstractAtomicEvent::Load { result, .. } => Some(result.scalar_type),
         AbstractAtomicEvent::ReadModifyWrite { prior, .. } => Some(prior.scalar_type),
         AbstractAtomicEvent::Swap { prior, .. } => Some(prior.scalar_type),
@@ -497,7 +497,7 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
         }
         AbstractAtomicEvent::Fence { .. } => None,
     };
-    let scalar = context.resolve_atomic_scalar(tip_ty, tip_scalar.or(fallback_scalar));
+    let scalar = context.resolve_atomic_scalar(tip_ty, tip_scalar.or(event_scalar));
     // Wasm Threads has no 128-bit atomic instructions; fail closed rather than emitting a
     // non-atomic or locking fallback.
     if matches!(scalar, Some(ScalarType::Integer(integer)) if integer.bits() == Some(128)) {

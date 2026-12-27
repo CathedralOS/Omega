@@ -811,10 +811,11 @@ impl PassOneDischargeReuse<'_> {
     }
 }
 
+#[cfg(test)]
 #[test]
 fn explicit_capture_reaches_the_first_machine_past_the_former_limit() {
-    const FORMER_MAX_BODY_STORAGE_CAPTURE_MACHINES: usize = 8_192;
-    let machine_count = FORMER_MAX_BODY_STORAGE_CAPTURE_MACHINES + 1;
+    const FORMER_BODY_STORAGE_CAPTURE_LIMIT: usize = 8_192;
+    let machine_count = FORMER_BODY_STORAGE_CAPTURE_LIMIT + 1;
     let mut output = None;
     let request = PassOneDischargeReuse::Capture(&mut output);
     let capture = request
