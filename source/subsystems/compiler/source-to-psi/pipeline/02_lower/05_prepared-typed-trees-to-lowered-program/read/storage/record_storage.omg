@@ -756,14 +756,8 @@ machine direct_field(
                     |references|::TypeReferenceNode::Constrained { .. } -> policy_field(tables, resolved, typed, ref, ty, context),
                     |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
                         let resolved_len: |types|::FixedArrayLength = |types|::array_length(@typed.pool, ty);
-                        let elem_kind: u8 = |types|::type_kind(@typed.pool, |types|::type_data_a(@typed.pool, ty));
-                        let array_ok: bool8 = context in FieldUse::Default || elem_kind == |types|::TY_KIND_ARRAY || elem_kind == |types|::TY_KIND_GENERIC_PARAM
-                            || elem_kind == |types|::TY_KIND_GENERIC_INSTANCE || resolved_len in |types|::FixedArrayLength::ConstParameter || |types|::scalar_array_extent(
-                            @typed.pool,
-                            ty
-                        ) in |types|::FixedArrayLength::Literal;
                         transition depth > 0 && !(context in FieldUse::Payload) && element_type.generation == tables.text.sources[0].generation
-                                && same_extent(length, resolved_len, context) && array_ok {
+                                && same_extent(length, resolved_len, context) {
                             false -> false,
                             true ->
                                 supported(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), context, depth - 1)

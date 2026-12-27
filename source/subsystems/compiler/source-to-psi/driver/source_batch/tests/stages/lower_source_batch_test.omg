@@ -1802,6 +1802,33 @@ public machine test_checked_trapping_arithmetic_application(
     }
 }
 
+public machine test_application_publishes_indexed_record_fields(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage06Workspace = move work_init;
+            mutable bytes: [u8; 32768];
+            let source: @[u8] = "data Row { value: u64; } data Table { rows: [Row; 2]; } machine main() crashes? Trap { mutable table: Table; table.rows[1].value = 42; transition table.rows[1].value == 42 { true -> {}, false -> { crash Trap; } } }";
+            check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+            let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+
+            let outside: @[u8] = "data Row { value: u64; } data Table { rows: [Row; 2]; } machine main() { mutable table: Table; table.rows[2].value = 42; }";
+            check(|envelope|::parse_through_check_text(outside, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            |envelope|::stage06_workspace_release(move work);
+        }
+    };
+}
+
 public machine test_sized_boolean_record_storage_preserves_each_carrier(
     publishing: @mutable |envelope|::ApplicationPublicationWorkspace
 )
