@@ -379,10 +379,14 @@ impl CleanupCohorts {
         &self.action_entries[start..end]
     }
 }
+// Loan checking reads the analysis cache until a proof changes a store or
+// an edge. A refinement must never change the canonical flow seen by other checks.
+type LoanFlow = std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>;
+
 struct FormedLoans {
     loans: Vec<Formed>,
     header_ends: Vec<BorrowedHeaderEnd>,
-    flow: Option<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
+    flow: Option<LoanFlow>,
 }
 
 struct BorrowedHeaderEnd {
@@ -1140,7 +1144,7 @@ impl<'a> super::Storage<'a> {
             module,
             &formed,
             active_loans.by_obligation(),
-            flow.as_ref(),
+            flow.as_deref(),
         )?;
         let escaped_callables =
             self.retain_projected_callables(module, &mut formed, &active_loans)?;

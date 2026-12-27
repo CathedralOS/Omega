@@ -409,7 +409,12 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
     );
     graph.push(outer);
     let mut complete = DescriptorAnalysis::with_reference_slots(&types, &graph);
-    assert!(complete.flow(caller).is_ok());
+    let mut local = complete.flow_arc(caller).unwrap();
+    let shared = complete.flow_arc(caller).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&local, &shared));
+    assert!(!shared.is_empty());
+    std::sync::Arc::make_mut(&mut local).clear();
+    assert!(!complete.flow_arc(caller).unwrap().is_empty());
     drop(complete);
 
     graph[0]
@@ -428,8 +433,8 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
     // Returning a reference requires the callee's complete summary.
     // Its consumed parameter now lacks the retirement definition;
     // preserve that inner failure when the outer call asks again.
-    assert_eq!(nested.flow(caller).err().unwrap(), inner_error);
-    assert_eq!(nested.flow(caller).err().unwrap(), inner_error);
+    assert_eq!(nested.flow_arc(caller).err().unwrap(), inner_error);
+    assert_eq!(nested.flow_arc(caller).err().unwrap(), inner_error);
     let mut preparing =
         DescriptorDataflow::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
     preparing
@@ -1926,7 +1931,7 @@ fn absent_normal_body_observations_preserve_continuations_and_forget_results() {
         }
         drop(dataflow);
         let mut analysis = DescriptorAnalysis::with_reference_slots(&types, &graph);
-        assert!(analysis.flow(caller).is_ok());
+        assert!(analysis.flow_arc(caller).is_ok());
         assert!(analysis.result_slots(callee).is_none());
         assert!(analysis.stored_effects(callee).is_none());
         drop(analysis);
@@ -2683,7 +2688,7 @@ fn cleanup_actions_apply_in_order_at_their_real_edge_and_normal_exit() {
         analysis.captured_storage_family_at(identity, entry, owner(1, 99), &referent),
         Err("captured storage action has no reachable prestate")
     );
-    let flow = analysis.flow(identity).unwrap();
+    let flow = analysis.flow_arc(identity).unwrap();
     let edges = &flow.get(&entry).unwrap().successors;
     assert_eq!(
         edges[0]
@@ -3593,6 +3598,38 @@ fn indexed_opaque_array_write_exports_incoming_contents_and_refuses_mismatched_t
     }
 }
 
+#[test]
+fn residence_captures_share_the_prepared_flow() {
+    use crate::descriptor_lifetimes::DescriptorResidenceRules;
+
+    let types = [scalar_type(1)];
+    let id = MachineId::new(1).unwrap();
+    let ty = StructuralTypeId::new(1).unwrap();
+    let mut machine = bare_machine(
+        id,
+        vec![
+            DescriptorPlace::local(location(1).root),
+            DescriptorPlace::local(location(2).root),
+        ],
+        BTreeMap::from([(location(1).root, ty), (location(2).root, ty)]),
+        BTreeSet::new(),
+    );
+    let entry = machine.entry;
+    machine.flow.insert(entry, flow_step([]));
+    let graph = [machine];
+    let mut analysis = DescriptorAnalysis::with_reference_slots(&types, &graph);
+    let base = analysis.flow_arc(id).unwrap();
+    let mut rules = DescriptorResidenceRules::default();
+    rules.insert_capture(entry, location(1), location(2));
+    let flow = analysis
+        .residence_flow_if_needed(id, &mut rules)
+        .unwrap()
+        .unwrap();
+    assert!(std::sync::Arc::ptr_eq(&base, &flow));
+    assert!(rules.contains_capture(entry, &location(1), &location(2)));
+    assert!(base[&entry].derivations.is_empty());
+}
+
 fn arrival_graph(access: StructuralAccess) -> (DescriptorMachine, DescriptorPosition) {
     use crate::descriptors::descriptor_lifetimes::{
         DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowStep,
@@ -4106,7 +4143,7 @@ fn complete_storage_family_keeps_mixed_arrivals_and_forwarding() {
     .into_iter()
     .collect::<Vec<_>>();
     let flow = analysis
-        .flow(graph[0].id)
+        .flow_arc(graph[0].id)
         .expect("complete addresses retain the local reference variable");
     let join = (semantic_vocabulary::BlockId::new(2).unwrap(), 0);
     assert!(
@@ -4336,7 +4373,7 @@ fn complete_storage_family_refuses_missing_capture_unknown_and_stale_inputs() {
             "mutation {mutation} cannot establish a singular captured address"
         );
         assert!(
-            analysis.flow(graph[0].id).is_err(),
+            analysis.flow_arc(graph[0].id).is_err(),
             "mutation {mutation} cannot establish reference flow"
         );
     }
@@ -4417,7 +4454,7 @@ fn storage_queries_reject_duplicate_machine_ids() {
     );
     assert_eq!(analysis.location(id, point, &captured), None);
     assert_eq!(
-        analysis.flow(id).err(),
+        analysis.flow_arc(id).err(),
         Some(DescriptorGraphError::MissingOrAmbiguousMachine(id))
     );
 }

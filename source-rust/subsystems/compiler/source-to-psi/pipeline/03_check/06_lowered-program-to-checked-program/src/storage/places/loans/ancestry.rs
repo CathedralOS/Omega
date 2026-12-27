@@ -560,10 +560,7 @@ impl<'a> super::super::Storage<'a> {
     /// and successor arguments continue through their own coordinates.
     pub(super) fn borrow_header_ends(
         &self,
-        flow: &mut terminal_semantics::descriptor_results::FlatIdMap<
-            DescriptorPosition,
-            DescriptorFlowStep,
-        >,
+        flow: &mut LoanFlow,
         analyses: &terminal_semantics::ModuleAnalyses<'_>,
         verified: Option<&[(EdgeId, PlaceId)]>,
     ) -> Vec<BorrowedHeaderEnd> {
@@ -612,11 +609,12 @@ impl<'a> super::super::Storage<'a> {
                 &independently_verified
             }
         };
-        for step in flow.values_mut() {
+        let mut edits = Vec::new();
+        for (position, step) in flow.iter() {
             if step.may_escape {
                 continue;
             }
-            for edge in &mut step.successors {
+            for (slot, edge) in step.successors.iter().enumerate() {
                 let Some(identity) = edge.edge else { continue };
                 if !edge.effects.is_empty() {
                     continue;
@@ -631,13 +629,21 @@ impl<'a> super::super::Storage<'a> {
                     places.push(*place);
                 }
                 if !places.is_empty() {
-                    edge.borrowed_header_ends = std::sync::Arc::from(places.as_slice());
+                    edits.push((*position, slot));
                     selected.push(BorrowedHeaderEnd {
                         edge: identity,
                         target: edge.target,
                         places,
                     });
                 }
+            }
+        }
+        if !edits.is_empty() {
+            let private = std::sync::Arc::make_mut(flow);
+            for ((position, slot), end) in edits.into_iter().zip(&selected) {
+                let step = private.get_mut(&position).expect("scanned flow position");
+                step.successors[slot].borrowed_header_ends =
+                    std::sync::Arc::from(end.places.as_slice());
             }
         }
         selected.sort_unstable_by_key(|end| end.edge);
@@ -651,10 +657,7 @@ impl<'a> super::super::Storage<'a> {
     fn refine_proved_fixed_array_stores(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
-        flow: &mut terminal_semantics::descriptor_results::FlatIdMap<
-            DescriptorPosition,
-            DescriptorFlowStep,
-        >,
+        flow: &mut LoanFlow,
         prove_index: &mut (impl IndexOracle + ?Sized),
     ) -> Checked<()> {
         use terminal_psi::OperationKind;
@@ -710,7 +713,7 @@ impl<'a> super::super::Storage<'a> {
                             continue;
                         };
                         let canonical_src = DescriptorLocation::whole(*source);
-                        if let Some(step) = flow.get_mut(&at) {
+                        if let Some(step) = std::sync::Arc::make_mut(flow).get_mut(&at) {
                             step.may_escape = false;
                             step.definitions.clear();
                             step.definitions.push(canonical_dest.clone());
@@ -817,7 +820,7 @@ impl<'a> super::super::Storage<'a> {
                         }
                         inputs.sort();
                         inputs.dedup();
-                        if let Some(step) = flow.get_mut(&at) {
+                        if let Some(step) = std::sync::Arc::make_mut(flow).get_mut(&at) {
                             step.may_escape = false;
                             step.definitions
                                 .retain(|location| step.consumed.contains(location));
@@ -1076,7 +1079,7 @@ impl<'a> super::super::Storage<'a> {
                 }) {
             Some(
                 references
-                    .flow(self.machine)
+                    .flow_arc(self.machine)
                     .map_err(|error| graph_refusal(module, error))?,
             )
         } else {
@@ -1090,10 +1093,10 @@ impl<'a> super::super::Storage<'a> {
             .map(|flow| self.borrow_header_ends(flow, analyses, borrow_ends))
             .unwrap_or_default();
         let flow_predecessors = flow
-            .as_ref()
+            .as_deref()
             .map(terminal_semantics::descriptor_lifetimes::FlowPredecessors::new);
         let tail_cutoff =
-            flow.as_ref()
+            flow.as_deref()
                 .zip(flow_predecessors.as_ref())
                 .map(|(flow, predecessors)| {
                     terminal_semantics::reference_ends::dead_tail_cutoff(
@@ -1113,7 +1116,7 @@ impl<'a> super::super::Storage<'a> {
                     tables,
                     operation,
                     before,
-                    flow.as_ref(),
+                    flow.as_deref(),
                     flow_predecessors.as_ref(),
                     tail_cutoff.as_ref(),
                     &mut claimed,
@@ -1243,7 +1246,7 @@ impl<'a> super::super::Storage<'a> {
                         ));
                     }
                     let (flow_steps, predecessors) = flow
-                        .as_ref()
+                        .as_deref()
                         .zip(flow_predecessors.as_ref())
                         .ok_or_else(|| {
                             self.foreign(concerns, "successor loan has no complete descriptor flow")

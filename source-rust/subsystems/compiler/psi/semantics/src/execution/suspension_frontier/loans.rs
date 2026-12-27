@@ -2,8 +2,6 @@
 // call outputs, and backing storage roots across suspension crossings via
 // descriptor flow (`suspension_frontier` submodule).
 
-use std::sync::Arc;
-
 use arena::{Handle, HandleSpan};
 use semantic_vocabulary::{OperationId, PlaceId, StructuralTypeId};
 use terminal_psi::{
@@ -16,9 +14,9 @@ use terminal_psi::{
 };
 
 use crate::descriptor_lifetimes::{
-    DescriptorFlowStep, DescriptorLifetime, DescriptorLocation, DescriptorPosition,
-    FlowPredecessors, StructuralTypeIndex, descriptor_entry_lifetime_indexed,
-    descriptor_location_lifetime_indexed, descriptor_successor_lifetime_indexed,
+    DescriptorLifetime, DescriptorLocation, DescriptorPosition, FlowPredecessors,
+    StructuralTypeIndex, descriptor_entry_lifetime_indexed, descriptor_location_lifetime_indexed,
+    descriptor_successor_lifetime_indexed,
 };
 use crate::descriptor_results::DescriptorSlotKind;
 use crate::descriptors::row_source::DescriptorRowSource;
@@ -321,22 +319,16 @@ impl LoanGraph {
         let mut analysis = graphs.as_ref().zip(analyses).map(|(graphs, analyses)| {
             analyses.analysis(DescriptorSlotKind::BorrowedStorage, graphs)
         });
-        let flow: Option<
-            Arc<crate::descriptor_results::FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
-        > = if let Some(analysis) = analysis.as_mut() {
-            analysis.flow_arc(machine.id).ok().or_else(|| {
-                graphs
-                    .as_ref()
-                    .and_then(|graphs| graphs.machine(machine.id))
-                    .map(|graph| Arc::new(graph.flow.clone()))
-            })
-        } else {
+        let prepared = analysis
+            .as_mut()
+            .and_then(|analysis| analysis.flow_arc(machine.id).ok());
+        let flow = prepared.as_deref().or_else(|| {
             graphs
-                .as_ref()
-                .and_then(|graphs| graphs.machine(machine.id))
-                .map(|graph| Arc::new(graph.flow.clone()))
-        };
-        let preds = flow.as_deref().map(FlowPredecessors::new);
+                .as_ref()?
+                .machine(machine.id)
+                .map(|graph| &graph.flow)
+        });
+        let preds = flow.map(FlowPredecessors::new);
         let entry_at = (machine.entry, 0u32);
         let types = rows.type_index();
 
@@ -355,7 +347,7 @@ impl LoanGraph {
                     leaf_path: Vec::new(),
                     access: param.access,
                 });
-                if let (Some(steps), Some(preds)) = (flow.as_deref(), preds.as_ref()) {
+                if let (Some(steps), Some(preds)) = (flow, preds.as_ref()) {
                     let lifetime =
                         descriptor_entry_lifetime_indexed(steps, preds, None, entry_at, &whole);
                     record_birth_lifetime(&mut surviving_index, birth_index, lifetime);
@@ -384,7 +376,7 @@ impl LoanGraph {
                         leaf_path,
                         access,
                     });
-                    if let (Some(steps), Some(preds)) = (flow.as_deref(), preds.as_ref()) {
+                    if let (Some(steps), Some(preds)) = (flow, preds.as_ref()) {
                         let lifetime =
                             descriptor_entry_lifetime_indexed(steps, preds, None, entry_at, &slot);
                         record_birth_lifetime(&mut surviving_index, birth_index, lifetime);
@@ -399,7 +391,7 @@ impl LoanGraph {
         // 2. Reference / view formations and edge borrows first, then completed
         //    call outputs (so call outputs can see which derivations already
         //    transport an existing formation or incoming birth).
-        if let (Some(steps), Some(preds)) = (flow.as_deref(), preds.as_ref()) {
+        if let (Some(steps), Some(preds)) = (flow, preds.as_ref()) {
             let mut candidate_calls = Vec::new();
             for block in &machine.blocks {
                 for (index, operation) in block.operations.iter().enumerate() {

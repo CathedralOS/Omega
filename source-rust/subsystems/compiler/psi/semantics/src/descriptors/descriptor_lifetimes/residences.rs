@@ -12,10 +12,33 @@ pub(crate) struct DescriptorResidenceRules {
         DescriptorLocation,
         DescriptorLocation,
     )>,
+    /// Only indirect sources that differ from the prepared graph. Successors
+    /// can share a target, so identify the binding by both ordinals.
+    pub binding_sources: FlatIdMap<(DescriptorPosition, usize, usize), DescriptorLocation>,
+    /// New step derivations only. An invocation capture can instead
+    /// belong to one cleanup edge and must stay off the enclosing step.
+    additions: FlatIdMap<DescriptorPosition, Vec<(DescriptorLocation, DescriptorLocation)>>,
     pub captures: Vec<(DescriptorPosition, DescriptorLocation, DescriptorLocation)>, // Sorted and deduplicated for binary search in contains_capture().
 }
 
 impl DescriptorResidenceRules {
+    pub(crate) fn add_step_capture(
+        &mut self,
+        position: DescriptorPosition,
+        step: &DescriptorFlowStep,
+        source: DescriptorLocation,
+        destination: DescriptorLocation,
+    ) {
+        let pair = (source, destination);
+        if !step.derivations.contains(&pair) {
+            let additions = self.additions.entry_or_insert_with(position, Vec::new);
+            if !additions.contains(&pair) {
+                additions.push(pair.clone());
+            }
+        }
+        self.insert_capture(position, pair.0, pair.1);
+    }
+
     pub(crate) fn insert_capture(
         &mut self,
         position: DescriptorPosition,
@@ -273,7 +296,8 @@ pub(crate) fn descriptor_residence_live_positions(
                     outputs.push(name.clone());
                 }
                 if !rules.captures.is_empty() {
-                    for (source, destination) in &step.derivations {
+                    let additions = rules.additions.get(&position).into_iter().flatten();
+                    for (source, destination) in step.derivations.iter().chain(additions) {
                         if source.overlaps(location)
                             && rules.contains_capture(position, source, destination)
                         {
@@ -303,7 +327,7 @@ pub(crate) fn descriptor_residence_live_positions(
         if outputs.is_empty() {
             continue;
         }
-        for edge in &step.successors {
+        for (edge_index, edge) in step.successors.iter().enumerate() {
             for output in outputs.iter() {
                 let location = output.location();
                 destinations.clear();
@@ -315,7 +339,7 @@ pub(crate) fn descriptor_residence_live_positions(
                 {
                     destinations.push(output.clone());
                 }
-                for binding in &edge.bindings {
+                for (binding_index, binding) in edge.bindings.iter().enumerate() {
                     if binding
                         .indexed_borrow_source()
                         .is_some_and(|source| source.overlaps(location))
@@ -325,6 +349,10 @@ pub(crate) fn descriptor_residence_live_positions(
                     let Some((source, destination)) = binding.locations() else {
                         continue;
                     };
+                    let source = rules
+                        .binding_sources
+                        .get(&(position, edge_index, binding_index))
+                        .unwrap_or(source);
                     match output {
                         ResidenceName::Storage(_)
                             if binding.access != terminal_psi::StructuralAccess::Owned
@@ -398,6 +426,64 @@ mod tests {
     use super::{OccurrenceInterner, ResidenceName, SeenEscapePositions};
     use crate::descriptor_lifetimes::DescriptorLocation;
     use semantic_vocabulary::{BlockId, PlaceId};
+
+    #[test]
+    fn residence_walk_combines_capture_and_edge_source_without_rewriting_steps() {
+        use super::{DescriptorResidenceRules, FlatIdMap, descriptor_residence_live_positions};
+        use crate::descriptor_lifetimes::{
+            DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowStep,
+        };
+        use terminal_psi::StructuralAccess;
+
+        let block = BlockId::new(1).unwrap();
+        let birth = (block, 0);
+        let use_at = (block, 1);
+        let location = |id| DescriptorLocation::whole(PlaceId::new(id).unwrap());
+        let mut start = DescriptorFlowStep::default();
+        start.successors.push(DescriptorFlowEdge {
+            borrowed_header_ends: Default::default(),
+            definitions: Vec::new(),
+            edge: None,
+            effects: Vec::new(),
+            target: use_at,
+            parameters: vec![location(4)],
+            bindings: vec![
+                DescriptorFlowBinding::new(
+                    location(3),
+                    location(4),
+                    StructuralAccess::Owned,
+                    StructuralAccess::Owned,
+                )
+                .unwrap(),
+            ],
+        });
+        let mut end = DescriptorFlowStep::default();
+        end.replace_value_inputs([location(4)]);
+        let mut steps = FlatIdMap::default();
+        steps.insert(birth, start);
+        steps.insert(use_at, end);
+        let live = |rules: &DescriptorResidenceRules| {
+            descriptor_residence_live_positions(&steps, rules, birth, &location(1), true, |_, _| {
+                true
+            })
+        };
+        let mut rules = DescriptorResidenceRules::default();
+        rules.insert_capture(birth, location(1), location(2));
+        assert!(live(&rules).is_empty());
+        rules.binding_sources.insert((birth, 0, 0), location(2));
+        // A capture on a cleanup alone cannot propagate along the step.
+        assert!(live(&rules).is_empty());
+        rules.add_step_capture(birth, &steps[&birth], location(1), location(2));
+        assert_eq!(live(&rules), [birth, use_at]);
+        assert!(steps[&birth].derivations.is_empty());
+        assert_eq!(
+            steps[&birth].successors[0].bindings[0]
+                .locations()
+                .unwrap()
+                .0,
+            &location(3)
+        );
+    }
 
     #[test]
     fn occurrence_interner_and_escape_positions_promote_past_inline_threshold() {

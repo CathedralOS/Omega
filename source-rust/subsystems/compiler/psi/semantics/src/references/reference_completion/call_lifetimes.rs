@@ -948,7 +948,7 @@ fn reference_call_lifetimes_with_index(
                         None => {
                             // A dependency can fail before its return sources are
                             // exported. Keep that flow's actual machine and site.
-                            return Err(analysis.flow(callee.id).err().unwrap_or_else(|| {
+                            return Err(analysis.flow_arc(callee.id).err().unwrap_or_else(|| {
                                 refuse("returned reference callee has no complete actual source correspondence")
                             }));
                         }
