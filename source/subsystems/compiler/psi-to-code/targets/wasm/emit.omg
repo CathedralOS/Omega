@@ -3,6 +3,7 @@
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {native_machine_forms}/entry.omg as publication;
 use integer_arithmetic.omg as arithmetic;
+use lowering/scalar/arithmetic.omg as arith_expose;
 use lowering/scalar/peephole.omg;
 use lowering/scalar/reductions.omg;
 use lowering/scalar/rotate.omg;
@@ -7493,10 +7494,850 @@ machine lower_all_machines_with_reductions(
                         a_loops,
                         a_forwards
                     );
+                    let final_result: LowerFunctionResult = match result.status == WASM_COMPILE_OK && machine_count >= 2u64 && result.next_ops_cursor <= ops_pool.length {
+                        true -> {
+                            let exposed_cursor: u64 = expose_arithmetic_across_functions(
+                                machine_count,
+                                state.memory,
+                                func_types,
+                                val_type_pool,
+                                functions,
+                                locals_pool,
+                                ops_pool,
+                                red_out_ops,
+                                stack_vals,
+                                ctrl_frames,
+                                result.next_ops_cursor
+                            );
+                            LowerFunctionResult {
+                                status: result.status,
+                                next_locals_cursor: result.next_locals_cursor,
+                                next_ops_cursor: exposed_cursor,
+                                ops_count: exposed_cursor,
+                                locals_count: result.locals_count,
+                                validator_status: result.validator_status
+                            }
+                        },
+                        false -> result
+                    };
                     |dyn|::release::<|atomics|::WasmOp>(move red_ops_buf);
                     |dyn|::release::<|reductions|::ReductionTerm>(move term_buf);
-                    result
+                    final_result
                 }
+            }
+    }
+}
+
+data ArithHelperSig [copy] {
+    valid: bool8;
+    param0_ty: u8;
+    param1_ty: u8;
+    param_count: u64;
+    result_ty: u8;
+    result_count: u64;
+}
+
+data ArithRewriteLoopOutcome [copy] {
+    ok: bool8;
+    next_cursor: u64;
+    any_rewritten: bool8;
+}
+
+machine function_body_has_call(
+    ops: @[|atomics|::WasmOp],
+    start: u64,
+    count: u64,
+    index: u64
+) -> bool8
+    requires start <= ops.length && count <= ops.length - start && index <= count
+    terminates by count - index {
+    transition index >= count {
+        true -> false,
+        false ->
+            match ops[start + index].kind == |atomics|::OP_CALL {
+                true -> true,
+                false -> function_body_has_call(ops, start, count, index + 1u64)
+            }
+    }
+}
+
+machine extract_arith_helper_sig(
+    func_types: @[|module_codec|::WasmFuncTypeSpan],
+    val_type_pool: @[u8],
+    type_index: u32
+) -> ArithHelperSig {
+    let type_slot: u64 = type_index as u64;
+    transition type_slot >= func_types.length {
+        true -> ArithHelperSig { .. },
+        false -> {
+            let signature: |module_codec|::WasmFuncTypeSpan = func_types[type_slot];
+            let param0_ty: u8 = match signature.param_count >= 1u64 && signature.param_start < val_type_pool.length {
+                true -> val_type_pool[signature.param_start],
+                false -> 0u8
+            };
+            let param1_ty: u8 = match signature.param_count >= 2u64 && val_type_pool.length >= 2u64 && signature.param_start < val_type_pool.length - 1u64 {
+                true -> val_type_pool[signature.param_start + 1u64],
+                false -> 0u8
+            };
+            let result_ty: u8 = match signature.result_count >= 1u64 && signature.result_start < val_type_pool.length {
+                true -> val_type_pool[signature.result_start],
+                false -> 0u8
+            };
+            let sig_ok: bool8 = signature.result_count == 1u64 && result_ty == |atomics|::VALTYPE_I64 && ((signature.param_count == 1u64 && param0_ty == |atomics|::VALTYPE_I64)
+                || (signature.param_count == 2u64 && param0_ty == |atomics|::VALTYPE_I64 && param1_ty == |atomics|::VALTYPE_I64));
+            ArithHelperSig {
+                valid: sig_ok,
+                param0_ty: param0_ty,
+                param1_ty: param1_ty,
+                param_count: signature.param_count,
+                result_ty: result_ty,
+                result_count: signature.result_count
+            }
+        }
+    }
+}
+
+machine copy_func_metas_loop(
+    source: @[|module_codec|::WasmFunctionMeta],
+    destination: @mutable [|module_codec|::WasmFunctionMeta],
+    count: u64,
+    index: u64
+)
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index {
+    transition index >= count {
+        true -> {},
+        false -> {
+            destination[index] = source[index];
+            copy_func_metas_loop(source, destination, count, index + 1u64)
+        }
+    }
+}
+
+machine summarize_one_arith_candidate(
+    machine_count: u64,
+    fn_index: u64,
+    want_calls: bool8,
+    meta: |module_codec|::WasmFunctionMeta,
+    func_types: @[|module_codec|::WasmFuncTypeSpan],
+    val_type_pool: @[u8],
+    ops_pool: @[|atomics|::WasmOp],
+    lookup_ranges: @[|arithmetic|::WasmHelperRange],
+    lookup_pool: @[|atomics|::WasmOp],
+    lookup_pool_len: u64,
+    scratch_ops: @mutable [|atomics|::WasmOp],
+    write_ranges: @mutable [|arithmetic|::WasmHelperRange],
+    write_pool: @mutable [|atomics|::WasmOp],
+    write_pool_len: u64
+) -> u64
+    requires fn_index < machine_count
+        && machine_count <= lookup_ranges.length
+        && machine_count <= write_ranges.length
+        && lookup_pool_len <= lookup_pool.length
+        && write_pool_len <= write_pool.length
+    ensures result <= write_pool.length
+    reaches |vm|::OsPageMemory {
+    transition meta.ops_count == 0u64 || meta.ops_start > ops_pool.length || meta.ops_count > ops_pool.length - meta.ops_start {
+        true -> write_pool_len,
+        false -> {
+            let has_call: bool8 = function_body_has_call(ops_pool, meta.ops_start, meta.ops_count, 0u64);
+            transition has_call != want_calls {
+                true -> write_pool_len,
+                false -> {
+                    let sig: ArithHelperSig = extract_arith_helper_sig(func_types, val_type_pool, meta.type_index);
+                    transition !sig.valid {
+                        true -> write_pool_len,
+                        false -> {
+                            mutable expr_buf: [|atomics|::WasmOp; 6];
+                            let last_slot: u64 = meta.ops_start +% (meta.ops_count - 1u64);
+                            let last_is_ret: bool8 = match last_slot < ops_pool.length && last_slot >= meta.ops_start {
+                                true -> ops_pool[last_slot].kind == |atomics|::OP_RETURN,
+                                false -> false
+                            };
+                            let summarized: |arith_expose|::ArithmeticSummaryOutcome = match last_is_ret {
+                                true ->
+                                    |arith_expose|::summarize_arithmetic_helper(
+                                        @ops_pool[meta.ops_start..meta.ops_start + meta.ops_count],
+                                        meta.ops_count,
+                                        meta.locals_count,
+                                        sig.param0_ty,
+                                        sig.param1_ty,
+                                        sig.param_count,
+                                        sig.result_ty,
+                                        sig.result_count,
+                                        lookup_ranges,
+                                        machine_count,
+                                        0u32,
+                                        lookup_pool,
+                                        lookup_pool_len,
+                                        @mutable expr_buf[..]
+                                    ),
+                                false ->
+                                    match meta.ops_count <= 249u64 && scratch_ops.length > meta.ops_count {
+                                        false -> |arith_expose|::ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                                        true -> {
+                                            copy_wasm_ops_loop(
+                                                @ops_pool[meta.ops_start..meta.ops_start + meta.ops_count],
+                                                scratch_ops,
+                                                0u64,
+                                                meta.ops_count,
+                                                0u64
+                                            );
+                                            scratch_ops[meta.ops_count] = |atomics|::wasm_op_simple(|atomics|::OP_RETURN);
+                                            |arith_expose|::summarize_arithmetic_helper(
+                                                @scratch_ops[..],
+                                                meta.ops_count + 1u64,
+                                                meta.locals_count,
+                                                sig.param0_ty,
+                                                sig.param1_ty,
+                                                sig.param_count,
+                                                sig.result_ty,
+                                                sig.result_count,
+                                                lookup_ranges,
+                                                machine_count,
+                                                0u32,
+                                                lookup_pool,
+                                                lookup_pool_len,
+                                                @mutable expr_buf[..]
+                                            )
+                                        }
+                                    }
+                            };
+                            match summarized.ok && summarized.len > 0u64 {
+                                false -> write_pool_len,
+                                true ->
+                                    |arithmetic|::wasm_helper_ranges_insert(write_ranges, write_pool, write_pool_len, fn_index, @expr_buf[..], summarized.len).next_pool_len
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine summarize_arith_candidates_loop(
+    machine_count: u64,
+    want_calls: bool8,
+    func_types: @[|module_codec|::WasmFuncTypeSpan],
+    val_type_pool: @[u8],
+    functions: @[|module_codec|::WasmFunctionMeta],
+    ops_pool: @[|atomics|::WasmOp],
+    lookup_ranges: @[|arithmetic|::WasmHelperRange],
+    lookup_pool: @[|atomics|::WasmOp],
+    lookup_pool_len: u64,
+    scratch_ops: @mutable [|atomics|::WasmOp],
+    write_ranges: @mutable [|arithmetic|::WasmHelperRange],
+    write_pool: @mutable [|atomics|::WasmOp],
+    write_pool_len: u64,
+    fn_index: u64
+) -> u64
+    requires machine_count <= functions.length
+        && machine_count <= lookup_ranges.length
+        && machine_count <= write_ranges.length
+        && lookup_pool_len <= lookup_pool.length
+        && write_pool_len <= write_pool.length
+        && fn_index <= machine_count
+    ensures result <= write_pool.length
+    terminates by machine_count - fn_index
+    reaches |vm|::OsPageMemory {
+    transition fn_index >= machine_count {
+        true -> write_pool_len,
+        false -> {
+            let next_pool_len: u64 = summarize_one_arith_candidate(
+                machine_count,
+                fn_index,
+                want_calls,
+                functions[fn_index],
+                func_types,
+                val_type_pool,
+                ops_pool,
+                lookup_ranges,
+                lookup_pool,
+                lookup_pool_len,
+                scratch_ops,
+                write_ranges,
+                write_pool,
+                write_pool_len
+            );
+            summarize_arith_candidates_loop(
+                machine_count,
+                want_calls,
+                func_types,
+                val_type_pool,
+                functions,
+                ops_pool,
+                lookup_ranges,
+                lookup_pool,
+                lookup_pool_len,
+                scratch_ops,
+                write_ranges,
+                write_pool,
+                next_pool_len,
+                fn_index + 1u64
+            )
+        }
+    }
+}
+
+machine merge_pending_arith_ranges_loop(
+    ranges: @mutable [|arithmetic|::WasmHelperRange],
+    pending_ranges: @[|arithmetic|::WasmHelperRange],
+    base_offset: u64,
+    pending_len: u64,
+    machine_count: u64,
+    fn_index: u64
+)
+    requires machine_count <= ranges.length
+        && machine_count <= pending_ranges.length
+        && base_offset <= 4294967294u64
+        && pending_len <= 4294967294u64 - base_offset
+        && fn_index <= machine_count
+    terminates by machine_count - fn_index {
+    transition fn_index >= machine_count {
+        true -> {},
+        false -> {
+            let pending: |arithmetic|::WasmHelperRange = pending_ranges[fn_index];
+            let p_start: u64 = pending.start as u64;
+            let p_end: u64 = pending.end as u64;
+            match !(pending.start == |arithmetic|::HELPER_RANGE_NONE_U32 && pending.end == |arithmetic|::HELPER_RANGE_NONE_U32) && p_start <= p_end
+                    && p_end <= pending_len && p_start <= 4294967294u64 - base_offset && p_end <= 4294967294u64 - base_offset {
+                true -> {
+                    ranges[fn_index] = |arithmetic|::WasmHelperRange {
+                        start: (base_offset + p_start) as u32,
+                        end: (base_offset + p_end) as u32
+                    };
+                    merge_pending_arith_ranges_loop(ranges, pending_ranges, base_offset, pending_len, machine_count, fn_index + 1u64)
+                },
+                false -> merge_pending_arith_ranges_loop(ranges, pending_ranges, base_offset, pending_len, machine_count, fn_index + 1u64)
+            }
+        }
+    }
+}
+
+machine merge_pending_arith_ranges(
+    ranges: @mutable [|arithmetic|::WasmHelperRange],
+    pool: @mutable [|atomics|::WasmOp],
+    pool_len: u64,
+    pending_ranges: @[|arithmetic|::WasmHelperRange],
+    pending_pool: @[|atomics|::WasmOp],
+    pending_len: u64,
+    machine_count: u64
+) -> u64
+    requires machine_count <= ranges.length && machine_count <= pending_ranges.length && pool_len <= pool.length && pending_len <= pending_pool.length
+    ensures result <= pool.length {
+    transition pending_len == 0u64 || pending_len > pool.length - pool_len || pool_len > 4294967294u64 || pending_len > 4294967294u64 - pool_len {
+        true -> pool_len,
+        false -> {
+            copy_wasm_ops_loop(pending_pool, pool, pool_len, pending_len, 0u64);
+            merge_pending_arith_ranges_loop(ranges, pending_ranges, pool_len, pending_len, machine_count, 0u64);
+            pool_len + pending_len
+        }
+    }
+}
+
+machine compact_and_validate_arith_body(
+    machine_count: u64,
+    memory: LinearMemory,
+    signature: |module_codec|::WasmFuncTypeSpan,
+    locals_start: u64,
+    locals_count: u64,
+    new_cursor: u64,
+    written: u64,
+    func_types: @[|module_codec|::WasmFuncTypeSpan],
+    val_type_pool: @[u8],
+    locals_pool: @[u8],
+    staged_ops: @mutable [|atomics|::WasmOp],
+    stack_vals: @mutable [u8],
+    ctrl_frames: @mutable [|validator|::ControlFrame]
+) -> ArithRewriteLoopOutcome
+    requires func_types.length >= 2u64
+        && func_types.length <= WASM_INDEX_LIMIT
+        && val_type_pool.length <= WASM_INDEX_LIMIT
+        && locals_pool.length <= WASM_INDEX_LIMIT
+        && staged_ops.length <= WASM_INDEX_LIMIT
+        && ctrl_frames.length >= staged_ops.length + 1u64
+        && machine_count <= func_types.length - 2u64
+        && locals_start <= locals_pool.length
+        && locals_count <= locals_pool.length - locals_start
+        && new_cursor <= staged_ops.length
+        && written <= staged_ops.length - new_cursor
+    ensures result.next_cursor <= staged_ops.length {
+    transition signature.param_count > WASM_INDEX_LIMIT {
+        true -> ArithRewriteLoopOutcome { ok: false, next_cursor: new_cursor, any_rewritten: false },
+        false -> {
+            let total_locals: u64 = clamped_add(signature.param_count, locals_count, WASM_INDEX_LIMIT);
+            let after_compact: u64 = |peephole|::compact_wasm_body_slice_in_place(staged_ops, new_cursor, written, total_locals as u32);
+            transition after_compact > written || after_compact > staged_ops.length - new_cursor {
+                true -> ArithRewriteLoopOutcome { ok: false, next_cursor: new_cursor, any_rewritten: false },
+                false -> {
+                    let verdict: u8 = validate_function_wasm_ops(
+                        signature,
+                        locals_start,
+                        locals_count,
+                        new_cursor,
+                        after_compact,
+                        machine_count,
+                        memory,
+                        func_types,
+                        val_type_pool,
+                        locals_pool,
+                        @staged_ops[..],
+                        stack_vals,
+                        ctrl_frames
+                    );
+                    match verdict == |validator|::VALIDATE_OK {
+                        false -> ArithRewriteLoopOutcome { ok: false, next_cursor: new_cursor, any_rewritten: false },
+                        true -> ArithRewriteLoopOutcome {
+                                ok: true,
+                                next_cursor: new_cursor + after_compact,
+                                any_rewritten: true
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rewrite_one_arith_function(
+    machine_count: u64,
+    memory: LinearMemory,
+    meta: |module_codec|::WasmFunctionMeta,
+    func_types: @[|module_codec|::WasmFuncTypeSpan],
+    val_type_pool: @[u8],
+    locals_pool: @[u8],
+    ops_pool: @[|atomics|::WasmOp],
+    ranges: @[|arithmetic|::WasmHelperRange],
+    pool: @[|atomics|::WasmOp],
+    pool_len: u64,
+    staged_ops: @mutable [|atomics|::WasmOp],
+    stack_vals: @mutable [u8],
+    ctrl_frames: @mutable [|validator|::ControlFrame],
+    new_cursor: u64
+) -> ArithRewriteLoopOutcome
+    requires func_types.length >= 2u64
+        && func_types.length <= WASM_INDEX_LIMIT
+        && val_type_pool.length <= WASM_INDEX_LIMIT
+        && locals_pool.length <= WASM_INDEX_LIMIT
+        && ops_pool.length <= WASM_INDEX_LIMIT
+        && staged_ops.length == ops_pool.length
+        && ctrl_frames.length >= ops_pool.length + 1u64
+        && machine_count <= func_types.length - 2u64
+        && pool_len <= pool.length
+        && new_cursor <= staged_ops.length
+    ensures result.next_cursor <= staged_ops.length {
+    let type_slot: u64 = meta.type_index as u64;
+    transition meta.ops_start > ops_pool.length || meta.ops_count > ops_pool.length - meta.ops_start || type_slot >= func_types.length || meta.locals_start > locals_pool.length
+            || meta.locals_count > locals_pool.length - meta.locals_start {
+        true -> ArithRewriteLoopOutcome { ok: false, next_cursor: new_cursor, any_rewritten: false },
+        false -> {
+            let rw: |arith_expose|::ArithmeticRewriteOutcome = |arith_expose|::rewrite_arithmetic_calls_into(
+                @ops_pool[meta.ops_start..meta.ops_start + meta.ops_count],
+                meta.ops_count,
+                ranges,
+                machine_count,
+                0u32,
+                pool,
+                pool_len,
+                @mutable staged_ops[new_cursor..]
+            );
+            transition !rw.ok {
+                true -> ArithRewriteLoopOutcome { ok: false, next_cursor: new_cursor, any_rewritten: false },
+                false ->
+                    match rw.rewritten {
+                        false ->
+                            match meta.ops_count <= staged_ops.length - new_cursor {
+                                false -> ArithRewriteLoopOutcome { ok: false, next_cursor: new_cursor, any_rewritten: false },
+                                true -> {
+                                    copy_wasm_ops_loop(@ops_pool[meta.ops_start..meta.ops_start + meta.ops_count], staged_ops, new_cursor, meta.ops_count, 0u64);
+                                    ArithRewriteLoopOutcome {
+                                        ok: true,
+                                        next_cursor: new_cursor + meta.ops_count,
+                                        any_rewritten: false
+                                    }
+                                }
+                            },
+                        true ->
+                            compact_and_validate_arith_body(
+                                machine_count,
+                                memory,
+                                func_types[type_slot],
+                                meta.locals_start,
+                                meta.locals_count,
+                                new_cursor,
+                                rw.written,
+                                func_types,
+                                val_type_pool,
+                                locals_pool,
+                                staged_ops,
+                                stack_vals,
+                                ctrl_frames
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine rewrite_arith_functions_loop(
+    machine_count: u64,
+    memory: LinearMemory,
+    func_types: @[|module_codec|::WasmFuncTypeSpan],
+    val_type_pool: @[u8],
+    functions: @[|module_codec|::WasmFunctionMeta],
+    locals_pool: @[u8],
+    ops_pool: @[|atomics|::WasmOp],
+    ranges: @[|arithmetic|::WasmHelperRange],
+    pool: @[|atomics|::WasmOp],
+    pool_len: u64,
+    staged_ops: @mutable [|atomics|::WasmOp],
+    new_metas: @mutable [|module_codec|::WasmFunctionMeta],
+    stack_vals: @mutable [u8],
+    ctrl_frames: @mutable [|validator|::ControlFrame],
+    fn_index: u64,
+    new_cursor: u64,
+    any_rewritten: bool8
+) -> ArithRewriteLoopOutcome
+    requires func_types.length >= 2u64
+        && func_types.length <= WASM_INDEX_LIMIT
+        && val_type_pool.length <= WASM_INDEX_LIMIT
+        && locals_pool.length <= WASM_INDEX_LIMIT
+        && ops_pool.length <= WASM_INDEX_LIMIT
+        && staged_ops.length == ops_pool.length
+        && ctrl_frames.length >= ops_pool.length + 1u64
+        && machine_count <= func_types.length - 2u64
+        && machine_count <= functions.length
+        && machine_count <= ranges.length
+        && machine_count <= new_metas.length
+        && pool_len <= pool.length
+        && fn_index <= machine_count
+        && new_cursor <= staged_ops.length
+    ensures result.next_cursor <= staged_ops.length
+    terminates by machine_count - fn_index {
+    transition fn_index >= machine_count {
+        true -> ArithRewriteLoopOutcome {
+                ok: true,
+                next_cursor: new_cursor,
+                any_rewritten: any_rewritten
+            },
+        false -> {
+            let meta: |module_codec|::WasmFunctionMeta = functions[fn_index];
+            let step: ArithRewriteLoopOutcome = rewrite_one_arith_function(
+                machine_count,
+                memory,
+                meta,
+                func_types,
+                val_type_pool,
+                locals_pool,
+                ops_pool,
+                ranges,
+                pool,
+                pool_len,
+                staged_ops,
+                stack_vals,
+                ctrl_frames,
+                new_cursor
+            );
+            transition !step.ok || step.next_cursor < new_cursor {
+                true -> ArithRewriteLoopOutcome {
+                        ok: false,
+                        next_cursor: new_cursor,
+                        any_rewritten: any_rewritten
+                    },
+                false -> {
+                    new_metas[fn_index] = |module_codec|::WasmFunctionMeta {
+                        locals_start: meta.locals_start,
+                        locals_count: meta.locals_count,
+                        ops_start: new_cursor,
+                        ops_count: step.next_cursor - new_cursor,
+                        name_start: meta.name_start,
+                        name_len: meta.name_len,
+                        type_index: meta.type_index,
+                        has_name: meta.has_name
+                    };
+                    rewrite_arith_functions_loop(
+                        machine_count,
+                        memory,
+                        func_types,
+                        val_type_pool,
+                        functions,
+                        locals_pool,
+                        ops_pool,
+                        ranges,
+                        pool,
+                        pool_len,
+                        staged_ops,
+                        new_metas,
+                        stack_vals,
+                        ctrl_frames,
+                        fn_index + 1u64,
+                        step.next_cursor,
+                        any_rewritten || step.any_rewritten
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine expose_arithmetic_with_pending(
+    machine_count: u64,
+    pool_cap: u64,
+    memory: LinearMemory,
+    func_types: @[|module_codec|::WasmFuncTypeSpan],
+    val_type_pool: @[u8],
+    functions: @mutable [|module_codec|::WasmFunctionMeta],
+    locals_pool: @[u8],
+    ops_pool: @mutable [|atomics|::WasmOp],
+    staged_ops: @mutable [|atomics|::WasmOp],
+    stack_vals: @mutable [u8],
+    ctrl_frames: @mutable [|validator|::ControlFrame],
+    ranges: @mutable [|arithmetic|::WasmHelperRange],
+    pending_ranges: @mutable [|arithmetic|::WasmHelperRange],
+    pool: @mutable [|atomics|::WasmOp],
+    default_ops_cursor: u64
+) -> u64
+    requires func_types.length >= 2u64
+        && func_types.length <= WASM_INDEX_LIMIT
+        && val_type_pool.length <= WASM_INDEX_LIMIT
+        && locals_pool.length <= WASM_INDEX_LIMIT
+        && ops_pool.length <= WASM_INDEX_LIMIT
+        && staged_ops.length == ops_pool.length
+        && ctrl_frames.length >= ops_pool.length + 1u64
+        && machine_count >= 2u64
+        && machine_count <= func_types.length - 2u64
+        && machine_count <= functions.length
+        && machine_count <= ranges.length
+        && machine_count <= pending_ranges.length
+        && default_ops_cursor <= ops_pool.length
+    ensures result <= ops_pool.length
+    reaches |vm|::OsPageMemory {
+    let init_ok: bool8 = |arithmetic|::wasm_helper_ranges_init(ranges, machine_count) && |arithmetic|::wasm_helper_ranges_init(pending_ranges, machine_count);
+    transition !init_ok {
+        true -> default_ops_cursor,
+        false -> {
+            mutable empty_pool: [|atomics|::WasmOp; 1];
+            let pass1_len: u64 = summarize_arith_candidates_loop(
+                machine_count,
+                false,
+                func_types,
+                val_type_pool,
+                @functions[..],
+                @ops_pool[..],
+                @pending_ranges[..],
+                @empty_pool[..],
+                0u64,
+                staged_ops,
+                ranges,
+                pool,
+                0u64,
+                0u64
+            );
+            transition pass1_len == 0u64 {
+                true -> default_ops_cursor,
+                false ->
+                    match |dyn|::allocate_zeroed::<|atomics|::WasmOp>(pool_cap) {
+                        |dyn|::CreateOutcome::Failed -> default_ops_cursor,
+                        |dyn|::CreateOutcome::Ok { buffer as pending_pool_init } ->
+                            match |dyn|::allocate_zeroed::<|module_codec|::WasmFunctionMeta>(machine_count) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|atomics|::WasmOp>(move pending_pool_init);
+                                    default_ops_cursor
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as metas_init } -> {
+                                    mutable pending_pool_buf: |dyn|::DynamicBuffer<|atomics|::WasmOp> = move pending_pool_init;
+                                    mutable metas_buf: |dyn|::DynamicBuffer<|module_codec|::WasmFunctionMeta> = move metas_init;
+                                    let pending_pool: @mutable [|atomics|::WasmOp] = |dyn|::as_mut_slice::<|atomics|::WasmOp>(@mutable pending_pool_buf);
+                                    let new_metas: @mutable [|module_codec|::WasmFunctionMeta] = |dyn|::as_mut_slice::<|module_codec|::WasmFunctionMeta>(@mutable metas_buf);
+                                    let final_cursor: u64 = run_arith_rewrite_and_commit(
+                                        machine_count,
+                                        memory,
+                                        func_types,
+                                        val_type_pool,
+                                        functions,
+                                        locals_pool,
+                                        ops_pool,
+                                        staged_ops,
+                                        stack_vals,
+                                        ctrl_frames,
+                                        ranges,
+                                        pending_ranges,
+                                        pool,
+                                        pass1_len,
+                                        pending_pool,
+                                        new_metas,
+                                        default_ops_cursor
+                                    );
+                                    |dyn|::release::<|module_codec|::WasmFunctionMeta>(move metas_buf);
+                                    |dyn|::release::<|atomics|::WasmOp>(move pending_pool_buf);
+                                    final_cursor
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine run_arith_rewrite_and_commit(
+    machine_count: u64,
+    memory: LinearMemory,
+    func_types: @[|module_codec|::WasmFuncTypeSpan],
+    val_type_pool: @[u8],
+    functions: @mutable [|module_codec|::WasmFunctionMeta],
+    locals_pool: @[u8],
+    ops_pool: @mutable [|atomics|::WasmOp],
+    staged_ops: @mutable [|atomics|::WasmOp],
+    stack_vals: @mutable [u8],
+    ctrl_frames: @mutable [|validator|::ControlFrame],
+    ranges: @mutable [|arithmetic|::WasmHelperRange],
+    pending_ranges: @mutable [|arithmetic|::WasmHelperRange],
+    pool: @mutable [|atomics|::WasmOp],
+    pass1_len: u64,
+    pending_pool: @mutable [|atomics|::WasmOp],
+    new_metas: @mutable [|module_codec|::WasmFunctionMeta],
+    default_ops_cursor: u64
+) -> u64
+    requires func_types.length >= 2u64
+        && func_types.length <= WASM_INDEX_LIMIT
+        && val_type_pool.length <= WASM_INDEX_LIMIT
+        && locals_pool.length <= WASM_INDEX_LIMIT
+        && ops_pool.length <= WASM_INDEX_LIMIT
+        && staged_ops.length == ops_pool.length
+        && ctrl_frames.length >= ops_pool.length + 1u64
+        && machine_count >= 2u64
+        && machine_count <= func_types.length - 2u64
+        && machine_count <= functions.length
+        && machine_count <= ranges.length
+        && machine_count <= pending_ranges.length
+        && pass1_len <= pool.length
+        && default_ops_cursor <= ops_pool.length
+    ensures result <= ops_pool.length
+    reaches |vm|::OsPageMemory {
+    let pending_len: u64 = summarize_arith_candidates_loop(
+        machine_count,
+        true,
+        func_types,
+        val_type_pool,
+        @functions[..],
+        @ops_pool[..],
+        @ranges[..],
+        @pool[..],
+        pass1_len,
+        staged_ops,
+        pending_ranges,
+        pending_pool,
+        0u64,
+        0u64
+    );
+    let total_pool_len: u64 = merge_pending_arith_ranges(ranges, pool, pass1_len, @pending_ranges[..], @pending_pool[..], pending_len, machine_count);
+    transition new_metas.length < machine_count {
+        true -> default_ops_cursor,
+        false -> {
+            let rw_res: ArithRewriteLoopOutcome = rewrite_arith_functions_loop(
+                machine_count,
+                memory,
+                func_types,
+                val_type_pool,
+                @functions[..],
+                locals_pool,
+                @ops_pool[..],
+                @ranges[..],
+                @pool[..],
+                total_pool_len,
+                staged_ops,
+                new_metas,
+                stack_vals,
+                ctrl_frames,
+                0u64,
+                0u64,
+                false
+            );
+            transition !rw_res.ok || !rw_res.any_rewritten {
+                true -> default_ops_cursor,
+                false -> {
+                    copy_wasm_ops_loop(@staged_ops[..], ops_pool, 0u64, rw_res.next_cursor, 0u64);
+                    copy_func_metas_loop(@new_metas[..], functions, machine_count, 0u64);
+                    rw_res.next_cursor
+                }
+            }
+        }
+    }
+}
+
+machine expose_arithmetic_across_functions(
+    machine_count: u64,
+    memory: LinearMemory,
+    func_types: @[|module_codec|::WasmFuncTypeSpan],
+    val_type_pool: @[u8],
+    functions: @mutable [|module_codec|::WasmFunctionMeta],
+    locals_pool: @[u8],
+    ops_pool: @mutable [|atomics|::WasmOp],
+    staged_ops: @mutable [|atomics|::WasmOp],
+    stack_vals: @mutable [u8],
+    ctrl_frames: @mutable [|validator|::ControlFrame],
+    default_ops_cursor: u64
+) -> u64
+    requires func_types.length >= 2u64
+        && func_types.length <= WASM_INDEX_LIMIT
+        && val_type_pool.length <= WASM_INDEX_LIMIT
+        && locals_pool.length <= WASM_INDEX_LIMIT
+        && ops_pool.length <= WASM_INDEX_LIMIT
+        && staged_ops.length == ops_pool.length
+        && ctrl_frames.length >= ops_pool.length + 1u64
+        && machine_count >= 2u64
+        && machine_count <= func_types.length - 2u64
+        && machine_count <= functions.length
+        && default_ops_cursor <= ops_pool.length
+    ensures result <= ops_pool.length
+    reaches |vm|::OsPageMemory {
+    let pool_cap: u64 = clamped_mul2(clamped_mul2(machine_count, WASM_INDEX_LIMIT), WASM_INDEX_LIMIT);
+    match |dyn|::allocate_zeroed::<|arithmetic|::WasmHelperRange>(machine_count) {
+        |dyn|::CreateOutcome::Failed -> default_ops_cursor,
+        |dyn|::CreateOutcome::Ok { buffer as ranges_init } ->
+            match |dyn|::allocate_zeroed::<|arithmetic|::WasmHelperRange>(machine_count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|arithmetic|::WasmHelperRange>(move ranges_init);
+                    default_ops_cursor
+                },
+                |dyn|::CreateOutcome::Ok { buffer as pending_ranges_init } ->
+                    match |dyn|::allocate_zeroed::<|atomics|::WasmOp>(pool_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|arithmetic|::WasmHelperRange>(move pending_ranges_init);
+                            |dyn|::release::<|arithmetic|::WasmHelperRange>(move ranges_init);
+                            default_ops_cursor
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as pool_init } -> {
+                            mutable ranges_buf: |dyn|::DynamicBuffer<|arithmetic|::WasmHelperRange> = move ranges_init;
+                            mutable pending_ranges_buf: |dyn|::DynamicBuffer<|arithmetic|::WasmHelperRange> = move pending_ranges_init;
+                            mutable pool_buf: |dyn|::DynamicBuffer<|atomics|::WasmOp> = move pool_init;
+                            let ranges: @mutable [|arithmetic|::WasmHelperRange] = |dyn|::as_mut_slice::<|arithmetic|::WasmHelperRange>(@mutable ranges_buf);
+                            let pending_ranges: @mutable [|arithmetic|::WasmHelperRange] = |dyn|::as_mut_slice::<|arithmetic|::WasmHelperRange>(@mutable pending_ranges_buf);
+                            let pool: @mutable [|atomics|::WasmOp] = |dyn|::as_mut_slice::<|atomics|::WasmOp>(@mutable pool_buf);
+                            let final_cursor: u64 = expose_arithmetic_with_pending(
+                                machine_count,
+                                pool_cap,
+                                memory,
+                                func_types,
+                                val_type_pool,
+                                functions,
+                                locals_pool,
+                                ops_pool,
+                                staged_ops,
+                                stack_vals,
+                                ctrl_frames,
+                                ranges,
+                                pending_ranges,
+                                pool,
+                                default_ops_cursor
+                            );
+                            |dyn|::release::<|atomics|::WasmOp>(move pool_buf);
+                            |dyn|::release::<|arithmetic|::WasmHelperRange>(move pending_ranges_buf);
+                            |dyn|::release::<|arithmetic|::WasmHelperRange>(move ranges_buf);
+                            final_cursor
+                        }
+                    }
             }
     }
 }
