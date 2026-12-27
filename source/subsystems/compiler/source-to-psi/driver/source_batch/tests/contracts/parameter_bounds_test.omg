@@ -2474,6 +2474,121 @@ public machine test_parameter_chains_end_at_guarded_constant_limits()
     };
 }
 
+public machine test_active_parameter_orders_tighten_ranges()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move owned;
+            expect(
+                "machine run(bytes: @[u8], start: u64, stop: u64, flag: bool8) -> u8 requires !flag || stop <= bytes.length requires !flag || start <= stop requires !flag || 3u64 < start { transition flag { true -> bytes[3u64], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine run(bytes: @[u8], start: u64, stop: u64, flag: bool8) -> u8 requires !flag || 3u64 <= start requires !flag || start <= stop requires !flag || stop <= bytes.length { transition flag { true -> bytes[3u64], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine run(bytes: @[u8], start: u64, stop: u64, flag: bool8) -> u8 requires !flag || 3u64 < start requires flag || start <= stop requires !flag || stop <= bytes.length { transition flag { true -> bytes[3u64], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine run(bytes: @[u8], start: u64, stop: u64, flag: bool8, enabled: bool8) -> u8 requires !flag || 3u64 < start requires !enabled || start <= stop requires !flag || stop <= bytes.length { transition flag { true -> bytes[3u64], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine run(bytes: @[u8], start: u64, stop: u64, flag: bool8) -> u8 requires !flag || 3u64 < start requires !flag || start >= stop requires !flag || stop <= bytes.length { transition flag { true -> bytes[3u64], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine run(bytes: @[u8], start: u64, stop: u64, flag: bool8) -> u8 requires !flag || 3u64 < start requires !flag || start <= stop requires !flag || stop <= bytes.length { transition !flag { true -> bytes[3u64], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine run(bytes: @[u8], start: u64, stop: u64, flag: bool8) -> u8 requires !flag || start <= stop requires !flag || stop <= bytes.length { transition flag && 3u64 < start { true -> bytes[3u64], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine run(bytes: @[u8], start: u64, stop: u64, flag: bool8) -> u8 requires flag || 3u64 < start requires flag || start <= stop requires flag || stop <= bytes.length { transition !flag { true -> bytes[3u64], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine run(bytes: @[u8], other: @[u8], flag: bool8) -> u8 requires !flag || 3u64 < bytes.length requires !flag || bytes.length <= other.length { transition flag { true -> other[3u64], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine run(bytes: @[u8], other: @[u8], flag: bool8) -> u8 requires !flag || 3u64 <= bytes.length requires !flag || bytes.length <= other.length { transition flag { true -> other[3u64], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine take(count: u64) -> u64 requires 4u64 <= count { count } machine run(start: u64, stop: u64, flag: bool8) -> u64 requires !flag || 3u64 < start requires !flag || start <= stop { transition flag { true -> take(stop), false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(count: u64) -> u64 requires 4u64 <= count { count } machine run(start: u64, stop: u64, flag: bool8) -> u64 requires !flag || 3u64 <= start requires !flag || start <= stop { transition flag { true -> take(stop), false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine run(start: u8, stop: u8, flag: bool8) -> u8 requires !flag || 3u8 < start requires !flag || start <= stop { transition flag { true -> stop - 4u8, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine run(start: u8, stop: u8, flag: bool8) -> u8 requires !flag || 3u8 <= start requires !flag || start <= stop { transition flag { true -> stop - 4u8, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            expect(
+                "machine run(start: u64, stop: u64, flag: bool8) -> u64 requires !flag || start <= stop requires !flag || stop < 18446744073709551615u64 { transition flag { true -> start + 1u64, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine run(start: u64, stop: u64, flag: bool8) -> u64 requires !flag || stop <= 18446744073709551615u64 requires !flag || start <= stop { transition flag { true -> start + 1u64, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            expect(
+                "machine run(bytes: @[u8], other: @[u8], start: u64, stop: u64, flag: bool8) -> u8 requires !flag || stop <= bytes.length requires !flag || start <= stop requires !flag || 3u64 < start { transition flag { true -> other[3u64], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                @mutable workspace
+            );
+            expect(
+                "machine read(bytes: @[u8], first: u64, second: u64, third: u64, fourth: u64, fifth: u64, flag: bool8) -> u8 requires !flag || fifth <= bytes.length requires !flag || fourth <= fifth requires !flag || third <= fourth requires !flag || second <= third requires !flag || first <= second requires !flag || 3u64 < first { transition flag { true -> bytes[3u64], false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine run(bytes: @[u8], start: u64, stop: u64, flag: bool8) -> u8 requires !flag || stop <= bytes.length requires !flag || start <= stop requires !flag || 3u64 < start { transition flag { true -> bytes[3u64], false -> 0 } } machine caller(bytes: @[u8]) -> u8 { run(bytes, 4u64, 4u64, true) }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine run(bytes: @[u8], start: u64, stop: u64, flag: bool8) -> u8 requires !flag || stop <= bytes.length requires !flag || start <= stop requires !flag || 3u64 < start { transition flag { true -> bytes[3u64], false -> 0 } } machine caller(bytes: @[u8]) -> u8 requires 4u64 <= bytes.length { run(bytes, 4u64, 4u64, true) }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
+}
+
 public machine test_subtraction_follows_ordered_parameter_chains()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
