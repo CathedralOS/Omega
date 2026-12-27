@@ -8625,7 +8625,19 @@ machine allocate_with_scratch_full(
                                 false -> {}
                             };
                         },
-                        false -> {}
+                        false ->
+                            match operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL {
+                                true -> {
+                                    let args: |selected_ir|::CallArgumentSpan = inst.arguments;
+                                    match args.count != 2u16 || !|selected_ir|::contains_arguments(@src_prog.arguments, si_arg_vregs, args) {
+                                        true -> {
+                                            vstate.problem.domain_count = MAX_TRACKED_VREGS;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            }
                     };
                     collect_definitions(
                         src_prog,
@@ -9209,7 +9221,8 @@ machine allocate_with_scratch_full(
                                 };
                                 let count: u64 = span.count as u64;
                                 let offset: u64 = span.start as u64;
-                                let args_ok: bool8 = match count == 0u64 {
+                                let bse_count_ok: bool8 = inst.opcode != |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || count == 2u64;
+                                let args_ok: bool8 = bse_count_ok && match count == 0u64 {
                                     true -> {
                                         state.outgoing.stack_bytes = 0;
                                         true

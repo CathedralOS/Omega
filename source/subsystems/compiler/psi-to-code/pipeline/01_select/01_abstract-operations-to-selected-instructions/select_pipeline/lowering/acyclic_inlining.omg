@@ -228,18 +228,11 @@ machine return_escapes_frame_address(
         requires start <= prev && prev < operations.length
         terminates by prev - start {
         let kind: u8 = op.operation_kind;
-        transition kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS {
-            true -> true,
-            false ->
-                match kind == |abstract_ir|::ADMIT_OP_COPY_VALUE {
-                    true -> return_escapes_frame_address(operations, start, prev, op.left_value_id, has_frame_addr),
-                    false ->
-                        match kind == |abstract_ir|::ADMIT_OP_ADD || kind == |abstract_ir|::ADMIT_OP_SUB || kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC
-                                || kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
-                            true -> true,
-                            false -> false
-                        }
-                }
+        let provably_non_escaping: bool8 = kind == |abstract_ir|::ADMIT_OP_CONST_INT || kind == |abstract_ir|::ADMIT_OP_CONST_BOOL || kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS
+            || kind == |abstract_ir|::ADMIT_OP_COMPARE || kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD;
+        transition kind == |abstract_ir|::ADMIT_OP_COPY_VALUE {
+            true -> return_escapes_frame_address(operations, start, prev, op.left_value_id, has_frame_addr),
+            false -> !provably_non_escaping
         }
     }
 }
@@ -1149,8 +1142,9 @@ machine op_reads_vreg(
     arg_values: @[u32]
 ) -> bool8 {
     let kind: u8 = op.operation_kind;
-    transition kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
-        true -> {
+    transition {
+        kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL -> true,
+        kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE -> {
             let a_start: u64 = op.arguments.start as u64;
             let a_count: u64 = op.arguments.count as u64;
             transition a_start <= arg_values.length && a_count <= arg_values.length - a_start {
@@ -1158,7 +1152,15 @@ machine op_reads_vreg(
                 true -> call_args_contain_vreg(arg_values, a_start, a_count, 0u64, target_vreg)
             }
         },
-        false -> {
+        kind == |abstract_ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL -> {
+            let a_start: u64 = op.arguments.start as u64;
+            let a_count: u64 = op.arguments.count as u64;
+            transition op.left_value_id == target_vreg || op.right_value_id == target_vreg || a_start > arg_values.length || a_count > arg_values.length - a_start {
+                true -> true,
+                false -> call_args_contain_vreg(arg_values, a_start, a_count, 0u64, target_vreg)
+            }
+        },
+        _ -> {
             let ignores_left: bool8 = |abstract_ir|::scalar_constant(kind) || kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
             let ignores_right: bool8 = ignores_left || kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || kind == |abstract_ir|::ADMIT_OP_ZEXT || kind == |abstract_ir|::ADMIT_OP_SEXT
                 || kind == |abstract_ir|::ADMIT_OP_NOT || kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS
