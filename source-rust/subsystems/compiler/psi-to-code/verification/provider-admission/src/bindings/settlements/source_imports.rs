@@ -187,26 +187,21 @@ pub(super) fn derive_source_evaluated_mechanisms(
         let abi = input
             .selected_calling_abi_identity(rows.boundary)
             .map_err(|reason| {
-                vec![
-                    Diagnostic::error(format!(
-                        "source import settlement for `{requirement}` at {:?}: {reason}",
-                        rows.boundary
-                    ))
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
-                ]
+                super::admission_err(format!(
+                    "source import settlement for `{requirement}` at {:?}: {reason}",
+                    rows.boundary
+                ))
             })?;
         require_exact_native_declaration_abi(provider_plan, row, &abi).map_err(|reason| {
-            vec![Diagnostic::error(format!(
+            super::admission_err(format!(
                 "source import settlement for `{requirement}` substituted its exact declaration ABI ({reason})"
-            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
+            ))
         })?;
         if rows.selected_count > 1 {
-            return Err(
-                vec![Diagnostic::error(format!(
+            return Err(super::admission_err(format!(
                 "demanded external binding `{requirement}` resolves to {} selected provider rows",
                 rows.selected_count,
-            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)],
-            );
+            )));
         }
         let mechanism = match &row.binding {
             ProviderBinding::Syscall { number } => {
@@ -221,17 +216,17 @@ pub(super) fn derive_source_evaluated_mechanisms(
                     input.closed_module(),
                 )
                 .map_err(|error| {
-                    vec![Diagnostic::error(format!(
+                    super::admission_err(format!(
                         "demanded syscall `{requirement}` has no exact checked argument contract: {error}"
-                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
+                    ))
                 })?
             }
             ProviderBinding::Import { evaluated } => {
                 let Some(external) = rows.external.filter(|_| rows.external_count == 1) else {
-                    return Err(vec![Diagnostic::error(format!(
+                    return Err(super::admission_err(format!(
                         "demanded normalized import `{requirement}` resolves to {} retained external implementation contracts",
                         rows.external_count,
-                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
+                    )));
                 };
                 let boundary_entry_plan =
                     super::external_calling_application(external, provider_plan, &abi)?
@@ -259,9 +254,9 @@ pub(super) fn derive_source_evaluated_mechanisms(
                     )),
                 }
                 .map_err(|error| {
-                    vec![Diagnostic::error(format!(
+                    super::admission_err(format!(
                         "demanded normalized import `{requirement}` has an invalid admitted implementation contract: {error}"
-                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
+                    ))
                 })?
             }
             ProviderBinding::FunctionField { .. }
@@ -415,20 +410,24 @@ fn join_import_coverage_rows<'input>(
             by_expected_requirement.sort_unstable_by_key(|&(req, index, _)| (req, index));
         }
 
+        let matching_range = |req_text: &str| {
+            let start = by_expected_requirement.partition_point(|(req, _, _)| *req < req_text);
+            if start == by_expected_requirement.len()
+                || by_expected_requirement[start].0 != req_text
+            {
+                &[][..]
+            } else {
+                let end = start
+                    + by_expected_requirement[start..]
+                        .partition_point(|(req, _, _)| *req == req_text);
+                &by_expected_requirement[start..end]
+            }
+        };
         let mut has_external_demand = false;
         for (provider_plan, plan_fingerprint) in selected_plans.plans_with_report_fingerprints() {
             for row in &provider_plan.rows {
                 let req_text = provider_plan.identities.text(row.requirement_identity);
-                let start = by_expected_requirement.partition_point(|(req, _, _)| *req < req_text);
-                if start == by_expected_requirement.len()
-                    || by_expected_requirement[start].0 != req_text
-                {
-                    continue;
-                }
-                let end = start
-                    + by_expected_requirement[start..]
-                        .partition_point(|(req, _, _)| *req == req_text);
-                for &(_, index, expected_plan_fingerprint) in &by_expected_requirement[start..end] {
+                for &(_, index, expected_plan_fingerprint) in matching_range(req_text) {
                     if expected_plan_fingerprint
                         .is_some_and(|expected| expected != plan_fingerprint)
                     {
@@ -449,24 +448,13 @@ fn join_import_coverage_rows<'input>(
         }
         if has_external_demand {
             for external in external_binding_rows {
-                let req_text: &str = &external.requirement_identity;
-                let start = by_expected_requirement.partition_point(|(req, _, _)| *req < req_text);
-                if start == by_expected_requirement.len()
-                    || by_expected_requirement[start].0 != req_text
+                for &(_, index, expected_plan_fingerprint) in
+                    matching_range(&external.requirement_identity)
                 {
-                    continue;
-                }
-                let end = start
-                    + by_expected_requirement[start..]
-                        .partition_point(|(req, _, _)| *req == req_text);
-                for &(_, index, expected_plan_fingerprint) in &by_expected_requirement[start..end] {
                     let rows = &mut demanded[index];
-                    if rows.selected_external.is_none() {
-                        continue;
-                    }
-                    let plan_fingerprint = rows.selected_external_fingerprint;
-                    if expected_plan_fingerprint
-                        .is_some_and(|expected| expected != plan_fingerprint)
+                    if rows.selected_external.is_none()
+                        || expected_plan_fingerprint
+                            .is_some_and(|expected| expected != rows.selected_external_fingerprint)
                     {
                         continue;
                     }

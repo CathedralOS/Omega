@@ -392,30 +392,28 @@ mod tests {
     fn private_linux_syscall_authority_classifies_descriptor_and_private_fs_ops() {
         let checked = CheckedSyscallArgumentContractIdentity::from_digest([3; 32]);
         let unchecked = CheckedSyscallArgumentContractIdentity::from_digest([0; 32]);
+        let read_cls = &[Class::FilesystemContentRead, Class::ProcessInput][..];
+        let write_cls = &[Class::FilesystemContentWrite, Class::ProcessOutput][..];
         for (target, read_nr, write_nr, openat_nr, close_nr, pread_nr, pwrite_nr, stat_nr) in [
             (TargetProfile::LinuxX64, 0, 1, 257, 3, 17, 18, 262),
             (TargetProfile::LinuxArm64, 63, 64, 56, 57, 67, 68, 79),
         ] {
-            assert_eq!(
-                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
-                    target, read_nr, checked,
-                ))
-                .unwrap(),
-                TerminalAuthorityDisposition::from_classes([
-                    Class::FilesystemContentRead,
-                    Class::ProcessInput,
-                ]),
-            );
-            assert_eq!(
-                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
-                    target, write_nr, checked,
-                ))
-                .unwrap(),
-                TerminalAuthorityDisposition::from_classes([
-                    Class::FilesystemContentWrite,
-                    Class::ProcessOutput,
-                ]),
-            );
+            let check = |number, expected: &[Class]| {
+                assert_eq!(
+                    private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
+                        target, number, checked,
+                    ))
+                    .unwrap()
+                    .classes(),
+                    expected
+                );
+            };
+            check(read_nr, read_cls);
+            check(write_nr, write_cls);
+            check(close_nr, &[]);
+            check(pread_nr, &[Class::FilesystemContentRead]);
+            check(pwrite_nr, &[Class::FilesystemContentWrite]);
+            check(stat_nr, METADATA);
             assert_eq!(
                 private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
                     target, openat_nr, checked,
@@ -427,60 +425,22 @@ mod tests {
             );
             assert!(
                 private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
-                    target, close_nr, checked,
-                ))
-                .unwrap()
-                .classes()
-                .is_empty()
-            );
-            assert_eq!(
-                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
-                    target, pread_nr, checked,
-                ))
-                .unwrap()
-                .classes(),
-                &[Class::FilesystemContentRead],
-            );
-            assert_eq!(
-                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
-                    target, pwrite_nr, checked,
-                ))
-                .unwrap()
-                .classes(),
-                &[Class::FilesystemContentWrite],
-            );
-            assert_eq!(
-                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
-                    target, stat_nr, checked,
-                ))
-                .unwrap()
-                .classes(),
-                METADATA,
-            );
-            assert!(
-                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
                     target, read_nr, unchecked,
                 ))
                 .is_none()
             );
         }
         // LinuxRiscv64 models generic Linux descriptor read/write (63/64) via runtime_abi.
-        assert_eq!(
-            private_linux_syscall_classes(SyscallTerminalMechanismIdentity::new(
-                TargetProfile::LinuxRiscv64,
-                63,
-                checked,
-            )),
-            Some(&[Class::FilesystemContentRead, Class::ProcessInput][..]),
-        );
-        assert_eq!(
-            private_linux_syscall_classes(SyscallTerminalMechanismIdentity::new(
-                TargetProfile::LinuxRiscv64,
-                64,
-                checked,
-            )),
-            Some(&[Class::FilesystemContentWrite, Class::ProcessOutput][..]),
-        );
+        for (number, expected) in [(63, Some(read_cls)), (64, Some(write_cls))] {
+            assert_eq!(
+                private_linux_syscall_classes(SyscallTerminalMechanismIdentity::new(
+                    TargetProfile::LinuxRiscv64,
+                    number,
+                    checked,
+                )),
+                expected,
+            );
+        }
         assert!(
             private_linux_syscall_classes(SyscallTerminalMechanismIdentity::new(
                 TargetProfile::LinuxRiscv64,

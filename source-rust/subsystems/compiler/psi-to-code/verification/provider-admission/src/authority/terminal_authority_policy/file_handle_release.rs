@@ -108,20 +108,18 @@ impl ReleaseKind {
         {
             return false;
         }
+        let posix_sig = || {
+            is_integer(handle_ty, Some(IntegerSign::Signed), &[32])
+                && (declaration.result.is_unit()
+                    || declaration
+                        .result
+                        .scalar()
+                        .is_some_and(|r| is_integer(&r, Some(IntegerSign::Signed), &[32])))
+        };
         match self {
-            Self::LinuxSyscallClose { .. } => {
-                is_integer(handle_ty, Some(IntegerSign::Signed), &[32])
-                    && (declaration.result.is_unit()
-                        || declaration.result.scalar().is_some_and(|result| {
-                            is_integer(&result, Some(IntegerSign::Signed), &[32])
-                        }))
-            }
+            Self::LinuxSyscallClose { .. } => posix_sig(),
             Self::DarwinLibSystemClose { target, raw } => {
-                is_integer(handle_ty, Some(IntegerSign::Signed), &[32])
-                    && (declaration.result.is_unit()
-                        || declaration.result.scalar().is_some_and(|result| {
-                            is_integer(&result, Some(IntegerSign::Signed), &[32])
-                        }))
+                posix_sig()
                     && darwin_abi(target)
                         .is_some_and(|abi| admits_foreign_plan(declaration, raw, settlement, abi))
             }
@@ -266,11 +264,8 @@ fn release_kind(mechanism: TerminalMechanismIdentity) -> Option<ReleaseKind> {
             {
                 return None;
             }
-            if LinuxOp::from_syscall(target, i64::from(raw.number())) == Some(LinuxOp::Close) {
-                Some(ReleaseKind::LinuxSyscallClose { target, raw })
-            } else {
-                None
-            }
+            (LinuxOp::from_syscall(target, i64::from(raw.number())) == Some(LinuxOp::Close))
+                .then_some(ReleaseKind::LinuxSyscallClose { target, raw })
         }
         TerminalMechanismIdentity::NormalizedForeign(raw) => {
             if raw.argument_contract() != NormalizedForeignArgumentContract::AdmittedPlan
@@ -278,27 +273,18 @@ fn release_kind(mechanism: TerminalMechanismIdentity) -> Option<ReleaseKind> {
             {
                 return None;
             }
-            match raw.target() {
-                target @ (TargetProfile::MacosArm64
+            let target = raw.target();
+            let is_release = HostImport::new(target, raw.locator_identity()).file_handle_effect()
+                == Some(FileHandleEffect::Release);
+            match target {
+                TargetProfile::MacosArm64
                 | TargetProfile::MacosX64
                 | TargetProfile::IosArm64
-                | TargetProfile::IosArm64Simulator) => {
-                    if HostImport::new(target, raw.locator_identity()).file_handle_effect()
-                        == Some(FileHandleEffect::Release)
-                    {
-                        Some(ReleaseKind::DarwinLibSystemClose { target, raw })
-                    } else {
-                        None
-                    }
+                | TargetProfile::IosArm64Simulator => {
+                    is_release.then_some(ReleaseKind::DarwinLibSystemClose { target, raw })
                 }
-                target @ (TargetProfile::WindowsX64 | TargetProfile::WindowsArm64) => {
-                    if HostImport::new(target, raw.locator_identity()).file_handle_effect()
-                        == Some(FileHandleEffect::Release)
-                    {
-                        Some(ReleaseKind::WindowsCloseHandle { target, raw })
-                    } else {
-                        None
-                    }
+                TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => {
+                    is_release.then_some(ReleaseKind::WindowsCloseHandle { target, raw })
                 }
                 TargetProfile::LinuxArm64
                 | TargetProfile::LinuxX64
@@ -333,6 +319,32 @@ struct AcquireBoundaryInfo {
     mechanism_bytes: Vec<u8>,
 }
 
+fn sort_dedup_by_key<K: Ord, V>(entries: &mut Vec<(K, V)>) {
+    // Stable sort + dedup preserves first-entry lookup semantics for duplicate keys.
+    if entries.len() > 1 {
+        if !entries.is_sorted_by(|left, right| left.0 <= right.0) {
+            entries.sort_by(|left, right| left.0.cmp(&right.0));
+        }
+        entries.dedup_by(|right, left| left.0 == right.0);
+    }
+}
+
+fn lookup_sorted_boundary<V>(
+    entries: &[(BoundaryMachineId, V)],
+    boundary: BoundaryMachineId,
+) -> Option<&V> {
+    if entries.len() <= 8 {
+        entries
+            .iter()
+            .find_map(|(id, value)| (*id == boundary).then_some(value))
+    } else {
+        entries
+            .binary_search_by_key(&boundary, |(id, _)| *id)
+            .ok()
+            .map(|index| &entries[index].1)
+    }
+}
+
 struct TargetMechanisms {
     acquisitions: Vec<(BoundaryMachineId, AcquireBoundaryInfo)>, // Sorted and deduplicated by `BoundaryMachineId` (first-entry wins).
     preservings: Vec<(BoundaryMachineId, Vec<u8>)>, // Sorted and deduplicated by `BoundaryMachineId` (first-entry wins).
@@ -343,19 +355,8 @@ impl TargetMechanisms {
         mut acquisitions: Vec<(BoundaryMachineId, AcquireBoundaryInfo)>,
         mut preservings: Vec<(BoundaryMachineId, Vec<u8>)>,
     ) -> Self {
-        // Stable sort + dedup preserves first-entry lookup semantics for duplicate boundaries.
-        if acquisitions.len() > 1 {
-            if !acquisitions.is_sorted_by_key(|(id, _)| *id) {
-                acquisitions.sort_by_key(|(id, _)| *id);
-            }
-            acquisitions.dedup_by_key(|(id, _)| *id);
-        }
-        if preservings.len() > 1 {
-            if !preservings.is_sorted_by_key(|(id, _)| *id) {
-                preservings.sort_by_key(|(id, _)| *id);
-            }
-            preservings.dedup_by_key(|(id, _)| *id);
-        }
+        sort_dedup_by_key(&mut acquisitions);
+        sort_dedup_by_key(&mut preservings);
         Self {
             acquisitions,
             preservings,
@@ -363,29 +364,11 @@ impl TargetMechanisms {
     }
 
     fn acquisition(&self, boundary: BoundaryMachineId) -> Option<&AcquireBoundaryInfo> {
-        if self.acquisitions.len() <= 8 {
-            self.acquisitions
-                .iter()
-                .find_map(|(id, info)| (*id == boundary).then_some(info))
-        } else {
-            self.acquisitions
-                .binary_search_by_key(&boundary, |(id, _)| *id)
-                .ok()
-                .map(|index| &self.acquisitions[index].1)
-        }
+        lookup_sorted_boundary(&self.acquisitions, boundary)
     }
 
     fn preserving(&self, boundary: BoundaryMachineId) -> Option<&[u8]> {
-        if self.preservings.len() <= 8 {
-            self.preservings
-                .iter()
-                .find_map(|(id, bytes)| (*id == boundary).then_some(bytes.as_slice()))
-        } else {
-            self.preservings
-                .binary_search_by_key(&boundary, |(id, _)| *id)
-                .ok()
-                .map(|index| self.preservings[index].1.as_slice())
-        }
+        lookup_sorted_boundary(&self.preservings, boundary).map(Vec::as_slice)
     }
 }
 
@@ -402,25 +385,7 @@ impl ValueSet {
     }
 
     fn insert(&mut self, value: ValueId) -> bool {
-        if let Some(&last) = self.0.last() {
-            if last < value {
-                self.0.push(value);
-                return true;
-            }
-            if last == value {
-                return false;
-            }
-        } else {
-            self.0.push(value);
-            return true;
-        }
-        match self.0.binary_search(&value) {
-            Ok(_) => false,
-            Err(insert_position) => {
-                self.0.insert(insert_position, value);
-                true
-            }
-        }
+        insert_sorted_set(&mut self.0, value)
     }
 
     fn intersect(&self, other: &Self) -> Self {
@@ -527,6 +492,24 @@ fn collect_target_mechanisms(
 ) -> TargetMechanisms {
     let mut acquisitions = Vec::new();
     let mut preservings = Vec::new();
+    let mut push_acq = |boundary, kind, flags_scalar_index, mechanism| {
+        acquisitions.push((
+            boundary,
+            AcquireBoundaryInfo {
+                kind,
+                flags_scalar_index,
+                mechanism_bytes: terminal_mechanism_identity_bytes(mechanism),
+            },
+        ));
+    };
+    let mut push_pres = |boundary, mechanism| {
+        preservings.push((boundary, terminal_mechanism_identity_bytes(mechanism)));
+    };
+    let result_is_int = |decl: &BoundaryMachineDeclaration, sign, width| {
+        decl.result
+            .scalar()
+            .is_some_and(|result| is_integer(&result, sign, &[width]))
+    };
     for leaf in mechanisms {
         let Some(decl) = module.boundary_machine(leaf.boundary) else {
             continue;
@@ -537,64 +520,35 @@ fn collect_target_mechanisms(
                 TerminalMechanismIdentity::Syscall(call),
             ) if call.target() == target && !call.checked_argument_contract().is_zero() => {
                 if LinuxOp::from_syscall(target, i64::from(call.number())) == Some(LinuxOp::Openat)
-                    && decl
-                        .result
-                        .scalar()
-                        .is_some_and(|result| is_integer(&result, Some(IntegerSign::Signed), &[32]))
+                    && result_is_int(decl, Some(IntegerSign::Signed), 32)
                 {
-                    acquisitions.push((
-                        leaf.boundary,
-                        AcquireBoundaryInfo {
-                            kind: HandleKind::Posix,
-                            flags_scalar_index: None,
-                            mechanism_bytes: terminal_mechanism_identity_bytes(leaf.mechanism),
-                        },
-                    ));
+                    push_acq(leaf.boundary, HandleKind::Posix, None, leaf.mechanism);
                 } else if is_linux_preserving_syscall(target, call.number()) {
-                    preservings.push((
-                        leaf.boundary,
-                        terminal_mechanism_identity_bytes(leaf.mechanism),
-                    ));
+                    push_pres(leaf.boundary, leaf.mechanism);
                 }
             }
             (
                 TargetProfile::MacosArm64 | TargetProfile::MacosX64,
                 TerminalMechanismIdentity::NormalizedForeign(foreign),
             ) if foreign.target() == target && !foreign.implementation_contract().is_zero() => {
-                let locator = foreign.locator_identity();
-                let effect = HostImport::new(target, locator).file_handle_effect();
+                let effect =
+                    HostImport::new(target, foreign.locator_identity()).file_handle_effect();
                 if effect == Some(FileHandleEffect::Acquire)
-                    && decl
-                        .result
-                        .scalar()
-                        .is_some_and(|result| is_integer(&result, Some(IntegerSign::Signed), &[32]))
+                    && result_is_int(decl, Some(IntegerSign::Signed), 32)
                 {
-                    acquisitions.push((
-                        leaf.boundary,
-                        AcquireBoundaryInfo {
-                            kind: HandleKind::Posix,
-                            flags_scalar_index: None,
-                            mechanism_bytes: terminal_mechanism_identity_bytes(leaf.mechanism),
-                        },
-                    ));
+                    push_acq(leaf.boundary, HandleKind::Posix, None, leaf.mechanism);
                 } else if effect == Some(FileHandleEffect::Preserve) {
-                    preservings.push((
-                        leaf.boundary,
-                        terminal_mechanism_identity_bytes(leaf.mechanism),
-                    ));
+                    push_pres(leaf.boundary, leaf.mechanism);
                 }
             }
             (
                 TargetProfile::WindowsX64 | TargetProfile::WindowsArm64,
                 TerminalMechanismIdentity::NormalizedForeign(foreign),
             ) if foreign.target() == target && !foreign.implementation_contract().is_zero() => {
-                let locator = foreign.locator_identity();
-                let effect = HostImport::new(target, locator).file_handle_effect();
+                let effect =
+                    HostImport::new(target, foreign.locator_identity()).file_handle_effect();
                 if effect == Some(FileHandleEffect::Acquire)
-                    && decl
-                        .result
-                        .scalar()
-                        .is_some_and(|result| is_integer(&result, None, &[64]))
+                    && result_is_int(decl, None, 64)
                     && decl.parameter_order.len() == 7
                     && decl.parameter_order[5] == BoundaryParameterKind::Scalar
                 {
@@ -607,20 +561,15 @@ fn collect_target_mechanisms(
                         .get(flags_scalar_index)
                         .is_some_and(|ty| is_integer(ty, None, &[32]))
                     {
-                        acquisitions.push((
+                        push_acq(
                             leaf.boundary,
-                            AcquireBoundaryInfo {
-                                kind: HandleKind::WindowsRaw,
-                                flags_scalar_index: Some(flags_scalar_index),
-                                mechanism_bytes: terminal_mechanism_identity_bytes(leaf.mechanism),
-                            },
-                        ));
+                            HandleKind::WindowsRaw,
+                            Some(flags_scalar_index),
+                            leaf.mechanism,
+                        );
                     }
                 } else if effect == Some(FileHandleEffect::Preserve) {
-                    preservings.push((
-                        leaf.boundary,
-                        terminal_mechanism_identity_bytes(leaf.mechanism),
-                    ));
+                    push_pres(leaf.boundary, leaf.mechanism);
                 }
             }
             (
@@ -654,6 +603,22 @@ fn encode_site(site: InvocationSite) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(9);
     site.encode_identity(&mut bytes);
     bytes
+}
+
+fn evidence_record(
+    machine: MachineId,
+    block: BlockId,
+    operation: OperationId,
+    tag: u8,
+    mechanism_bytes: Vec<u8>,
+) -> ProofEvidenceRecord {
+    ProofEvidenceRecord {
+        machine,
+        block,
+        site: encode_site(InvocationSite::Operation(operation)),
+        tag,
+        mechanism_bytes,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -730,57 +695,26 @@ impl HandleState {
                 not_zero: *left_not_zero && *right_not_zero,
                 not_minus_one: *left_not_minus_one && *right_not_minus_one,
             },
-            (
-                Self::Live {
-                    aliases: left_aliases,
-                },
-                Self::Live {
-                    aliases: right_aliases,
-                },
-            ) => Self::Live {
-                aliases: left_aliases.intersect(right_aliases),
+            (Self::Live { aliases: left }, Self::Live { aliases: right }) => Self::Live {
+                aliases: left.intersect(right),
             },
-            (
-                Self::Failed {
-                    aliases: left_aliases,
-                },
-                Self::Failed {
-                    aliases: right_aliases,
-                },
-            ) => Self::Failed {
-                aliases: left_aliases.union(right_aliases),
+            (Self::Failed { aliases: left }, Self::Failed { aliases: right }) => Self::Failed {
+                aliases: left.union(right),
             },
+            (Self::Released { aliases: left }, Self::Released { aliases: right }) => {
+                Self::Released {
+                    aliases: left.union(right),
+                }
+            }
             (
-                Self::Released {
-                    aliases: left_aliases,
-                },
-                Self::Released {
-                    aliases: right_aliases,
-                },
-            ) => Self::Released {
-                aliases: left_aliases.union(right_aliases),
-            },
-            (
-                Self::Released {
-                    aliases: left_aliases,
-                }
-                | Self::Failed {
-                    aliases: left_aliases,
-                }
-                | Self::Done {
-                    aliases: left_aliases,
-                },
-                Self::Released {
-                    aliases: right_aliases,
-                }
-                | Self::Failed {
-                    aliases: right_aliases,
-                }
-                | Self::Done {
-                    aliases: right_aliases,
-                },
+                Self::Released { aliases: left }
+                | Self::Failed { aliases: left }
+                | Self::Done { aliases: left },
+                Self::Released { aliases: right }
+                | Self::Failed { aliases: right }
+                | Self::Done { aliases: right },
             ) => Self::Done {
-                aliases: left_aliases.union(right_aliases),
+                aliases: left.union(right),
             },
             (Self::Unacquired, Self::Failed { aliases })
             | (Self::Failed { aliases }, Self::Unacquired) => Self::Failed {
@@ -827,14 +761,25 @@ fn sorted_map_get<'a, K: Ord, V>(map: &'a [(K, V)], key: &K) -> Option<&'a V> {
         .map(|entry_index| &map[entry_index].1)
 }
 
-fn sorted_map_set<K: Ord, V>(map: &mut Vec<(K, V)>, key: K, value: V) {
+fn sorted_map_get_mut<'a, K: Ord, V>(map: &'a mut [(K, V)], key: &K) -> Option<&'a mut V> {
+    map.binary_search_by(|(existing, _)| existing.cmp(key))
+        .ok()
+        .map(|entry_index| &mut map[entry_index].1)
+}
+
+fn sorted_map_upsert<K: Ord, V>(
+    map: &mut Vec<(K, V)>,
+    key: K,
+    value: V,
+    merge: impl FnOnce(&mut V, V),
+) {
     if let Some(last) = map.last_mut() {
         if last.0 < key {
             map.push((key, value));
             return;
         }
         if last.0 == key {
-            last.1 = value;
+            merge(&mut last.1, value);
             return;
         }
     } else {
@@ -842,9 +787,13 @@ fn sorted_map_set<K: Ord, V>(map: &mut Vec<(K, V)>, key: K, value: V) {
         return;
     }
     match map.binary_search_by(|(existing, _)| existing.cmp(&key)) {
-        Ok(entry_index) => map[entry_index].1 = value,
+        Ok(entry_index) => merge(&mut map[entry_index].1, value),
         Err(insert_position) => map.insert(insert_position, (key, value)),
     }
+}
+
+fn sorted_map_set<K: Ord, V>(map: &mut Vec<(K, V)>, key: K, value: V) {
+    sorted_map_upsert(map, key, value, |existing, new_value| *existing = new_value);
 }
 
 fn sorted_map_entry_vec<K: Ord, T>(map: &mut Vec<(K, Vec<T>)>, key: K) -> &mut Vec<T> {
@@ -871,6 +820,29 @@ fn sorted_map_remove<K: Ord, V>(map: &mut Vec<(K, V)>, key: &K) -> Option<V> {
         .map(|entry_index| map.remove(entry_index).1)
 }
 
+fn merge_sorted_intersection<K: Ord + Copy, V: Copy>(
+    left: &[(K, V)],
+    right: &[(K, V)],
+    combine: impl Fn(V, V) -> Option<V>,
+) -> Vec<(K, V)> {
+    let mut out = Vec::new();
+    let (mut left_index, mut right_index) = (0usize, 0usize);
+    while left_index < left.len() && right_index < right.len() {
+        match left[left_index].0.cmp(&right[right_index].0) {
+            std::cmp::Ordering::Equal => {
+                if let Some(merged) = combine(left[left_index].1, right[right_index].1) {
+                    out.push((left[left_index].0, merged));
+                }
+                left_index += 1;
+                right_index += 1;
+            }
+            std::cmp::Ordering::Less => left_index += 1,
+            std::cmp::Ordering::Greater => right_index += 1,
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct BlockState {
     handles: Vec<(AcqSite, HandleState)>, // Sorted by `AcqSite`.
@@ -884,10 +856,7 @@ impl BlockState {
     }
 
     fn handle_mut(&mut self, site: AcqSite) -> Option<&mut HandleState> {
-        self.handles
-            .binary_search_by_key(&site, |&(existing, _)| existing)
-            .ok()
-            .map(|entry_index| &mut self.handles[entry_index].1)
+        sorted_map_get_mut(&mut self.handles, &site)
     }
 
     fn set_handle(&mut self, site: AcqSite, state: HandleState) {
@@ -895,63 +864,23 @@ impl BlockState {
     }
 
     fn bit_clear_mask(&self, value: ValueId) -> u64 {
-        self.bits_clear
-            .binary_search_by_key(&value, |&(entry_value, _)| entry_value)
-            .ok()
-            .map_or(0, |index| self.bits_clear[index].1)
+        sorted_map_get(&self.bits_clear, &value)
+            .copied()
+            .unwrap_or(0)
     }
 
     fn record_bits_clear(&mut self, value: ValueId, mask: u64) {
-        if let Some(last) = self.bits_clear.last_mut() {
-            if last.0 < value {
-                self.bits_clear.push((value, mask));
-                return;
-            }
-            if last.0 == value {
-                last.1 |= mask;
-                return;
-            }
-        } else {
-            self.bits_clear.push((value, mask));
-            return;
-        }
-        match self
-            .bits_clear
-            .binary_search_by_key(&value, |&(entry_value, _)| entry_value)
-        {
-            Ok(index) => self.bits_clear[index].1 |= mask,
-            Err(index) => self.bits_clear.insert(index, (value, mask)),
-        }
+        sorted_map_upsert(&mut self.bits_clear, value, mask, |existing, added| {
+            *existing |= added
+        });
     }
 
     fn known_bool(&self, value: ValueId) -> Option<bool> {
-        self.known_bools
-            .binary_search_by_key(&value, |&(entry_value, _)| entry_value)
-            .ok()
-            .map(|index| self.known_bools[index].1)
+        sorted_map_get(&self.known_bools, &value).copied()
     }
 
     fn set_known_bool(&mut self, value: ValueId, truth: bool) {
-        if let Some(last) = self.known_bools.last_mut() {
-            if last.0 < value {
-                self.known_bools.push((value, truth));
-                return;
-            }
-            if last.0 == value {
-                last.1 = truth;
-                return;
-            }
-        } else {
-            self.known_bools.push((value, truth));
-            return;
-        }
-        match self
-            .known_bools
-            .binary_search_by_key(&value, |&(entry_value, _)| entry_value)
-        {
-            Ok(index) => self.known_bools[index].1 = truth,
-            Err(index) => self.known_bools.insert(index, (value, truth)),
-        }
+        sorted_map_set(&mut self.known_bools, value, truth);
     }
 
     // Live/PendingCheck aliases intersect at control-flow joins so only
@@ -988,45 +917,17 @@ impl BlockState {
                 (None, None) => break,
             }
         }
-        let mut bits_clear = Vec::new();
-        let (mut li, mut ri) = (0usize, 0usize);
-        while li < self.bits_clear.len() && ri < other.bits_clear.len() {
-            let (lv, lmask) = self.bits_clear[li];
-            let (rv, rmask) = other.bits_clear[ri];
-            match lv.cmp(&rv) {
-                std::cmp::Ordering::Equal => {
-                    let both = lmask & rmask;
-                    if both != 0 {
-                        bits_clear.push((lv, both));
-                    }
-                    li += 1;
-                    ri += 1;
-                }
-                std::cmp::Ordering::Less => li += 1,
-                std::cmp::Ordering::Greater => ri += 1,
-            }
-        }
-        let mut known_bools = Vec::new();
-        let (mut li, mut ri) = (0usize, 0usize);
-        while li < self.known_bools.len() && ri < other.known_bools.len() {
-            let (lv, lbool) = self.known_bools[li];
-            let (rv, rbool) = other.known_bools[ri];
-            match lv.cmp(&rv) {
-                std::cmp::Ordering::Equal => {
-                    if lbool == rbool {
-                        known_bools.push((lv, lbool));
-                    }
-                    li += 1;
-                    ri += 1;
-                }
-                std::cmp::Ordering::Less => li += 1,
-                std::cmp::Ordering::Greater => ri += 1,
-            }
-        }
         Self {
             handles,
-            bits_clear,
-            known_bools,
+            bits_clear: merge_sorted_intersection(&self.bits_clear, &other.bits_clear, |l, r| {
+                let both = l & r;
+                (both != 0).then_some(both)
+            }),
+            known_bools: merge_sorted_intersection(
+                &self.known_bools,
+                &other.known_bools,
+                |l, r| (l == r).then_some(l),
+            ),
         }
     }
 }
@@ -1364,17 +1265,12 @@ impl<'m> MachineIndex<'m> {
         }
     }
 
-    fn refine_handle_equality(
-        &self,
-        candidate: ValueId,
-        other: ValueId,
-        is_equal: bool,
+    fn for_pending_alias(
         state: &mut BlockState,
         acq_kinds: &[(AcqSite, HandleKind)],
+        value: ValueId,
+        mut update: impl FnMut(HandleKind, &ValueSet, &mut bool, &mut bool) -> Option<HandleState>,
     ) {
-        let Some((ty, constant_value)) = self.const_val(other) else {
-            return;
-        };
         for (site, handle_state) in &mut state.handles {
             let Some(&kind) = sorted_map_get(acq_kinds, site) else {
                 continue;
@@ -1387,48 +1283,68 @@ impl<'m> MachineIndex<'m> {
             else {
                 continue;
             };
-            if !aliases.contains(candidate) {
-                continue;
-            }
-            if is_zero_constant(constant_value) {
-                match kind {
-                    HandleKind::WindowsRaw => {
-                        if is_equal {
-                            *handle_state = HandleState::Failed {
-                                aliases: aliases.clone(),
-                            };
-                        } else {
-                            *not_zero = true;
-                            if *not_zero && *not_minus_one {
-                                *handle_state = HandleState::Live {
-                                    aliases: aliases.clone(),
-                                };
-                            }
-                        }
-                    }
-                    HandleKind::Posix => {
-                        if is_equal {
-                            *handle_state = HandleState::Live {
-                                aliases: aliases.clone(),
-                            };
-                        }
-                    }
-                }
-            } else if is_minus_one_constant(ty, constant_value) && kind == HandleKind::WindowsRaw {
-                if is_equal {
-                    *handle_state = HandleState::Failed {
-                        aliases: aliases.clone(),
-                    };
-                } else {
-                    *not_minus_one = true;
-                    if *not_zero && *not_minus_one {
-                        *handle_state = HandleState::Live {
-                            aliases: aliases.clone(),
-                        };
-                    }
-                }
+            if aliases.contains(value)
+                && let Some(next) = update(kind, aliases, not_zero, not_minus_one)
+            {
+                *handle_state = next;
             }
         }
+    }
+
+    fn handle_outcome(aliases: &ValueSet, live: bool) -> HandleState {
+        let aliases = aliases.clone();
+        if live {
+            HandleState::Live { aliases }
+        } else {
+            HandleState::Failed { aliases }
+        }
+    }
+
+    fn refine_handle_equality(
+        &self,
+        candidate: ValueId,
+        other: ValueId,
+        is_equal: bool,
+        state: &mut BlockState,
+        acq_kinds: &[(AcqSite, HandleKind)],
+    ) {
+        let Some((ty, constant_value)) = self.const_val(other) else {
+            return;
+        };
+        let is_zero = is_zero_constant(constant_value);
+        let is_neg_one = is_minus_one_constant(ty, constant_value);
+        if !is_zero && !is_neg_one {
+            return;
+        }
+        Self::for_pending_alias(
+            state,
+            acq_kinds,
+            candidate,
+            |kind, aliases, not_zero, not_minus_one| {
+                if is_zero {
+                    match kind {
+                        HandleKind::WindowsRaw if is_equal => {
+                            Some(Self::handle_outcome(aliases, false))
+                        }
+                        HandleKind::WindowsRaw => {
+                            *not_zero = true;
+                            (*not_zero && *not_minus_one)
+                                .then(|| Self::handle_outcome(aliases, true))
+                        }
+                        HandleKind::Posix => is_equal.then(|| Self::handle_outcome(aliases, true)),
+                    }
+                } else if kind == HandleKind::WindowsRaw {
+                    if is_equal {
+                        Some(Self::handle_outcome(aliases, false))
+                    } else {
+                        *not_minus_one = true;
+                        (*not_zero && *not_minus_one).then(|| Self::handle_outcome(aliases, true))
+                    }
+                } else {
+                    None
+                }
+            },
+        );
     }
 
     fn refine_handle_lt(
@@ -1441,56 +1357,22 @@ impl<'m> MachineIndex<'m> {
     ) {
         // Case 1: `handle < 0`
         if let Some((_, IntegerValue::Signed(0))) = self.const_val(right) {
-            for (site, handle_state) in &mut state.handles {
-                let Some(&kind) = sorted_map_get(acq_kinds, site) else {
-                    continue;
-                };
-                let HandleState::PendingCheck { aliases, .. } = handle_state else {
-                    continue;
-                };
-                if !aliases.contains(left) || kind != HandleKind::Posix {
-                    continue;
-                }
-                *handle_state = if is_lt {
-                    HandleState::Failed {
-                        aliases: aliases.clone(),
-                    }
-                } else {
-                    HandleState::Live {
-                        aliases: aliases.clone(),
-                    }
-                };
-            }
+            Self::for_pending_alias(state, acq_kinds, left, |kind, aliases, _, _| {
+                (kind == HandleKind::Posix).then(|| Self::handle_outcome(aliases, !is_lt))
+            });
         }
         // Case 2: `-1 < handle` (i.e. `handle >= 0` for POSIX) or `0 < handle` (valid for POSIX & Windows)
         if let Some((_, IntegerValue::Signed(constant_value))) = self.const_val(left) {
-            for (site, handle_state) in &mut state.handles {
-                let Some(&kind) = sorted_map_get(acq_kinds, site) else {
-                    continue;
-                };
-                let HandleState::PendingCheck { aliases, .. } = handle_state else {
-                    continue;
-                };
-                if !aliases.contains(right) {
-                    continue;
-                }
+            Self::for_pending_alias(state, acq_kinds, right, |kind, aliases, _, _| {
                 if constant_value == -1 && kind == HandleKind::Posix {
-                    *handle_state = if is_lt {
-                        HandleState::Live {
-                            aliases: aliases.clone(),
-                        }
-                    } else {
-                        HandleState::Failed {
-                            aliases: aliases.clone(),
-                        }
-                    };
+                    Some(Self::handle_outcome(aliases, is_lt))
                 } else if constant_value == 0 && is_lt {
                     // `handle > 0` implies `>= 0` on POSIX and `!= 0 && != -1` on Windows.
-                    *handle_state = HandleState::Live {
-                        aliases: aliases.clone(),
-                    };
+                    Some(Self::handle_outcome(aliases, true))
+                } else {
+                    None
                 }
-            }
+            });
         }
     }
 
@@ -1504,49 +1386,15 @@ impl<'m> MachineIndex<'m> {
     ) {
         // Case 1: `0 <= handle` (i.e. `handle >= 0` for POSIX)
         if let Some((_, IntegerValue::Signed(0))) = self.const_val(left) {
-            for (site, handle_state) in &mut state.handles {
-                let Some(&kind) = sorted_map_get(acq_kinds, site) else {
-                    continue;
-                };
-                let HandleState::PendingCheck { aliases, .. } = handle_state else {
-                    continue;
-                };
-                if !aliases.contains(right) || kind != HandleKind::Posix {
-                    continue;
-                }
-                *handle_state = if is_le {
-                    HandleState::Live {
-                        aliases: aliases.clone(),
-                    }
-                } else {
-                    HandleState::Failed {
-                        aliases: aliases.clone(),
-                    }
-                };
-            }
+            Self::for_pending_alias(state, acq_kinds, right, |kind, aliases, _, _| {
+                (kind == HandleKind::Posix).then(|| Self::handle_outcome(aliases, is_le))
+            });
         }
         // Case 2: `handle <= -1` (i.e. `handle < 0` for POSIX)
         if let Some((_, IntegerValue::Signed(-1))) = self.const_val(right) {
-            for (site, handle_state) in &mut state.handles {
-                let Some(&kind) = sorted_map_get(acq_kinds, site) else {
-                    continue;
-                };
-                let HandleState::PendingCheck { aliases, .. } = handle_state else {
-                    continue;
-                };
-                if !aliases.contains(left) || kind != HandleKind::Posix {
-                    continue;
-                }
-                *handle_state = if is_le {
-                    HandleState::Failed {
-                        aliases: aliases.clone(),
-                    }
-                } else {
-                    HandleState::Live {
-                        aliases: aliases.clone(),
-                    }
-                };
-            }
+            Self::for_pending_alias(state, acq_kinds, left, |kind, aliases, _, _| {
+                (kind == HandleKind::Posix).then(|| Self::handle_outcome(aliases, !is_le))
+            });
         }
     }
 }
@@ -1823,13 +1671,13 @@ fn match_thin_release_wrapper(
                     if matches!(handle_state, HandleState::Live { .. }) {
                         insert_sorted_set(
                             &mut local_evidence,
-                            ProofEvidenceRecord {
-                                machine: machine.id,
-                                block: block_id,
-                                site: encode_site(InvocationSite::Operation(operation.id)),
-                                tag: EVIDENCE_PRESERVE,
-                                mechanism_bytes: pres_bytes.to_vec(),
-                            },
+                            evidence_record(
+                                machine.id,
+                                block_id,
+                                operation.id,
+                                EVIDENCE_PRESERVE,
+                                pres_bytes.to_vec(),
+                            ),
                         );
                         continue;
                     }
@@ -1993,37 +1841,23 @@ fn push_edge_state(
             );
             return;
         }
-        let mut true_state = edge_state.clone();
-        true_state.set_known_bool(cond_arg, true);
-        index.refine_condition(cond_arg, true, &mut true_state, acq_kinds, 0);
-        let mapped_true = remap(&when_true.arguments);
-        push_edge_state(
-            machine,
-            index,
-            acq_kinds,
-            entry_states,
-            worklist,
-            when_true.target,
-            &mapped_true,
-            true_state,
-            depth + 1,
-        );
-
-        let mut false_state = edge_state;
-        false_state.set_known_bool(cond_arg, false);
-        index.refine_condition(cond_arg, false, &mut false_state, acq_kinds, 0);
-        let mapped_false = remap(&when_false.arguments);
-        push_edge_state(
-            machine,
-            index,
-            acq_kinds,
-            entry_states,
-            worklist,
-            when_false.target,
-            &mapped_false,
-            false_state,
-            depth + 1,
-        );
+        for (truth, branch) in [(true, when_true), (false, when_false)] {
+            let mut branch_state = edge_state.clone();
+            branch_state.set_known_bool(cond_arg, truth);
+            index.refine_condition(cond_arg, truth, &mut branch_state, acq_kinds, 0);
+            let mapped = remap(&branch.arguments);
+            push_edge_state(
+                machine,
+                index,
+                acq_kinds,
+                entry_states,
+                worklist,
+                branch.target,
+                &mapped,
+                branch_state,
+                depth + 1,
+            );
+        }
         return;
     }
 
@@ -2097,35 +1931,22 @@ fn propagate_successors(
             when_true,
             when_false,
         } => {
-            let mut true_state = state.clone();
-            true_state.set_known_bool(*condition, true);
-            index.refine_condition(*condition, true, &mut true_state, acq_kinds, 0);
-            push_edge_state(
-                machine,
-                index,
-                acq_kinds,
-                entry_states,
-                worklist,
-                when_true.target,
-                &when_true.arguments,
-                true_state,
-                0,
-            );
-
-            let mut false_state = state.clone();
-            false_state.set_known_bool(*condition, false);
-            index.refine_condition(*condition, false, &mut false_state, acq_kinds, 0);
-            push_edge_state(
-                machine,
-                index,
-                acq_kinds,
-                entry_states,
-                worklist,
-                when_false.target,
-                &when_false.arguments,
-                false_state,
-                0,
-            );
+            for (truth, branch) in [(true, when_true), (false, when_false)] {
+                let mut branch_state = state.clone();
+                branch_state.set_known_bool(*condition, truth);
+                index.refine_condition(*condition, truth, &mut branch_state, acq_kinds, 0);
+                push_edge_state(
+                    machine,
+                    index,
+                    acq_kinds,
+                    entry_states,
+                    worklist,
+                    branch.target,
+                    &branch.arguments,
+                    branch_state,
+                    0,
+                );
+            }
         }
         Terminator::StructuralCase { cases, .. } => {
             for edge in cases {
@@ -2247,13 +2068,13 @@ fn verify_machine_bounded_releases(
                 insert_sorted_set(&mut released_acqs, acq_site);
                 insert_sorted_set(
                     evidence,
-                    ProofEvidenceRecord {
-                        machine: machine.id,
-                        block: block_id,
-                        site: encode_site(InvocationSite::Operation(operation.id)),
-                        tag: EVIDENCE_RELEASE,
-                        mechanism_bytes: raw_release_bytes.to_vec(),
-                    },
+                    evidence_record(
+                        machine.id,
+                        block_id,
+                        operation.id,
+                        EVIDENCE_RELEASE,
+                        raw_release_bytes.to_vec(),
+                    ),
                 );
                 continue;
             }
@@ -2385,13 +2206,13 @@ fn verify_machine_bounded_releases(
                     match handle_state {
                         HandleState::Live { .. } => {
                             sorted_map_entry_vec(&mut preserving_records, *acq_site).push(
-                                ProofEvidenceRecord {
-                                    machine: machine.id,
-                                    block: block_id,
-                                    site: encode_site(InvocationSite::Operation(operation.id)),
-                                    tag: EVIDENCE_PRESERVE,
-                                    mechanism_bytes: pres_bytes.to_vec(),
-                                },
+                                evidence_record(
+                                    machine.id,
+                                    block_id,
+                                    operation.id,
+                                    EVIDENCE_PRESERVE,
+                                    pres_bytes.to_vec(),
+                                ),
                             );
                         }
                         HandleState::Released { .. } | HandleState::Done { .. } => return false,
@@ -2483,13 +2304,13 @@ fn verify_machine_bounded_releases(
         if let Some(mech_bytes) = sorted_map_get(&acq_mech_bytes, &acq_site) {
             insert_sorted_set(
                 evidence,
-                ProofEvidenceRecord {
-                    machine: machine.id,
-                    block: acq_site.block,
-                    site: encode_site(InvocationSite::Operation(acq_site.operation)),
-                    tag: EVIDENCE_ACQUIRE,
-                    mechanism_bytes: mech_bytes.clone(),
-                },
+                evidence_record(
+                    machine.id,
+                    acq_site.block,
+                    acq_site.operation,
+                    EVIDENCE_ACQUIRE,
+                    mech_bytes.clone(),
+                ),
             );
         }
         if let Some(records) = sorted_map_remove(&mut preserving_records, &acq_site) {
@@ -2665,13 +2486,13 @@ fn verify_release_boundary(
         for &(block_id, op_id) in &machine_sites {
             insert_sorted_set(
                 &mut evidence,
-                ProofEvidenceRecord {
-                    machine: machine.id,
-                    block: block_id,
-                    site: encode_site(InvocationSite::Operation(op_id)),
-                    tag: EVIDENCE_RELEASE,
-                    mechanism_bytes: raw_bytes.clone(),
-                },
+                evidence_record(
+                    machine.id,
+                    block_id,
+                    op_id,
+                    EVIDENCE_RELEASE,
+                    raw_bytes.clone(),
+                ),
             );
         }
         if !verify_wrapper_callers(
@@ -2743,10 +2564,7 @@ pub(crate) fn classify_bounded_releases(
                     .enumerate()
                     .map(|(settlement_index, settlement)| (settlement.boundary, settlement_index))
                     .collect();
-                if !entries.is_sorted_by_key(|(id, _)| *id) {
-                    entries.sort_by_key(|(id, _)| *id);
-                }
-                entries.dedup_by_key(|(id, _)| *id);
+                sort_dedup_by_key(&mut entries);
                 entries
             });
             index
@@ -2884,35 +2702,25 @@ mod tests {
         }
 
         for target in [TargetProfile::WindowsX64, TargetProfile::WindowsArm64] {
-            let win_close = target::normalize_foreign_locator(
-                target::ForeignLocatorCandidate::PeByName {
-                    library: b"kernel32.dll".to_vec(),
-                    export: b"CloseHandle".to_vec(),
-                },
-                target,
-            )
-            .unwrap();
-            let win_raw = NormalizedForeignTerminalMechanismIdentity::from_normalized_locator(
-                &win_close,
-                BoundaryCallingPlanCommitment::from_digest([5; 32]),
-            );
+            let pe_raw = |library: &[u8]| {
+                let locator = target::normalize_foreign_locator(
+                    target::ForeignLocatorCandidate::PeByName {
+                        library: library.to_vec(),
+                        export: b"CloseHandle".to_vec(),
+                    },
+                    target,
+                )
+                .unwrap();
+                NormalizedForeignTerminalMechanismIdentity::from_normalized_locator(
+                    &locator,
+                    BoundaryCallingPlanCommitment::from_digest([5; 32]),
+                )
+            };
             assert!(matches!(
-                release_kind(win_raw.into()),
+                release_kind(pe_raw(b"kernel32.dll").into()),
                 Some(ReleaseKind::WindowsCloseHandle { target: t, .. }) if t == target
             ));
-            let wrong_dll = target::normalize_foreign_locator(
-                target::ForeignLocatorCandidate::PeByName {
-                    library: b"other.dll".to_vec(),
-                    export: b"CloseHandle".to_vec(),
-                },
-                target,
-            )
-            .unwrap();
-            let wrong_raw = NormalizedForeignTerminalMechanismIdentity::from_normalized_locator(
-                &wrong_dll,
-                BoundaryCallingPlanCommitment::from_digest([5; 32]),
-            );
-            assert!(release_kind(wrong_raw.into()).is_none());
+            assert!(release_kind(pe_raw(b"other.dll").into()).is_none());
         }
     }
 
