@@ -15,6 +15,7 @@ use {syntax_trees_text}/types/float_spelling.omg as fspell;
 use {syntax_trees_text}/types/types.omg as references;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use lower/lower_syntax.omg as lowerer;
+use lower/build_prelude_lower.omg as prelude_lower;
 use lower/positivity.omg;
 use read/proofs/parameter_bounds.omg as pbounds;
 use read/proofs/predicate_summaries.omg;
@@ -19796,5 +19797,187 @@ public machine test_static_const_literal_lowering()
         require_ok(inst_id != 0u32);
         let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, (inst_id - 1u32) as u64);
         require_ok(inst.op == expected_op && inst.type_id == carrier && inst.imm_u64 == expected_imm);
+    }
+}
+
+public trait ConstDestinationAndPreludeLowerTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_outside_destination_width_zero_malformed_and_i128()
+    satisfies ConstDestinationAndPreludeLowerTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable = test_typed();
+    init_test_typed(@mutable typed);
+    let unbounded_unsigned: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 0u32, 1u32);
+    let unbounded_signed: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 0u32, 1u32);
+    let unsigned_128: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 128u32, 0u32);
+    let signed_128: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 128u32, 0u32);
+    let bad_width0_signed: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 0u32, 0u32);
+    let bad_fixed_unbounded: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 64u32, 1u32);
+    let bad_sign: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 2u32, 64u32, 0u32);
+
+    let uint_eight: |pside|::ConstValue = |pside|::const_uint(8u64);
+    let uint_255: |pside|::ConstValue = |pside|::const_uint(255u64);
+    let uint_256: |pside|::ConstValue = |pside|::const_uint(256u64);
+    let uint_i32_over: |pside|::ConstValue = |pside|::const_uint(2147483648u64);
+    let int_eight: |pside|::ConstValue = |pside|::const_int(8i64);
+    let int_zero: |pside|::ConstValue = |pside|::const_int(0i64);
+    let int_neg1: |pside|::ConstValue = |pside|::const_int(-1i64);
+    let int_i32_min: |pside|::ConstValue = |pside|::const_int(-2147483648i64);
+    let int_i32_below: |pside|::ConstValue = |pside|::const_int(-2147483649i64);
+    let wide_low_only: |pside|::ConstValue = |pside|::const_integer128(8u64, 0u64);
+    let wide_high_one: |pside|::ConstValue = |pside|::const_integer128(0u64, 1u64);
+    let wide_high_neg: |pside|::ConstValue = |pside|::const_integer128(0u64, 18446744073709551615u64);
+
+    require_ok(!|lowerer|::outside_destination(@typed, |tside|::TYPE_ADDRESS, uint_eight));
+    require_ok(!|lowerer|::outside_destination(@typed, |tside|::TYPE_ADDRESS, int_eight));
+    require_ok(|lowerer|::outside_destination(@typed, |tside|::TYPE_ADDRESS, int_neg1));
+    require_ok(!|lowerer|::outside_destination(@typed, |tside|::TYPE_ADDRESS, wide_low_only));
+    require_ok(|lowerer|::outside_destination(@typed, |tside|::TYPE_ADDRESS, wide_high_one));
+
+    require_ok(!|lowerer|::outside_destination(@typed, unbounded_unsigned, uint_eight));
+    require_ok(!|lowerer|::outside_destination(@typed, unbounded_unsigned, int_eight));
+    require_ok(|lowerer|::outside_destination(@typed, unbounded_unsigned, int_neg1));
+    require_ok(!|lowerer|::outside_destination(@typed, unbounded_unsigned, wide_low_only));
+    require_ok(|lowerer|::outside_destination(@typed, unbounded_unsigned, wide_high_neg));
+
+    require_ok(!|lowerer|::outside_destination(@typed, unbounded_signed, uint_eight));
+    require_ok(!|lowerer|::outside_destination(@typed, unbounded_signed, int_neg1));
+    require_ok(!|lowerer|::outside_destination(@typed, unbounded_signed, wide_high_neg));
+
+    require_ok(!|lowerer|::outside_destination(@typed, |tside|::TYPE_U8, uint_255));
+    require_ok(|lowerer|::outside_destination(@typed, |tside|::TYPE_U8, uint_256));
+    require_ok(|lowerer|::outside_destination(@typed, |tside|::TYPE_U8, int_neg1));
+    require_ok(|lowerer|::outside_destination(@typed, |tside|::TYPE_U8, wide_low_only));
+
+    require_ok(!|lowerer|::outside_destination(@typed, |tside|::TYPE_I32, int_i32_min));
+    require_ok(|lowerer|::outside_destination(@typed, |tside|::TYPE_I32, int_i32_below));
+    require_ok(|lowerer|::outside_destination(@typed, |tside|::TYPE_I32, uint_i32_over));
+    require_ok(|lowerer|::outside_destination(@typed, |tside|::TYPE_I32, wide_low_only));
+
+    require_ok(!|lowerer|::outside_destination(@typed, unsigned_128, wide_high_one));
+    require_ok(!|lowerer|::outside_destination(@typed, unsigned_128, uint_eight));
+    require_ok(!|lowerer|::outside_destination(@typed, signed_128, wide_high_neg));
+    require_ok(!|lowerer|::outside_destination(@typed, signed_128, int_neg1));
+
+    require_ok(|lowerer|::outside_destination(@typed, bad_width0_signed, int_zero));
+    require_ok(|lowerer|::outside_destination(@typed, bad_fixed_unbounded, int_zero));
+    require_ok(|lowerer|::outside_destination(@typed, bad_sign, int_zero));
+    require_ok(!|lowerer|::outside_destination(@typed, |tside|::TYPE_UNTYPED_INT, int_neg1));
+
+    |tside|::typed_syntax_side_table_release(move typed);
+}
+
+public machine test_build_prelude_return_zero_opcodes()
+    satisfies ConstDestinationAndPreludeLowerTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable = test_resolved();
+    init_test_resolved(@mutable resolved);
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable resolved.module_in_build_scope, 1u64));
+    |rside|::module_in_build_scope_set(@mutable resolved, 0u64, true);
+    require_ok(|rside|::module_in_build_scope_get(@resolved, 0u64));
+    resolved.build_plan = 1u32;
+
+    mutable typed: |tside|::TypedSyntaxSideTable = test_typed();
+    init_test_typed(@mutable typed);
+    let unbounded_signed: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 0u32, 1u32);
+    let unsigned_128: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 128u32, 0u32);
+    let signed_128: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 128u32, 0u32);
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable = match |pside|::prepared_syntax_side_table_create() {
+        |pside|::PreparedCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pside|::PreparedCreateOutcome::Ok { prepared as created } -> move created
+    };
+    init_test_prepared(@mutable prepared);
+    mutable program: |lpir|::LoweredProgram = test_make_program();
+    let caller_block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, caller_block);
+
+    let spec_u64: u32 = add_prelude_call(@mutable resolved, @mutable typed, @mutable prepared, caller_block, @mutable program, "prelude_u64", |tside|::TYPE_U64);
+    let spec_i32: u32 = add_prelude_call(@mutable resolved, @mutable typed, @mutable prepared, caller_block, @mutable program, "prelude_i32", |tside|::TYPE_I32);
+    let spec_unbounded_i: u32 = add_prelude_call(
+        @mutable resolved,
+        @mutable typed,
+        @mutable prepared,
+        caller_block,
+        @mutable program,
+        "prelude_i",
+        unbounded_signed
+    );
+    let spec_u128: u32 = add_prelude_call(@mutable resolved, @mutable typed, @mutable prepared, caller_block, @mutable program, "prelude_u128", unsigned_128);
+    let spec_i128: u32 = add_prelude_call(@mutable resolved, @mutable typed, @mutable prepared, caller_block, @mutable program, "prelude_i128", signed_128);
+
+    |prelude_lower|::ensure_called_prelude_machines(@resolved, @typed, @prepared, 0u32, @mutable program);
+    require_ok(|lpir|::is_ok(@program));
+
+    check_prelude_zero(@program, spec_u64, |tside|::TYPE_U64, |lpir|::OP_CONST_UINT);
+    check_prelude_zero(@program, spec_i32, |tside|::TYPE_I32, |lpir|::OP_CONST_INT);
+    check_prelude_zero(@program, spec_unbounded_i, unbounded_signed, |lpir|::OP_CONST_INT);
+    check_prelude_zero(@program, spec_u128, unsigned_128, |lpir|::OP_CONST_INTEGER128);
+    check_prelude_zero(@program, spec_i128, signed_128, |lpir|::OP_CONST_INTEGER128);
+
+    |lpir|::lowered_program_release(move program);
+    |pside|::prepared_syntax_side_table_release(move prepared);
+    |tside|::typed_syntax_side_table_release(move typed);
+    |rside|::resolved_syntax_side_table_release(move resolved);
+
+    machine add_prelude_call(
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        caller_block: u32,
+        program: @mutable |lpir|::LoweredProgram,
+        name_text: @[u8],
+        ret_ty: u32
+    ) -> u32
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        let name_id: u32 = |rside|::intern_name(@mutable resolved.names, name_text);
+        let sym: u32 = |rside|::insert_symbol_raw(
+            resolved,
+            |rside|::KIND_MACHINE,
+            |rside|::ROOT_SYMBOL,
+            name_id,
+            true,
+            |rside|::NO_ROOT_DECLARATION,
+            0u64,
+            1u64
+        );
+        require_ok(sym != |rside|::SYMBOL_NONE);
+        let sig_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, ret_ty);
+        set_sym_type(typed, sym, sig_ty);
+        |pside|::sym_flags_set(prepared, (sym - 1u32) as u64, |pside|::SYM_FLAG_BODYLESS);
+        let spec_id: u32 = |pside|::register_monomorphic_spec(prepared, sym, |rside|::NO_ROOT_DECLARATION, false);
+        require_ok(spec_id != |pside|::SPEC_NONE);
+        require_ok(|lpir|::append_inst(program, caller_block, |lpir|::OP_CALL, ret_ty, spec_id, 0u32, 0u64) != 0u32);
+        spec_id
+    }
+
+    machine check_prelude_zero(
+        program: @|lpir|::LoweredProgram,
+        spec_id: u32,
+        ret_ty: u32,
+        expected_op: u8
+    )
+        crashes? Trap
+    {
+        let machine_id: u32 = |lpir|::find_machine_by_spec(program, spec_id);
+        require_ok(machine_id != |lpir|::MACHINE_NONE);
+        let prelude_machine: |lpir|::LoweredMachine = |lpir|::machines_at(program, (machine_id - 1u32) as u64);
+        require_ok(prelude_machine.entry_block != |lpir|::BLOCK_NONE);
+        let prelude_block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, (prelude_machine.entry_block - 1u32) as u64);
+        require_ok(prelude_block.inst_count == 1u32);
+        let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, prelude_block.inst_start as u64);
+        require_ok(inst.op == expected_op && inst.type_id == ret_ty && inst.imm_u64 == 0u64);
     }
 }
