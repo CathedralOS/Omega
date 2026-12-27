@@ -629,18 +629,17 @@ impl SideTableBuildInterval {
                         prepared: &prepared,
                         entry_specialization: Some(entry_specialization),
                     };
+                    let retained_prefix = if appended_prefix {
+                        frontend.as_ref().and_then(|shared| shared.build_prelude())
+                    } else {
+                        None
+                    };
                     let prelude_reuse = frontend
                         .as_ref()
                         .map(|shared| {
-                            let declarations = if appended_prefix {
-                                shared
-                                    .build
-                                    .get()
-                                    .and_then(Option::as_ref)
-                                    .and_then(|prefix| prefix.lowered_declarations())
-                            } else {
-                                None
-                            };
+                            let declarations = retained_prefix
+                                .as_deref()
+                                .and_then(|prefix| prefix.lowered_declarations());
                             prepared_typed_trees_to_lowered_program::BuildPreludeLoweringReuse {
                                 declarations,
                                 finished_storage: Some(shared.finished_prelude_storage()),
@@ -739,7 +738,7 @@ impl SideTableBuildInterval {
         // Stage 06 checking and Stage 07 publication stay source-free and bounded.
         if appended_prefix
             && let Some(shared) = frontend.as_ref()
-            && let Some(Some(prefix)) = shared.build.get()
+            && let Some(prefix) = shared.build_prelude()
         {
             prefix.recycle(program, prepared);
         } else {

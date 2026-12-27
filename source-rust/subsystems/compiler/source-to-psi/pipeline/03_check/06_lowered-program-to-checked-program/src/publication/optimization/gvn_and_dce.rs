@@ -243,7 +243,8 @@ pub(super) fn number_global_values(
     scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) {
     let protected = protected_values(machine, tables, scalar_qualifications);
-    let mut const_operands: IdTable<ValueId, Option<GvnOperand>> = tables.values.map(|_, _| None);
+    let mut const_operands: IdTable<ValueId, Option<GvnOperand>> =
+        runtime_value_table(machine, tables, None);
     for block in &machine.blocks {
         for operation in &block.operations {
             let Some(result) = operation.result.scalar() else {
@@ -384,7 +385,7 @@ pub(super) fn number_global_values(
         }
     }
 
-    let mut aliases: IdTable<ValueId, Option<ValueId>> = tables.values.map(|_, _| None);
+    let mut aliases: IdTable<ValueId, Option<ValueId>> = runtime_value_table(machine, tables, None);
     let mut has_aliases = false;
     let mut seen = CseMap::default();
     let mut local_consts = CseMap::default();
@@ -538,10 +539,12 @@ pub(super) fn eliminate_dead_pure_scalars(
     scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) {
     let protected = protected_values(machine, tables, scalar_qualifications);
-    let mut use_counts: IdTable<ValueId, u32> =
-        tables.values.map(|id, _| u32::from(protected.contains(id)));
+    let mut use_counts: IdTable<ValueId, u32> = runtime_value_table(machine, tables, 0u32);
+    for (id, count) in use_counts.iter_mut() {
+        *count = u32::from(protected.contains(id));
+    }
     let mut eliminable_defs: IdTable<ValueId, Option<(usize, usize)>> =
-        tables.values.map(|_, _| None);
+        runtime_value_table(machine, tables, None);
 
     for (block_position, block) in machine.blocks.iter_mut().enumerate() {
         for (operation_position, operation) in block.operations.iter_mut().enumerate() {

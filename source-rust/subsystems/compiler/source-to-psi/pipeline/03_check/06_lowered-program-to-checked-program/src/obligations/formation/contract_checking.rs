@@ -10,8 +10,15 @@ use super::clause_applications;
 
 /// Contract formation may search for proofs. Checking existing evidence uses
 /// only scratch space while this scope holds the declarations exclusively.
+pub(crate) struct CarriedPreparedAnalyses {
+    pub(crate) analyses: terminal_semantics::ReusableModuleAnalyses,
+    pub(crate) provider_candidates_len: usize,
+    pub(crate) closed_conformances_len: usize,
+}
+
 pub struct ContractCheckingScope<'a> {
     structures: Option<crate::MachineStructures>, // Per-machine inference inputs, taken at discharge.
+    reusable_analyses: Option<CarriedPreparedAnalyses>, // Warm `ModuleAnalyses` from write-frame/shape validation with matching provisional table lengths.
     elaboration: &'a mut terminal_check_tables::program::Elaboration, // Exclusive borrow ensures no unsynchronized edits while a `FormedModule` view is live.
 }
 
@@ -182,6 +189,12 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
     // BoundaryRequirement establishment routes recognize declared conformers
     // before static_contracts::publish finalizes the canonical candidate table.
     let formation_result = elaboration.with_provisional_provider_candidates(|elaboration| {
+        let active_provider_candidates_len = elaboration.module.interfaces.provider_candidates.len();
+        let active_closed_conformances_len = elaboration
+            .module
+            .proofs
+            .closed_conformance_applications
+            .len();
         // The structural judgment below reads the membership facts this scalar
         // judgment proves for the same unedited module and bodies.
         let memberships = {
@@ -360,15 +373,27 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         // validation follows individual roots through the same call graph.
         // Formation and clause errors still precede write-frame refusals.
         let write_frames_res = run_write_frames();
-        match run_shape_and_formation() {
-            Ok(formed) => Ok((formed, write_frames_res)),
+        let shape_result = run_shape_and_formation();
+        let reusable_analyses = if shape_result.is_ok() && write_frames_res.is_ok() {
+            shared_analyses.map(|analyses| CarriedPreparedAnalyses {
+                analyses: analyses.into_reusable(),
+                provider_candidates_len: active_provider_candidates_len,
+                closed_conformances_len: active_closed_conformances_len,
+            })
+        } else {
+            None
+        };
+        match shape_result {
+            Ok(formed) => Ok((formed, write_frames_res, reusable_analyses)),
             Err(error) => Err(error),
         }
     });
-    let (formation_result, write_frames_result) = match formation_result {
-        Ok((formed, write_frames_res)) => (Ok(formed), write_frames_res),
+    let (formation_result, write_frames_result, reusable_analyses) = match formation_result {
+        Ok((formed, write_frames_res, reusable_analyses)) => {
+            (Ok(formed), write_frames_res, reusable_analyses)
+        }
         Err(Err(refusal)) => return Err(refusal),
-        Err(Ok(errors)) => (Err(errors), Ok(())),
+        Err(Ok(errors)) => (Err(errors), Ok(()), None),
     };
     formation_result.map_err(|errors| {
         let mut iter = errors
@@ -421,6 +446,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
     }
     Ok(ContractCheckingScope {
         structures: Some(structures),
+        reusable_analyses,
         elaboration,
     })
 }
@@ -521,8 +547,13 @@ impl ContractCheckingScope<'_> {
         Ok(())
     }
 
-    pub(crate) fn into_structures(self) -> Option<crate::MachineStructures> {
-        self.structures
+    pub(crate) fn into_prepared_parts(
+        self,
+    ) -> (
+        Option<crate::MachineStructures>,
+        Option<CarriedPreparedAnalyses>,
+    ) {
+        (self.structures, self.reusable_analyses)
     }
 
     pub(crate) fn finalize_callable_refinements(

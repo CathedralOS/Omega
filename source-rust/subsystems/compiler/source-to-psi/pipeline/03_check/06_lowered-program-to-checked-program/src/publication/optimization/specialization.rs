@@ -392,7 +392,7 @@ pub(super) fn apply(
     {
         return;
     }
-    let mut ranges: Ranges = tables.values.map(|_, _| None);
+    let mut ranges: Ranges = super::runtime_value_table(machine, tables, None);
     let mut literals = IdSet::default();
     if matches!(mode, Mode::Representation) {
         for value in machine.scalar_values() {

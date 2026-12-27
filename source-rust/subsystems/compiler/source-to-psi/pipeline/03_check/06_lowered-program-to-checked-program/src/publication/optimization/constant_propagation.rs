@@ -1110,7 +1110,8 @@ pub(super) fn propagate_constants(
     if machine.blocks.is_empty() {
         return;
     }
-    let mut integer_types: IdTable<ValueId, Option<IntegerType>> = tables.values.map(|_, _| None);
+    let mut integer_types: IdTable<ValueId, Option<IntegerType>> =
+        runtime_value_table(machine, tables, None);
     for parameter in &machine.parameters {
         if let Some(slot) = integer_types.get_mut(parameter.id) {
             *slot = parameter.scalar_type.as_integer();
@@ -1133,7 +1134,7 @@ pub(super) fn propagate_constants(
     let values = {
         let mut propagation = Propagation {
             blocks: &machine.blocks,
-            values: tables.values.map(|_, _| ValueState::default()),
+            values: runtime_value_table_with(machine, tables, ValueState::default),
             integer_types,
             reached: IdSet::default(),
             pending: Worklist::default(),

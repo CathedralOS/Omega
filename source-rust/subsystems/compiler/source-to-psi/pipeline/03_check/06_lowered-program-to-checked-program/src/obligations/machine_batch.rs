@@ -2,6 +2,7 @@
 // batches while preserving deterministic lowest-ID refusal and
 // identity-order output.
 
+#[cfg(test)]
 use arena::IdTable;
 use semantic_vocabulary::MachineId;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -53,6 +54,7 @@ pub(crate) fn for_each_ranked<T: Send>(ranked: Vec<T>, work: impl Fn(T) + Sync) 
         .for_each(|lane| lane.into_iter().for_each(&work));
 }
 
+#[cfg(test)]
 pub(crate) fn for_each_ranked_with_scratch<T: Send, S: Default>(
     ranked: Vec<T>,
     work: impl Fn(&mut S, T) + Sync,
@@ -67,8 +69,125 @@ pub(crate) fn for_each_ranked_with_scratch<T: Send, S: Default>(
         });
 }
 
+/// Check one bounded wave of machines in ranked LPT order while reusing
+/// `lane_scratches` across waves, projecting results in wave identity order.
+pub(crate) fn check_wave_with_scratch<T: Send, Output>(
+    wave_entries: Vec<(MachineId, &mut MachineTables)>,
+    wave_formed: Vec<Option<Checked<crate::FormedMachine>>>,
+    lane_scratches: &mut Vec<crate::CheckingScratch>,
+    activity: &mut crate::ProofSearchActivity,
+    check: impl Fn(
+        MachineId,
+        &mut MachineTables,
+        Option<Checked<crate::FormedMachine>>,
+        &mut crate::ProofSearchActivity,
+    ) -> Checked<T>
+    + Sync,
+    mut project: impl FnMut(T) -> Output,
+) -> Checked<Vec<Output>> {
+    let count = wave_entries.len();
+    let mut outputs = Vec::with_capacity(count);
+    if count == 0 {
+        return Ok(outputs);
+    }
+    let mut formed_iter = wave_formed.into_iter();
+    if worker_budget::current_workers() == 1 || count < 2 {
+        let mut scratch = std::mem::take(&mut activity.scratch);
+        for (id, machine_tables) in wave_entries {
+            let mut local = activity.independent_scope_with_scratch(scratch);
+            let row = formed_iter.next().flatten();
+            let checked = check(id, machine_tables, row, &mut local);
+            scratch = std::mem::take(&mut local.scratch);
+            activity.merge(local);
+            match checked {
+                Ok(value) => outputs.push(project(value)),
+                Err(error) => {
+                    activity.scratch = scratch;
+                    return Err(error);
+                }
+            }
+        }
+        activity.scratch = scratch;
+        return Ok(outputs);
+    }
+
+    let first_failure = AtomicU64::new(u64::MAX);
+    let wave_ids: Vec<MachineId> = wave_entries.iter().map(|(id, _)| *id).collect();
+    let mut slots: Vec<_> = (0..count)
+        .map(|_| MachineSlot {
+            formed: formed_iter.next().flatten(),
+            completed: None,
+        })
+        .collect();
+    let mut jobs = Vec::with_capacity(count);
+    for ((id, machine_tables), slot) in wave_entries.into_iter().zip(&mut slots) {
+        let (join_obligations, block_count) = match &slot.formed {
+            Some(Ok(formed)) => (
+                formed.structure.join_plan.obligation_count(),
+                formed.structure.branch_inputs.graph.block_count(),
+            ),
+            Some(Err(_)) | None => (0, 0),
+        };
+        let obligations = machine_tables.obligations.len();
+        let knowledge = machine_tables.knowledge.len();
+        let priority = obligations
+            .saturating_add(join_obligations.saturating_mul(4))
+            .saturating_add(block_count);
+        let weight = std::cmp::Reverse((
+            priority,
+            obligations,
+            knowledge,
+            machine_tables.values.len(),
+        ));
+        jobs.push(((weight, id), machine_tables, slot));
+    }
+    if !jobs.is_sorted_by_key(|job| job.0) {
+        jobs.sort_unstable_by_key(|job| job.0);
+    }
+    let lanes = ranked_lanes(jobs, worker_budget::current_workers());
+    if lane_scratches.len() < lanes.len() {
+        lane_scratches.resize_with(lanes.len(), crate::CheckingScratch::default);
+    }
+    let lane_pairs: Vec<_> = lanes.into_iter().zip(lane_scratches.iter_mut()).collect();
+    lane_pairs.into_par_iter().for_each(|(lane, lane_scratch)| {
+        for ((_, id), machine_tables, slot) in lane {
+            if id.get() > first_failure.load(Ordering::Relaxed) {
+                continue;
+            }
+            let mut local = activity.independent_scope_with_scratch(std::mem::take(lane_scratch));
+            let verdict = check(id, machine_tables, slot.formed.take(), &mut local);
+            *lane_scratch = std::mem::take(&mut local.scratch);
+            if verdict.is_err() {
+                first_failure.fetch_min(id.get(), Ordering::Relaxed);
+            }
+            slot.completed = Some((verdict, local));
+        }
+    });
+    let mut failure = None;
+    for (id, slot) in wave_ids.into_iter().zip(slots) {
+        if let Some((verdict, local)) = slot.completed {
+            activity.merge(local);
+            if failure.is_none() {
+                match verdict {
+                    Ok(value) => outputs.push(project(value)),
+                    Err(error) => failure = Some(error),
+                }
+            }
+        } else if failure.is_none() {
+            failure = Some(crate::refusal(
+                RefusalReason::ForeignIdentity,
+                id,
+                Construct::Machine,
+                "machine checking was canceled without an earlier refusal",
+            ));
+        }
+    }
+    failure.map_or(Ok(outputs), Err)
+}
+
 /// Project each successful row into its final table in identity order. The
 /// projection may collect other ordered output (seals), private until success.
+#[cfg(test)]
 pub(crate) fn check_with_formed<T: Send, Output>(
     tables: &mut IdTable<MachineId, MachineTables>,
     formed: Option<crate::MachineStructures>,

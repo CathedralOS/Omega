@@ -13,7 +13,7 @@
 // names. Any difference sends the whole closure through ordinary checking, and
 // results freeze only after `conclude` accepts the closure that produced them.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, RwLock};
 
 use arena::IdTable;
 use semantic_vocabulary::{EdgeId, MachineId, PlaceId};
@@ -31,47 +31,45 @@ use crate::discharge::MachineDischarge;
 use crate::{ProofWorkPolicy, VerifiedAffine, minted};
 
 /// The verified preludes of one immutable `BuildPrelude`, one per distinct
-/// prelude closure its build scripts lower to. Entries are appended once and
-/// never change.
+/// prelude closure its build scripts lower to. Cleared once Build planning ends
+/// so Product compilation never retains Build prelude modules or checking tables.
 #[derive(Debug, Default)]
 pub struct VerifiedBuildPreludes {
-    first: OnceLock<Arc<VerifiedBuildPrelude>>,
+    entries: RwLock<Vec<Arc<VerifiedBuildPrelude>>>,
 }
 
 impl VerifiedBuildPreludes {
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.entries.write() {
+            guard.clear();
+            guard.shrink_to_fit();
+        }
+    }
+
     fn matching(
         &self,
         module: &TerminalModule,
         tables: &IdTable<MachineId, MachineTables>,
-    ) -> Option<&Arc<VerifiedBuildPrelude>> {
-        let mut link = &self.first;
-        while let Some(prelude) = link.get() {
-            if prelude.closure.matches(module, tables) {
-                return Some(prelude);
-            }
-            link = &prelude.next;
-        }
-        None
+    ) -> Option<Arc<VerifiedBuildPrelude>> {
+        let guard = self.entries.read().ok()?;
+        guard
+            .iter()
+            .find(|prelude| prelude.closure.matches(module, tables))
+            .map(Arc::clone)
     }
 
     fn freeze(&self, prelude: VerifiedBuildPrelude) {
-        let mut candidate = Arc::new(prelude);
-        let mut link = &self.first;
-        loop {
-            let frozen = match link.set(Arc::clone(&candidate)) {
-                Ok(()) => return,
-                Err(returned) => {
-                    candidate = returned;
-                    link.get().expect("a refused set names a frozen prelude")
-                }
-            };
-            // Concurrent first Builds verify the same prelude; keep one copy.
-            let PreludeClosure { module, tables } = &candidate.closure;
-            if frozen.closure.matches(module, tables) {
-                return;
-            }
-            link = &frozen.next;
+        let Ok(mut guard) = self.entries.write() else {
+            return;
+        };
+        let PreludeClosure { module, tables } = &prelude.closure;
+        if guard
+            .iter()
+            .any(|frozen| frozen.closure.matches(module, tables))
+        {
+            return;
         }
+        guard.push(Arc::new(prelude));
     }
 }
 
@@ -81,7 +79,6 @@ pub(crate) struct VerifiedBuildPrelude {
     closure: PreludeClosure,
     affine: VerifiedAffine,
     discharges: IdTable<MachineId, MachineDischarge>, // Every machine but the entry; seals are in `reused_seals`.
-    next: OnceLock<Arc<VerifiedBuildPrelude>>,
 }
 
 /// Verified Stage 06 outputs for one prelude machine.
@@ -631,7 +628,7 @@ pub(crate) fn plan_closure_reuse(
     }
     if let Some(prelude) = context.preludes.matching(module, tables) {
         return Some(PreludeClosurePlan {
-            reuse: Some(Arc::clone(prelude)),
+            reuse: Some(prelude),
             capture: None,
         });
     }
@@ -694,7 +691,6 @@ pub(crate) fn freeze_accepted_prelude(
             closure,
             affine,
             discharges,
-            next: OnceLock::new(),
         });
     }
 }
@@ -791,7 +787,6 @@ requires input < 50u64
                 claims: vec![(helper, Ok(Default::default()))],
             },
             discharges: IdTable::from_rows([(helper, empty)]).expect("one row"),
-            next: OnceLock::new(),
         });
     }
 
@@ -812,7 +807,11 @@ requires input < 50u64
     }
 
     fn frozen_count(preludes: &VerifiedBuildPreludes) -> usize {
-        std::iter::successors(preludes.first.get(), |prelude| prelude.next.get()).count()
+        preludes
+            .entries
+            .read()
+            .expect("verified build preludes")
+            .len()
     }
 
     #[test]
@@ -862,8 +861,15 @@ requires input < 50u64
         freeze(&racing, &original);
         freeze(&preludes, &original);
         // A concurrent Build that captured the same prelude adds no copy.
-        let duplicate = Arc::into_inner(racing.first.into_inner().expect("frozen"))
-            .expect("sole owner of the racing prelude");
+        let duplicate = Arc::into_inner(
+            racing
+                .entries
+                .into_inner()
+                .expect("verified build preludes")
+                .pop()
+                .expect("frozen"),
+        )
+        .expect("sole owner of the racing prelude");
         preludes.freeze(duplicate);
         assert_eq!(frozen_count(&preludes), 1);
 

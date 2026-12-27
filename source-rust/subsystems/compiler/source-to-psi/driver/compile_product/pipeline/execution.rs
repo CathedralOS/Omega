@@ -1704,6 +1704,9 @@ pub(in super::super) fn compile_product_for_extent_target(
     };
     let prepared_bodies = stats.prepared.machine_count;
     drop(preparation);
+    // All Product parsing and frontend preparation is complete; drop retained
+    // in-process toolchain parse trees before Stage 05 lowering and Stage 06 checking.
+    crate::driver::parse_source_batch::clear_in_process_parses();
     let declaration_user_sources: Vec<source_text::SourceId> = source
         .parsed
         .files
@@ -2118,6 +2121,9 @@ pub(in super::super) fn compile_product_for_extent_target(
             &elaboration,
             &bound_entry_arrivals,
         );
+    drop(root_index);
+    drop(entry_contract_inputs);
+    drop(bound_entry_arrivals);
     if let Some(declarations) = review_declarations {
         extra_root_machines.prepare_inventory(&mut elaboration);
         let (bodies, indexed_helpers, erased_private_machines, service_owners) =
@@ -2138,6 +2144,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         {
             extra_root_machines.prepare_inventory(&mut elaboration);
         }
+        drop(extra_root_machines);
         drop(typed);
     }
 

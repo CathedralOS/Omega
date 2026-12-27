@@ -256,12 +256,9 @@ impl BuildStageSource {
         }) {
             return None;
         }
-        let prefix = frontends
-            .build
-            .get_or_init(|| {
-                BuildPrelude::compile(parsed, imports.clone().cloned().collect(), timings)
-            })
-            .as_ref()?;
+        let prefix = frontends.get_or_init_build_prelude(|| {
+            BuildPrelude::compile(parsed, imports.clone().cloned().collect(), timings)
+        })?;
         if !imports.eq(&prefix.imports)
             || !syntax
                 .deferred
@@ -322,7 +319,7 @@ impl BuildStageSource {
                 result
                     .as_ref()
                     .map_or_else(BoundaryCounts::none, |program| {
-                        type_counts(program, Some(prefix))
+                        type_counts(program, Some(&prefix))
                     })
             },
         )?;

@@ -12,10 +12,12 @@ pub(super) fn elide_proof_checks(
     scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) {
     let protected = protected_values(machine, tables, scalar_qualifications);
-    let mut int_consts: IdTable<ValueId, Option<IntegerValue>> = tables.values.map(|_, _| None);
-    let mut bool_consts: IdTable<ValueId, Option<bool>> = tables.values.map(|_, _| None);
+    let mut int_consts: IdTable<ValueId, Option<IntegerValue>> =
+        runtime_value_table(machine, tables, None);
+    let mut bool_consts: IdTable<ValueId, Option<bool>> =
+        runtime_value_table(machine, tables, None);
     let mut int_ord_defs: IdTable<ValueId, Option<(bool, ValueId, ValueId)>> =
-        tables.values.map(|_, _| None);
+        runtime_value_table(machine, tables, None);
     for block in &machine.blocks {
         for operation in &block.operations {
             let Some(result) = operation.result.scalar() else {

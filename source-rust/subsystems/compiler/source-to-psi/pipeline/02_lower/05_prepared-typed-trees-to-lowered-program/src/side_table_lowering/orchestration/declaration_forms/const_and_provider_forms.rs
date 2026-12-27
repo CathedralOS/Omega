@@ -224,7 +224,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
             let mut check_bodies = IdTable::default();
             check_bodies.push(body);
             let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
-                &check_bodies,
+                &mut check_bodies,
                 &mut signatures,
                 crate::elaboration::SideTableProgramOptions {
                     entry: Some(entry_id),
@@ -683,7 +683,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                 let mut check_bodies = IdTable::default();
                 check_bodies.push(body);
                 let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
-                    &check_bodies,
+                    &mut check_bodies,
                     &mut signatures,
                     crate::elaboration::SideTableProgramOptions {
                         entry: Some(entry_id),
@@ -865,7 +865,7 @@ pub(super) fn lower_const_standing_requires_forms(
                 let mut check_bodies = IdTable::default();
                 check_bodies.push(body);
                 let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
-                    &check_bodies,
+                    &mut check_bodies,
                     &mut signatures,
                     crate::elaboration::SideTableProgramOptions {
                         entry: Some(entry_id),

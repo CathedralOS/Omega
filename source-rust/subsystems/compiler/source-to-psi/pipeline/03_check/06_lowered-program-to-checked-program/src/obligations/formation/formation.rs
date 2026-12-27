@@ -46,7 +46,7 @@ pub use contract_checking::ContractCheckingScope;
 pub(crate) use contract_checking::FormedModule;
 #[cfg(any(test, feature = "test-support"))]
 pub use contract_checking::prepare_contract_checking;
-pub(crate) use contract_checking::prepare_contract_checking_collecting;
+pub(crate) use contract_checking::{CarriedPreparedAnalyses, prepare_contract_checking_collecting};
 
 pub(crate) fn contract(
     module: &TerminalModule,

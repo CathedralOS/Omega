@@ -123,6 +123,7 @@ pub(super) fn machine(
     proved: &[(MachineId, &laws::LawJudgment)],
     empty_contracts: &terminal_semantics::inhabitation::TerminalContracts<'_>,
     summaries: &ModuleCheckContext<'_, '_>,
+    claims_source: minted::MachineClaims<'_>,
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     retention: DischargeRetention,
     allow_nested_parallel: bool,
@@ -147,7 +148,14 @@ pub(super) fn machine(
         id,
         tables,
         inhabitation,
-        minted::ClaimRows::Module(summaries),
+        match claims_source {
+            minted::MachineClaims::Streamed(claims) => minted::ClaimRows::Streamed {
+                module_checks: summaries,
+                claims,
+            },
+            minted::MachineClaims::PassOneVerified => minted::ClaimRows::PassOneVerified(summaries),
+            minted::MachineClaims::Module => minted::ClaimRows::Module(summaries),
+        },
         |prepared, tables| {
             check_prepared_machine(
                 proofs,
@@ -158,6 +166,7 @@ pub(super) fn machine(
                 unreached,
                 call_witnesses,
                 carried,
+                branches,
                 law_instances,
                 proved,
                 empty_contracts,
@@ -169,7 +178,10 @@ pub(super) fn machine(
             )
         },
     )?;
-    if !branches.is_empty() && retention.retains_branch_warnings() {
+    if !branches.is_empty()
+        && retention.retains_branch_warnings()
+        && !discharge.branch_warnings.is_materialized()
+    {
         discharge.branch_warnings =
             branch_warnings::Deferred::new(prepared.structure.branch_inputs.clone());
     }
@@ -187,6 +199,7 @@ fn check_prepared_machine(
     unreached: &[ValueId],
     call_witnesses: &[prove::CallResultWitness],
     carried: Option<&Carried<'_>>,
+    branches: &[terminal_check_tables::program::Branch],
     law_instances: equality::LawScope<'_>,
     proved: &[(MachineId, &laws::LawJudgment)],
     empty_contracts: &terminal_semantics::inhabitation::TerminalContracts<'_>,
@@ -1765,6 +1778,30 @@ fn check_prepared_machine(
             verdict,
         });
     }
+    let eager_warnings = matches!(
+        retention,
+        DischargeRetention::ReleaseProofEvidence {
+            retain_branch_warnings: true,
+            eager_branch_warnings: true,
+            ..
+        }
+    ) && !branches.is_empty()
+        && settled.values().all(Result::is_ok)
+        && uses.iter().all(|used| used.verdict.is_ok())
+        && closures.iter().all(|window| window.verdict.is_ok())
+        && conflicts.is_empty();
+    let materialized_warnings = if eager_warnings {
+        // Materialize advisories right here against the warm `KnowledgeIndex`
+        // and recycled worker scratch while isolating advisory step counters.
+        let mut advisory_activity = ProofSearchActivity::default();
+        std::mem::swap(&mut advisory_activity.scratch, &mut activity.scratch);
+        let impossible = branch_warnings::Analysis::new(context, graph, tables, lowered, id)
+            .run_with_knowledge(branches, Some(&mut knowledge), &mut advisory_activity);
+        std::mem::swap(&mut advisory_activity.scratch, &mut activity.scratch);
+        branch_warnings::Deferred::from_materialized(impossible)
+    } else {
+        branch_warnings::Deferred::default()
+    };
     activity.scratch.return_knowledge(knowledge);
     Ok(MachineDischarge {
         verdicts: settled,
@@ -1774,7 +1811,7 @@ fn check_prepared_machine(
         weakened_joins: _weakened_joins,
         conflicts,
         counterexamples,
-        branch_warnings: branch_warnings::Deferred::default(),
+        branch_warnings: materialized_warnings,
         reused_seals: Vec::new(),
     })
 }

@@ -205,7 +205,7 @@ pub(super) fn examine(
         crate::PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
         crate::PassOneDischargeReuse::None | crate::PassOneDischargeReuse::Capture(_) => None,
     };
-    let mut prepared = match crate::prepare_discharge_collecting(
+    let prepared = match crate::prepare_discharge_collecting(
         &mut elaboration,
         laws,
         identities,
@@ -253,34 +253,17 @@ pub(super) fn examine(
         )
     });
     // `prepare_discharge` made the last module edit before publishing rankings.
-    // Rebind the cached analyses from inference so affine and machine checks
-    // reuse unchanged descriptor rows, call fences, and callee summaries.
+    // Stream affine verification and proof discharge in bounded machine waves
+    // so `ModuleAnalyses`, `ModuleSummaries`, and reference-end candidate sets
+    // stay bounded to one wave instead of accumulating across the whole module.
     let (affine_unestablished, finished, pending_prelude) = elaboration
         .with_provisional_provider_candidates(
             |elaboration| -> Result<_, Checked<RouteVerdict>> {
-                let analyses = {
-                    let _phase = monitor.handle().phase("build_analyses");
-                    prepared
-                        .take_analyses(&elaboration.module, &elaboration.nominal_calls)
-                        .map_err(|error| no_shared_analyses(elaboration, error))?
-                };
-                let reuse_for_affine = match &pass_one_reuse {
-                    crate::PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
-                    crate::PassOneDischargeReuse::None
-                    | crate::PassOneDischargeReuse::Capture(_) => None,
-                };
-                let (affine_unestablished, verified) = check_affine(
-                    elaboration,
-                    &analyses,
-                    reuse_for_affine,
-                    prelude_plan.as_ref(),
-                    further,
-                    monitor.handle(),
-                )?;
-                #[cfg(feature = "publication-profile")]
-                crate::reports::profile::boundary("affine_ready");
+                let capture_prelude_affine = prelude_plan
+                    .as_ref()
+                    .is_some_and(|plan| plan.capture.is_some());
                 let mut pass_one_reuse = pass_one_reuse;
-                let finished = crate::finish_discharge_with_reuse(
+                let streamed = match crate::finish_discharge_with_reuse(
                     crate::ElaborationView {
                         module: &elaboration.module,
                         sources: &elaboration.sources,
@@ -291,8 +274,10 @@ pub(super) fn examine(
                     &mut elaboration.tables,
                     prepared,
                     carried,
-                    Some(&verified),
-                    &analyses,
+                    Some(crate::discharge::StreamedAffineContext {
+                        names: &elaboration.names,
+                        capture_prelude_affine,
+                    }),
                     crate::discharge::DischargeExecutionContext {
                         retention,
                         pass_one_reuse: match &mut pass_one_reuse {
@@ -311,56 +296,56 @@ pub(super) fn examine(
                         activity,
                         monitor: monitor.handle(),
                     },
-                );
-                let pending_prelude = if affine_unestablished.is_empty()
-                    && finished.is_ok()
+                ) {
+                    Ok(outcome) => outcome,
+                    Err(super::affine::AffineStreamFailure::NoSharedAnalyses(error)) => {
+                        return Err(no_shared_analyses(elaboration, error));
+                    }
+                    Err(super::affine::AffineStreamFailure::ReferenceEndError(error)) => {
+                        return Err(super::affine::locate_reference_end_error(
+                            elaboration,
+                            error,
+                        ));
+                    }
+                    Err(super::affine::AffineStreamFailure::Refused(refused)) => {
+                        return Err(fall_back_or_defect(Roster::of(elaboration).locate(refused)));
+                    }
+                    Err(super::affine::AffineStreamFailure::Decided(verdict)) => {
+                        return Err(verdict);
+                    }
+                    Err(super::affine::AffineStreamFailure::Unsupported(rows)) => {
+                        let mut unsupported = Unsupported::default();
+                        for (machine, refused) in rows {
+                            unsupported.note(machine, refused);
+                        }
+                        if let Some(first) = unsupported.verdict(Roster::of(elaboration), further) {
+                            return Err(Ok(RouteVerdict::FallBack(first)));
+                        }
+                        return Err(Err(refusal(
+                            RefusalReason::ForeignIdentity,
+                            MachineId::new(1).expect("one is nonzero"),
+                            Construct::Machine,
+                            "empty unsupported affine refusal list",
+                        )));
+                    }
+                };
+                let pending_prelude = if streamed.affine_unestablished.is_empty()
+                    && streamed.discharge.is_ok()
                     && let Some(mut pending) = prelude_plan.take().and_then(|plan| plan.capture)
+                    && let Some(captured_affine) = streamed.prelude_affine
                 {
-                    pending.affine = Some(verified.clone());
+                    pending.affine = Some(captured_affine);
                     Some(pending)
                 } else {
                     None
                 };
-                if affine_unestablished.is_empty()
-                    && finished.is_ok()
-                    && let crate::PassOneDischargeReuse::Capture(slot) = pass_one_reuse
-                    && let Some(snapshots) = slot.as_mut()
-                {
-                    let count = elaboration.module.machines.len();
-                    let mut borrow_by_slot: Vec<
-                        std::sync::Arc<
-                            [(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)],
-                        >,
-                    > = (0..count).map(|_| std::sync::Arc::from([])).collect();
-                    for (machine_id, ends) in verified.borrow_ends.iter() {
-                        if let Ok(machine_slot) = usize::try_from(machine_id.get() - 1)
-                            && machine_slot < count
-                        {
-                            borrow_by_slot[machine_slot] = std::sync::Arc::clone(ends);
-                        }
-                    }
-                    if snapshots.slots.len() < count {
-                        snapshots
-                            .slots
-                            .resize_with(count, crate::discharge::PassOneSnapshotSlot::default);
-                    }
-                    for (machine_id, claims) in verified.claims {
-                        if let Ok(machine_slot) = usize::try_from(machine_id.get() - 1)
-                            && machine_slot < count
-                        {
-                            snapshots.slots[machine_slot].affine =
-                                Some(crate::discharge::PassOneAffineEntry {
-                                    borrowed_header_ends: std::sync::Arc::clone(
-                                        &borrow_by_slot[machine_slot],
-                                    ),
-                                    claims,
-                                });
-                        }
-                    }
-                }
                 #[cfg(feature = "publication-profile")]
                 crate::reports::profile::boundary("discharged");
-                Ok((affine_unestablished, finished, pending_prelude))
+                Ok((
+                    streamed.affine_unestablished,
+                    streamed.discharge,
+                    pending_prelude,
+                ))
             },
         )?;
     match finished.and_then(|discharged| {

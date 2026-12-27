@@ -43,6 +43,19 @@ impl Deferred {
         }
     }
 
+    pub(crate) fn from_materialized(impossible: Vec<ImpossibleArm>) -> Self {
+        let cell = std::sync::OnceLock::new();
+        let _ = cell.set(std::sync::Arc::from(impossible));
+        Self {
+            pending: std::sync::Mutex::new(None),
+            impossible: cell,
+        }
+    }
+
+    pub(crate) fn is_materialized(&self) -> bool {
+        self.impossible.get().is_some()
+    }
+
     pub(crate) fn materialize(
         &self,
         lowered: &TerminalMachine,
@@ -207,6 +220,15 @@ impl<'machine> Analysis<'machine> {
         branches: &[Branch],
         activity: &mut ProofSearchActivity,
     ) -> Vec<ImpossibleArm> {
+        self.run_with_knowledge(branches, None, activity)
+    }
+
+    pub(crate) fn run_with_knowledge(
+        &mut self,
+        branches: &[Branch],
+        mut warm_knowledge: Option<&mut KnowledgeIndex>,
+        activity: &mut ProofSearchActivity,
+    ) -> Vec<ImpossibleArm> {
         if branches.is_empty() {
             return Vec::new();
         }
@@ -237,8 +259,11 @@ impl<'machine> Analysis<'machine> {
             }
             self.points.dedup_by_key(|query| query.point);
         }
-        let mut local_index =
-            KnowledgeIndex::checkout_from(&mut activity.scratch, self.graph, self.tables).ok();
+        let mut owned_index = if warm_knowledge.is_some() {
+            None
+        } else {
+            KnowledgeIndex::checkout_from(&mut activity.scratch, self.graph, self.tables).ok()
+        };
         let mut impossible = Vec::new();
         let tables = self.tables;
         for branch in branches {
@@ -253,8 +278,11 @@ impl<'machine> Analysis<'machine> {
             let Some(entry) = self.query(branch.block, false) else {
                 continue;
             };
-            let Some(rows) =
-                self.refuted_entry(entry, branch.block, local_index.as_mut(), activity)
+            let knowledge_ref = match warm_knowledge.as_deref_mut() {
+                Some(index) => Some(index),
+                None => owned_index.as_mut(),
+            };
+            let Some(rows) = self.refuted_entry(entry, branch.block, knowledge_ref, activity)
             else {
                 continue;
             };
@@ -280,8 +308,12 @@ impl<'machine> Analysis<'machine> {
                     | Justification::Derived { .. } => true,
                 })
                 .collect();
+            let knowledge_ref = match warm_knowledge.as_deref_mut() {
+                Some(index) => Some(index),
+                None => owned_index.as_mut(),
+            };
             if self
-                .refuted_before(before, local_index.as_mut(), activity)
+                .refuted_before(before, knowledge_ref, activity)
                 .is_none()
             {
                 impossible.push(ImpossibleArm {
@@ -290,7 +322,7 @@ impl<'machine> Analysis<'machine> {
                 });
             }
         }
-        if let Some(index) = local_index {
+        if let Some(index) = owned_index {
             activity.scratch.return_knowledge(index);
         }
         impossible

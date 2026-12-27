@@ -53,7 +53,7 @@ pub(crate) struct ClaimOrigins<'a> {
     pub(crate) names: &'a IdTable<MachineId, MachineNames>,
 }
 
-fn preparation_error(
+pub(crate) fn preparation_error(
     machine: MachineId,
     error: terminal_semantics::plain_affine::Error,
     origins: Option<&ClaimOrigins<'_>>,
@@ -467,11 +467,12 @@ pub(crate) fn publish(
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     mut dirty: crate::lower::machine_order::DirtySlots,
     prepublished_headers: Option<Option<Vec<bool>>>,
-    mut saved_claims: Vec<Option<terminal_semantics::plain_affine::ClaimsPlan>>,
+    claims_installed: &[bool],
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     crate::lower::machine_order::DirtySlots,
 )> {
+    const CLAIM_PUBLISH_WAVE: usize = 256;
     let ClaimPublishInputs {
         origins,
         nominal_calls,
@@ -486,69 +487,49 @@ pub(crate) fn publish(
     // plan only fills local claim bindings, transfers and receipts. These are
     // outputs of the ownership walk, never inputs to another machine's walk.
     // Keep that boundary explicit by checking the header before installation.
-    let active: Vec<_> = needs_walk
+    let missing_slots: Vec<usize> = needs_walk
         .iter()
         .enumerate()
         .filter_map(|(slot, &needed)| {
-            (needed && !finished_slots.get(slot).copied().unwrap_or(false)).then_some(slot)
+            let already_finished = finished_slots.get(slot).copied().unwrap_or(false);
+            let already_installed = claims_installed.get(slot).copied().unwrap_or(false);
+            (needed && !already_finished && !already_installed).then_some(slot)
         })
         .collect();
     let mut carried_out = carried;
-    if !active.is_empty() {
-        let mut plans: Vec<Option<Checked<Option<terminal_semantics::plain_affine::ClaimsPlan>>>> =
-            Vec::with_capacity(active.len());
-        let mut missing_positions: Vec<usize> = Vec::new();
-        let mut missing_slots: Vec<usize> = Vec::new();
-        for (position, &slot) in active.iter().enumerate() {
-            if let Some(plan) = saved_claims.get_mut(slot).and_then(Option::take) {
-                plans.push(Some(Ok(Some(plan))));
-            } else {
-                plans.push(None);
-                missing_positions.push(position);
-                missing_slots.push(slot);
-            }
-        }
-        if !missing_slots.is_empty() {
-            let (computed, returned_carried): (
-                Vec<_>,
-                Option<terminal_semantics::ReusableModuleAnalyses>,
-            ) = {
-                let walks = crate::lower::machine_order::ModuleWalks::from_reusable_split(
-                    module,
-                    nominal_calls,
-                    carried_out.take(),
-                    &dirty.local_only,
-                    &dirty.summary_changed,
-                );
-                let plan = |&slot: &usize| walks.affine(module.machines[slot].id)?.plan_claims();
-                let out = crate::lower::machine_order::map_ordered(
-                    worker_budget::current_workers() > 1 && missing_slots.len() > 1,
-                    &missing_slots,
-                    plan,
-                );
-                (out, walks.into_reusable())
-            };
-            carried_out = returned_carried;
-            dirty.clear();
-            for (position, result) in missing_positions.into_iter().zip(computed) {
-                let machine_id = module.machines[active[position]].id;
-                plans[position] = Some(match result {
-                    Ok(plan) => Ok(Some(plan)),
-                    // Defer unavailable-storage ownership refusals to Stage 06 (`verdict/affine.rs`)
-                    // so the sole checker emits the canonical source-mapped diagnostic rather than
-                    // wrapping it as a Stage 05 claim-preparation error.
-                    Err(terminal_semantics::plain_affine::Error::Unavailable(_)) => Ok(None),
-                    Err(error) => Err(preparation_error(machine_id, error, Some(&origins))),
-                });
-            }
-        }
+    for wave_slots in missing_slots.chunks(CLAIM_PUBLISH_WAVE) {
+        let (computed, returned_carried): (
+            Vec<_>,
+            Option<terminal_semantics::ReusableModuleAnalyses>,
+        ) = {
+            let walks = crate::lower::machine_order::ModuleWalks::from_reusable_split(
+                module,
+                nominal_calls,
+                carried_out.take(),
+                &dirty.local_only,
+                &dirty.summary_changed,
+            );
+            let plan = |&slot: &usize| walks.affine(module.machines[slot].id)?.plan_claims();
+            let out = crate::lower::machine_order::map_ordered(
+                worker_budget::current_workers() > 1 && wave_slots.len() > 1,
+                wave_slots,
+                plan,
+            );
+            (out, walks.into_reusable())
+        };
+        carried_out = returned_carried;
+        dirty.clear();
         let mut extra_local_dirty: Vec<usize> = Vec::new();
-        for (slot, planned) in active.into_iter().zip(plans) {
+        for (&slot, result) in wave_slots.iter().zip(computed) {
             let machine = &mut module.machines[slot];
             let machine_id = machine.id;
-            let refused = |error| preparation_error(machine_id, error, Some(&origins));
-            let Some(plan) = planned.expect("every active claim slot resolved")? else {
-                continue;
+            let plan = match result {
+                Ok(plan) => plan,
+                // Defer unavailable-storage ownership refusals to Stage 06 (`verdict/affine.rs`)
+                // so the sole checker emits the canonical source-mapped diagnostic rather than
+                // wrapping it as a Stage 05 claim-preparation error.
+                Err(terminal_semantics::plain_affine::Error::Unavailable(_)) => continue,
+                Err(error) => return Err(preparation_error(machine_id, error, Some(&origins))),
             };
             if plan.entry_claims != machine.contract.entry_claims {
                 return Err(crate::publication::identity(
@@ -556,14 +537,15 @@ pub(crate) fn publish(
                     "claim walk disagrees with the published entry claims",
                 ));
             }
-            if plan.install(machine).map_err(refused)? {
+            if plan
+                .install(machine)
+                .map_err(|error| preparation_error(machine_id, error, Some(&origins)))?
+            {
                 extra_local_dirty.push(slot);
             }
         }
         if !extra_local_dirty.is_empty() {
-            let mut merged = dirty.local_only.to_vec();
-            merged.extend(extra_local_dirty);
-            dirty.local_only = merged.into();
+            dirty.local_only = extra_local_dirty.into();
         }
     }
     if !terminal_semantics::content_transformations::boundary_calls::has_declared_conservation(
@@ -775,7 +757,7 @@ mod tests {
                 None,
                 crate::lower::machine_order::DirtySlots::default(),
                 None,
-                Vec::new(),
+                &[],
             )
             .unwrap();
         };

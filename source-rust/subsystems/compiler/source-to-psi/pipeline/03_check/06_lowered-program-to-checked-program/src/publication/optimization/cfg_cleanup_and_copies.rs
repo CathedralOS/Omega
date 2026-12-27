@@ -194,9 +194,10 @@ pub(super) fn block_index(id: BlockId) -> usize {
 /// conditions, or identical arms when any dropped edge has no proof check and
 /// its target stays reachable elsewhere.
 pub(super) fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut MachineTables) {
-    let mut boolean_constants: IdTable<ValueId, Option<bool>> = tables.values.map(|_, _| None);
+    let mut boolean_constants: IdTable<ValueId, Option<bool>> =
+        runtime_value_table(machine, tables, None);
     let mut boolean_unwraps: IdTable<ValueId, Option<(ValueId, bool)>> =
-        tables.values.map(|_, _| None);
+        runtime_value_table(machine, tables, None);
     let mut incoming_count = vec![0usize; machine.blocks.len()];
     if !machine.blocks.is_empty() {
         incoming_count[block_index(machine.entry)] += 1;
@@ -612,10 +613,13 @@ pub(super) fn propagate_copies(
 ) {
     let protected = protected_values(machine, tables, scalar_qualifications);
     let mut value_types: IdTable<ValueId, Option<QualifiedScalarType>> =
-        tables.values.map(|_, _| None);
-    let mut involutions: IdTable<ValueId, Option<InvolutionDef>> = tables.values.map(|_, _| None);
-    let mut int_consts: IdTable<ValueId, Option<IntegerValue>> = tables.values.map(|_, _| None);
-    let mut bool_consts: IdTable<ValueId, Option<bool>> = tables.values.map(|_, _| None);
+        runtime_value_table(machine, tables, None);
+    let mut involutions: IdTable<ValueId, Option<InvolutionDef>> =
+        runtime_value_table(machine, tables, None);
+    let mut int_consts: IdTable<ValueId, Option<IntegerValue>> =
+        runtime_value_table(machine, tables, None);
+    let mut bool_consts: IdTable<ValueId, Option<bool>> =
+        runtime_value_table(machine, tables, None);
     let mut machine_parameters = IdSet::default();
     for parameter in &machine.parameters {
         machine_parameters.insert(parameter.id);
@@ -927,7 +931,7 @@ pub(super) fn propagate_copies(
         }
     }
 
-    let mut aliases: IdTable<ValueId, Option<ValueId>> = tables.values.map(|_, _| None);
+    let mut aliases: IdTable<ValueId, Option<ValueId>> = runtime_value_table(machine, tables, None);
     let mut has_aliases = false;
     for block in &machine.blocks {
         for operation in &block.operations {

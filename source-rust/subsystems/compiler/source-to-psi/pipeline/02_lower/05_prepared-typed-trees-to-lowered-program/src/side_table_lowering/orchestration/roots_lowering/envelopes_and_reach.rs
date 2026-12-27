@@ -5,7 +5,7 @@ use super::*;
 
 pub(super) fn publish_envelopes_and_reach(
     context: &mut SideTableContext<'_>,
-    bodies: &arena::IdTable<MachineId, crate::body::Body>,
+    selected_call_bodies: &[(MachineId, crate::body::Body)],
     signatures: &arena::IdTable<MachineId, crate::body::Signature>,
     activation_steps: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     elaboration: &mut Elaboration,
@@ -239,13 +239,13 @@ pub(super) fn publish_envelopes_and_reach(
                     .parameters
                     .iter()
                     .any(|ty| matches!(ty, crate::ValueType::Record(..)))
-                && let Some(body) = bodies.get(machine_id)
-                && body.has_selected_call
+                && let Ok(position) =
+                    selected_call_bodies.binary_search_by_key(&machine_id, |(id, _)| *id)
             {
                 crate::read::services::projected_invocations(
                     machine_id,
                     signature,
-                    body,
+                    &selected_call_bodies[position].1,
                     &context.records,
                     &context.callables,
                     &mut invocations,

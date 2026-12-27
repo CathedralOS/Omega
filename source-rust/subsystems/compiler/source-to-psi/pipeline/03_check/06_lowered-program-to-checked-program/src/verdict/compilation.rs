@@ -270,10 +270,11 @@ pub(crate) fn rejudge_optimized_closure(
             // A partial dependency graph cannot justify proof reuse.
             prove.fill(true);
         }
-        for ((slot, needs_proof), needs_plan) in snapshots.slots.iter_mut().zip(prove).zip(affected)
+        for ((slot, needs_proof), needs_plan) in
+            snapshots.slots.iter_mut().zip(prove).zip(&affected)
         {
-            if needs_plan {
-                slot.affine = None;
+            if *needs_plan {
+                slot.borrowed_header_ends = None;
             }
             if needs_proof {
                 slot.machine = None;
@@ -289,11 +290,12 @@ pub(crate) fn rejudge_optimized_closure(
                 .slots
                 .iter()
                 .zip(&body_changes)
-                .filter(|(slot, changed)| !**changed && slot.affine.is_some())
+                .filter(|(slot, changed)| !**changed && slot.borrowed_header_ends.is_some())
                 .count();
             let bodies = body_changes.iter().filter(|&&changed| changed).count();
+            let affected_count = affected.iter().filter(|&&flag| flag).count();
             eprintln!(
-                "[psi-06] optimization machines={} changed_bodies={bodies} eligible_proofs={proofs} eligible_affine={affine}",
+                "[psi-06] optimization machines={} changed_bodies={bodies} affected={affected_count} eligible_proofs={proofs} eligible_affine={affine}",
                 snapshots.slots.len(),
             );
         }

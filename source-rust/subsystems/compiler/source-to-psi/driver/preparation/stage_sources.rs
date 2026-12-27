@@ -305,6 +305,7 @@ impl SourcePreparation {
         if let Ok(mut catalogue) = self.catalogue.lock() {
             catalogue.clear();
         }
+        self.frontends.clear();
     }
 
     pub fn release_retained_frontends(&self) {
@@ -338,7 +339,7 @@ impl SourcePreparation {
 
 #[derive(Clone)]
 pub struct SourceFrontends {
-    pub(super) build: Arc<std::sync::OnceLock<Option<super::compile_build::BuildPrelude>>>,
+    build: Arc<std::sync::RwLock<Option<Option<Arc<super::compile_build::BuildPrelude>>>>>,
     pub(super) finished_prelude_storage:
         Arc<prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger>,
     pub(super) verified_preludes: Arc<lowered_program_to_checked_program::VerifiedBuildPreludes>,
@@ -347,7 +348,7 @@ pub struct SourceFrontends {
 impl Default for SourceFrontends {
     fn default() -> Self {
         Self {
-            build: Arc::new(std::sync::OnceLock::new()),
+            build: Arc::new(std::sync::RwLock::new(None)),
             finished_prelude_storage: Arc::new(
                 prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger::new(),
             ),
@@ -359,7 +360,37 @@ impl Default for SourceFrontends {
 }
 
 impl SourceFrontends {
-    pub fn clear(&self) {}
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.build.write() {
+            *guard = None;
+        }
+        self.finished_prelude_storage.clear();
+        self.verified_preludes.clear();
+    }
+
+    pub(super) fn build_prelude(&self) -> Option<Arc<super::compile_build::BuildPrelude>> {
+        let guard = self.build.read().ok()?;
+        guard.as_ref()?.as_ref().map(Arc::clone)
+    }
+
+    pub(super) fn get_or_init_build_prelude(
+        &self,
+        init: impl FnOnce() -> Option<super::compile_build::BuildPrelude>,
+    ) -> Option<Arc<super::compile_build::BuildPrelude>> {
+        if let Ok(guard) = self.build.read()
+            && let Some(cached) = guard.as_ref()
+        {
+            return cached.as_ref().map(Arc::clone);
+        }
+        let built = init().map(Arc::new);
+        if let Ok(mut guard) = self.build.write() {
+            if let Some(existing) = guard.as_ref() {
+                return existing.as_ref().map(Arc::clone);
+            }
+            *guard = Some(built.as_ref().map(Arc::clone));
+        }
+        built
+    }
 
     pub(crate) fn finished_prelude_storage(
         &self,

@@ -585,6 +585,11 @@ pub(crate) fn check<'a>(
                 .or_else(|| shared_pool.map(crate::KnowledgeIndexPool::into_index));
             return Ok((weakened, reusable_knowledge));
         }
+        // Return the worker's knowledge index before the next weakening wave so
+        // `KnowledgeIndex::checkout_from` reuses its backing allocations in place.
+        if let Some(knowledge) = sequential_knowledge.take() {
+            activity.scratch.return_knowledge(knowledge);
+        }
     }
 }
 
