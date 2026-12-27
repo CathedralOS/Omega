@@ -829,3 +829,91 @@ fn provider_reference_capture_does_not_invent_unavailable_referent_layouts() {
         );
     }
 }
+
+#[test]
+fn record_slice_loans_keep_the_descriptor_separate_from_the_element() {
+    use crate::target_lowering::control_flow::borrowed_calls::{loan_derivation, projected_loan};
+    use semantic_vocabulary::{ObligationId, ValueId};
+    use target_vocabulary::StructuralArgumentDerivation;
+    use terminal_psi::StructuralArgument;
+
+    let entry = declaration(
+        1,
+        StructuralTypeShape::Record {
+            fields: (1..=12)
+                .map(|name| field(name, StructuralFieldType::Scalar(integer(64))))
+                .collect(),
+            storage: StructuralRecordStorage::Packed,
+        },
+    );
+    let view = declaration(
+        2,
+        StructuralTypeShape::ElementView {
+            element: entry.id,
+            access: Some(StructuralAccess::SharedBorrow),
+        },
+    );
+    let pages = declaration(
+        3,
+        StructuralTypeShape::Record {
+            fields: vec![
+                field(13, StructuralFieldType::Scalar(integer(64))),
+                field(14, StructuralFieldType::Structural(view.id)),
+            ],
+            storage: StructuralRecordStorage::Packed,
+        },
+    );
+    let catalog = StructuralTypeCatalog::new(vec![entry, view, pages], Vec::new());
+    let types = StructuralTypeLookup::new(
+        &catalog,
+        target::TargetProfile::MacosArm64
+            .native_realization()
+            .unwrap(),
+        None,
+        &[],
+    )
+    .unwrap();
+    let mut root = crate::test_support::parameter(id(3));
+    let index = ValueId::new(1).unwrap();
+    let obligation = ObligationId::new(1).unwrap();
+    for access in [StructuralAccess::Owned, StructuralAccess::SharedBorrow] {
+        root.access = access;
+        for (selector, offset) in [
+            (StructuralPathSegment::FixedIndex(0), 0),
+            (StructuralPathSegment::FixedIndex(2), 192),
+            (StructuralPathSegment::RuntimeIndex { index, obligation }, 0),
+        ] {
+            let mut argument = StructuralArgument {
+                place: root.place,
+                access: StructuralAccess::SharedBorrow,
+                path: vec![
+                    StructuralPathSegment::Field(TerminalIdentityIndex(14)),
+                    selector,
+                ],
+            };
+            let geometry = projected_loan(&root, &argument, id(1), &types).unwrap();
+            let StructuralArgumentDerivation::IndirectLoan(slots) =
+                loan_derivation(&argument, geometry.pointer_slots)
+            else {
+                panic!("slice element must load the descriptor pointer");
+            };
+            assert_eq!(slots.len(), 1);
+            assert_eq!(slots[0].byte_offset, 8);
+            assert_eq!(slots[0].indices, 0..0);
+            assert_eq!(geometry.byte_offset, offset);
+            if matches!(
+                argument.path.last(),
+                Some(StructuralPathSegment::RuntimeIndex { .. })
+            ) {
+                assert_eq!(geometry.elements.len(), 1);
+                assert_eq!(geometry.elements[0].index, index);
+                assert_eq!(geometry.elements[0].obligation, obligation);
+                assert_eq!(geometry.elements[0].stride, 96);
+            } else {
+                assert!(geometry.elements.is_empty());
+            }
+            argument.access = StructuralAccess::MutableBorrow;
+            assert!(projected_loan(&root, &argument, id(1), &types).is_none());
+        }
+    }
+}

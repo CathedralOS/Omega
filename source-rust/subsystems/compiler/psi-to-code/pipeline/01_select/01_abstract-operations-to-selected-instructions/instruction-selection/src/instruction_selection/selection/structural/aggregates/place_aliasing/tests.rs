@@ -547,6 +547,7 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
             },
             indices: Vec::new(),
             target: target_vocabulary::TargetStructuralArgument {
+                derivation: target_vocabulary::StructuralArgumentDerivation::WholeBorrow,
                 opened_referent: None,
                 place: borrowed_place,
                 access: StructuralAccess::SharedBorrow,
@@ -747,6 +748,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
             },
             indices: Vec::new(),
             target: target_vocabulary::TargetStructuralArgument {
+                derivation: target_vocabulary::StructuralArgumentDerivation::WholeBorrow,
                 opened_referent: None,
                 place: bad_dest,
                 access: StructuralAccess::SharedBorrow,
@@ -1591,6 +1593,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
                 },
                 indices: Vec::new(),
                 target: target_vocabulary::TargetStructuralArgument {
+                    derivation: target_vocabulary::StructuralArgumentDerivation::whole(access),
                     opened_referent: None,
                     place: copy_place,
                     access,

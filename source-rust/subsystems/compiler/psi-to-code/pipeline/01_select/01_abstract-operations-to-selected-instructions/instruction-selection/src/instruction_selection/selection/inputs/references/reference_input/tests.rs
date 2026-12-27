@@ -608,7 +608,20 @@ fn opened_call_addresses_the_two_words_of_its_exact_array_member() {
     let mut function = storage_view_function(32, false);
     let signature = function.structural.as_mut().unwrap();
     signature.structural_types = types.clone().into();
+    signature.parameters[0].semantic.access = StructuralAccess::MutableBorrow;
+    signature.parameters[0].target.access = StructuralAccess::MutableBorrow;
+    let indirect = |byte_offset| {
+        target_vocabulary::StructuralArgumentDerivation::IndirectLoan(
+            [super::PointerSlot {
+                byte_offset,
+                indices: 0..0,
+                scalar_descriptor: false,
+            }]
+            .into(),
+        )
+    };
     let mut argument = TargetStructuralArgument {
+        derivation: indirect(32),
         opened_referent: Some(type_id(5)),
         place: semantic.place,
         access: semantic.access,
@@ -626,7 +639,21 @@ fn opened_call_addresses_the_two_words_of_its_exact_array_member() {
         destination,
     };
     let checked = NativeFunction::new(&function, &geometry);
-    let address = super::borrowed_argument(&checked, &semantic, &argument, &[]).unwrap();
+    let validate = |source: &NativeFunction<'_>, argument: &TargetStructuralArgument| {
+        super::validate_loan(
+            source,
+            &source.structural.as_ref()?.parameters[0].semantic,
+            &semantic,
+            argument,
+            &[],
+        )
+    };
+    validate(&checked, &argument).unwrap();
+    let target_vocabulary::StructuralArgumentDerivation::IndirectLoan(slots) = &argument.derivation
+    else {
+        unreachable!()
+    };
+    let address = super::BorrowedReferenceAddress::new(&argument, slots, &[]).unwrap();
     assert!(address.opened_package);
     assert_eq!(address.pointer_slots.len(), 1);
     // The record contains an eight-byte prefix and a sixteen-byte reference.
@@ -655,16 +682,16 @@ fn opened_call_addresses_the_two_words_of_its_exact_array_member() {
         .is_none()
     );
     argument.opened_referent = Some(type_id(1));
-    assert!(super::borrowed_argument(&checked, &semantic, &argument, &[]).is_none());
+    assert!(validate(&checked, &argument).is_none());
     argument.opened_referent = None;
-    assert!(super::borrowed_argument(&checked, &semantic, &argument, &[]).is_none());
+    assert!(validate(&checked, &argument).is_none());
     let ordinary = NativeGeometry::new(&types, target).unwrap();
     let ordinary = NativeFunction::new(&function, &ordinary);
-    let address = super::borrowed_argument(&ordinary, &semantic, &argument, &[]).unwrap();
-    assert!(!address.opened_package);
-    assert_eq!(address.pointer_slots[0].byte_offset, 16 + 8);
+    assert!(validate(&ordinary, &argument).is_none());
+    argument.derivation = indirect(16 + 8);
+    validate(&ordinary, &argument).unwrap();
     argument.opened_referent = Some(type_id(5));
-    assert!(super::borrowed_argument(&ordinary, &semantic, &argument, &[]).is_none());
+    assert!(validate(&ordinary, &argument).is_none());
 }
 
 #[test]
@@ -828,7 +855,18 @@ fn read_product_checks_the_joined_reference_against_its_source_and_call_plan() {
         .unwrap()
     };
     let shape = ValueShape::borrowed_reference(16, 8);
+    let projection = super::reference_projection(
+        ty(12),
+        &semantic.path,
+        semantic.access,
+        Some(ty(6)),
+        &geometry,
+    )
+    .unwrap();
     let argument = TargetStructuralArgument {
+        derivation: target_vocabulary::StructuralArgumentDerivation::IndirectLoan(
+            projection.pointer_slots.into(),
+        ),
         opened_referent: None,
         place: semantic.place,
         access: semantic.access,
@@ -908,6 +946,10 @@ fn read_product_checks_the_joined_reference_against_its_source_and_call_plan() {
     let wrong_shape = ValueShape::borrowed_reference(8, 8);
     for invalid in [
         TargetStructuralArgument {
+            derivation: target_vocabulary::StructuralArgumentDerivation::InlineLoan,
+            ..argument.clone()
+        },
+        TargetStructuralArgument {
             destination: plan(wrong_shape).parameters[0].clone(),
             ..argument.clone()
         },
@@ -929,4 +971,166 @@ fn read_product_checks_the_joined_reference_against_its_source_and_call_plan() {
     ] {
         refused(validate(invalid, StructuralAccess::SharedBorrow));
     }
+}
+
+#[test]
+fn slice_field_loan_rejects_an_inline_address_or_a_changed_selector() {
+    use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometry};
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
+    use target_vocabulary::{
+        LegalizedRuntimeIndexOperand, PointerSlot, StructuralArgumentDerivation as Derivation,
+        TargetStructuralArgument, TargetStructuralRuntimeIndex, TargetUnitScalarArgumentSource,
+    };
+    let mut function = storage_view_function(32, false);
+    let contract = function.structural.as_mut().unwrap();
+    let word = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let mut types = contract.structural_types.to_vec();
+    types.extend([
+        declaration(
+            10,
+            StructuralTypeShape::Record {
+                fields: (1..=12)
+                    .map(|name| field(name, StructuralFieldType::Scalar(word)))
+                    .collect(),
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        declaration(
+            11,
+            StructuralTypeShape::ElementView {
+                element: type_id(10),
+                access: Some(StructuralAccess::SharedBorrow),
+            },
+        ),
+        declaration(
+            12,
+            StructuralTypeShape::Record {
+                fields: vec![
+                    field(13, StructuralFieldType::Scalar(word)),
+                    field(14, StructuralFieldType::Structural(type_id(11))),
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+    ]);
+    contract.structural_types = types.clone().into();
+    let target = target::NativeTarget::linux_x64();
+    let geometry = NativeGeometry::new(&types, target).unwrap();
+    let mut root = contract.parameters[0].semantic.clone();
+    root.structural_type = type_id(12);
+    root.access = StructuralAccess::Owned;
+    let index = ValueId::new(3).unwrap();
+    let obligation = ObligationId::new(5).unwrap();
+    let mut semantic = StructuralArgument {
+        place: root.place,
+        access: StructuralAccess::SharedBorrow,
+        path: vec![
+            StructuralPathSegment::Field(TerminalIdentityIndex(14)),
+            StructuralPathSegment::RuntimeIndex { index, obligation },
+        ],
+    };
+    let shape = ValueShape::borrowed_reference(96, 8);
+    let plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(target),
+        &CallSignature {
+            parameters: vec![shape],
+            result: None,
+        },
+    )
+    .unwrap();
+    let indirect = |byte_offset| {
+        Derivation::IndirectLoan(
+            [PointerSlot {
+                byte_offset,
+                indices: 0..0,
+                scalar_descriptor: false,
+            }]
+            .into(),
+        )
+    };
+    let mut argument = TargetStructuralArgument {
+        derivation: indirect(8),
+        opened_referent: None,
+        place: semantic.place,
+        access: semantic.access,
+        path: semantic.path.clone(),
+        root_structural_type: root.structural_type,
+        structural_type: type_id(10),
+        shape,
+        source_byte_offset: 0,
+        fixed_array_length: None,
+        element_stride: None,
+        indices: vec![TargetStructuralRuntimeIndex {
+            operand: TargetUnitScalarArgumentSource::Parameter {
+                parameter_index: 0,
+                source_value: index,
+                scalar_type: word,
+            },
+            stride: 96,
+            extent: None,
+            obligation,
+        }],
+        source: contract.parameters[0].target.placement.clone().into(),
+        destination: plan.parameters[0].clone(),
+    };
+    let source = NativeFunction::new(&function, &geometry);
+    let operand = LegalizedRuntimeIndexOperand {
+        operand: operation_operands::values::AbstractResult {
+            value: index,
+            scalar_type: word,
+        },
+        stride: 96,
+        extent: None,
+        obligation,
+        accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+    };
+    let valid = |root: &terminal_psi::StructuralParameterDeclaration,
+                 semantic: &StructuralArgument,
+                 argument: &TargetStructuralArgument,
+                 operand: &LegalizedRuntimeIndexOperand| {
+        super::validate_loan(
+            &source,
+            root,
+            semantic,
+            argument,
+            std::slice::from_ref(operand),
+        )
+        .is_some()
+    };
+    assert!(valid(&root, &semantic, &argument, &operand));
+    for invalid in [
+        Derivation::InlineLoan,
+        Derivation::WholeBorrow,
+        indirect(0),
+        indirect(16),
+    ] {
+        argument.derivation = invalid;
+        assert!(!valid(&root, &semantic, &argument, &operand));
+    }
+    argument.derivation = indirect(8);
+    argument.source_byte_offset = 8;
+    assert!(!valid(&root, &semantic, &argument, &operand));
+    argument.source_byte_offset = 0;
+    for invalid in [
+        LegalizedRuntimeIndexOperand {
+            stride: 8,
+            ..operand
+        },
+        LegalizedRuntimeIndexOperand {
+            obligation: ObligationId::new(6).unwrap(),
+            ..operand
+        },
+        LegalizedRuntimeIndexOperand {
+            extent: Some(3),
+            ..operand
+        },
+    ] {
+        assert!(!valid(&root, &semantic, &argument, &invalid));
+    }
+    root.access = StructuralAccess::WriteOnlyBorrow;
+    assert!(!valid(&root, &semantic, &argument, &operand));
+    root.access = StructuralAccess::Owned;
+    semantic.access = StructuralAccess::MutableBorrow;
+    argument.access = semantic.access;
+    assert!(!valid(&root, &semantic, &argument, &operand));
 }

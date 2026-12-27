@@ -6,6 +6,8 @@ Stage 04 applies the reference-slot summaries and interrupt helper decisions in 
 
 For a primitive store, the selected storage path keeps every reference crossing: writing through a reference field uses that field's address and leaves the container's claims intact.
 
+[Call lowering](control_flow/calls/calls.rs) records how each structural argument reaches its ABI placement. The source identifies the entry parameter, block parameter, or local producer. The derivation distinguishes whole borrows and inline projections from loans through pointers. For a slice inside a record, the pointer slot gives the field offset and the final offset is relative to the loaded data pointer. Each runtime selector retains its stride and proof identity.
+
 Selected cleanups take their subject by value. Each cleanup call carries every claim the source checker assigned to that subject along with its argument index and field path, preserved on the call keyed by edge and action ordinal.
 
 ## The stage's output is one execution plan

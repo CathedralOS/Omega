@@ -746,6 +746,15 @@ fn collect_referenced_machines(
     providers_by_boundary: &DenseIdMap<BoundaryMachineId, Vec<MachineId>>,
     out: &mut Vec<MachineId>,
 ) -> bool {
+    // Owned cleanup is a call on the outgoing edge. Its machine must
+    // survive pruning even when it has no ordinary call sites.
+    for (_, actions) in operation.cleanup_rosters() {
+        out.extend(
+            actions
+                .iter()
+                .filter_map(TerminalAffineCleanupAction::invoked_machine),
+        );
+    }
     match operation {
         AbstractOperation::Call { callee, .. } => out.push(*callee),
         AbstractOperation::CallStructural {

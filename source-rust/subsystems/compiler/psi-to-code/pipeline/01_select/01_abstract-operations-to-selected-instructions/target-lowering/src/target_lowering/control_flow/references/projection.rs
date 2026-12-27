@@ -149,7 +149,16 @@ pub(crate) fn reference_call_argument(
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
+    let geometry =
+        super::super::borrowed_calls::projected_loan(&root.declaration, argument, selected, types)
+            .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+    if geometry.pointer_slots.is_empty() || geometry.byte_offset != offset {
+        return Err(LoweringError::unsupported_control_flow(function.machine));
+    }
     Ok(TargetStructuralArgument {
+        derivation: target_operations::StructuralArgumentDerivation::IndirectLoan(
+            geometry.pointer_slots.into(),
+        ),
         opened_referent: None,
         place: argument.place,
         access: argument.access,

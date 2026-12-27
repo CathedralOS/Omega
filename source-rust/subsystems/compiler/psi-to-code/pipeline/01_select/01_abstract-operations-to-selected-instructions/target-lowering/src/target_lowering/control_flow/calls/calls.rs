@@ -1019,7 +1019,7 @@ pub(crate) fn structural_argument(
         );
     }
     if super::aggregate_borrows::is_reference(declaration, types) {
-        return super::aggregate_borrows::argument(
+        return super::borrowed_calls::storage_argument(
             argument,
             declaration,
             destination,
@@ -1042,7 +1042,7 @@ pub(crate) fn structural_argument(
         );
     }
     if super::primitive_storage::is_primitive_reference(declaration, types)
-        && (argument.path.is_empty() || has_structural_home)
+        && (argument.path.is_empty() || has_structural_home || source_parameter.is_some())
     {
         return super::borrowed_calls::argument(
             argument,

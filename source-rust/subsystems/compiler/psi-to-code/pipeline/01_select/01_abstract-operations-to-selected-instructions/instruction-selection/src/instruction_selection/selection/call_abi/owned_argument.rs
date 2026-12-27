@@ -33,7 +33,7 @@ pub(crate) fn validate_owned_arguments(
         let types = source.geometry();
         let (selected, offset, elements) =
             runtime_projection(target.root_structural_type, &semantic.path, types)?;
-        if semantic.access != StructuralAccess::Owned
+        if target.derivation != target_vocabulary::StructuralArgumentDerivation::Owned
             || target.place != semantic.place
             || target.access != semantic.access
             || target.path != semantic.path

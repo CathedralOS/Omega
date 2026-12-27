@@ -642,6 +642,7 @@ fn cleanup_passes_its_owned_claim_to_the_selected_call() {
     .unwrap();
     let placement = call_plan.parameters[0].clone();
     let argument = target_operations::TargetStructuralArgument {
+        derivation: target_vocabulary::StructuralArgumentDerivation::Owned,
         opened_referent: None,
         place: place(1),
         access: StructuralAccess::Owned,

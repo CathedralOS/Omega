@@ -9,7 +9,8 @@ use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterConstraintKey, RegisterInstructionConstraint};
 use semantic_vocabulary::InvocationSite;
 use target_vocabulary::{
-    TargetBoundaryResult, TargetStructuralArgumentSource, TargetUnitScalarArgumentSource,
+    StructuralArgumentDerivation as Derivation, TargetBoundaryResult,
+    TargetStructuralArgumentSource, TargetUnitScalarArgumentSource,
 };
 
 fn entry_family(call: &LegalizedNormalizedForeignCall) -> register_model::RegisterConstraintFamily {
@@ -378,13 +379,6 @@ pub(crate) fn validate(
             path: argument.path.clone(),
             access: argument.access,
         };
-        let presentation = root.as_ref().filter(|_| argument.access != terminal_psi::StructuralAccess::Owned).and_then(|root| {
-            crate::instruction_selection::structural_inputs::structural_reference_input::borrowed_byte_view_presentation(
-                root, &semantic, argument.structural_type, source.geometry(),
-            )
-        });
-        // A whole borrowed slice is already a pointer/count pair. Reconstruct
-        // its shape from the source formal, never from the proposed placement.
         let slice = argument.path.is_empty()
             && root_type == argument.structural_type
             && source
@@ -397,72 +391,88 @@ pub(crate) fn validate(
                     )
                     .is_some()
                 });
-        let (projected_type, source_byte_offset, elements) = if slice {
-            if root_access != argument.access
-                && root_access != terminal_psi::StructuralAccess::MutableBorrow
-            {
-                return Err(invalid!());
+        use crate::instruction_selection::structural_inputs::structural_reference_input as geometry;
+        let (projected_type, source_byte_offset, elements) = match &argument.derivation {
+            Derivation::Owned => {
+                if argument.access != terminal_psi::StructuralAccess::Owned {
+                    return Err(invalid!());
+                }
+                geometry::runtime_projection(root_type, &argument.path, source.geometry())
+                    .ok_or_else(|| invalid!())?
             }
-            (root_type, 0, Vec::new())
-        } else if let Some((offset, _, _)) = presentation {
-            if presentation_debt {
-                return Err(invalid!());
+            Derivation::WholeBorrow => {
+                if !argument.path.is_empty()
+                    || argument.access == terminal_psi::StructuralAccess::Owned
+                    || !terminal_psi::structural_access_covers(root_access, argument.access)
+                    || terminal_semantics::borrowed_referent_presentation(
+                        source.declarations(),
+                        root_type,
+                        argument.structural_type,
+                    ) != Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
+                {
+                    return Err(invalid!());
+                }
+                (argument.structural_type, 0, Vec::new())
             }
-            (argument.structural_type, offset, Vec::new())
-        } else if argument
-            .path
-            .contains(&terminal_psi::StructuralPathSegment::Referent)
-        {
-            let address =
-                crate::instruction_selection::selection::reference_input::borrowed_argument(
-                    source, &semantic, argument, indices,
+            Derivation::InlineLoan | Derivation::IndirectLoan(_) => {
+                let elements =
+                    crate::instruction_selection::selection::reference_input::validate_loan(
+                        source,
+                        root.as_ref().ok_or_else(|| invalid!())?,
+                        &semantic,
+                        argument,
+                        indices,
+                    )
+                    .ok_or_else(|| invalid!())?;
+                if let Derivation::IndirectLoan(slots) = &argument.derivation
+                    && slots.last().is_some_and(|slot| slot.scalar_descriptor)
+                {
+                    let scalar =
+                        geometry::scalar_storage_type(argument.structural_type, source.geometry())
+                            .ok_or_else(|| invalid!())?;
+                    crate::instruction_selection::selection::reference_input::validate_scalar_foreign_export(
+                        source, backings, &semantic, scalar, argument.shape.byte_size,
+                    )?;
+                }
+                (
+                    argument.structural_type,
+                    argument.source_byte_offset,
+                    elements,
                 )
-                .ok_or_else(|| invalid!())?;
-            if address.scalar_descriptor {
-                let scalar =
-                    crate::instruction_selection::structural_inputs::structural_reference_input::scalar_storage_type(
+            }
+            Derivation::FixedByteView | Derivation::ByteOwnerView => {
+                if presentation_debt || argument.access == terminal_psi::StructuralAccess::Owned {
+                    return Err(invalid!());
+                }
+                let root = root.as_ref().ok_or_else(|| invalid!())?;
+                let offset = if argument.derivation == Derivation::FixedByteView {
+                    let (offset, length) = geometry::fixed_byte_array_view(
+                        root,
+                        &semantic,
                         argument.structural_type,
                         source.geometry(),
                     )
                     .ok_or_else(|| invalid!())?;
-                crate::instruction_selection::selection::reference_input::validate_scalar_foreign_export(
-                    source,
-                    backings,
-                    &semantic,
-                    scalar,
-                    argument.shape.byte_size,
-                )?;
+                    if argument.fixed_array_length != Some(length)
+                        || argument.element_stride != Some(1)
+                    {
+                        return Err(invalid!());
+                    }
+                    offset
+                } else {
+                    geometry::bounded_byte_view(
+                        root,
+                        &semantic,
+                        argument.structural_type,
+                        source.geometry(),
+                    )
+                    .filter(|geometry| geometry.elements.is_empty())
+                    .ok_or_else(|| invalid!())?
+                    .offset
+                };
+                (argument.structural_type, offset, Vec::new())
             }
-            let projection =
-                crate::instruction_selection::structural_inputs::structural_reference_input::reference_projection(
-                    argument.root_structural_type,
-                    &argument.path,
-                    argument.access,
-                    Some(argument.structural_type),
-                    source.geometry(),
-                )
-                .ok_or_else(|| invalid!())?;
-            (
-                argument.structural_type,
-                address.referent_offset,
-                projection.elements,
-            )
-        } else if argument.access != terminal_psi::StructuralAccess::Owned {
-            crate::instruction_selection::structural_inputs::structural_reference_input::runtime_borrowed_projection(
-                argument.root_structural_type,
-                &argument.path,
-                argument.access,
-                Some(argument.structural_type),
-                source.geometry(),
-            )
-            .ok_or_else(|| invalid!())?
-        } else {
-            crate::instruction_selection::structural_inputs::structural_reference_input::runtime_projection(
-                argument.root_structural_type,
-                &argument.path,
-                source.geometry(),
-            )
-            .ok_or_else(|| invalid!())?
+            Derivation::FixedElementView | Derivation::PrimitiveLocal => return Err(invalid!()),
         };
         let opaque = source
             .geometry()
@@ -545,7 +555,7 @@ pub(crate) fn validate(
                 }
             }
         };
-        if (presentation.is_none()
+        if (argument.derivation != Derivation::FixedByteView
             && argument.path.iter().any(|segment| match segment {
                 terminal_psi::StructuralPathSegment::Case(_)
                 | terminal_psi::StructuralPathSegment::Field(_)
@@ -562,8 +572,8 @@ pub(crate) fn validate(
             || argument.structural_type != projected_type
             || argument.source_byte_offset != source_byte_offset
             || argument.shape != storage_shape
-            || argument.fixed_array_length != presentation.and_then(|(_, length, _)| length)
-            || argument.element_stride != presentation.and_then(|(_, _, stride)| stride)
+            || (argument.derivation != Derivation::FixedByteView
+                && (argument.fixed_array_length.is_some() || argument.element_stride.is_some()))
             || !crate::instruction_selection::structural_inputs::runtime_indices_match(
                 indices, &elements,
             )

@@ -3,10 +3,9 @@
 // arguments, and uniform scalar-reference codecs.
 
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
-    PointerSlot, projected_scalar_codec_at, reference_formation_geometry_at, reference_projection,
-    scalar_storage_type,
+    PointerSlot, RuntimeElement, borrowed_projection_geometry_at, projected_scalar_codec_at,
+    reference_formation_geometry_at, reference_projection, scalar_storage_type,
 };
-use calling_conventions::ValueShape;
 use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
 use semantic_vocabulary::{PlaceId, StructuralTypeId};
 use terminal_psi::{
@@ -657,159 +656,99 @@ pub(crate) fn store_destination<'path>(
     referent_projection(function, destination.place(), path, required_access)
 }
 
-pub(crate) fn borrowed_argument(
+/// Check the path against the retained declaration. Selection must consume
+/// exactly the pointer boundaries and selector ranges supplied by lowering.
+pub(crate) fn validate_loan(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    root: &terminal_psi::StructuralParameterDeclaration,
     argument: &terminal_psi::StructuralArgument,
     target: &target_vocabulary::TargetStructuralArgument,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
-) -> Option<BorrowedReferenceAddress> {
-    if target.fixed_array_length.is_some()
-        || target.element_stride.is_some()
-        || target.place != argument.place
-        || target.access != argument.access
-        || target.path != argument.path
+) -> Option<Vec<RuntimeElement>> {
+    use target_vocabulary::StructuralArgumentDerivation as Derivation;
+
+    if argument.path.is_empty()
+        || argument.access == StructuralAccess::Owned
+        || root.place != argument.place
+        || root.structural_type != target.root_structural_type
+        || !terminal_semantics::descriptor_source_projection_accessible(
+            function.declarations(),
+            root.structural_type,
+            root.multiplicity,
+            root.access,
+            &argument.path,
+            argument.access,
+        )
     {
         return None;
     }
-    let root = root_type(function, argument.place)?;
-    if target.root_structural_type != root {
-        return None;
-    }
-    let signature = function.structural.as_ref()?;
     let declarations = function.geometry();
-    match &target.source {
-        target_vocabulary::TargetStructuralArgumentSource::StructuralHome { psi_operation } => {
-            let (producer, result) =
-                crate::instruction_selection::selection::aggregate_result_input::home(
-                    function,
-                    argument.place,
-                )?;
-            if producer != *psi_operation || result.structural_type != root {
-                return None;
-            }
-        }
-        target_vocabulary::TargetStructuralArgumentSource::Placement(placement) => {
-            let parameter = signature
-                .parameters
-                .iter()
-                .find(|parameter| parameter.semantic.place == argument.place)?;
-            if parameter.target.placement != *placement
-                || parameter.semantic.structural_type != root
-                || parameter.semantic.access == StructuralAccess::WriteOnlyBorrow
-            {
-                return None;
-            }
-        }
-        target_vocabulary::TargetStructuralArgumentSource::BlockParameter { block, place } => {
-            use crate::instruction_selection::selection::{
-                aggregate_result_input, arrival_parameter_input, place_declaration,
-            };
-            let parameter = arrival_parameter_input::parameter(function, argument.place)?;
-            if *place != argument.place
-                || parameter.structural_type != root
-                || !place_declaration::declares_block_parameter(
-                    signature,
-                    *place,
-                    *block,
-                    parameter.position,
-                )
-            {
-                return None;
-            }
-            // A block can carry the address of the record containing the
-            // reference. Only an owned arrival has an aggregate storage home.
-            if parameter.access == StructuralAccess::Owned {
-                aggregate_result_input::block_parameter_shape(function, parameter)?;
-            } else if !structural_storage_queries::address_joins::is_address_join(
-                parameter,
-                |identity| declarations.declaration(identity).ok(),
-            ) || !terminal_semantics::reference_source_projection_accessible(
-                function.declarations(),
-                root,
-                parameter.multiplicity,
-                parameter.access,
-                &argument.path,
-                argument.access,
-            ) {
-                return None;
-            }
-        }
-        target_vocabulary::TargetStructuralArgumentSource::EstablishedPrimitiveLocal { .. }
-        | target_vocabulary::TargetStructuralArgumentSource::EstablishedByteView { .. }
-        | target_vocabulary::TargetStructuralArgumentSource::EstablishedElementView { .. } => {
-            return None;
-        }
-    }
-    let projection = reference_projection(
-        root,
+    let projection = borrowed_projection_geometry_at(
+        root.structural_type,
+        Some(root),
         &argument.path,
         argument.access,
         Some(target.structural_type),
         declarations,
     )?;
     let selected = projection.selected;
-    let offset = projection.referent_offset;
-    if target.structural_type != selected || target.source_byte_offset != offset {
+    if selected != target.structural_type
+        || projection.byte_offset != target.source_byte_offset
+        || !crate::instruction_selection::structural_inputs::runtime_indices_match(
+            indices,
+            &projection.elements,
+        )
+    {
+        return None;
+    }
+    if projection.pointer_slots.is_empty() {
+        return (target.derivation == Derivation::InlineLoan && target.opened_referent.is_none())
+            .then_some(projection.elements);
+    }
+    let Derivation::IndirectLoan(slots) = &target.derivation else {
+        return None;
+    };
+    if slots.as_ref() != projection.pointer_slots
+        || root.access == StructuralAccess::WriteOnlyBorrow
+    {
         return None;
     }
     let witnesses = declarations.storage_inputs();
-    let opened_package = match target.opened_referent {
+    let valid_witness = match target.opened_referent {
         Some(opened) => {
-            if !witnesses.is_package_witness(selected)
-                || !witnesses.is_package_witness(opened)
-                || selected == opened
-                || argument.path.last() != Some(&StructuralPathSegment::Referent)
-                || offset != 0
-            {
-                return None;
-            }
-            true
+            witnesses.is_package_witness(selected)
+                && witnesses.is_package_witness(opened)
+                && selected != opened
+                && argument.path.last() == Some(&StructuralPathSegment::Referent)
+                && projection.byte_offset == 0
         }
-        None if witnesses.is_package_witness(selected) => return None,
-        None => false,
+        None => !witnesses.is_package_witness(selected),
     };
-    let opaque = calling_conventions::terminal_layout::opaque_borrow_transport(
-        &declarations.declaration(selected).ok()?.shape,
-        argument.access,
-    );
-    let shape = match opaque {
-        Some(pointer) => pointer,
-        None => crate::instruction_selection::structural_inputs::structural_reference_input::shape(
-            selected,
-            declarations,
-        )?,
-    };
-    (target.shape
-        == if let Some(pointer) = opaque {
-            pointer
-        } else if scalar_storage_type(selected, declarations).is_some()
-            && target.destination.shape.class
-                == calling_conventions::ValueClass::BorrowedScalarReference
-        {
-            ValueShape::borrowed_scalar_reference()
-        } else {
-            ValueShape::borrowed_reference(shape.byte_size, shape.alignment)
-        }
-        && crate::instruction_selection::structural_inputs::runtime_indices_match(
+    valid_witness.then_some(projection.elements)
+}
+
+pub(crate) struct BorrowedReferenceAddress<'input> {
+    pub(crate) opened_package: bool,
+    pub(crate) pointer_slots: &'input [PointerSlot],
+    pub(crate) indices: &'input [legalized_operations::LegalizedRuntimeIndexOperand],
+    pub(crate) referent_offset: u32,
+    pub(crate) scalar_descriptor: bool,
+}
+
+impl<'input> BorrowedReferenceAddress<'input> {
+    pub(crate) fn new(
+        target: &target_vocabulary::TargetStructuralArgument,
+        pointer_slots: &'input [PointerSlot],
+        indices: &'input [legalized_operations::LegalizedRuntimeIndexOperand],
+    ) -> Option<Self> {
+        Some(Self {
+            opened_package: target.opened_referent.is_some(),
+            pointer_slots,
             indices,
-            &projection.elements,
-        ))
-    .then(|| BorrowedReferenceAddress {
-        pointer_slots: projection.pointer_slots,
-        indices: indices.to_vec(),
-        referent_offset: offset,
-        scalar_descriptor: projection.scalar_descriptor,
-        opened_package,
-    })
+            referent_offset: target.source_byte_offset,
+            scalar_descriptor: pointer_slots.last()?.scalar_descriptor,
+        })
+    }
 }
-
-pub(crate) struct BorrowedReferenceAddress {
-    pub(crate) opened_package: bool, // True when the call opens an opaque package witness at offset 0.
-    pub(crate) pointer_slots: Vec<PointerSlot>, // Intermediate pointer dereferences along the argument path.
-    pub(crate) indices: Vec<legalized_operations::LegalizedRuntimeIndexOperand>, // Runtime array indices consumed along the path.
-    pub(crate) referent_offset: u32, // Static byte offset into the final referent.
-    pub(crate) scalar_descriptor: bool, // True when the referent is carried as a 16-byte scalar descriptor.
-}
-
 #[cfg(test)]
 pub(crate) mod tests;

@@ -1852,12 +1852,13 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
 }
 
 #[test]
-fn compute_reachable_from_roots_retains_direct_select_machine_and_extra_roots_only() {
+fn reachability_includes_direct_selected_and_cleanup_calls_and_extra_roots() {
     let entry_id = MachineId::new(1).unwrap();
     let live_id = MachineId::new(2).unwrap();
     let indirect_id = MachineId::new(3).unwrap();
     let dead_avx2_id = MachineId::new(4).unwrap();
     let extra_root_id = MachineId::new(5).unwrap();
+    let cleanup_id = MachineId::new(6).unwrap();
     let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
     let descriptor_id = semantic_vocabulary::MachineDescriptorId::new(1).unwrap();
     let contract_id = semantic_vocabulary::CallableContractId::new(1).unwrap();
@@ -1904,7 +1905,18 @@ fn compute_reachable_from_roots_retains_direct_select_machine_and_extra_roots_on
                 },
                 AbstractOperation::ReturnUnit {
                     psi_edge: test_support::edge(1),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: vec![TerminalAffineCleanupAction::InvokeOwned(
+                        terminal_psi::OwnedCleanupInvocation {
+                            subject: terminal_psi::StructuralArgument::whole(
+                                test_support::place(1),
+                                terminal_psi::StructuralAccess::Owned,
+                            ),
+                            structural_type: test_support::ty(1),
+                            cleanup_machine: cleanup_id,
+                            claim_transfers: Vec::new(),
+                            requirement_obligations: Vec::new(),
+                        },
+                    )],
                 },
             ],
         )],
@@ -1930,11 +1942,12 @@ fn compute_reachable_from_roots_retains_direct_select_machine_and_extra_roots_on
         empty_fn(indirect_id),
         empty_fn(dead_avx2_id),
         empty_fn(extra_root_id),
+        empty_fn(cleanup_id),
     ];
     let keep =
         compute_reachable_from_roots(&functions, &callables, &[], &[entry_id, extra_root_id])
             .expect("all descriptors resolve");
-    assert_eq!(keep, vec![true, true, true, false, true]);
+    assert_eq!(keep, vec![true, true, true, false, true, true]);
 }
 
 #[test]

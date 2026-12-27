@@ -4,6 +4,8 @@ This stage chooses target machine instructions for Stage 04's execution plan. St
 
 [`select_instructions`](../select_instructions.rs) takes a prepared target body, its accepted entry, and stack requirements, binds surviving installations to the body, selects instructions under the target register environment, and hands stage 06 the selected program and receipt.
 
+[Argument validation](selection/call_abi/borrowed_argument.rs) checks the declared derivation against the retained source, access, producer order, geometry, and call plan. A mismatch rejects the call. [Address emission](selection/scalar_graph/calls/call_arguments.rs) uses the recorded pointer slots in order and applies the remaining selectors to the final backing. For example, a slice at offset 8 with 96-byte elements yields a load from the record at offset 8 followed by an addition of 96 times the index.
+
 When multiple cleanups run on one edge, each call records the claims transferred by its own argument and the return records its own ownership events. Object verification compares transferred claims against the source cleanup at the same edge and action ordinal.
 
 ## Counted elementwise maps on AArch64

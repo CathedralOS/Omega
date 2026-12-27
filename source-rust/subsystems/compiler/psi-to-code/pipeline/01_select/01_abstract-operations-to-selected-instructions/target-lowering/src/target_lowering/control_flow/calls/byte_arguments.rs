@@ -141,6 +141,7 @@ pub(crate) fn shared_owner_view(
         ResolvedSource::Owned(source) => source,
     };
     Ok(Some(TargetStructuralArgument {
+        derivation: target_operations::StructuralArgumentDerivation::ByteOwnerView,
         opened_referent: None,
         place: argument.place,
         access: argument.access,

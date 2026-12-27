@@ -451,6 +451,7 @@ mod incoming_calls {
                             locations: Vec::new(),
                         };
                         let target = TargetStructuralArgument {
+                            derivation: target_operations::StructuralArgumentDerivation::Owned,
                             opened_referent: None,
                             place: expected.subject.place,
                             access: StructuralAccess::Owned,

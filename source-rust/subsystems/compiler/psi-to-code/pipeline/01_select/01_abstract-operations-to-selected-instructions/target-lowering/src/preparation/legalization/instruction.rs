@@ -1461,6 +1461,7 @@ mod tests {
             locations: Vec::new(),
         };
         let make_target_arg = |place: u64, access: StructuralAccess| TargetStructuralArgument {
+            derivation: target_vocabulary::StructuralArgumentDerivation::whole(access),
             opened_referent: None,
             place: PlaceId::new(place).unwrap(),
             access,

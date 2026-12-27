@@ -648,7 +648,6 @@ pub(crate) fn validate_with_resolved_key(
                         operation,
                         argument_index,
                         structural_ordinal,
-                        true,
                         call_tables,
                     )
                     .ok_or_else(|| {

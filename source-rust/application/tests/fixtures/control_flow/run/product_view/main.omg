@@ -1,0 +1,71 @@
+// Fact: A loan of a slice element loads the data pointer inside the owning record.
+// Expected exit: 0
+
+data Entry [copy] {
+    id: u64;
+    padding: [u64; 10];
+    end: u64;
+}
+
+data ProductView<'rows> [copy] {
+    owner: @'rows u64;
+    files: @'rows [Entry];
+    flag: @'rows [bool8];
+}
+
+// A record reference occupies one pointer. The scalar reference above
+// carries a second word for its codec.
+data Workspace [copy] {
+    number: u64;
+}
+
+data Pages<'rows> [copy] {
+    workspace: @'rows Workspace;
+    files: @'rows [Entry];
+    flag: @'rows [bool8];
+}
+
+machine check(entry: @Entry, expected: u64) -> bool8 {
+    transition entry.id == expected {
+        true -> at_end(entry, expected),
+        false -> false
+    }
+    machine at_end(entry: @Entry, expected: u64) -> bool8 {
+        entry.end == expected +| 100
+    }
+}
+
+machine bind(pages: ProductView, index: u64, expected: u64) -> bool8
+    requires index < pages.files.length {
+    check(@pages.files[0], 11) && check(@pages.files[index], expected)
+}
+
+machine owns_entry(workspace: @Workspace, first: @Entry, entry: @Entry, expected: u64) -> bool8 {
+    workspace.number == 77 && check(first, 11) && check(entry, expected)
+}
+
+machine bind_pages(pages: Pages, index: u64, expected: u64) -> bool8
+    requires index < pages.files.length {
+    owns_entry(pages.workspace, @pages.files[0], @pages.files[index], expected)
+}
+
+machine main()
+    crashes? Trap {
+    let owner: u64 = 99;
+    mutable entries: [Entry; 3];
+    mutable flags: [bool8; 3];
+    entries[0].id = 11;
+    entries[0].end = 111;
+    entries[1].id = 27;
+    entries[1].end = 127;
+    entries[2].id = 53;
+    entries[2].end = 153;
+    let pages: ProductView = ProductView { owner: @owner, files: @entries[..], flag: @flags[..] };
+    let workspace: Workspace = Workspace { number: 77 };
+    let rows: Pages = Pages { workspace: @workspace, files: @entries[..], flag: @flags[..] };
+    match bind(pages, 0, 11) && bind(pages, 1, 27) && bind(pages, 2, 53)
+        && bind_pages(rows, 0, 11) && bind_pages(rows, 1, 27) && bind_pages(rows, 2, 53) {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
