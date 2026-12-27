@@ -273,11 +273,7 @@ fn prepare_published_application<Publisher>(
             reached_machines[first..]
                 .iter()
                 .take_while(|machine| machine.id == owner)
-                .any(|machine| {
-                    machine
-                        .operations()
-                        .any(|operation| operation.id == identity)
-                })
+                .any(|machine| machine.operation(identity).is_some())
         };
         let mut installed_interrupts = module
             .interfaces

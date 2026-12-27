@@ -17,7 +17,7 @@ impl<'request> NativeScalarApplications<'request> {
         plans: &build_providers::selections::SelectedProviderPlanFacts,
         scalar_providers: &[crate::abstract_lowering::SelectedProviderAdapter],
         scalar_demand: &[semantic_vocabulary::ScalarApplicationId],
-        execution_machines: &[semantic_vocabulary::MachineId],
+        execution_machines: Option<&[semantic_vocabulary::MachineId]>,
     ) -> Result<&'request AdmittedScalarApplications, String> {
         let completed = self.completed;
         completed.require_product_formation()?;
@@ -31,15 +31,18 @@ impl<'request> NativeScalarApplications<'request> {
                     .into(),
             );
         }
-        for &machine in execution_machines {
-            if artifact
-                .semantic_module()
-                .machine(machine)
-                .is_some_and(|row| row.declaration.is_some())
-                && !primary.admits_machine(artifact.semantic_module(), machine)
-            {
-                return Err("native execution reaches an authored body outside the completed scalar application closure".into());
-            }
+        let module = artifact.semantic_module();
+        let outside = |row: &terminal_psi::TerminalMachine| {
+            row.declaration.is_some() && !primary.admits_machine(module, row.id)
+        };
+        let outside_closure = match execution_machines {
+            Some(selected) => selected
+                .iter()
+                .any(|&machine| module.machine(machine).is_none_or(outside)),
+            None => module.machines.iter().any(outside),
+        };
+        if outside_closure {
+            return Err("native execution reaches an authored body outside the completed scalar application closure".into());
         }
         // Every primary and supplemental target in the scalar closure must match the compiler's own carrier layout and closed address-model commitment so host-evaluated scalars cannot disagree with target lowering.
         for inputs in std::iter::once(primary).chain(completed.supplemental()) {

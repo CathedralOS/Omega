@@ -1,7 +1,6 @@
 // Support module in `machine` that lowers Terminal Psi block terminators into `AbstractOperation` terminators while verifying target block existence, binding arity, and return-shape agreement.
 
 use super::LoweringError;
-use crate::abstract_lowering::operations::BlockTable;
 use abstract_operations::{AbstractOperation, AbstractSuccessor, ValueBinding};
 use semantic_vocabulary::ValueId;
 use terminal_psi::{TerminalAffineCleanupAction, TerminalMachine, Terminator, ValueDeclaration};
@@ -38,7 +37,6 @@ pub(super) fn lower_terminator<'machine>(
     module: &terminal_psi::TerminalModule,
     block: &terminal_psi::Block,
     machine: &'machine TerminalMachine,
-    blocks: &BlockTable<'_>,
     result: Option<ValueDeclaration>,
     structural_types: &[terminal_psi::StructuralTypeDeclaration],
     inhabitation: &std::sync::OnceLock<Option<terminal_semantics::inhabitation::Inhabitation>>,
@@ -81,9 +79,8 @@ pub(super) fn lower_terminator<'machine>(
             erased_proof_arguments: _,
         } => {
             let target_block =
-                blocks
-                    .get(target)
-                    .copied()
+                machine
+                    .block(target)
                     .ok_or(LoweringError::VerifiedBlockMissing {
                         machine: machine.id,
                         block: *target,
@@ -110,7 +107,7 @@ pub(super) fn lower_terminator<'machine>(
             when_false,
         } => {
             let lower_successor = |successor: &terminal_psi::SuccessorEdge| {
-                let target_block = blocks.get(&successor.target).copied().ok_or(
+                let target_block = machine.block(&successor.target).ok_or(
                     LoweringError::VerifiedBlockMissing {
                         machine: machine.id,
                         block: successor.target,
@@ -149,7 +146,7 @@ pub(super) fn lower_terminator<'machine>(
             let cases = cases
                 .iter()
                 .map(|successor| {
-                    let target_block = blocks.get(&successor.target).copied().ok_or(
+                    let target_block = machine.block(&successor.target).ok_or(
                         LoweringError::VerifiedBlockMissing {
                             machine: machine.id,
                             block: successor.target,
@@ -479,7 +476,6 @@ mod return_structural_tests {
         types: &[StructuralTypeDeclaration],
     ) -> Result<Vec<AbstractOperation>, LoweringError> {
         let module = TerminalModule::declarations();
-        let blocks = BlockTable::from_blocks(&machine.blocks);
         let inhabitation = std::sync::OnceLock::new();
         let mut return_sources = None;
         let mut operations = Vec::new();
@@ -487,7 +483,6 @@ mod return_structural_tests {
             &module,
             &machine.blocks[0],
             machine,
-            &blocks,
             machine.result.scalar(),
             types,
             &inhabitation,

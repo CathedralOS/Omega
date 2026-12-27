@@ -1,7 +1,7 @@
 // Mechanism:
 // We lower a single `TerminalMachine` into an `AbstractFunction`. Before
 // walking blocks, we precompute the per-machine lookup tables that individual
-// operation lowerers need: a `BlockTable` for terminator targets, a dense
+// operation lowerers need: a recycled
 // `ValueTypeTable` covering machine parameters, scalar results, block
 // parameters, and operation results, side lists of `ByteSequenceLiteral` and
 // `TrivialAffineLocal` places, and `AtomicStorageTypes` derived from the
@@ -15,7 +15,7 @@
 // CFG transforms; loop hoisting and loop fusion run later at the `operations`
 // module level on the completed `AbstractFunction`.
 
-use super::{BlockTable, LoweredAffineLocal, StructuralLiteral, ValueTypeTable};
+use super::{LoweredAffineLocal, StructuralLiteral, ValueTypeTable};
 use crate::abstract_lowering::operations::LoweringError;
 #[path = "operation/operation.rs"]
 mod operation;
@@ -35,33 +35,10 @@ pub(super) fn lower_machine(
     inhabitation: &std::sync::OnceLock<Option<terminal_semantics::inhabitation::Inhabitation>>,
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
     packages: &terminal_semantics::packages::CheckedPackageSites,
+    value_types: &ValueTypeTable,
 ) -> Result<AbstractFunction, LoweringError> {
     let result = machine.result.scalar();
-    let blocks = BlockTable::from_blocks(&machine.blocks);
     let mut lowered_blocks = Vec::with_capacity(machine.blocks.len());
-    let scalar_value_capacity = machine.parameters.len()
-        + usize::from(result.is_some())
-        + machine
-            .blocks
-            .iter()
-            .map(|block| block.parameters.len() + block.operations.len())
-            .sum::<usize>();
-    let mut value_type_rows = Vec::with_capacity(scalar_value_capacity);
-    for value in machine
-        .parameters
-        .iter()
-        .chain(result.iter())
-        .chain(machine.block_parameters())
-        .chain(machine.blocks.iter().flat_map(|block| {
-            block
-                .operations
-                .iter()
-                .filter_map(|operation| operation.result.scalar_ref())
-        }))
-    {
-        value_type_rows.push((value.id, value.scalar_type));
-    }
-    let value_types = ValueTypeTable::from_rows(value_type_rows);
     let mut byte_sequence_literals = Vec::new();
     let mut unit_affine_locals = Vec::new();
     for place in &machine.structural_places {
@@ -98,7 +75,7 @@ pub(super) fn lower_machine(
                 &storage_types,
                 scalar_applications,
                 &module.access.access_view_plans,
-                &value_types,
+                value_types,
                 &byte_sequence_literals,
                 &unit_affine_locals,
                 &mut lowered_unit_affine_locals,
@@ -109,7 +86,6 @@ pub(super) fn lower_machine(
             module,
             block,
             machine,
-            &blocks,
             result,
             structural_types,
             inhabitation,

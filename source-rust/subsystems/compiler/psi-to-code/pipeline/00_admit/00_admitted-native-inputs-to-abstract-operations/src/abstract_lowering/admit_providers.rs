@@ -236,60 +236,53 @@ pub fn admit_prepared_native_realization_with_analyses<'execution>(
     {
         (Vec::new(), Vec::new())
     } else {
-        let mut plan_boundary_call_ops: Vec<_> = input
-            .plan()
-            .functions
+        // Restrict inspection to the requested registrars. A missing or malformed
+        // site must reach provider admission for diagnosis. Only a known Psi
+        // boundary call absent from the lowered plan is out of scope.
+        let mut registrars: Vec<_> = request
+            .providers
+            .native_callbacks
             .iter()
-            .flat_map(|function| {
-                function.operations().filter_map(move |operation| {
+            .map(|callback| callback.registrar_machine)
+            .chain(
+                request
+                    .providers
+                    .installed_interrupts
+                    .iter()
+                    .map(|entry| entry.machine),
+            )
+            .collect();
+        registrars.sort_unstable();
+        registrars.dedup();
+        let functions = &input.plan().functions;
+        let mut executed = Vec::new();
+        for machine in registrars {
+            // Lowering preserves the canonical machine order even under selection.
+            if let Ok(position) =
+                functions.binary_search_by_key(&machine, |function| function.machine)
+            {
+                for operation in functions[position].operations() {
                     if let abstract_operations::AbstractOperation::BoundaryCall {
                         psi_operation,
                         ..
                     } = operation
                     {
-                        Some((function.machine, *psi_operation))
-                    } else {
-                        None
+                        executed.push((machine, *psi_operation));
                     }
-                })
-            })
-            .collect();
-        if plan_boundary_call_ops.len() > 1 && !plan_boundary_call_ops.is_sorted() {
-            plan_boundary_call_ops.sort_unstable();
-        }
-        let module_boundary_call_ops = std::cell::OnceCell::new();
-        // A (machine, operation) pair is in scope if the lowered plan executes
-        // it as a `BoundaryCall`, OR if it is not a `BoundaryCall` anywhere in
-        // the module at all (passing unknown/malformed sites through lets
-        // `admit_native_providers` refuse them explicitly instead of silently
-        // dropping them).
-        let in_scope = |machine, operation| {
-            if plan_boundary_call_ops
-                .binary_search(&(machine, operation))
-                .is_ok()
-            {
-                return true;
-            }
-            let module_ops = module_boundary_call_ops.get_or_init(|| {
-                let machines = &input.context().module().machines;
-                let mut ops: Vec<_> = machines
-                    .iter()
-                    .flat_map(|machine| {
-                        machine.operations().filter_map(move |operation| {
-                            matches!(
-                                operation.kind,
-                                terminal_psi::OperationKind::BoundaryCall { .. }
-                            )
-                            .then_some((machine.id, operation.id))
-                        })
-                    })
-                    .collect();
-                if ops.len() > 1 && !ops.is_sorted() {
-                    ops.sort_unstable();
                 }
-                ops
-            });
-            module_ops.binary_search(&(machine, operation)).is_err()
+            }
+        }
+        executed.sort_unstable();
+        let in_scope = |machine, operation| {
+            executed.binary_search(&(machine, operation)).is_ok()
+                || !input
+                    .context()
+                    .module()
+                    .machine(machine)
+                    .and_then(|owner| owner.operation(operation))
+                    .is_some_and(|site| {
+                        matches!(site.kind, terminal_psi::OperationKind::BoundaryCall { .. })
+                    })
         };
         let native_callbacks = request
             .providers

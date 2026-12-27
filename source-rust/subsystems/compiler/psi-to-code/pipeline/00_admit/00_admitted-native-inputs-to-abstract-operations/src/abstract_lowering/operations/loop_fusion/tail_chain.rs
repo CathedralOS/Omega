@@ -40,71 +40,83 @@ fn is_only_retire_home(actions: &[TerminalAffineCleanupAction]) -> bool {
         .all(|action| matches!(action, TerminalAffineCleanupAction::RetireHome(_)))
 }
 
-fn collect_reachable_and_address_taken(
-    functions: &[AbstractFunction],
-    entry: MachineId,
-    exposed_machines: &[MachineId],
-) -> Option<(arena::IdSet<MachineId>, arena::IdSet<MachineId>)> {
-    let by_id: FlatMap<MachineId, &AbstractFunction> = functions
-        .iter()
-        .map(|function| (function.machine, function))
-        .collect();
-    let mut address_taken = arena::IdSet::new();
-    for &machine in exposed_machines {
-        address_taken.insert(machine);
-    }
-    for function in functions {
-        for operation in function.operations() {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "only address-taking and indirect-selection AbstractOperation variants expose machine targets"
-            )]
-            match operation {
-                AbstractOperation::MachineAddress { machine, .. }
-                | AbstractOperation::EstablishNativeCodeLayout { machine, .. } => {
-                    address_taken.insert(*machine);
-                }
-                AbstractOperation::RegisterAccess {
-                    event: RegisterAccessEvent::ModelSpecificEntryWrite { target, .. },
-                    ..
-                } => {
-                    address_taken.insert(*target);
-                }
-                AbstractOperation::SelectMachine { .. } => {
-                    // A selector exposes every producer, so no pair can be fused.
+// Keep only callers with outgoing edges. This borrows argument lists and
+// never sizes storage by a possibly sparse external machine identity.
+struct Calls<'plan> {
+    callers: Box<[(&'plan AbstractFunction, std::ops::Range<usize>)]>,
+    edges: Box<[(MachineId, &'plan [ValueId])]>,
+    address_taken: arena::IdSet<MachineId>,
+}
+
+impl<'plan> Calls<'plan> {
+    fn collect(functions: &'plan [AbstractFunction], exposed: &[MachineId]) -> Option<Self> {
+        let mut address_taken = arena::IdSet::new();
+        for &machine in exposed {
+            address_taken.insert(machine);
+        }
+        let mut callers = Vec::new();
+        let mut edges = Vec::new();
+        for function in functions {
+            let start = edges.len();
+            for operation in function.operations() {
+                if matches!(operation, AbstractOperation::SelectMachine { .. }) {
                     return None;
                 }
-                _ => {}
-            }
-        }
-    }
-    let mut reachable = arena::IdSet::new();
-    let mut worklist = Vec::with_capacity(1 + exposed_machines.len());
-    worklist.push(entry);
-    worklist.extend_from_slice(exposed_machines);
-    while let Some(mid) = worklist.pop() {
-        if !reachable.insert(mid) {
-            continue;
-        }
-        if let Some(function) = by_id.get(&mid) {
-            for operation in function.operations() {
-                if let Some(inv) = operation.module_invocation()
-                    && !reachable.contains(inv.callee)
+                if let AbstractOperation::MachineAddress { machine, .. }
+                | AbstractOperation::EstablishNativeCodeLayout { machine, .. }
+                | AbstractOperation::RegisterAccess {
+                    event:
+                        RegisterAccessEvent::ModelSpecificEntryWrite {
+                            target: machine, ..
+                        },
+                    ..
+                } = operation
                 {
-                    worklist.push(inv.callee);
+                    address_taken.insert(*machine);
+                }
+                if let Some(call) = operation.module_invocation() {
+                    edges.push((call.callee, call.arguments));
                 }
             }
+            if start != edges.len() {
+                callers.push((function, start..edges.len()));
+            }
         }
+        callers.sort_unstable_by_key(|row| row.0.machine);
+        Some(Self {
+            callers: callers.into_boxed_slice(),
+            edges: edges.into_boxed_slice(),
+            address_taken,
+        })
     }
-    Some((reachable, address_taken))
+
+    fn reachable(&self, entry: MachineId, exposed: &[MachineId]) -> arena::IdSet<MachineId> {
+        let mut reachable = arena::IdSet::new();
+        let mut pending = Vec::with_capacity(1 + exposed.len());
+        pending.push(entry);
+        pending.extend_from_slice(exposed);
+        while let Some(machine) = pending.pop() {
+            if reachable.insert(machine)
+                && let Ok(slot) = self
+                    .callers
+                    .binary_search_by_key(&machine, |row| row.0.machine)
+            {
+                pending.extend(
+                    self.edges[self.callers[slot].1.clone()]
+                        .iter()
+                        .map(|edge| edge.0)
+                        .filter(|callee| !reachable.contains(*callee)),
+                );
+            }
+        }
+        reachable
+    }
 }
 
 fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLoopMachine> {
     if function.result != AbstractFunctionResult::Unit || !function.block_entry_claims.is_empty() {
         return None;
     }
-    let preds = build_predecessor_map(function);
-    let consts = collect_integer_constants(function);
 
     // Entry block must jump directly to `header` with empty cleanup actions and pure ops only.
     let entry_block = function.block(function.entry)?;
@@ -128,6 +140,7 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     }
 
     // Header must have exactly 2 predecessors: entry and body.
+    let preds = build_predecessor_map(function)?;
     let header_preds = preds.get(header_id)?;
     if header_preds.len() != 2 {
         return None;
@@ -148,6 +161,7 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     }
 
     // Check header ops: pure + IntegerLessThan { left: iv_header, right: bound_header }.
+    let consts = collect_integer_constants(function);
     let mut iv_header = None;
     let mut bound_header = None;
     for operation in &header.operations[..header.operations.len() - 1] {
@@ -181,7 +195,7 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
         let target_blk = function.block(when_true.target)?;
         if preds
             .get(&target_blk.block)
-            .is_some_and(|predecessors| predecessors == &[*header_id])
+            .is_some_and(|predecessors| predecessors == [*header_id])
             && let Some(AbstractOperation::Jump {
                 target: next_target,
                 bindings,
@@ -521,8 +535,8 @@ fn find_fusable_tail_chain(
             )
     });
     candidates.nth(1)?;
-    let (reachable, address_taken) =
-        collect_reachable_and_address_taken(functions, entry, exposed_machines)?;
+    let calls = Calls::collect(functions, exposed_machines)?;
+    let reachable = calls.reachable(entry, exposed_machines);
     let noop_machines: FlatSet<MachineId> = functions
         .iter()
         .filter(|function| is_noop_return_unit_machine(function))
@@ -544,15 +558,11 @@ fn find_fusable_tail_chain(
     // Only loop producers need a proof. Include calls from dormant functions,
     // just as for the original whole-module check. None means no caller.
     let mut zero_starts = vec![None; functions.len()];
-    for caller in functions {
+    for (caller, range) in &calls.callers {
         let constants = std::cell::LazyCell::new(|| collect_integer_constants(caller));
-        for invocation in caller
-            .operations()
-            .filter_map(AbstractOperation::module_invocation)
-        {
-            if let Some((position, producer)) = loops.get(&invocation.callee) {
-                let starts_at_zero = invocation
-                    .arguments
+        for &(callee, arguments) in &calls.edges[range.clone()] {
+            if let Some((position, producer)) = loops.get(&callee) {
+                let starts_at_zero = arguments
                     .get(producer.iv_param_idx)
                     .is_some_and(|&argument| is_zero_const(&constants, argument));
                 *zero_starts[*position].get_or_insert(true) &= starts_at_zero;
@@ -561,7 +571,7 @@ fn find_fusable_tail_chain(
     }
 
     for (&m1, (f1_idx, l1)) in &loops {
-        if m1 == entry || address_taken.contains(m1) {
+        if m1 == entry || calls.address_taken.contains(m1) {
             continue;
         }
         let MachineLoopExit::TailCall {
@@ -821,7 +831,7 @@ fn find_fusable_tail_chain(
                     AccessKind::Write => {
                         live_forwarded.remove(&access.root_place);
                     }
-                    _ => {}
+                    AccessKind::Read => {}
                 }
             }
         }
@@ -881,11 +891,11 @@ fn find_fusable_tail_chain(
             }
             let new_op_id = OperationId::new(next_op)?;
             next_op += 1;
-            set_operation_id(&mut cloned, new_op_id);
+            set_operation_id(&mut cloned, new_op_id)?;
             if let Some(old_def) = defined_scalar_value(&cloned) {
                 let new_val = ValueId::new(next_val)?;
                 next_val += 1;
-                set_defined_scalar_value(&mut cloned, new_val);
+                set_defined_scalar_value(&mut cloned, new_val)?;
                 val_map.insert(old_def, new_val);
             }
             cloned_b2_ops.push(cloned);
@@ -954,7 +964,7 @@ fn max_operation_id(function: &AbstractFunction) -> u64 {
         .unwrap_or(0)
 }
 
-fn set_operation_id(operation: &mut AbstractOperation, id: OperationId) {
+fn set_operation_id(operation: &mut AbstractOperation, id: OperationId) -> Option<()> {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "only called on is_allowed_body_op operations cloned during tail-chained loop fusion"
@@ -984,11 +994,12 @@ fn set_operation_id(operation: &mut AbstractOperation, id: OperationId) {
         | AbstractOperation::IntegerBitwiseXor { psi_operation, .. }
         | AbstractOperation::IntegerShift { psi_operation, .. }
         | AbstractOperation::IntegerArithmetic { psi_operation, .. } => *psi_operation = id,
-        _ => {}
+        _ => return None,
     }
+    Some(())
 }
 
-fn set_defined_scalar_value(operation: &mut AbstractOperation, new_val: ValueId) {
+fn set_defined_scalar_value(operation: &mut AbstractOperation, new_val: ValueId) -> Option<()> {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "only called on is_allowed_body_op operations cloned during tail-chained loop fusion"
@@ -1015,6 +1026,7 @@ fn set_defined_scalar_value(operation: &mut AbstractOperation, new_val: ValueId)
         | AbstractOperation::ByteSequenceRead { result, .. }
         | AbstractOperation::ElementViewRead { result, .. }
         | AbstractOperation::PrimitiveScalarRead { result, .. } => result.value = new_val,
-        _ => {}
+        _ => return None,
     }
+    Some(())
 }
