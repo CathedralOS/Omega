@@ -3757,6 +3757,6 @@ machine continue_work_span(
                 stack,
                 resolved
             ),
-        _ -> {}
+        _ -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, item.scope_symbol, 0u32)
     }
 }
