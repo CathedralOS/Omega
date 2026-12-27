@@ -785,15 +785,10 @@ machine direct_field(
                             _ ->
                                 match |types|::array_length(@typed.pool, ty) {
                                     |types|::FixedArrayLength::Literal { value } ->
-                                        zero_byte_fields(tables, resolved, typed, constraints, value) && supported(
-                                            tables,
-                                            resolved,
-                                            typed,
-                                            base,
-                                            ty,
-                                            context,
-                                            depth - 1
-                                        ),
+                                        match zero_byte_fields(tables, resolved, typed, constraints, value) {
+                                            false -> false,
+                                            true -> supported(tables, resolved, typed, base, ty, context, depth - 1)
+                                        },
                                     _ -> false
                                 }
                         }
@@ -867,7 +862,10 @@ machine direct_field(
                         false -> false,
                         true -> {
                             let mask: u8 = |types|::domain_predicates_get(typed, domain - 1).byte_mask;
-                            mask != 0 && (mask & available) == mask && admits(tables, resolved, typed, slot + 1, left - 1, available)
+                            match mask != 0 && (mask & available) == mask {
+                                false -> false,
+                                true -> admits(tables, resolved, typed, slot + 1, left - 1, available)
+                            }
                         }
                     }
                 }
