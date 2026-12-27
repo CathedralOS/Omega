@@ -14,6 +14,9 @@
 #[path = "../../support/project.rs"]
 mod project;
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod packed_interop;
+
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 use std::path::{Path, PathBuf};
