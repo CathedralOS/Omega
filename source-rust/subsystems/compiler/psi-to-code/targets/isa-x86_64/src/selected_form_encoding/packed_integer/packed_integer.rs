@@ -72,6 +72,22 @@ fn resolve_xmm(
         .ok_or(Error::EncodedFormMismatch)
 }
 
+fn vmovdqu_load(destination_xmm: u8, base: u8, disp: i32) -> Insn {
+    Insn::VmovdquLoad {
+        destination_xmm,
+        base,
+        disp,
+    }
+}
+
+fn vmovdqu_store(base: u8, disp: i32, source_xmm: u8) -> Insn {
+    Insn::VmovdquStore {
+        base,
+        disp,
+        source_xmm,
+    }
+}
+
 fn carryless_fold(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 3] {
     [
         Insn::Vpclmulqdq {
@@ -400,8 +416,28 @@ const UNARY_16_16: MemEff = MemEff::PackedUnary16To16BytesV1 {
     source_pointer_operand: 0,
     destination_pointer_operand: 1,
 };
-const XMM0: &[MachineRegister] = &[MachineRegister::X86Xmm(0)];
-const XMM01: &[MachineRegister] = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
+const TERNARY_MEM: MemEff = MemEff::PackedTernary16BytesV1 {
+    a_pointer_operand: 0,
+    b_pointer_operand: 1,
+    c_pointer_operand: 2,
+    destination_pointer_operand: 3,
+};
+
+const XMM0_TO_6: &[MachineRegister] = &[
+    MachineRegister::X86Xmm(0),
+    MachineRegister::X86Xmm(1),
+    MachineRegister::X86Xmm(2),
+    MachineRegister::X86Xmm(3),
+    MachineRegister::X86Xmm(4),
+    MachineRegister::X86Xmm(5),
+    MachineRegister::X86Xmm(6),
+];
+const XMM0_TO_5: &[MachineRegister] = XMM0_TO_6.split_at(6).0;
+const XMM0_TO_4: &[MachineRegister] = XMM0_TO_6.split_at(5).0;
+const XMM0_TO_3: &[MachineRegister] = XMM0_TO_6.split_at(4).0;
+const XMM0_TO_2: &[MachineRegister] = XMM0_TO_6.split_at(3).0;
+const XMM01: &[MachineRegister] = XMM0_TO_6.split_at(2).0;
+const XMM0: &[MachineRegister] = XMM0_TO_6.split_at(1).0;
 
 use super::request_validation::byte_loop_registers as loop_regs;
 
@@ -473,17 +509,8 @@ fn spec(
                     },
                 ],
                 operands,
-                &[
-                    MachineRegister::X86Xmm(0),
-                    MachineRegister::X86Xmm(1),
-                    MachineRegister::X86Xmm(2),
-                ],
-                MemEff::PackedTernary16BytesV1 {
-                    a_pointer_operand: 0,
-                    b_pointer_operand: 1,
-                    c_pointer_operand: 2,
-                    destination_pointer_operand: 3,
-                },
+                XMM0_TO_2,
+                TERNARY_MEM,
             ))
         }
         Kind::PackedClmulStepU64x2 => {
@@ -495,34 +522,10 @@ fn spec(
                 3,
             )?;
             let mut instructions = Vec::with_capacity(6);
-            instructions.extend([
-                Insn::VmovdquLoad {
-                    destination_xmm: 0,
-                    base: left,
-                    disp: 0,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: 1,
-                    base: right,
-                    disp: 0,
-                },
-            ]);
+            instructions.extend([vmovdqu_load(0, left, 0), vmovdqu_load(1, right, 0)]);
             instructions.extend(carryless_fold(0, 1, 2, 0));
-            instructions.push(Insn::VmovdquStore {
-                base: destination,
-                disp: 0,
-                source_xmm: 2,
-            });
-            Ok(mem_spec(
-                instructions,
-                operands,
-                &[
-                    MachineRegister::X86Xmm(0),
-                    MachineRegister::X86Xmm(1),
-                    MachineRegister::X86Xmm(2),
-                ],
-                BINARY_MEM,
-            ))
+            instructions.push(vmovdqu_store(destination, 0, 2));
+            Ok(mem_spec(instructions, operands, XMM0_TO_2, BINARY_MEM))
         }
         Kind::PackedWidenI16x4ToI32x4
         | Kind::PackedWidenLowI16x8ToI32x4
@@ -544,16 +547,8 @@ fn spec(
             )?;
             Ok(mem_spec(
                 vec![
-                    Insn::VmovdquLoad {
-                        destination_xmm: 0,
-                        base: left,
-                        disp: 0,
-                    },
-                    Insn::VmovdquLoad {
-                        destination_xmm: 1,
-                        base: right,
-                        disp: 0,
-                    },
+                    vmovdqu_load(0, left, 0),
+                    vmovdqu_load(1, right, 0),
                     // XMM2 starts as a copy of the left input so it can hold twice the minimum.
                     Insn::Vpxor {
                         destination_xmm: 2,
@@ -585,18 +580,10 @@ fn spec(
                         left_xmm: 0,
                         right_xmm: 2,
                     },
-                    Insn::VmovdquStore {
-                        base: destination,
-                        disp: 0,
-                        source_xmm: 0,
-                    },
+                    vmovdqu_store(destination, 0, 0),
                 ],
                 operands,
-                &[
-                    MachineRegister::X86Xmm(0),
-                    MachineRegister::X86Xmm(1),
-                    MachineRegister::X86Xmm(2),
-                ],
+                XMM0_TO_2,
                 BINARY_MEM,
             ))
         }
@@ -613,16 +600,8 @@ fn spec(
             // input pair that can produce `0x8000`. Flip `0x8000` to `0x7FFF` (+32767).
             Ok(mem_spec(
                 vec![
-                    Insn::VmovdquLoad {
-                        destination_xmm: 0,
-                        base: left,
-                        disp: 0,
-                    },
-                    Insn::VmovdquLoad {
-                        destination_xmm: 1,
-                        base: right,
-                        disp: 0,
-                    },
+                    vmovdqu_load(0, left, 0),
+                    vmovdqu_load(1, right, 0),
                     Insn::Vpmulhrsw {
                         destination_xmm: 0,
                         left_xmm: 0,
@@ -648,29 +627,14 @@ fn spec(
                         left_xmm: 0,
                         right_xmm: 2,
                     },
-                    Insn::VmovdquStore {
-                        base: destination,
-                        disp: 0,
-                        source_xmm: 0,
-                    },
+                    vmovdqu_store(destination, 0, 0),
                 ],
                 operands,
-                &[
-                    MachineRegister::X86Xmm(0),
-                    MachineRegister::X86Xmm(1),
-                    MachineRegister::X86Xmm(2),
-                ],
+                XMM0_TO_2,
                 BINARY_MEM,
             ))
         }
         Kind::PackedUdotU8x16ToU32x4 | Kind::PackedUdotU8x16ToU32x4Reg => {
-            const CLOBBERS: &[MachineRegister] = &[
-                MachineRegister::X86Xmm(0),
-                MachineRegister::X86Xmm(1),
-                MachineRegister::X86Xmm(2),
-                MachineRegister::X86Xmm(3),
-                MachineRegister::X86Xmm(4),
-            ];
             if kind == Kind::PackedUdotU8x16ToU32x4 {
                 let [left, right, destination] = loop_regs::<3>(
                     physical,
@@ -680,25 +644,10 @@ fn spec(
                     3,
                 )?;
                 let mut ops = Vec::with_capacity(12);
-                ops.extend([
-                    Insn::VmovdquLoad {
-                        destination_xmm: 3,
-                        base: left,
-                        disp: 0,
-                    },
-                    Insn::VmovdquLoad {
-                        destination_xmm: 4,
-                        base: right,
-                        disp: 0,
-                    },
-                ]);
+                ops.extend([vmovdqu_load(3, left, 0), vmovdqu_load(4, right, 0)]);
                 ops.extend(unsigned_dot(3, 4, 0, [0, 1, 2]));
-                ops.push(Insn::VmovdquStore {
-                    source_xmm: 0,
-                    base: destination,
-                    disp: 0,
-                });
-                return Ok(mem_spec(ops, operands, CLOBBERS, BINARY_MEM));
+                ops.push(vmovdqu_store(destination, 0, 0));
+                return Ok(mem_spec(ops, operands, XMM0_TO_4, BINARY_MEM));
             }
             check_alt(physical, alternative, Family::PackedUdotU8x16ToU32x4Reg)?;
             let &[left, right, destination] = operands else {
@@ -721,7 +670,7 @@ fn spec(
                 operands,
                 2,
             );
-            spec.clobbers = CLOBBERS;
+            spec.clobbers = XMM0_TO_4;
             Ok(spec)
         }
         Kind::PackedUdotAddU8x16ToU32x4
@@ -730,14 +679,6 @@ fn spec(
         | Kind::PackedUdotAddU8x16ToU32x4Reg
         | Kind::PackedSdotAddI8x16ToI32x4Reg
         | Kind::PackedUsdotAddU8I8x16ToI32x4Reg => {
-            const CLOBBERS: &[MachineRegister] = &[
-                MachineRegister::X86Xmm(0),
-                MachineRegister::X86Xmm(1),
-                MachineRegister::X86Xmm(2),
-                MachineRegister::X86Xmm(3),
-                MachineRegister::X86Xmm(4),
-                MachineRegister::X86Xmm(5),
-            ];
             let signed = matches!(
                 kind,
                 Kind::PackedSdotAddI8x16ToI32x4 | Kind::PackedSdotAddI8x16ToI32x4Reg
@@ -968,35 +909,13 @@ fn spec(
                     loop_regs::<4>(physical, alternative, family, operands, 4)?;
                 let mut ops = Vec::with_capacity(21);
                 ops.extend([
-                    Insn::VmovdquLoad {
-                        destination_xmm: 3,
-                        base: first,
-                        disp: 0,
-                    },
-                    Insn::VmovdquLoad {
-                        destination_xmm: 4,
-                        base: second,
-                        disp: 0,
-                    },
-                    Insn::VmovdquLoad {
-                        destination_xmm: 5,
-                        base: accumulator,
-                        disp: 0,
-                    },
+                    vmovdqu_load(3, first, 0),
+                    vmovdqu_load(4, second, 0),
+                    vmovdqu_load(5, accumulator, 0),
                 ]);
                 emit_dot_add(&mut ops, 3, 4, 5, 0, [0, 1, 2]);
-                ops.push(Insn::VmovdquStore {
-                    source_xmm: 0,
-                    base: destination,
-                    disp: 0,
-                });
-                const TERNARY_MEM: MemEff = MemEff::PackedTernary16BytesV1 {
-                    a_pointer_operand: 0,
-                    b_pointer_operand: 1,
-                    c_pointer_operand: 2,
-                    destination_pointer_operand: 3,
-                };
-                return Ok(mem_spec(ops, operands, CLOBBERS, TERNARY_MEM));
+                ops.push(vmovdqu_store(destination, 0, 0));
+                return Ok(mem_spec(ops, operands, XMM0_TO_5, TERNARY_MEM));
             }
             let family = if mixed {
                 Family::PackedUsdotAddU8I8x16ToI32x4Reg
@@ -1025,47 +944,27 @@ fn spec(
             let mut ops = Vec::with_capacity(17);
             emit_dot_add(&mut ops, first, second, accumulator, destination, scratch);
             let mut spec = pure_spec(ops, operands, 3);
-            spec.clobbers = CLOBBERS;
+            spec.clobbers = XMM0_TO_5;
             Ok(spec)
         }
         Kind::PackedTblU8x16 => {
             let [table, indices, destination] =
                 loop_regs::<3>(physical, alternative, Family::PackedTblU8x16, operands, 3)?;
             let mut instructions = Vec::with_capacity(10);
-            instructions.push(Insn::VmovdquLoad {
-                destination_xmm: 1,
-                base: indices,
-                disp: 0,
-            });
+            instructions.push(vmovdqu_load(1, indices, 0));
             instructions.extend(table_selectors(0, 1));
             instructions.extend([
-                Insn::VmovdquLoad {
-                    destination_xmm: 1,
-                    base: table,
-                    disp: 0,
-                },
+                vmovdqu_load(1, table, 0),
                 Insn::Vpshufb {
                     destination_xmm: 0,
                     left_xmm: 1,
                     right_xmm: 0,
                 },
-                Insn::VmovdquStore {
-                    base: destination,
-                    disp: 0,
-                    source_xmm: 0,
-                },
+                vmovdqu_store(destination, 0, 0),
             ]);
             Ok(mem_spec(instructions, operands, XMM01, BINARY_MEM))
         }
         Kind::PackedTableLookup2U8x16 => {
-            const CLOBBERS: &[MachineRegister] = &[
-                MachineRegister::X86Xmm(0),
-                MachineRegister::X86Xmm(1),
-                MachineRegister::X86Xmm(2),
-                MachineRegister::X86Xmm(3),
-                MachineRegister::X86Xmm(4),
-                MachineRegister::X86Xmm(5),
-            ];
             let [t0_ptr, t1_ptr, idx_ptr, dst_ptr] = loop_regs::<4>(
                 physical,
                 alternative,
@@ -1075,52 +974,15 @@ fn spec(
             )?;
             let mut instructions = Vec::with_capacity(25);
             instructions.extend([
-                Insn::VmovdquLoad {
-                    destination_xmm: 0,
-                    base: t0_ptr,
-                    disp: 0,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: 1,
-                    base: t1_ptr,
-                    disp: 0,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: 2,
-                    base: idx_ptr,
-                    disp: 0,
-                },
+                vmovdqu_load(0, t0_ptr, 0),
+                vmovdqu_load(1, t1_ptr, 0),
+                vmovdqu_load(2, idx_ptr, 0),
             ]);
             append_table_lookup_2_u8x16(&mut instructions, 0, 1, 2, 0, [3, 4, 5]);
-            instructions.push(Insn::VmovdquStore {
-                base: dst_ptr,
-                disp: 0,
-                source_xmm: 0,
-            });
-            Ok(mem_spec(
-                instructions,
-                operands,
-                CLOBBERS,
-                selected_instructions::MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
-                    a_pointer_operand: 0,
-                    b_pointer_operand: 1,
-                    c_pointer_operand: 2,
-                    destination_pointer_operand: 3,
-                },
-            ))
+            instructions.push(vmovdqu_store(dst_ptr, 0, 0));
+            Ok(mem_spec(instructions, operands, XMM0_TO_5, TERNARY_MEM))
         }
         Kind::PackedBitSelectF32x4 => {
-            const XMM012: &[MachineRegister] = &[
-                MachineRegister::X86Xmm(0),
-                MachineRegister::X86Xmm(1),
-                MachineRegister::X86Xmm(2),
-            ];
-            const TERNARY_MEM: MemEff = MemEff::PackedTernary16BytesV1 {
-                a_pointer_operand: 0,
-                b_pointer_operand: 1,
-                c_pointer_operand: 2,
-                destination_pointer_operand: 3,
-            };
             let [mask, when_true, when_false, destination] = loop_regs::<4>(
                 physical,
                 alternative,
@@ -1130,21 +992,9 @@ fn spec(
             )?;
             Ok(mem_spec(
                 vec![
-                    Insn::VmovdquLoad {
-                        destination_xmm: 0,
-                        base: mask,
-                        disp: 0,
-                    },
-                    Insn::VmovdquLoad {
-                        destination_xmm: 1,
-                        base: when_true,
-                        disp: 0,
-                    },
-                    Insn::VmovdquLoad {
-                        destination_xmm: 2,
-                        base: when_false,
-                        disp: 0,
-                    },
+                    vmovdqu_load(0, mask, 0),
+                    vmovdqu_load(1, when_true, 0),
+                    vmovdqu_load(2, when_false, 0),
                     Insn::Vpand {
                         destination_xmm: 1,
                         left_xmm: 0,
@@ -1160,29 +1010,14 @@ fn spec(
                         left_xmm: 1,
                         right_xmm: 2,
                     },
-                    Insn::VmovdquStore {
-                        base: destination,
-                        disp: 0,
-                        source_xmm: 0,
-                    },
+                    vmovdqu_store(destination, 0, 0),
                 ],
                 operands,
-                XMM012,
+                XMM0_TO_2,
                 TERNARY_MEM,
             ))
         }
         Kind::PackedFmaF32x4 | Kind::PackedFmaF64x2 => {
-            const XMM012: &[MachineRegister] = &[
-                MachineRegister::X86Xmm(0),
-                MachineRegister::X86Xmm(1),
-                MachineRegister::X86Xmm(2),
-            ];
-            const TERNARY_MEM: MemEff = MemEff::PackedTernary16BytesV1 {
-                a_pointer_operand: 0,
-                b_pointer_operand: 1,
-                c_pointer_operand: 2,
-                destination_pointer_operand: 3,
-            };
             let is_f64 = matches!(kind, Kind::PackedFmaF64x2);
             let family = if is_f64 {
                 Family::PackedFmaF64x2
@@ -1206,30 +1041,14 @@ fn spec(
             };
             Ok(mem_spec(
                 vec![
-                    Insn::VmovdquLoad {
-                        destination_xmm: 0,
-                        base: third,
-                        disp: 0,
-                    },
-                    Insn::VmovdquLoad {
-                        destination_xmm: 1,
-                        base: first,
-                        disp: 0,
-                    },
-                    Insn::VmovdquLoad {
-                        destination_xmm: 2,
-                        base: second,
-                        disp: 0,
-                    },
+                    vmovdqu_load(0, third, 0),
+                    vmovdqu_load(1, first, 0),
+                    vmovdqu_load(2, second, 0),
                     fma_instruction,
-                    Insn::VmovdquStore {
-                        base: destination,
-                        disp: 0,
-                        source_xmm: 0,
-                    },
+                    vmovdqu_store(destination, 0, 0),
                 ],
                 operands,
-                XMM012,
+                XMM0_TO_2,
                 TERNARY_MEM,
             ))
         }
@@ -1243,24 +1062,9 @@ fn spec(
                 3,
             )?;
             let mut insns = Vec::with_capacity(5);
-            insns.extend([
-                Insn::VmovdquLoad {
-                    destination_xmm: 0,
-                    base: left,
-                    disp: 0,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: 1,
-                    base: right,
-                    disp: 0,
-                },
-            ]);
+            insns.extend([vmovdqu_load(0, left, 0), vmovdqu_load(1, right, 0)]);
             push_fast_shuffle(&mut insns, pattern, 0, 0, 1);
-            insns.push(Insn::VmovdquStore {
-                base: destination,
-                disp: 0,
-                source_xmm: 0,
-            });
+            insns.push(vmovdqu_store(destination, 0, 0));
             Ok(mem_spec(insns, operands, XMM01, BINARY_MEM))
         }
         Kind::PackedShuffleGeneralI16x8 { lanes } => {
@@ -1275,16 +1079,8 @@ fn spec(
                 3,
             )?;
             let mut insns = Vec::with_capacity(19);
-            insns.push(Insn::VmovdquLoad {
-                destination_xmm: 0,
-                base: left,
-                disp: 0,
-            });
-            insns.push(Insn::VmovdquLoad {
-                destination_xmm: 1,
-                base: right,
-                disp: 0,
-            });
+            insns.push(vmovdqu_load(0, left, 0));
+            insns.push(vmovdqu_load(1, right, 0));
             for (dst_lane, &src_lane) in lanes.iter().enumerate() {
                 insns.push(Insn::Vpextrw {
                     destination_gpr: scratch,
@@ -1298,22 +1094,14 @@ fn spec(
                     lane: dst_lane as u8,
                 });
             }
-            insns.push(Insn::VmovdquStore {
-                base: destination,
-                disp: 0,
-                source_xmm: 2,
-            });
+            insns.push(vmovdqu_store(destination, 0, 2));
             Ok(PackedSpec {
                 instructions: insns,
                 reads: operands[..3].to_vec(),
                 writes: vec![operands[3]],
                 ext_reads: vec![0, 1, 2],
                 ext_writes: vec![3],
-                clobbers: &[
-                    MachineRegister::X86Xmm(0),
-                    MachineRegister::X86Xmm(1),
-                    MachineRegister::X86Xmm(2),
-                ],
+                clobbers: XMM0_TO_2,
                 memory: BINARY_MEM,
                 trap: Trap::MayArchitecturalFaultV1,
             })
@@ -1328,21 +1116,13 @@ fn spec(
             )?;
             Ok(mem_spec(
                 vec![
-                    Insn::VmovdquLoad {
-                        destination_xmm: 0,
-                        base: source,
-                        disp: 0,
-                    },
+                    vmovdqu_load(0, source, 0),
                     Insn::Vpshufd {
                         destination_xmm: 0,
                         source_xmm: 0,
                         control,
                     },
-                    Insn::VmovdquStore {
-                        base: destination,
-                        disp: 0,
-                        source_xmm: 0,
-                    },
+                    vmovdqu_store(destination, 0, 0),
                 ],
                 operands,
                 XMM0,
@@ -1363,22 +1143,10 @@ fn finish_binary_mem_op(
     let [left, right, destination] = loop_regs::<3>(physical, alternative, family, operands, 3)?;
     Ok(mem_spec(
         vec![
-            Insn::VmovdquLoad {
-                destination_xmm: 0,
-                base: left,
-                disp: 0,
-            },
-            Insn::VmovdquLoad {
-                destination_xmm: 1,
-                base: right,
-                disp: 0,
-            },
+            vmovdqu_load(0, left, 0),
+            vmovdqu_load(1, right, 0),
             instruction,
-            Insn::VmovdquStore {
-                base: destination,
-                disp: 0,
-                source_xmm: 0,
-            },
+            vmovdqu_store(destination, 0, 0),
         ],
         operands,
         XMM01,
@@ -1618,9 +1386,9 @@ fn try_shift_mem_op(
                     loop_regs::<2>(physical, alternative, family, operands, 2)?;
                 Ok(mem_spec(
                     vec![
-                        Insn::VmovdquLoad { destination_xmm: 0, base: source, disp: 0 },
+                        vmovdqu_load(0, source, 0),
                         shift_instruction,
-                        Insn::VmovdquStore { base: destination, disp: 0, source_xmm: 0 },
+                        vmovdqu_store(destination, 0, 0),
                     ],
                     operands,
                     XMM0,
@@ -1659,12 +1427,6 @@ fn try_unary_mem_op(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Option<Result<PackedSpec, Error>> {
-    const XMM0_TO_3: &[MachineRegister] = &[
-        MachineRegister::X86Xmm(0),
-        MachineRegister::X86Xmm(1),
-        MachineRegister::X86Xmm(2),
-        MachineRegister::X86Xmm(3),
-    ];
     const UNARY_8_16: MemEff = MemEff::PackedUnary8To16BytesV1 {
         source_pointer_operand: 0,
         destination_pointer_operand: 1,
@@ -1711,16 +1473,8 @@ fn try_unary_mem_op(
     };
     Some((|| {
         let [source, destination] = loop_regs::<2>(physical, alternative, family, operands, 2)?;
-        let load_dqu = Insn::VmovdquLoad {
-            destination_xmm: 0,
-            base: source,
-            disp: 0,
-        };
-        let store_dqu = Insn::VmovdquStore {
-            base: destination,
-            disp: 0,
-            source_xmm: 0,
-        };
+        let load_dqu = vmovdqu_load(0, source, 0);
+        let store_dqu = vmovdqu_store(destination, 0, 0);
         let instructions = match body {
             UnaryMemBody::Single(middle) => vec![load_dqu, middle, store_dqu],
             UnaryMemBody::NegFloat32 => vec![
@@ -1746,11 +1500,7 @@ fn try_unary_mem_op(
                 let mut sequence = Vec::with_capacity(8);
                 sequence.push(load_dqu);
                 sequence.extend(width_changes::saturating_f32x4_to_i32x4_insns(1));
-                sequence.push(Insn::VmovdquStore {
-                    base: destination,
-                    disp: 0,
-                    source_xmm: 1,
-                });
+                sequence.push(vmovdqu_store(destination, 0, 1));
                 sequence
             }
             UnaryMemBody::WidenUnsignedBytes { quad } => vec![
@@ -1841,11 +1591,7 @@ fn try_movemask_mem_op(
             loop_regs::<3>(physical, alternative, family, operands, 2)?;
         Ok(PackedSpec {
             instructions: vec![
-                Insn::VmovdquLoad {
-                    destination_xmm: 0,
-                    base: source,
-                    disp: 0,
-                },
+                vmovdqu_load(0, source, 0),
                 make_instruction(scratch),
                 Insn::StoreDwordFromGpr {
                     base: destination,
@@ -2081,17 +1827,9 @@ fn encode_vector_transfer(
             return Err(Error::EncodedFormMismatch);
         }
         let instruction = if is_load {
-            Insn::VmovdquLoad {
-                destination_xmm: vector,
-                base,
-                disp: byte_offset,
-            }
+            vmovdqu_load(vector, base, byte_offset)
         } else {
-            Insn::VmovdquStore {
-                source_xmm: vector,
-                base,
-                disp: byte_offset,
-            }
+            vmovdqu_store(base, byte_offset, vector)
         };
         instruction
             .encode(&mut bytes)

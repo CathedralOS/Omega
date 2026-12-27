@@ -1249,14 +1249,13 @@ pub(super) fn lower_width_and_layout_forms(
                             slots: std::sync::Arc::from(parameters),
                             statements: std::sync::Arc::from([Statement::Arm {
                                 guard: ArmGuard::Always,
-                                target: Target::Value(crate::body::Expression {
-                                    call_context: None,
-                                    kind: crate::body::ExpressionKind::Slot(param_pos),
-                                    result: Some(u64_value_type),
-                                    source: SourceOrigin::Authored(
+                                target: Target::Value(crate::body::Expression::new(
+                                    crate::body::ExpressionKind::Slot(param_pos),
+                                    Some(u64_value_type),
+                                    SourceOrigin::Authored(
                                         input.syntax.expressions.source_span(expr),
                                     ),
-                                }),
+                                )),
                                 source: SourceOrigin::Authored(machine_def.name.source_span()),
                             }]),
                             has_selected_call: false,
@@ -1402,22 +1401,12 @@ pub(super) fn lower_width_and_layout_forms(
                         slots: std::sync::Arc::from(parameters),
                         statements: std::sync::Arc::from([Statement::Arm {
                             guard: ArmGuard::Always,
-                            target: Target::Value(crate::body::Expression {
-                                call_context: None,
-                                kind: crate::body::ExpressionKind::Establish {
-                                    operand: std::sync::Arc::new(crate::body::Expression {
-                                        call_context: None,
-                                        kind: crate::body::ExpressionKind::Slot(0),
-                                        result: Some(u64_value_type),
-                                        source,
-                                    }),
+                            target: Target::Value(crate::body::Expression::new(crate::body::ExpressionKind::Establish {
+                                    operand: std::sync::Arc::new(crate::body::Expression::new(crate::body::ExpressionKind::Slot(0), Some(u64_value_type), source)),
                                     clauses: std::sync::Arc::from(clauses),
                                     const_values: std::sync::Arc::from([]),
                                     stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(stated.into_boxed_str()),
-                                },
-                                result: Some(u64_value_type),
-                                source,
-                            }),
+                                }, Some(u64_value_type), source)),
                             source,
                         }]),
                         has_selected_call: false,

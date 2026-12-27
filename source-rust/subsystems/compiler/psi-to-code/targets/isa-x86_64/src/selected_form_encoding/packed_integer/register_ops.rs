@@ -1,11 +1,10 @@
 // Encodes 128-bit register-to-register XMM arithmetic, bitwise, comparison,
 // reduction, lane-shift, FMA, and baseline SSE selected forms.
 
-use calling_conventions::MachineRegister;
 use selected_instructions::instructions::{SseIntegerOp, SseUnaryOp};
 
 use super::{
-    Error, Insn, Kind, MachineAlternativeKey, MemEff, PackedSpec, RegisterViewId,
+    Error, Insn, Kind, MachineAlternativeKey, PackedSpec, RegisterViewId,
     ValidatedPhysicalRegisterModel,
 };
 
@@ -14,13 +13,6 @@ mod gpr_and_arithmetic;
 mod reductions;
 mod sse_and_shifts;
 mod widen_and_shuffles;
-
-const BINARY_MEM: MemEff = MemEff::PackedBinary16BytesV1 {
-    left_pointer_operand: 0,
-    right_pointer_operand: 1,
-    destination_pointer_operand: 2,
-};
-const XMM01: &[MachineRegister] = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
 
 pub(super) fn spec(
     physical: &ValidatedPhysicalRegisterModel,

@@ -169,11 +169,10 @@ pub(super) fn lower_integer_math_comparison(
         BinaryOperator::LessOrEqual => Ok(Proposition::IntegerMathLessOrEqual(left, right)),
         BinaryOperator::Greater => Ok(Proposition::IntegerMathLessThan(right, left)),
         BinaryOperator::GreaterOrEqual => Ok(Proposition::IntegerMathLessOrEqual(right, left)),
-        _ => Err(refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Expression("unsupported mathematical integer comparison"),
-        )),
+        _ => Err(
+            Unserved::Expression("unsupported mathematical integer comparison")
+                .at_machine(machine_id),
+        ),
     }
 }
 
@@ -357,27 +356,16 @@ pub(super) fn lower_rational_math_term(
                 .expression_slot(expr_handle)
                 .and_then(|slot| context.typed.exact_decimal(slot))
                 .ok_or_else(|| {
-                    refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression(
-                            "unsupported float literal in mathematical rational term",
-                        ),
-                    )
+                    Unserved::Expression("unsupported float literal in mathematical rational term")
+                        .at_machine(scope.machine_id)
                 })?;
             let numerator = big_int_to_math_term(numerator).ok_or_else(|| {
-                refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("mathematical rational numerator exceeds 128 bits"),
-                )
+                Unserved::Expression("mathematical rational numerator exceeds 128 bits")
+                    .at_machine(scope.machine_id)
             })?;
             let denominator = big_int_to_math_term(denominator).ok_or_else(|| {
-                refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("mathematical rational denominator exceeds 128 bits"),
-                )
+                Unserved::Expression("mathematical rational denominator exceeds 128 bits")
+                    .at_machine(scope.machine_id)
             })?;
             Ok(RationalMathTerm {
                 numerator,
@@ -443,11 +431,10 @@ pub(super) fn lower_rational_math_term(
                     if let Some(divisor_value) = eval_closed_math_int(&right.numerator)
                         && divisor_value.is_zero()
                     {
-                        return Err(refuse(
-                            scope.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression("division by zero in mathematical division"),
-                        ));
+                        return Err(Unserved::Expression(
+                            "division by zero in mathematical division",
+                        )
+                        .at_machine(scope.machine_id));
                     }
                     left.nonzero_obligations.push(right.numerator.clone());
                     let numerator = multiply_math_terms(left.numerator, right.denominator);
@@ -468,13 +455,10 @@ pub(super) fn lower_rational_math_term(
                         && !(pure_anonymous_rational_marker(context, scope, bin.right).is_some()
                             && math_term_is_literal_one(&right.denominator));
                     if left_invalid || right_invalid {
-                        return Err(refuse(
-                            scope.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression(
-                                "mathematical rational cannot implicitly narrow to an integer",
-                            ),
-                        ));
+                        return Err(Unserved::Expression(
+                            "mathematical rational cannot implicitly narrow to an integer",
+                        )
+                        .at_machine(scope.machine_id));
                     }
                     Ok(RationalMathTerm {
                         numerator: IntegerMathTerm::Remainder(
@@ -486,11 +470,10 @@ pub(super) fn lower_rational_math_term(
                         nonzero_obligations: left.nonzero_obligations,
                     })
                 }
-                _ => Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("unsupported operator in mathematical rational term"),
-                )),
+                _ => Err(Unserved::Expression(
+                    "unsupported operator in mathematical rational term",
+                )
+                .at_machine(scope.machine_id)),
             }
         }
         ExpressionNode::Call(call) => {
@@ -515,13 +498,10 @@ pub(super) fn lower_rational_math_term(
                     && !(pure_anonymous_rational_marker(context, scope, args[1]).is_some()
                         && math_term_is_literal_one(&divisor.denominator));
                 if dividend_invalid || divisor_invalid {
-                    return Err(refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression(
-                            "mathematical rational cannot implicitly narrow to an integer",
-                        ),
-                    ));
+                    return Err(Unserved::Expression(
+                        "mathematical rational cannot implicitly narrow to an integer",
+                    )
+                    .at_machine(scope.machine_id));
                 }
                 dividend
                     .nonzero_obligations
@@ -603,11 +583,10 @@ pub(super) fn lower_rational_math_comparison(
     {
         if let Some(value) = eval_closed_math_int(&divisor) {
             if value.is_zero() {
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("division by zero in mathematical division"),
-                ));
+                return Err(
+                    Unserved::Expression("division by zero in mathematical division")
+                        .at_machine(machine_id),
+                );
             }
             continue;
         }
@@ -620,13 +599,10 @@ pub(super) fn lower_rational_math_comparison(
                     zero.clone(),
                 )?);
             } else if !scope.collects_clause_calls {
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Expression(
-                        "mathematical division in requires needs a prior nonzero premise",
-                    ),
-                ));
+                return Err(Unserved::Expression(
+                    "mathematical division in requires needs a prior nonzero premise",
+                )
+                .at_machine(machine_id));
             }
             seen_nonzero.push(divisor);
         }
@@ -706,11 +682,10 @@ pub(super) fn lower_integer_math_term(
         if math_term_is_literal_one(&rational.denominator) {
             return Ok(rational.numerator);
         }
-        return Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("mathematical rational cannot implicitly narrow to an integer"),
-        ));
+        return Err(Unserved::Expression(
+            "mathematical rational cannot implicitly narrow to an integer",
+        )
+        .at_machine(scope.machine_id));
     }
     let node = context.syntax.expressions.expression(expr_handle).clone();
     match node {
@@ -722,26 +697,17 @@ pub(super) fn lower_integer_math_term(
                 .expression_handles(call.arguments);
             if selected == Some(IntrinsicDeclaration::Embed) {
                 if args.len() != 1 {
-                    return Err(refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("embed requires exactly one argument"),
-                    ));
+                    return Err(Unserved::Expression("embed requires exactly one argument")
+                        .at_machine(scope.machine_id));
                 }
                 let (scalar_term, scalar_ty) = lower_scalar_term(context, scope, args[0], None)?;
                 if !matches!(scalar_ty, ScalarType::Integer(_)) {
-                    return Err(refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("embed requires an integer operand"),
-                    ));
+                    return Err(Unserved::Expression("embed requires an integer operand")
+                        .at_machine(scope.machine_id));
                 }
                 return IntegerMathTerm::embed(scalar_term).ok_or_else(|| {
-                    refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("embed requires an integer operand"),
-                    )
+                    Unserved::Expression("embed requires an integer operand")
+                        .at_machine(scope.machine_id)
                 });
             }
             if matches!(
@@ -787,37 +753,31 @@ pub(super) fn lower_integer_math_term(
             }
             // Fail closed: runtime integers must cross into unbounded math via `embed(...)`
             // so machine-width semantics are never silently conflated with mathematical integers.
-            Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("unsupported call in mathematical integer term"),
-            ))
+            Err(
+                Unserved::Expression("unsupported call in mathematical integer term")
+                    .at_machine(scope.machine_id),
+            )
         }
         ExpressionNode::Cast(cast_handle) => {
             let cast = context.syntax.expressions.cast(cast_handle);
             if cast.domain != numerics::arithmetic::ArithmeticDomain::Exact {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("unsupported cast in mathematical integer term"),
-                ));
+                return Err(
+                    Unserved::Expression("unsupported cast in mathematical integer term")
+                        .at_machine(scope.machine_id),
+                );
             }
             let Some(target) = math_integer_cast_target(context, cast.target_type) else {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("unsupported cast in mathematical integer term"),
-                ));
+                return Err(
+                    Unserved::Expression("unsupported cast in mathematical integer term")
+                        .at_machine(scope.machine_id),
+                );
             };
             let term = lower_integer_math_term(context, scope, cast.value)?;
             if target == MathIntegerCastTarget::Nat && !is_non_negative_integer_math_term(&term) {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression(
-                        "cast to Nat requires non-negative mathematical integer term",
-                    ),
-                ));
+                return Err(Unserved::Expression(
+                    "cast to Nat requires non-negative mathematical integer term",
+                )
+                .at_machine(scope.machine_id));
             }
             Ok(term)
         }
@@ -842,35 +802,27 @@ pub(super) fn lower_integer_math_term(
             }
             // Fail closed: runtime integers must cross into unbounded math via `embed(...)`
             // so machine-width semantics are never silently conflated with mathematical integers.
-            Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("unsupported expression in mathematical integer term"),
-            ))
+            Err(
+                Unserved::Expression("unsupported expression in mathematical integer term")
+                    .at_machine(scope.machine_id),
+            )
         }
         ExpressionNode::Integer(literal) => {
             if literal.landing().is_some() {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("typed literal in mathematical term requires embed"),
-                ));
+                return Err(Unserved::Expression(
+                    "typed literal in mathematical term requires embed",
+                )
+                .at_machine(scope.machine_id));
             }
             let magnitude = literal.magnitude_u128().ok_or_else(|| {
-                refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("mathematical integer literal exceeds 128 bits"),
-                )
+                Unserved::Expression("mathematical integer literal exceeds 128 bits")
+                    .at_machine(scope.machine_id)
             })?;
             let math_lit =
                 IntegerMathLiteral::new(literal.is_negative() && magnitude != 0, magnitude)
                     .map_err(|_| {
-                        refuse(
-                            scope.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression("invalid mathematical integer literal"),
-                        )
+                        Unserved::Expression("invalid mathematical integer literal")
+                            .at_machine(scope.machine_id)
                     })?;
             Ok(IntegerMathTerm::IntegerLiteral(math_lit))
         }
@@ -888,11 +840,10 @@ pub(super) fn lower_integer_math_term(
                 BinaryOperator::Modulo => {
                     Ok(IntegerMathTerm::Remainder(Box::new(left), Box::new(right)))
                 }
-                _ => Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("unsupported operator in mathematical integer term"),
-                )),
+                _ => Err(
+                    Unserved::Expression("unsupported operator in mathematical integer term")
+                        .at_machine(scope.machine_id),
+                ),
             }
         }
         ExpressionNode::Name { members, .. } => {
@@ -934,17 +885,15 @@ pub(super) fn lower_integer_math_term(
             }
             // Fail closed: runtime integers must cross into unbounded math via `embed(...)`
             // so machine-width semantics are never silently conflated with mathematical integers.
-            Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("runtime value in mathematical term without embed"),
-            ))
+            Err(
+                Unserved::Expression("runtime value in mathematical term without embed")
+                    .at_machine(scope.machine_id),
+            )
         }
-        _ => Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("unsupported expression in mathematical integer term"),
-        )),
+        _ => Err(
+            Unserved::Expression("unsupported expression in mathematical integer term")
+                .at_machine(scope.machine_id),
+        ),
     }
 }
 
@@ -1163,11 +1112,10 @@ pub(super) fn lower_dereferenced_scalar_term(
             return lower_dereferenced_scalar_term(context, &old_scope, args[0]);
         }
     }
-    Err(refuse(
-        scope.machine_id,
-        Construct::Machine,
-        Unserved::Expression("unsupported dereference in contract clause"),
-    ))
+    Err(
+        Unserved::Expression("unsupported dereference in contract clause")
+            .at_machine(scope.machine_id),
+    )
 }
 
 // A dynamic subscript ends the static place prefix. Retain every selector
@@ -1599,7 +1547,7 @@ pub(in super::super) fn callback_subject_record_type(
     position: usize,
     value_type: ValueType,
 ) -> Checked<StructuralTypeId> {
-    let unavailable = |what| refuse(machine_id, Construct::Machine, Unserved::Contract(what));
+    let unavailable = |what| Unserved::Contract(what).at_machine(machine_id);
     match value_type {
         ValueType::Record(record, _, _) => Ok(record),
         ValueType::Scalar(scalar_type, qualification) if sig.borrowed(position).is_some() => {
@@ -1635,13 +1583,7 @@ fn resolve_open_borrowed_clause_projection(
     scope: &ClauseScope<'_>,
     expr_handle: ExpressionHandle,
 ) -> Checked<(PlaceId, Vec<ScalarReadProjection>, ValueType)> {
-    let unavailable = |what| {
-        refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Contract(what),
-        )
-    };
+    let unavailable = |what| Unserved::Contract(what).at_machine(scope.machine_id);
     match context.syntax.expressions.expression(expr_handle) {
         ExpressionNode::Borrow(borrow) => {
             if borrow.access != language_core::ReferenceAccess::Shared {
@@ -1806,13 +1748,7 @@ fn lower_open_callback_result_relation(
     use semantic_vocabulary::{
         ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, ProjectedClauseInput,
     };
-    let unavailable = |what| {
-        refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Contract(what),
-        )
-    };
+    let unavailable = |what| Unserved::Contract(what).at_machine(scope.machine_id);
     if !req_sig.erased.is_empty()
         || req_sig
             .borrowed

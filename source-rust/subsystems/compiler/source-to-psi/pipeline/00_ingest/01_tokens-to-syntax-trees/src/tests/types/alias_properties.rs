@@ -7,25 +7,13 @@
 //! assertion as written; typing compares it with the expansion.
 
 use language_core::Multiplicity;
-use syntax_trees::item::Item;
 
 fn asserted(source: &str) -> Option<Multiplicity> {
     let syntax = crate::tests::parse_source(source);
     syntax
         .root_items()
-        .find_map(|item| match item {
-            Item::TypeAlias(alias) => Some(alias.asserted_multiplicity),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_) => None,
-        })
+        .find_map(crate::tests::as_type_alias)
+        .map(|alias| alias.asserted_multiplicity)
         .expect("one alias")
 }
 

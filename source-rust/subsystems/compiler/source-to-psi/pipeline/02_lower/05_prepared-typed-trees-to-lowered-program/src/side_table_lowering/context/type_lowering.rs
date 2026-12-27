@@ -19,11 +19,10 @@ impl<'a> SideTableContext<'a> {
         spec_type_args: &[u32],
     ) -> Checked<Option<ValueType>> {
         let Some(row) = self.typed.type_pool.row(type_id) else {
-            return Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("unknown type id in TypedSideTable::type_pool"),
-            ));
+            return Err(
+                Unserved::Type("unknown type id in TypedSideTable::type_pool")
+                    .at_machine(machine_id),
+            );
         };
         match row.kind {
             TypeKind::Unit | TypeKind::Never => Ok(None),
@@ -31,11 +30,8 @@ impl<'a> SideTableContext<'a> {
                 .boolean_scalar(type_id)
                 .map(|scalar| Some(ValueType::plain(scalar)))
                 .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("unsupported Boolean storage width in scalar lowering"),
-                    )
+                    Unserved::Type("unsupported Boolean storage width in scalar lowering")
+                        .at_machine(machine_id)
                 }),
             TypeKind::Int => {
                 let scalar = self.integer_type(type_id).ok_or_else(|| {
@@ -44,7 +40,7 @@ impl<'a> SideTableContext<'a> {
                     } else {
                         "unsupported integer carrier in TypePool"
                     };
-                    refuse(machine_id, Construct::Machine, Unserved::Type(message))
+                    Unserved::Type(message).at_machine(machine_id)
                 })?;
                 Ok(Some(ValueType::plain(ScalarType::Integer(scalar))))
             }
@@ -55,11 +51,8 @@ impl<'a> SideTableContext<'a> {
                     _ if row.data_first == 32 => IeeeFloatFormat::Binary32,
                     _ if row.data_first == 64 => IeeeFloatFormat::Binary64,
                     _ => {
-                        return Err(refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("unsupported float format in TypePool"),
-                        ));
+                        return Err(Unserved::Type("unsupported float format in TypePool")
+                            .at_machine(machine_id));
                     }
                 };
                 Ok(Some(ValueType::plain(ScalarType::IeeeFloat(format))))
@@ -73,21 +66,13 @@ impl<'a> SideTableContext<'a> {
             )))),
             TypeKind::ConstInteger => {
                 let carrier_type_id = TypeId::new(row.data_first).ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("missing carrier for ConstInteger"),
-                    )
+                    Unserved::Type("missing carrier for ConstInteger").at_machine(machine_id)
                 })?;
                 self.lower_type(machine_id, carrier_type_id, spec_type_args)
             }
             TypeKind::PolicyInteger => {
                 let carrier_type_id = TypeId::new(row.data_first).ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("missing carrier for PolicyInteger"),
-                    )
+                    Unserved::Type("missing carrier for PolicyInteger").at_machine(machine_id)
                 })?;
                 let base_value = self.lower_type(machine_id, carrier_type_id, spec_type_args)?;
                 let policy = self.policy_for_symbol(row.data_second);
@@ -114,11 +99,7 @@ impl<'a> SideTableContext<'a> {
             TypeKind::Tuple => self.lower_tuple_type(machine_id, type_id, row, spec_type_args),
             TypeKind::Reference => {
                 let inner_type_id = TypeId::new(row.data_first).ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("reference type missing referent"),
-                    )
+                    Unserved::Type("reference type missing referent").at_machine(machine_id)
                 })?;
                 let access = if row.data_second == typed_trees::side_table::REFERENCE_ACCESS_MUTABLE
                 {
@@ -141,11 +122,10 @@ impl<'a> SideTableContext<'a> {
                 self.reference_storage(machine_id, inner_type_id, None, lowered)
             }
             TypeKind::Machine => self.lower_machine_type(machine_id, type_id, spec_type_args),
-            _ => Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("unlowered TypePool kind on side-table path"),
-            )),
+            _ => {
+                Err(Unserved::Type("unlowered TypePool kind on side-table path")
+                    .at_machine(machine_id))
+            }
         }
     }
 
@@ -239,11 +219,7 @@ impl<'a> SideTableContext<'a> {
         {
             return Ok(Some(ValueType::record(witness_id)));
         }
-        Err(refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Type("uninstantiated GenericParam on side-table path"),
-        ))
+        Err(Unserved::Type("uninstantiated GenericParam on side-table path").at_machine(machine_id))
     }
 
     #[inline(never)]
@@ -261,11 +237,9 @@ impl<'a> SideTableContext<'a> {
             )));
         }
         let Some(item_handle) = self.item_for_symbol(row.data_first) else {
-            return Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("data declaration not lowered to RecordType"),
-            ));
+            return Err(
+                Unserved::Type("data declaration not lowered to RecordType").at_machine(machine_id)
+            );
         };
         match self.syntax.items.item(item_handle) {
             Item::Data(definition)
@@ -289,11 +263,10 @@ impl<'a> SideTableContext<'a> {
             }
             Item::TypeAlias(alias) if alias.type_parameters.is_empty() => {
                 if self.expanding_aliases.contains(&row.data_first) {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("recursive type alias cannot be lowered on side-table path"),
-                    ));
+                    return Err(Unserved::Type(
+                        "recursive type alias cannot be lowered on side-table path",
+                    )
+                    .at_machine(machine_id));
                 }
                 let target_ref = if alias.expansion.is_valid() {
                     alias.expansion
@@ -301,11 +274,7 @@ impl<'a> SideTableContext<'a> {
                     alias.authored_expansion
                 };
                 let target_ty = self.type_reference_type(target_ref).ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("type alias expansion missing TypeId"),
-                    )
+                    Unserved::Type("type alias expansion missing TypeId").at_machine(machine_id)
                 })?;
                 self.expanding_aliases.push(row.data_first);
                 let result = self.lower_type_for_reference(machine_id, target_ref, target_ty, &[]);
@@ -327,11 +296,10 @@ impl<'a> SideTableContext<'a> {
                     Regions::NONE,
                 )))
             }
-            _ => Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("data declaration not lowered to RecordType"),
-            )),
+            _ => {
+                Err(Unserved::Type("data declaration not lowered to RecordType")
+                    .at_machine(machine_id))
+            }
         }
     }
 
@@ -396,11 +364,10 @@ impl<'a> SideTableContext<'a> {
             return Ok(special);
         }
         let Some(item_handle) = self.item_for_symbol(owner_symbol) else {
-            return Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("generic data declaration missing ItemHandle"),
-            ));
+            return Err(
+                Unserved::Type("generic data declaration missing ItemHandle")
+                    .at_machine(machine_id),
+            );
         };
         match self.syntax.items.item(item_handle) {
             Item::Data(definition) => {
@@ -473,11 +440,10 @@ impl<'a> SideTableContext<'a> {
                 )?;
                 Ok(Some(ValueType::record(record_id)))
             }
-            _ => Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("generic instance owner is not Item::Data"),
-            )),
+            _ => {
+                Err(Unserved::Type("generic instance owner is not Item::Data")
+                    .at_machine(machine_id))
+            }
         }
     }
 
@@ -494,27 +460,18 @@ impl<'a> SideTableContext<'a> {
         let owner_symbol = row.data_first;
         if self.is_builtin_atomic_generic_symbol(owner_symbol) && instance_args.len() == 1 {
             let inner_type_id = TypeId::new(instance_args[0]).ok_or_else(|| {
-                refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("Atomic<T> missing inner TypeId"),
-                )
+                Unserved::Type("Atomic<T> missing inner TypeId").at_machine(machine_id)
             })?;
             let lowered_inner = self
                 .lower_type(machine_id, inner_type_id, spec_type_args)?
                 .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("Atomic<T> cannot wrap unit type"),
-                    )
+                    Unserved::Type("Atomic<T> cannot wrap unit type").at_machine(machine_id)
                 })?;
             let ValueType::Scalar(scalar, qualification) = lowered_inner else {
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("Atomic<T> requires a supported scalar carrier"),
-                ));
+                return Err(
+                    Unserved::Type("Atomic<T> requires a supported scalar carrier")
+                        .at_machine(machine_id),
+                );
             };
             let record_id = self.atomic_record(machine_id, scalar, qualification)?;
             if !substituted_any {
@@ -533,11 +490,8 @@ impl<'a> SideTableContext<'a> {
                 .and_then(ScalarType::boolean_storage_type)
                 .map(|scalar| Some(Some(ValueType::plain(scalar))))
                 .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("unsupported Boolean storage width in scalar lowering"),
-                    )
+                    Unserved::Type("unsupported Boolean storage width in scalar lowering")
+                        .at_machine(machine_id)
                 });
         }
         if let Some(sign) = self.integer_family_sign(owner_symbol)
@@ -571,11 +525,8 @@ impl<'a> SideTableContext<'a> {
                 .or_else(|| self.active_const_overrides.first().map(|&(_, value)| value))
                 .and_then(|bits| u16::try_from(bits).ok())
                 .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("fixed-width integer type missing concrete width"),
-                    )
+                    Unserved::Type("fixed-width integer type missing concrete width")
+                        .at_machine(machine_id)
                 })?;
             let Ok(int_ty) = IntegerType::new(sign, width_bits) else {
                 let message = if row.data_second > u32::from(u16::MAX) {
@@ -583,11 +534,7 @@ impl<'a> SideTableContext<'a> {
                 } else {
                     "fixed-width integer type has invalid bit width"
                 };
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type(message),
-                ));
+                return Err(Unserved::Type(message).at_machine(machine_id));
             };
             return Ok(Some(Some(ValueType::plain(ScalarType::Integer(int_ty)))));
         }
@@ -614,11 +561,10 @@ impl<'a> SideTableContext<'a> {
         instance_args: &[u32],
     ) -> Checked<Option<ValueType>> {
         if self.expanding_aliases.contains(&owner_symbol) {
-            return Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("recursive generic type alias cannot be lowered on side-table path"),
-            ));
+            return Err(Unserved::Type(
+                "recursive generic type alias cannot be lowered on side-table path",
+            )
+            .at_machine(machine_id));
         }
         let target_ref = if alias.expansion.is_valid() {
             alias.expansion
@@ -626,11 +572,7 @@ impl<'a> SideTableContext<'a> {
             alias.authored_expansion
         };
         let target_ty = self.type_reference_type(target_ref).ok_or_else(|| {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("generic type alias expansion missing TypeId"),
-            )
+            Unserved::Type("generic type alias expansion missing TypeId").at_machine(machine_id)
         })?;
         let mut alias_const_params = Vec::new();
         for (param_index, param) in self
@@ -669,27 +611,13 @@ impl<'a> SideTableContext<'a> {
         let record_id = if let Some(shared_id) = self.shared_byte_view_record {
             shared_id
         } else {
-            let id = self.push_derived_record(
-                RecordType {
-                    declaration_identity: crate::body::RecordIdentity::Structural,
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    cleanup: None,
-                    identity: std::sync::Arc::from("str"),
-                    shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                        access: Some(StructuralAccess::SharedBorrow),
-                    }),
-                    requires: std::sync::Arc::from([]),
-                    authored_layout: None,
-                    has_erased_lifetimes: false,
-                    erased: std::sync::Arc::from([]),
-                },
-                LoweredRecordMetadata {
-                    owner: None,
-                    field_names: Vec::new(),
-                    case_names: Vec::new(),
-                    case_field_names: CaseFieldNames::new(),
-                },
-            );
+            let id = self.push_derived_record(RecordType::structural(
+                std::sync::Arc::from("str"),
+                StructuralMultiplicity::Unrestricted,
+                StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::SharedBorrow),
+                }),
+            ));
             self.shared_byte_view_record = Some(id);
             id
         };
@@ -722,20 +650,12 @@ impl<'a> SideTableContext<'a> {
         let mut field_names = Vec::with_capacity(element_raw_ids.len());
         for (index, raw_element_id) in element_raw_ids.into_iter().enumerate() {
             let element_type_id = TypeId::new(raw_element_id).ok_or_else(|| {
-                refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("tuple element missing TypeId"),
-                )
+                Unserved::Type("tuple element missing TypeId").at_machine(machine_id)
             })?;
             let value_type = self
                 .lower_type(machine_id, element_type_id, spec_type_args)?
                 .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("unit element in tuple type"),
-                    )
+                    Unserved::Type("unit element in tuple type").at_machine(machine_id)
                 })?;
             let field_id = self.allocate_field_id();
             let field_name: std::sync::Arc<str> = std::sync::Arc::from(index.to_string());
@@ -772,23 +692,15 @@ impl<'a> SideTableContext<'a> {
         } else {
             format!("tuple#{}#{}", type_id.raw(), self.records.len() + 1)
         };
-        let record_id = self.records.push(RecordType {
-            declaration_identity: crate::body::RecordIdentity::Structural,
-            multiplicity: StructuralMultiplicity::Affine,
-            cleanup: None,
-            identity: std::sync::Arc::from(identity),
-            shape: StorageShape::Record(std::sync::Arc::from(fields)),
-            requires: std::sync::Arc::from([]),
-            authored_layout: None,
-            has_erased_lifetimes: false,
-            erased: std::sync::Arc::from([]),
-        });
+        let record_id = self.records.push(RecordType::structural(
+            std::sync::Arc::from(identity),
+            StructuralMultiplicity::Affine,
+            StorageShape::Record(std::sync::Arc::from(fields)),
+        ));
         self.tuple_records.push(record_id);
         self.record_metadata.push(LoweredRecordMetadata {
-            owner: None,
             field_names,
-            case_names: Vec::new(),
-            case_field_names: CaseFieldNames::new(),
+            ..Default::default()
         });
         if spec_type_args.is_empty() {
             self.bind_type_record(type_id, record_id);
@@ -834,22 +746,14 @@ impl<'a> SideTableContext<'a> {
                     byte_predicates: ByteSequencePredicateSet::EMPTY,
                 });
             }
-            let record_id = self.records.push(RecordType {
-                declaration_identity: crate::body::RecordIdentity::Structural,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                cleanup: None,
-                identity: std::sync::Arc::from(format!("family#{}", type_id.raw())),
-                shape: StorageShape::Record(std::sync::Arc::from(fields)),
-                requires: std::sync::Arc::from([]),
-                authored_layout: None,
-                has_erased_lifetimes: false,
-                erased: std::sync::Arc::from([]),
-            });
+            let record_id = self.records.push(RecordType::structural(
+                std::sync::Arc::from(format!("family#{}", type_id.raw())),
+                StructuralMultiplicity::Unrestricted,
+                StorageShape::Record(std::sync::Arc::from(fields)),
+            ));
             self.record_metadata.push(LoweredRecordMetadata {
-                owner: None,
                 field_names,
-                case_names: Vec::new(),
-                case_field_names: CaseFieldNames::new(),
+                ..Default::default()
             });
             self.finite_contracts.extend(
                 contracts

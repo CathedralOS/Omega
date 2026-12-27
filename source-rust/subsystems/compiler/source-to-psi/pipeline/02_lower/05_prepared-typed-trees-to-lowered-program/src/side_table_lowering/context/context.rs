@@ -35,11 +35,12 @@ use syntax_trees::item::{
 use syntax_trees::statement::StatementHandle;
 use syntax_trees::types::TypeReferenceHandle;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+use terminal_check_tables::Checked;
 use terminal_check_tables::program::BuildRequestOperation;
-use terminal_check_tables::{Checked, Construct};
 use terminal_psi::{ArrayExtent, ByteSequenceCarrier, StructuralAccess, StructuralMultiplicity};
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
 
+use crate::Unserved;
 use crate::body::{
     Borrowed, BorrowedReferent, CaseType, Ceiling, CrashCeiling, OperationalCeilings, Policy,
     Qualification, RecordField, RecordType, Regions, Signature, StorageShape, Termination,
@@ -50,7 +51,6 @@ use crate::declare::BoundaryDeclarationSource;
 use crate::declare::boundaries::{BoundaryNamespace, BoundarySource};
 use crate::declare::boundary_sources::BoundaryOrigin;
 use crate::publication::reach::SourceEnvelope;
-use crate::{Unserved, refuse};
 
 /// Services are published by identity, callbacks by runtime argument position.
 #[derive(Default)]
@@ -140,7 +140,7 @@ impl std::ops::Index<usize> for CaseFieldNames {
 }
 
 /// Metadata for a lowered record or sum declaration, keyed by `StructuralTypeId`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct LoweredRecordMetadata {
     pub owner: Option<SymbolId>,
     pub field_names: Vec<std::sync::Arc<str>>,
@@ -1259,15 +1259,31 @@ pub(crate) struct PendingRecordCleanup {
     pub policy_span: source_text::SourceSpan,
 }
 
+impl RecordType {
+    pub(super) fn structural(
+        identity: std::sync::Arc<str>,
+        multiplicity: StructuralMultiplicity,
+        shape: StorageShape,
+    ) -> Self {
+        Self {
+            declaration_identity: crate::body::RecordIdentity::Structural,
+            multiplicity,
+            cleanup: None,
+            identity,
+            shape,
+            requires: std::sync::Arc::from([]),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: std::sync::Arc::from([]),
+        }
+    }
+}
+
 impl<'a> SideTableContext<'a> {
-    pub(in super::super) fn push_derived_record(
-        &mut self,
-        record: RecordType,
-        metadata: LoweredRecordMetadata,
-    ) -> StructuralTypeId {
+    pub(in super::super) fn push_derived_record(&mut self, record: RecordType) -> StructuralTypeId {
         let key = DerivedRecordKey::from_shape_and_multiplicity(&record.shape, record.multiplicity);
         let record_id = self.records.push(record);
-        self.record_metadata.push(metadata);
+        self.record_metadata.push(LoweredRecordMetadata::default());
         if let Some(key) = key {
             self.derived_records.insert_if_absent(key, record_id);
         }
@@ -1678,11 +1694,7 @@ impl<'a> SideTableContext<'a> {
             .get(source.0)
             .map(|owner| owner.declaration(name))
             .ok_or_else(|| {
-                refuse(
-                    machine,
-                    Construct::Machine,
-                    Unserved::Type("missing nominal declaration source owner"),
-                )
+                Unserved::Type("missing nominal declaration source owner").at_machine(machine)
             })
     }
 
@@ -1987,28 +1999,11 @@ impl<'a> SideTableContext<'a> {
         {
             return;
         }
-        let record_id = self.push_derived_record(
-            crate::body::RecordType {
-                declaration_identity: crate::body::RecordIdentity::Structural,
-                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-                cleanup: None,
-                identity: std::sync::Arc::from(name),
-                shape: crate::body::StorageShape::AtomicCell(
-                    cell,
-                    crate::body::Qualification::NONE,
-                ),
-                requires: std::sync::Arc::from([]),
-                authored_layout: None,
-                has_erased_lifetimes: false,
-                erased: std::sync::Arc::from([]),
-            },
-            LoweredRecordMetadata {
-                owner: None,
-                field_names: Vec::new(),
-                case_names: Vec::new(),
-                case_field_names: Default::default(),
-            },
-        );
+        let record_id = self.push_derived_record(RecordType::structural(
+            std::sync::Arc::from(name),
+            terminal_psi::StructuralMultiplicity::Affine,
+            crate::body::StorageShape::AtomicCell(cell, crate::body::Qualification::NONE),
+        ));
         self.bind_symbol_record(symbol_id, record_id);
     }
 

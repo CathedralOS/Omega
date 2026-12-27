@@ -545,9 +545,8 @@ pub(crate) fn projection(
             return Err(super::super::access::unsupported(machine_id));
         }
         result = Some(
-            read_projection(context, machine, domain, concrete_carrier).map_err(|reason| {
-                refuse(machine_id, Construct::Machine, Unserved::Contract(reason))
-            })?,
+            read_projection(context, machine, domain, concrete_carrier)
+                .map_err(|reason| Unserved::Contract(reason).at_machine(machine_id))?,
         );
     }
     Ok(result)

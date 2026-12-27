@@ -16,14 +16,14 @@ use syntax_trees::expression::{BinaryOperator, ExpressionHandle, ExpressionNode,
 use syntax_trees::statement::{
     AssemblyOperands, AuthoredAssembly, AuthoredAssemblyBlock, TransitionTargetNode,
 };
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::Checked;
 
 use super::bodies::BodyLowerer;
 use crate::body::{
     AssemblyGraphBlock, AssemblyGraphExit, Expression, ExpressionKind, Policy, Statement, Strict,
     ValueType,
 };
-use crate::{SourceOrigin, Unserved, refuse, reject};
+use crate::{SourceOrigin, Unserved, reject};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FlagProducer {
@@ -561,13 +561,10 @@ fn lower_block_instructions(
         };
 
         let Some(AsmCatalogEntry::Contract(mut contract)) = asm_catalog_entry(&mnemonic) else {
-            return Err(refuse(
-                lowerer.machine_id,
-                Construct::Machine,
-                Unserved::Statement(
-                    "unsupported authored assembly mnemonic in side-table lowering",
-                ),
-            ));
+            return Err(Unserved::Statement(
+                "unsupported authored assembly mnemonic in side-table lowering",
+            )
+            .at_machine(lowerer.machine_id));
         };
 
         // Fail closed on bracketed `[...]` addressing operands anywhere.
@@ -853,11 +850,10 @@ fn lower_block_instructions(
                 let Some(operation) =
                     AsmRegisterOperation::from_intrinsic_name(effective_kind.intrinsic_name())
                 else {
-                    return Err(refuse(
-                        lowerer.machine_id,
-                        Construct::Machine,
-                        Unserved::Statement("unknown memory fence register operation"),
-                    ));
+                    return Err(
+                        Unserved::Statement("unknown memory fence register operation")
+                            .at_machine(lowerer.machine_id),
+                    );
                 };
                 push_register_access(out, operation, &[], None, None, None, instr_source);
             }
@@ -879,11 +875,8 @@ fn lower_block_instructions(
                     ));
                 };
                 let Some(operation) = AsmRegisterOperation::from_intrinsic_name("asm#rdtsc") else {
-                    return Err(refuse(
-                        lowerer.machine_id,
-                        Construct::Machine,
-                        Unserved::Statement("missing asm#rdtsc register operation"),
-                    ));
+                    return Err(Unserved::Statement("missing asm#rdtsc register operation")
+                        .at_machine(lowerer.machine_id));
                 };
                 let raw_tsc =
                     register_access_expr(operation, &[], None, None, u64_ty, instr_source);
@@ -900,11 +893,8 @@ fn lower_block_instructions(
                 };
                 let Some(operation) = AsmRegisterOperation::from_intrinsic_name("asm#pushfq")
                 else {
-                    return Err(refuse(
-                        lowerer.machine_id,
-                        Construct::Machine,
-                        Unserved::Statement("missing asm#pushfq register operation"),
-                    ));
+                    return Err(Unserved::Statement("missing asm#pushfq register operation")
+                        .at_machine(lowerer.machine_id));
                 };
                 let raw_env =
                     register_access_expr(operation, &[], None, None, u64_ty, instr_source);
@@ -1006,11 +996,8 @@ fn lower_block_instructions(
                 let (source_service, service) =
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
                 let Some(operation) = AsmRegisterOperation::from_intrinsic_name("asm#popfq") else {
-                    return Err(refuse(
-                        lowerer.machine_id,
-                        Construct::Machine,
-                        Unserved::Statement("missing asm#popfq register operation"),
-                    ));
+                    return Err(Unserved::Statement("missing asm#popfq register operation")
+                        .at_machine(lowerer.machine_id));
                 };
                 push_register_access(
                     out,
@@ -1062,17 +1049,16 @@ fn lower_block_instructions(
                         input_expr
                     } else {
                         let input_result = input_expr.result;
-                        Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Borrow {
+                        Expression::new(
+                            ExpressionKind::Borrow {
                                 access: language_core::ReferenceAccess::Shared,
                                 place: std::sync::Arc::new(input_expr),
                                 window: None,
                                 home: None,
                             },
-                            result: input_result,
-                            source: instr_source,
-                        }
+                            input_result,
+                            instr_source,
+                        )
                     };
                     operands.push(borrowed_input);
                 }
@@ -1114,16 +1100,15 @@ fn lower_block_instructions(
                     &indices,
                 )?;
                 let obligations = lowerer.context.target.packed_obligations(primitive);
-                let packed_expr = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::PackedInteger {
+                let packed_expr = Expression::new(
+                    ExpressionKind::PackedInteger {
                         obligations: std::sync::Arc::from(obligations),
                         operation,
                         operands: std::sync::Arc::from(operands),
                     },
-                    result: dst_expr.result,
-                    source: instr_source,
-                };
+                    dst_expr.result,
+                    instr_source,
+                );
                 emit_assignment(lowerer, dst_expr, packed_expr, instr_source, out);
             }
             AsmInstructionShape::PortOut
@@ -1439,11 +1424,8 @@ fn lower_block_instructions(
                     }
                     AsmInstructionShape::SystemRegisterRead(sys_reg) => sys_reg,
                     _ => {
-                        return Err(refuse(
-                            lowerer.machine_id,
-                            Construct::Machine,
-                            Unserved::Statement("invalid system register read shape"),
-                        ));
+                        return Err(Unserved::Statement("invalid system register read shape")
+                            .at_machine(lowerer.machine_id));
                     }
                 };
                 let [dst_handle] = operand_handles.as_ref() else {
@@ -1490,11 +1472,8 @@ fn lower_block_instructions(
                     }
                     AsmInstructionShape::SystemRegisterWrite(sys_reg) => sys_reg,
                     _ => {
-                        return Err(refuse(
-                            lowerer.machine_id,
-                            Construct::Machine,
-                            Unserved::Statement("invalid system register write shape"),
-                        ));
+                        return Err(Unserved::Statement("invalid system register write shape")
+                            .at_machine(lowerer.machine_id));
                     }
                 };
                 let [src_handle] = operand_handles.as_ref() else {
@@ -1712,13 +1691,10 @@ fn lower_block_instructions(
                 exit = AssemblyGraphExit::PrivilegeExit;
             }
             _ => {
-                return Err(refuse(
-                    lowerer.machine_id,
-                    Construct::Machine,
-                    Unserved::Statement(
-                        "unsupported authored assembly instruction in side-table lowering",
-                    ),
-                ));
+                return Err(Unserved::Statement(
+                    "unsupported authored assembly instruction in side-table lowering",
+                )
+                .at_machine(lowerer.machine_id));
             }
         }
         lowerer.assembly_target_requirement = lowerer
@@ -1779,11 +1755,12 @@ fn emit_arithmetic_flags(
     let left_u32 = || slot_expr(fs.sub_left, u32_ty, source);
     let right_u32 = || slot_expr(fs.sub_right, u32_ty, source);
     let dest_u32 = || slot_expr(result_slot, u32_ty, source);
-    let widen = |expr: Expression| Expression {
-        call_context: None,
-        kind: ExpressionKind::Cast(std::sync::Arc::new(expr)),
-        result: Some(u64_ty),
-        source,
+    let widen = |expr: Expression| {
+        Expression::new(
+            ExpressionKind::Cast(std::sync::Arc::new(expr)),
+            Some(u64_ty),
+            source,
+        )
     };
     let masked_shift = |operand: Expression, mask: u64, shift: u64| {
         let masked = strict_bin(
@@ -2137,24 +2114,24 @@ fn resolve_asm_authority(
     Option<semantic_vocabulary::ServiceId>,
 )> {
     use super::context::IntrinsicService;
-    match authority {
-        AsmAuthorityRequirement::None => Ok((None, None)),
-        AsmAuthorityRequirement::PortIo => {
-            let (reach, id) =
-                resolve_single_asm_service(lowerer, IntrinsicService::PortIo, source)?;
-            Ok((Some(reach), Some(id)))
-        }
-        AsmAuthorityRequirement::MachineOwner => {
-            let (reach, id) =
-                resolve_single_asm_service(lowerer, IntrinsicService::MachineControl, source)?;
-            Ok((Some(reach), Some(id)))
-        }
+    let service = match authority {
+        AsmAuthorityRequirement::None => None,
+        AsmAuthorityRequirement::PortIo => Some(resolve_single_asm_service(
+            lowerer,
+            IntrinsicService::PortIo,
+            source,
+        )?),
+        AsmAuthorityRequirement::MachineOwner => Some(resolve_single_asm_service(
+            lowerer,
+            IntrinsicService::MachineControl,
+            source,
+        )?),
         AsmAuthorityRequirement::MachineAndInterruptControl
         | AsmAuthorityRequirement::IdtControl => {
-            let ((reach, id), _) = resolve_asm_dual_authority(lowerer, source)?;
-            Ok((Some(reach), Some(id)))
+            Some(resolve_asm_dual_authority(lowerer, source)?.0)
         }
-    }
+    };
+    Ok(service.unzip())
 }
 
 fn check_no_zf_write(
@@ -2200,14 +2177,9 @@ fn validate_modeled_register(
     mnemonic: &str,
     source: SourceOrigin,
 ) -> Checked<AsmTargetApplicability> {
-    let Some(name) = bare_identifier(lowerer.context.syntax, handle) else {
-        return Err(reject(
-            lowerer.machine_id,
-            source,
-            format!("{mnemonic} requires a modeled 32-bit register destination"),
-        ));
-    };
-    let Some((_, reg_target, _)) = scratch_register(name) else {
+    let Some((_, reg_target, _)) =
+        bare_identifier(lowerer.context.syntax, handle).and_then(scratch_register)
+    else {
         return Err(reject(
             lowerer.machine_id,
             source,
@@ -2307,17 +2279,15 @@ fn lower_asm_proposition(
                     _ => unreachable!(),
                 }
             }
-            _ => Err(refuse(
-                lowerer.machine_id,
-                Construct::Machine,
-                Unserved::Statement("unsupported binary proposition in authored assembly clause"),
-            )),
+            _ => Err(Unserved::Statement(
+                "unsupported binary proposition in authored assembly clause",
+            )
+            .at_machine(lowerer.machine_id)),
         },
-        _ => Err(refuse(
-            lowerer.machine_id,
-            Construct::Machine,
-            Unserved::Statement("unsupported proposition form in authored assembly clause"),
-        )),
+        _ => Err(
+            Unserved::Statement("unsupported proposition form in authored assembly clause")
+                .at_machine(lowerer.machine_id),
+        ),
     }
 }
 
@@ -2545,11 +2515,10 @@ fn lower_asm_scalar_term(
                     ScalarTerm::exact_integer_shift_right(int_ty, int_ty, left, right)
                 }
                 _ => {
-                    return Err(refuse(
-                        lowerer.machine_id,
-                        Construct::Machine,
-                        Unserved::Statement("unsupported binary term in authored assembly clause"),
-                    ));
+                    return Err(Unserved::Statement(
+                        "unsupported binary term in authored assembly clause",
+                    )
+                    .at_machine(lowerer.machine_id));
                 }
             };
             let term = built.map_err(|_| {
@@ -2561,11 +2530,10 @@ fn lower_asm_scalar_term(
             })?;
             Ok((term, ScalarType::Integer(int_ty)))
         }
-        _ => Err(refuse(
-            lowerer.machine_id,
-            Construct::Machine,
-            Unserved::Statement("unsupported scalar term in authored assembly clause"),
-        )),
+        _ => Err(
+            Unserved::Statement("unsupported scalar term in authored assembly clause")
+                .at_machine(lowerer.machine_id),
+        ),
     }
 }
 
@@ -2686,17 +2654,16 @@ fn register_access_expr(
     result: ValueType,
     source: SourceOrigin,
 ) -> Expression {
-    Expression {
-        call_context: None,
-        kind: ExpressionKind::RegisterAccess {
+    Expression::new(
+        ExpressionKind::RegisterAccess {
             operation,
             inputs: std::sync::Arc::from(inputs),
             source_service,
             service,
         },
-        result: Some(result),
+        Some(result),
         source,
-    }
+    )
 }
 
 fn emit_read_with_clobbers(
@@ -2814,24 +2781,18 @@ fn extract_borrowed_byte_array(
 }
 
 fn slot_expr(slot: usize, ty: ValueType, source: SourceOrigin) -> Expression {
-    Expression {
-        call_context: None,
-        kind: ExpressionKind::Slot(slot),
-        result: Some(ty),
-        source,
-    }
+    Expression::new(ExpressionKind::Slot(slot), Some(ty), source)
 }
 
 fn unsigned_literal(bits: u16, value: u64, source: SourceOrigin) -> Expression {
     let ty = ValueType::plain(ScalarType::Integer(
         IntegerType::new(IntegerSign::Unsigned, bits).expect("valid unsigned width"),
     ));
-    Expression {
-        call_context: None,
-        kind: ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(value))),
-        result: Some(ty),
+    Expression::new(
+        ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(value))),
+        Some(ty),
         source,
-    }
+    )
 }
 
 fn u32_literal(value: u64, source: SourceOrigin) -> Expression {
@@ -2850,15 +2811,14 @@ fn strict_bin(
     result: ValueType,
     source: SourceOrigin,
 ) -> Expression {
-    Expression {
-        call_context: None,
-        kind: ExpressionKind::Strict {
+    Expression::new(
+        ExpressionKind::Strict {
             operation,
             policy,
             left: std::sync::Arc::new(left),
             right: std::sync::Arc::new(right),
         },
-        result: Some(result),
+        Some(result),
         source,
-    }
+    )
 }

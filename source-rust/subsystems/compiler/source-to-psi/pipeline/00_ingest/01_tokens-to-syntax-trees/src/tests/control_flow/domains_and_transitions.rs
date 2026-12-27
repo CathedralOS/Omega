@@ -585,20 +585,8 @@ fn preserves_open_index_operator_expression_in_domain_argument() {
     let parsed = crate::tests::parse_source(source);
     let rate = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Data(data) if data.name.as_str(&parsed) == "Rate" => Some(data),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_data)
+        .find(|data| data.name.as_str(&parsed) == "Rate")
         .expect("Rate data");
     let field = parsed
         .items
@@ -769,26 +757,7 @@ fn borrows_bind_before_casts_and_after_field_and_index_access() {
     );
     let machine = crate::tests::root_machine(&parsed, "machine root item");
     let state = crate::tests::entry_state(&parsed, machine);
-    let locals = parsed
-        .items
-        .statements(state.statements)
-        .iter()
-        .filter_map(|handle| match parsed.statements.statement(*handle) {
-            StatementNode::LocalData(local_handle) => {
-                Some(parsed.statements.local_data(*local_handle))
-            }
-            StatementNode::Assembly(_)
-            | StatementNode::RootBinding(_)
-            | StatementNode::AssemblyFact(_)
-            | StatementNode::Assignment(_)
-            | StatementNode::Call(_)
-            | StatementNode::ProofOutputBindingStatement(_)
-            | StatementNode::Expression(_)
-            | StatementNode::Transition(_)
-            | StatementNode::Dispatch(_)
-            | StatementNode::AuthoredAssembly(_) => None,
-        })
-        .collect::<Vec<_>>();
+    let locals = crate::tests::local_bindings(&parsed, state).collect::<Vec<_>>();
     assert_eq!(locals.len(), 2);
     for (local, access) in locals
         .iter()
@@ -829,26 +798,7 @@ fn parses_structural_recast_targets_as_type_references() {
     let state = parsed
         .items
         .state(parsed.items.state_handles(machine.states)[0]);
-    let locals = parsed
-        .items
-        .statements(state.statements)
-        .iter()
-        .filter_map(|handle| match parsed.statements.statement(*handle) {
-            StatementNode::LocalData(local_handle) => {
-                Some(parsed.statements.local_data(*local_handle))
-            }
-            StatementNode::Assembly(_)
-            | StatementNode::RootBinding(_)
-            | StatementNode::AssemblyFact(_)
-            | StatementNode::Assignment(_)
-            | StatementNode::Call(_)
-            | StatementNode::ProofOutputBindingStatement(_)
-            | StatementNode::Expression(_)
-            | StatementNode::Transition(_)
-            | StatementNode::Dispatch(_)
-            | StatementNode::AuthoredAssembly(_) => None,
-        })
-        .collect::<Vec<_>>();
+    let locals = crate::tests::local_bindings(&parsed, state).collect::<Vec<_>>();
 
     let ExpressionNode::Cast(fixed_handle) = parsed.expressions.expression(locals[0].initial_value)
     else {
@@ -1293,20 +1243,8 @@ fn parses_outcome_arm_payload_and_erased_proof_selectors() {
     let parsed = crate::tests::parse_source(source);
     let transition = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Machine(machine) if machine.name.as_str(&parsed) == "inspect" => Some(machine),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_machine)
+        .find(|machine| machine.name.as_str(&parsed) == "inspect")
         .into_iter()
         .flat_map(|machine| parsed.items.state_handles(machine.states))
         .flat_map(|state| {
@@ -1356,22 +1294,8 @@ fn outcome_proof_selectors_preserve_one_subject_and_the_same_arm_shape() {
         let parsed = crate::tests::parse_source(source);
         let inspect = parsed
             .root_items()
-            .find_map(|item| match item {
-                Item::Machine(machine) if machine.name.as_str(&parsed) == "inspect" => {
-                    Some(machine)
-                }
-                Item::Capability(_)
-                | Item::Conformance(_)
-                | Item::Const(_)
-                | Item::Data(_)
-                | Item::Domain(_)
-                | Item::Measure(_)
-                | Item::Package(_)
-                | Item::Use(_)
-                | Item::Machine(_)
-                | Item::Trait(_)
-                | Item::TypeAlias(_) => None,
-            })
+            .filter_map(Item::as_machine)
+            .find(|machine| machine.name.as_str(&parsed) == "inspect")
             .expect("inspect machine");
         let entry = parsed
             .items

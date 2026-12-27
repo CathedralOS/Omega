@@ -168,12 +168,7 @@ impl<'a> SideTableContext<'a> {
                     has_erased_lifetimes: false,
                     erased: std::sync::Arc::from([]),
                 });
-                self.record_metadata.push(LoweredRecordMetadata {
-                    owner: None,
-                    field_names: Vec::new(),
-                    case_names: Vec::new(),
-                    case_field_names: CaseFieldNames::new(),
-                });
+                self.record_metadata.push(LoweredRecordMetadata::default());
                 self.active_some_witnesses.push((param_index, witness_id));
                 self.some_witnesses_by_owner
                     .push((owner_symbol, param_index, witness_id));
@@ -943,11 +938,7 @@ impl<'a> SideTableContext<'a> {
             } else {
                 "recursive generic data declaration cannot be lowered to RecordType"
             };
-            return Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type(reason),
-            ));
+            return Err(Unserved::Type(reason).at_machine(machine_id));
         }
         self.active_layouts.push(owner_symbol, canonical_args);
         let frame_params = if self.outer_spec_type_args.spans.is_empty() {
@@ -959,11 +950,7 @@ impl<'a> SideTableContext<'a> {
         let result: Checked<_> = (|| {
             if let Some(quotient) = &definition.quotient {
                 let carrier = self.type_reference_type(quotient.carrier).ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("missing quotient carrier"),
-                    )
+                    Unserved::Type("missing quotient carrier").at_machine(machine_id)
                 })?;
                 let prev_active_tparams = self.active_type_parameters;
                 if !definition.type_parameters.is_empty() {
@@ -972,11 +959,9 @@ impl<'a> SideTableContext<'a> {
                 let lowered = self.lower_type(machine_id, carrier, type_args);
                 self.active_type_parameters = prev_active_tparams;
                 let Some(ValueType::Record(record, _, _)) = lowered? else {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("quotient requires a record carrier"),
-                    ));
+                    return Err(
+                        Unserved::Type("quotient requires a record carrier").at_machine(machine_id)
+                    );
                 };
                 if let Some(type_id) = cache_type_id {
                     self.bind_type_record(type_id, record);
@@ -1052,13 +1037,8 @@ impl<'a> SideTableContext<'a> {
         type_args: &[u32],
         cache_type_id: Option<TypeId>,
     ) -> Checked<StructuralTypeId> {
-        let owner = SymbolId::new(owner_symbol).ok_or_else(|| {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("missing trait record owner"),
-            )
-        })?;
+        let owner = SymbolId::new(owner_symbol)
+            .ok_or_else(|| Unserved::Type("missing trait record owner").at_machine(machine_id))?;
         let base_name = trait_def.name.as_str(self.syntax).to_owned();
         let trait_name = if type_args.is_empty() {
             base_name
@@ -1249,11 +1229,10 @@ impl<'a> SideTableContext<'a> {
                 method_name.clone()
             };
             if !state_sig.type_parameters.is_empty() {
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("generic trait machine field cannot be lowered to RecordType"),
-                ));
+                return Err(Unserved::Type(
+                    "generic trait machine field cannot be lowered to RecordType",
+                )
+                .at_machine(machine_id));
             }
             let param_handles: Vec<syntax_trees::item::StateParameterHandle> = self
                 .syntax
@@ -1270,11 +1249,8 @@ impl<'a> SideTableContext<'a> {
                 let param_type_id =
                     self.type_reference_type(param.type_reference)
                         .ok_or_else(|| {
-                            refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type("trait machine parameter missing TypeId"),
-                            )
+                            Unserved::Type("trait machine parameter missing TypeId")
+                                .at_machine(machine_id)
                         })?;
                 let carrier_type_id = self.parameter_carrier_type(param_type_id);
                 if let Some(value_type) = self.lower_type_for_reference(
@@ -1314,11 +1290,8 @@ impl<'a> SideTableContext<'a> {
                 let ret_type_id =
                     self.type_reference_type(state_sig.return_type)
                         .ok_or_else(|| {
-                            refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type("trait machine return type missing TypeId"),
-                            )
+                            Unserved::Type("trait machine return type missing TypeId")
+                                .at_machine(machine_id)
                         })?;
                 self.lower_type_for_reference(
                     machine_id,
@@ -1445,11 +1418,7 @@ impl<'a> SideTableContext<'a> {
             let field_type_id =
                 self.type_reference_type(field.type_reference)
                     .ok_or_else(|| {
-                        refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("trait data field missing TypeId"),
-                        )
+                        Unserved::Type("trait data field missing TypeId").at_machine(machine_id)
                     })?;
             let Some(value_type) = self.lower_type_for_reference(
                 machine_id,
@@ -1483,10 +1452,8 @@ impl<'a> SideTableContext<'a> {
             erased: std::sync::Arc::from(erased_fields),
         });
         self.record_metadata.push(LoweredRecordMetadata {
-            owner: None,
             field_names: field_names.into_iter().map(std::sync::Arc::from).collect(),
-            case_names: Vec::new(),
-            case_field_names: CaseFieldNames::new(),
+            ..Default::default()
         });
         self.trait_records.push((record_id, owner, trait_name));
         if let Some(type_id) = cache_type_id {
@@ -1597,11 +1564,7 @@ impl<'a> SideTableContext<'a> {
         element_index: usize,
     ) -> Checked<bool> {
         let missing = || {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("custody carrier has no resolved element type"),
-            )
+            Unserved::Type("custody carrier has no resolved element type").at_machine(machine_id)
         };
         let Some(&element) = type_args.get(element_index) else {
             return Err(missing());
@@ -1733,11 +1696,7 @@ impl<'a> SideTableContext<'a> {
         position: usize,
     ) -> Checked<crate::body::ErasedField> {
         let unsupported = || {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("erased field requires a plain scalar carrier"),
-            )
+            Unserved::Type("erased field requires a plain scalar carrier").at_machine(machine_id)
         };
         let type_id = self
             .type_reference_type(reference)
@@ -1798,11 +1757,7 @@ impl<'a> SideTableContext<'a> {
         };
         let carrier_reference = selection.carrier_type_reference;
         let carrier_type_id = self.type_reference_type(carrier_reference).ok_or_else(|| {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("opaque carrier missing TypeId in TypedSideTable"),
-            )
+            Unserved::Type("opaque carrier missing TypeId in TypedSideTable").at_machine(machine_id)
         })?;
         let carrier_id = match self.lower_type_for_reference(
             machine_id,
@@ -1812,11 +1767,10 @@ impl<'a> SideTableContext<'a> {
         )? {
             Some(ValueType::Record(record, ..)) => record,
             _ => {
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("opaque carrier did not lower to a structural storage type"),
-                ));
+                return Err(Unserved::Type(
+                    "opaque carrier did not lower to a structural storage type",
+                )
+                .at_machine(machine_id));
             }
         };
         // Keep `StorageShape::Opaque` during body lowering so guest operations
@@ -1945,13 +1899,8 @@ impl<'a> SideTableContext<'a> {
                 let field_type_id =
                     self.type_reference_type(field.type_reference)
                         .ok_or_else(|| {
-                            refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type(
-                                    "sum variant field missing TypeId in TypedSideTable",
-                                ),
-                            )
+                            Unserved::Type("sum variant field missing TypeId in TypedSideTable")
+                                .at_machine(machine_id)
                         })?;
                 let lowered_value = self
                     .lower_type_for_reference(
@@ -1961,11 +1910,7 @@ impl<'a> SideTableContext<'a> {
                         type_args,
                     )?
                     .ok_or_else(|| {
-                        refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("unit payload field in sum variant"),
-                        )
+                        Unserved::Type("unit payload field in sum variant").at_machine(machine_id)
                     })?;
                 let effective_field_type =
                     self.substitute_generic_field_type(field_type_id, type_args);
@@ -2069,11 +2014,8 @@ impl<'a> SideTableContext<'a> {
             let field_type_id =
                 self.type_reference_type(field.type_reference)
                     .ok_or_else(|| {
-                        refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("record field missing TypeId in TypedSideTable"),
-                        )
+                        Unserved::Type("record field missing TypeId in TypedSideTable")
+                            .at_machine(machine_id)
                     })?;
             let lowered_value = self
                 .lower_type_for_reference(
@@ -2083,11 +2025,7 @@ impl<'a> SideTableContext<'a> {
                     type_args,
                 )?
                 .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("unit field in data record"),
-                    )
+                    Unserved::Type("unit field in data record").at_machine(machine_id)
                 })?;
             let effective_field_type = self.substitute_generic_field_type(field_type_id, type_args);
             let value_type = self.stored_field_type(
@@ -2181,11 +2119,7 @@ impl<'a> SideTableContext<'a> {
                 {
                     qualification.domains =
                         qualification.domains.with(instance).ok_or_else(|| {
-                            refuse(
-                                machine,
-                                Construct::Machine,
-                                Unserved::Type("invalid byte domain set"),
-                            )
+                            Unserved::Type("invalid byte domain set").at_machine(machine)
                         })?;
                 }
             }

@@ -1062,358 +1062,119 @@ enum MemoryAddressing {
 }
 
 fn classify_memory_instruction(instruction: &SelectedInstruction) -> Option<MemoryOpInfo> {
+    use AccessKind::{Read, Write};
+    use SelectedInstructionKind as Kind;
+
+    let base = |access, width, byte_offset: u32| MemoryOpInfo {
+        access,
+        width,
+        addressing: MemoryAddressing::BaseOffset {
+            base_use_index: 0,
+            byte_offset: i64::from(byte_offset),
+        },
+    };
+    let indexed = |access, width, scale: u8, byte_offset: i32| MemoryOpInfo {
+        access,
+        width,
+        addressing: MemoryAddressing::Indexed {
+            base_use_index: 0,
+            index_use_index: 1,
+            scale: i64::from(scale),
+            byte_offset: i64::from(byte_offset),
+        },
+    };
+    let frame = |access, width, slot, byte_offset: u32| MemoryOpInfo {
+        access,
+        width,
+        addressing: MemoryAddressing::FrameSlot {
+            slot,
+            byte_offset: i64::from(byte_offset),
+        },
+    };
+
     // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog
     // for scalar, packed, and frame loads and stores.
     #[allow(clippy::wildcard_enum_match_arm)]
-    match instruction.kind {
-        SelectedInstructionKind::Load8 { byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 1,
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Load16 { byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 2,
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Load32 { byte_offset }
-        | SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 4,
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Load64 { byte_offset }
-        | SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 8,
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Load64Pair { byte_offset }
-        | SelectedInstructionKind::PackedLoad128 { byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 16,
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::PackedLoad128Pair { byte_offset }
-        | SelectedInstructionKind::PackedLoad256 { byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 32,
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::LoadPacked { byte_offset, width } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: u32::from(width.byte_size()),
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Load8Indexed => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 1,
-            addressing: MemoryAddressing::Indexed {
-                base_use_index: 0,
-                index_use_index: 1,
-                scale: 1,
-                byte_offset: 0,
-            },
-        }),
-        SelectedInstructionKind::Load16Indexed => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 2,
-            addressing: MemoryAddressing::Indexed {
-                base_use_index: 0,
-                index_use_index: 1,
-                scale: 2,
-                byte_offset: 0,
-            },
-        }),
-        SelectedInstructionKind::Load32Indexed
-        | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 4,
-            addressing: MemoryAddressing::Indexed {
-                base_use_index: 0,
-                index_use_index: 1,
-                scale: 4,
-                byte_offset: 0,
-            },
-        }),
-        SelectedInstructionKind::Load64Indexed => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 8,
-            addressing: MemoryAddressing::Indexed {
-                base_use_index: 0,
-                index_use_index: 1,
-                scale: 8,
-                byte_offset: 0,
-            },
-        }),
-        SelectedInstructionKind::LoadIndexed {
+    Some(match instruction.kind {
+        Kind::Load8 { byte_offset } => base(Read, 1, byte_offset),
+        Kind::Load16 { byte_offset } => base(Read, 2, byte_offset),
+        Kind::Load32 { byte_offset } | Kind::PackedLoad32ZeroExtend { byte_offset } => {
+            base(Read, 4, byte_offset)
+        }
+        Kind::Load64 { byte_offset } | Kind::PackedLoad64ZeroExtend { byte_offset } => {
+            base(Read, 8, byte_offset)
+        }
+        Kind::Load64Pair { byte_offset } | Kind::PackedLoad128 { byte_offset } => {
+            base(Read, 16, byte_offset)
+        }
+        Kind::PackedLoad128Pair { byte_offset } | Kind::PackedLoad256 { byte_offset } => {
+            base(Read, 32, byte_offset)
+        }
+        Kind::LoadPacked { byte_offset, width } => {
+            base(Read, u32::from(width.byte_size()), byte_offset)
+        }
+
+        Kind::Load8Indexed => indexed(Read, 1, 1, 0),
+        Kind::Load16Indexed => indexed(Read, 2, 2, 0),
+        Kind::Load32Indexed | Kind::PackedLoad32ZeroExtendIndexed => indexed(Read, 4, 4, 0),
+        Kind::Load64Indexed => indexed(Read, 8, 8, 0),
+        Kind::LoadIndexed {
             byte_offset,
             byte_size,
             scale,
             ..
-        } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: u32::from(byte_size),
-            addressing: MemoryAddressing::Indexed {
-                base_use_index: 0,
-                index_use_index: 1,
-                scale: i64::from(scale),
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::PackedLoad128Indexed { byte_offset, scale } => {
-            Some(MemoryOpInfo {
-                access: AccessKind::Read,
-                width: 16,
-                addressing: MemoryAddressing::Indexed {
-                    base_use_index: 0,
-                    index_use_index: 1,
-                    scale: i64::from(scale),
-                    byte_offset: i64::from(byte_offset),
-                },
-            })
-        }
-        SelectedInstructionKind::PackedLoad256Indexed { byte_offset, scale } => {
-            Some(MemoryOpInfo {
-                access: AccessKind::Read,
-                width: 32,
-                addressing: MemoryAddressing::Indexed {
-                    base_use_index: 0,
-                    index_use_index: 1,
-                    scale: i64::from(scale),
-                    byte_offset: i64::from(byte_offset),
-                },
-            })
-        }
-        SelectedInstructionKind::Store {
+        } => indexed(Read, u32::from(byte_size), scale, byte_offset),
+        Kind::PackedLoad128Indexed { byte_offset, scale } => indexed(Read, 16, scale, byte_offset),
+        Kind::PackedLoad256Indexed { byte_offset, scale } => indexed(Read, 32, scale, byte_offset),
+
+        Kind::Store {
             byte_offset,
             byte_size,
-        } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: u32::from(byte_size),
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::StorePacked { byte_offset, width } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: u32::from(width.byte_size()),
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::PackedStore32 { byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: 4,
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::PackedStore64 { byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: 8,
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Store64Pair { byte_offset }
-        | SelectedInstructionKind::PackedStore128 { byte_offset }
-        | SelectedInstructionKind::PackedStore128Streaming { byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: 16,
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::PackedStore128Pair { byte_offset, .. }
-        | SelectedInstructionKind::PackedStore256 { byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: 32,
-            addressing: MemoryAddressing::BaseOffset {
-                base_use_index: 0,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::StoreIndexed {
+        } => base(Write, u32::from(byte_size), byte_offset),
+        Kind::StorePacked { byte_offset, width } => {
+            base(Write, u32::from(width.byte_size()), byte_offset)
+        }
+        Kind::PackedStore32 { byte_offset } => base(Write, 4, byte_offset),
+        Kind::PackedStore64 { byte_offset } => base(Write, 8, byte_offset),
+        Kind::Store64Pair { byte_offset }
+        | Kind::PackedStore128 { byte_offset }
+        | Kind::PackedStore128Streaming { byte_offset } => base(Write, 16, byte_offset),
+        Kind::PackedStore128Pair { byte_offset, .. } | Kind::PackedStore256 { byte_offset } => {
+            base(Write, 32, byte_offset)
+        }
+        Kind::StoreIndexed {
             byte_offset,
             byte_size,
             scale,
-        } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: u32::from(byte_size),
-            addressing: MemoryAddressing::Indexed {
-                base_use_index: 0,
-                index_use_index: 1,
-                scale: i64::from(scale),
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::PackedStore128Indexed { byte_offset, scale } => {
-            Some(MemoryOpInfo {
-                access: AccessKind::Write,
-                width: 16,
-                addressing: MemoryAddressing::Indexed {
-                    base_use_index: 0,
-                    index_use_index: 1,
-                    scale: i64::from(scale),
-                    byte_offset: i64::from(byte_offset),
-                },
-            })
+        } => indexed(Write, u32::from(byte_size), scale, byte_offset),
+        Kind::PackedStore128Indexed { byte_offset, scale } => {
+            indexed(Write, 16, scale, byte_offset)
         }
-        SelectedInstructionKind::PackedStore256Indexed { byte_offset, scale } => {
-            Some(MemoryOpInfo {
-                access: AccessKind::Write,
-                width: 32,
-                addressing: MemoryAddressing::Indexed {
-                    base_use_index: 0,
-                    index_use_index: 1,
-                    scale: i64::from(scale),
-                    byte_offset: i64::from(byte_offset),
-                },
-            })
+        Kind::PackedStore256Indexed { byte_offset, scale } => {
+            indexed(Write, 32, scale, byte_offset)
         }
-        SelectedInstructionKind::Load8Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 1,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Load16Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 2,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Load32Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 4,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Load64Frame { slot, byte_offset }
-        | SelectedInstructionKind::LoadFloat64Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 8,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::PackedLoad256Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 32,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::PackedLoad512Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 64,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Read,
-            width: 16,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Store8Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: 1,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Store16Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: 2,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Store32Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: 4,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::Store64 { slot, byte_offset }
-        | SelectedInstructionKind::StoreFloat64Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: 8,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::PackedStore256Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: 32,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::PackedStore512Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: 64,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        SelectedInstructionKind::PackedStore128Frame { slot, byte_offset } => Some(MemoryOpInfo {
-            access: AccessKind::Write,
-            width: 16,
-            addressing: MemoryAddressing::FrameSlot {
-                slot,
-                byte_offset: i64::from(byte_offset),
-            },
-        }),
-        _ => None,
-    }
+
+        Kind::Load8Frame { slot, byte_offset } => frame(Read, 1, slot, byte_offset),
+        Kind::Load16Frame { slot, byte_offset } => frame(Read, 2, slot, byte_offset),
+        Kind::Load32Frame { slot, byte_offset } => frame(Read, 4, slot, byte_offset),
+        Kind::Load64Frame { slot, byte_offset } | Kind::LoadFloat64Frame { slot, byte_offset } => {
+            frame(Read, 8, slot, byte_offset)
+        }
+        Kind::PackedLoad256Frame { slot, byte_offset } => frame(Read, 32, slot, byte_offset),
+        Kind::PackedLoad512Frame { slot, byte_offset } => frame(Read, 64, slot, byte_offset),
+        Kind::PackedLoad128Frame { slot, byte_offset } => frame(Read, 16, slot, byte_offset),
+
+        Kind::Store8Frame { slot, byte_offset } => frame(Write, 1, slot, byte_offset),
+        Kind::Store16Frame { slot, byte_offset } => frame(Write, 2, slot, byte_offset),
+        Kind::Store32Frame { slot, byte_offset } => frame(Write, 4, slot, byte_offset),
+        Kind::Store64 { slot, byte_offset } | Kind::StoreFloat64Frame { slot, byte_offset } => {
+            frame(Write, 8, slot, byte_offset)
+        }
+        Kind::PackedStore256Frame { slot, byte_offset } => frame(Write, 32, slot, byte_offset),
+        Kind::PackedStore512Frame { slot, byte_offset } => frame(Write, 64, slot, byte_offset),
+        Kind::PackedStore128Frame { slot, byte_offset } => frame(Write, 16, slot, byte_offset),
+        _ => return None,
+    })
 }
 
 fn is_barrier_or_call(kind: SelectedInstructionKind) -> bool {

@@ -284,20 +284,8 @@ fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
             machine
                 .nested_machines
                 .handles()
-                .find_map(|handle| match trees.items.item(handle) {
-                    Item::Machine(child) if child.name.as_str(&trees) == "begin" => Some(child),
-                    Item::Capability(_)
-                    | Item::Conformance(_)
-                    | Item::Const(_)
-                    | Item::Data(_)
-                    | Item::Domain(_)
-                    | Item::Measure(_)
-                    | Item::Package(_)
-                    | Item::Use(_)
-                    | Item::Machine(_)
-                    | Item::Trait(_)
-                    | Item::TypeAlias(_) => None,
-                })
+                .filter_map(|handle| trees.items.item(handle).as_machine())
+                .find(|child| child.name.as_str(&trees) == "begin")
                 .expect("nested begin")
         } else {
             machine
@@ -321,20 +309,8 @@ fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
         let helper = machine
             .nested_machines
             .handles()
-            .find_map(|handle| match trees.items.item(handle) {
-                Item::Machine(helper) if helper.name.as_str(&trees) == "fence" => Some(helper),
-                Item::Capability(_)
-                | Item::Conformance(_)
-                | Item::Const(_)
-                | Item::Data(_)
-                | Item::Domain(_)
-                | Item::Measure(_)
-                | Item::Package(_)
-                | Item::Use(_)
-                | Item::Machine(_)
-                | Item::Trait(_)
-                | Item::TypeAlias(_) => None,
-            })
+            .filter_map(|handle| trees.items.item(handle).as_machine())
+            .find(|helper| helper.name.as_str(&trees) == "fence")
             .expect("nested fence");
         let entry = trees
             .items

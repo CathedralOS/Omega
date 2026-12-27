@@ -380,36 +380,7 @@ fn static_integer_values_rewind_the_expression_probe() {
 
 fn check_static_addition(source: &str, inline_values: &[i64], left: i64, right: i64) {
     let parsed = crate::tests::parse_source(source);
-    let call = parsed
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Call(call) => Some(call),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .unwrap();
+    let (_, call) = parsed.expressions.calls().next().unwrap();
     // The callee, two operands, addition and call are the only expression rows.
     assert_eq!(parsed.expressions.iter_expressions().count(), 5);
     assert_eq!(parsed.type_references.type_reference_count(), 1);
@@ -636,35 +607,7 @@ fn static_arithmetic_keeps_the_selected_name_as_an_operand() {
     ] {
         let syntax = crate::tests::parse_source(source);
         let expressions = &syntax.expressions;
-        let call = expressions
-            .iter_expressions()
-            .find_map(|(_, node)| match node {
-                ExpressionNode::Call(call) => Some(call),
-                ExpressionNode::Match(_)
-                | ExpressionNode::Block(_)
-                | ExpressionNode::SavedSubject(_)
-                | ExpressionNode::ArrayLiteral(_)
-                | ExpressionNode::Atomic(_)
-                | ExpressionNode::Binary(_)
-                | ExpressionNode::Boolean(_)
-                | ExpressionNode::Cast(_)
-                | ExpressionNode::Float(_)
-                | ExpressionNode::UndeterminedNaN(_)
-                | ExpressionNode::Indexed(_)
-                | ExpressionNode::Integer(_)
-                | ExpressionNode::Membership(_)
-                | ExpressionNode::Member(_)
-                | ExpressionNode::Borrow(_)
-                | ExpressionNode::Name { .. }
-                | ExpressionNode::Range(_)
-                | ExpressionNode::RequirementBinding(_)
-                | ExpressionNode::StructLiteral(_)
-                | ExpressionNode::String(_)
-                | ExpressionNode::Unary(_)
-                | ExpressionNode::TypeExpression(_)
-                | ExpressionNode::ZeroValue(_) => None,
-            })
-            .expect("allocation call");
+        let (_, call) = expressions.calls().next().expect("allocation call");
         let argument = &call.machine_arguments[argument_index];
         let TypeReferenceNode::ConstExpression(expression) = syntax
             .type_references
@@ -706,34 +649,7 @@ fn static_operands_keep_called_members_on_their_receiver() {
     let source = "machine prepare_buffer() { allocate::<Header, Layout::<Entry> /* gap */ ::size::<Width>(), Trailer>() }";
     let syntax = crate::tests::parse_source(source);
     let expressions = &syntax.expressions;
-    let mut calls = expressions
-        .iter_expressions()
-        .filter_map(|(handle, node)| match node {
-            ExpressionNode::Call(call) => Some((handle, call)),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        });
+    let mut calls = expressions.calls();
     let (size_expression, size) = calls.next().expect("size call");
     assert!(size.target_is_static && !size.callee.is_valid());
     assert_eq!(size.target.as_str(&syntax), "size");
@@ -766,33 +682,8 @@ fn static_operands_keep_called_members_on_their_receiver() {
     assert_eq!(selection.type_references.type_reference_count(), 0);
     let layout = selection
         .expressions
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Call(call) => call.machine_arguments[0].application.as_ref(),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+        .calls()
+        .find_map(|(_, call)| call.machine_arguments[0].application.as_ref())
         .expect("uninvoked layout selection");
     let member = selection.expressions.static_member(layout.member).unwrap();
     assert_eq!(member.path[0].as_str(&selection), "size");
@@ -817,36 +708,7 @@ fn static_paths_use_the_storage_of_their_final_operand() {
 
     let source = "use wire.omg; machine write_frame() { encode::<|wire|::Frame::Packet /* gap */ in Ready, |wire|::Width + 1, witness.key, Header>() }";
     let syntax = crate::tests::parse_source(source);
-    let call = syntax
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Call(call) => Some(call),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .expect("encode call");
+    let (_, call) = syntax.expressions.calls().next().expect("encode call");
     let [packet, width, evidence, header] = call.machine_arguments.as_ref() else {
         panic!("expected four static operands");
     };

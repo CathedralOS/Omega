@@ -248,22 +248,20 @@ impl BodyLowerer<'_, '_> {
                 requested,
             )?;
             let Some(length) = length.literal() else {
-                return Err(refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("window recast of a symbolic extent"),
-                ));
+                return Err(Unserved::Expression("window recast of a symbolic extent")
+                    .at_machine(self.machine_id));
             };
             let count = ValueType::plain(ScalarType::Integer(
                 IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"),
             ));
-            let literal = |value: u64| Expression {
-                call_context: None,
-                kind: ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(
-                    u128::from(value),
-                )),
-                result: Some(count),
-                source,
+            let literal = |value: u64| {
+                Expression::new(
+                    ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(
+                        u128::from(value),
+                    )),
+                    Some(count),
+                    source,
+                )
             };
             let ExpressionKind::CollectionSubslice {
                 base: subslice_base,
@@ -348,9 +346,8 @@ impl BodyLowerer<'_, '_> {
                 )?)),
                 None => None,
             };
-            return Ok(Expression {
-                call_context: None,
-                kind: ExpressionKind::Borrow {
+            return Ok(Expression::new(
+                ExpressionKind::Borrow {
                     access,
                     place: array_base,
                     home: None,
@@ -358,7 +355,7 @@ impl BodyLowerer<'_, '_> {
                 },
                 result,
                 source,
-            });
+            ));
         }
         if let (Some(ValueType::Record(backing, ..)), Some(ValueType::Record(destination, ..))) =
             (place.result, target)
@@ -421,11 +418,8 @@ impl BodyLowerer<'_, '_> {
                     }),
                 ) if view.descriptor_length_operation().is_some() => {
                     let extent = length.literal().ok_or_else(|| {
-                        refuse(
-                            self.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression("fixed-array reference to a symbolic extent"),
-                        )
+                        Unserved::Expression("fixed-array reference to a symbolic extent")
+                            .at_machine(self.machine_id)
                     })?;
                     let (element, qualification) = (*element, *qualification);
                     let (mut base, _) = self.project_record(place, backing);
@@ -465,15 +459,14 @@ impl BodyLowerer<'_, '_> {
                         ValueType::record(destination),
                         requested,
                     )?;
-                    return Ok(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::CollectionFixedArray {
+                    return Ok(Expression::new(
+                        ExpressionKind::CollectionFixedArray {
                             base: std::sync::Arc::new(base),
                             extent,
                         },
-                        result: Some(ValueType::record(reference)),
+                        Some(ValueType::record(reference)),
                         source,
-                    });
+                    ));
                 }
                 _ => {}
             }
@@ -512,40 +505,36 @@ impl BodyLowerer<'_, '_> {
                 } else {
                     (place, backing)
                 };
-                let borrow = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Borrow {
+                let borrow = Expression::new(
+                    ExpressionKind::Borrow {
                         access: ReferenceAccess::Shared,
                         place: std::sync::Arc::new(base),
                         home,
                         window: None,
                     },
-                    result: Some(ValueType::Record(descriptor, backing_qual, backing_regions)),
+                    Some(ValueType::Record(descriptor, backing_qual, backing_regions)),
                     source,
-                };
-                let parent = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Requalify(std::sync::Arc::new(borrow)),
-                    result: Some(ValueType::Record(descriptor, target_qual, target_regions)),
+                );
+                let parent = Expression::new(
+                    ExpressionKind::Requalify(std::sync::Arc::new(borrow)),
+                    Some(ValueType::Record(descriptor, target_qual, target_regions)),
                     source,
-                };
-                let narrowed_place = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Referent(std::sync::Arc::new(parent)),
-                    result: Some(referent_target),
+                );
+                let narrowed_place = Expression::new(
+                    ExpressionKind::Referent(std::sync::Arc::new(parent)),
+                    Some(referent_target),
                     source,
-                };
-                return Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Borrow {
+                );
+                return Ok(Expression::new(
+                    ExpressionKind::Borrow {
                         access: ReferenceAccess::Shared,
                         place: std::sync::Arc::new(narrowed_place),
                         home: None,
                         window: None,
                     },
-                    result: Some(referent_target),
+                    Some(referent_target),
                     source,
-                });
+                ));
             }
         }
         let result = match target {
@@ -570,9 +559,8 @@ impl BodyLowerer<'_, '_> {
             }
             None => None,
         };
-        Ok(Expression {
-            call_context: None,
-            kind: ExpressionKind::Borrow {
+        Ok(Expression::new(
+            ExpressionKind::Borrow {
                 access,
                 place: std::sync::Arc::new(place),
                 home,
@@ -580,7 +568,7 @@ impl BodyLowerer<'_, '_> {
             },
             result,
             source,
-        })
+        ))
     }
 
     fn matching_slice(
@@ -621,9 +609,8 @@ fn collection_view(
     result: Option<ValueType>,
     source: SourceOrigin,
 ) -> Expression {
-    Expression {
-        call_context: None,
-        kind: ExpressionKind::CollectionView {
+    Expression::new(
+        ExpressionKind::CollectionView {
             base: std::sync::Arc::new(base),
             access,
             element,
@@ -631,5 +618,5 @@ fn collection_view(
         },
         result,
         source,
-    }
+    )
 }

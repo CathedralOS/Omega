@@ -26,13 +26,7 @@ impl<'a> SideTableContext<'a> {
             .type_pool
             .row(type_id)
             .and_then(|row| TypeId::new(row.data_first))
-            .ok_or_else(|| {
-                refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("missing slice referent"),
-                )
-            })?;
+            .ok_or_else(|| Unserved::Type("missing slice referent").at_machine(machine_id))?;
         let mut carrier =
             self.lower_type_for_reference(machine_id, type_reference, inner, spec_type_args)?;
         if let Some(ValueType::Record(record_id, _, _)) = &mut carrier
@@ -53,12 +47,7 @@ impl<'a> SideTableContext<'a> {
                     multiplicity: StructuralMultiplicity::Affine,
                     ..record.clone()
                 };
-                self.record_metadata.push(LoweredRecordMetadata {
-                    owner: None,
-                    field_names: Vec::new(),
-                    case_names: Vec::new(),
-                    case_field_names: CaseFieldNames::new(),
-                });
+                self.record_metadata.push(LoweredRecordMetadata::default());
                 self.records.push(descriptor)
             };
         }
@@ -307,20 +296,12 @@ impl<'a> SideTableContext<'a> {
             )
         {
             let Some(inner) = self.type_reference_type(resident) else {
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("atomic resident has no type"),
-                ));
+                return Err(Unserved::Type("atomic resident has no type").at_machine(machine_id));
             };
             let Some(ValueType::Scalar(scalar, _)) =
                 self.lower_type(machine_id, inner, spec_type_args)?
             else {
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("atomic resident is not scalar"),
-                ));
+                return Err(Unserved::Type("atomic resident is not scalar").at_machine(machine_id));
             };
             let qualification =
                 self.resident_qualification(machine_id, scalar, resident, spec_type_args)?;
@@ -969,11 +950,7 @@ impl<'a> SideTableContext<'a> {
                         spec_type_args,
                     )?
                     .ok_or_else(|| {
-                        refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("unit element type in slice"),
-                        )
+                        Unserved::Type("unit element type in slice").at_machine(machine_id)
                     })?;
                 let (element_record_id, qualification) = match element_value {
                     ValueType::Scalar(scalar_type, qual) => (
@@ -991,11 +968,9 @@ impl<'a> SideTableContext<'a> {
                     ),
                     ValueType::Record(record_id, qual, _) => (record_id, qual),
                     ValueType::Rigid(_) => {
-                        return Err(refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("rigid element type in slice"),
-                        ));
+                        return Err(
+                            Unserved::Type("rigid element type in slice").at_machine(machine_id)
+                        );
                     }
                 };
                 let slice_record_id = if let Some(structural_access) = access {
@@ -1065,11 +1040,7 @@ impl<'a> SideTableContext<'a> {
                 {
                     qualification.domains =
                         qualification.domains.with(instance).ok_or_else(|| {
-                            refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type("invalid nominal domain set"),
-                            )
+                            Unserved::Type("invalid nominal domain set").at_machine(machine_id)
                         })?;
                 }
             }
@@ -1102,11 +1073,8 @@ impl<'a> SideTableContext<'a> {
                         if !qualification.domains.contains(instance) {
                             qualification.domains =
                                 qualification.domains.with(instance).ok_or_else(|| {
-                                    refuse(
-                                        machine_id,
-                                        Construct::Machine,
-                                        Unserved::Type("invalid nominal domain set"),
-                                    )
+                                    Unserved::Type("invalid nominal domain set")
+                                        .at_machine(machine_id)
                                 })?;
                             changed = true;
                         }

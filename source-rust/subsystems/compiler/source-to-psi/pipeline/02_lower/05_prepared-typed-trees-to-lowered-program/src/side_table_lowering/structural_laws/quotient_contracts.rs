@@ -227,7 +227,7 @@ pub(in crate::side_table_lowering) fn formation(
 ) -> Checked<()> {
     let syntax = context.syntax;
     let invalid = |reason| {
-        let mut error = refuse(machine, Construct::Machine, Unserved::Type(reason));
+        let mut error = Unserved::Type(reason).at_machine(machine);
         error.source_span = Some(definition.name.source_span());
         error
     };
@@ -434,11 +434,8 @@ pub(in crate::side_table_lowering) fn congruence(
 ) -> Checked<()> {
     let syntax = context.syntax;
     let invalid = || {
-        refuse(
-            machine,
-            Construct::Machine,
-            Unserved::Call("quotient congruence representative call passes the wrong formal"),
-        )
+        Unserved::Call("quotient congruence representative call passes the wrong formal")
+            .at_machine(machine)
     };
     let Item::Machine(body) = syntax.items.item(
         context

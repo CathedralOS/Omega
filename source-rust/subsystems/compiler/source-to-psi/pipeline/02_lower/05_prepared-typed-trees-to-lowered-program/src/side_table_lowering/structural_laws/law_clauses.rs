@@ -774,13 +774,7 @@ pub(super) fn append_law(
     let state = entry(syntax, machine).expect("planned single-state law");
     let facts = proof_facts(syntax, machine, state).expect("planned equality clauses");
 
-    let invalid = || {
-        refuse(
-            id,
-            Construct::Machine,
-            Unserved::Contract("unsupported recursive data law"),
-        )
-    };
+    let invalid = || Unserved::Contract("unsupported recursive data law").at_machine(id);
 
     let carrier = Inductive::declare(context, symbol, signature).ok_or_else(invalid)?;
     if pointwise::handles(context, &facts) {

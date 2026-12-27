@@ -30,15 +30,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 && let Some(case) = self.context.case_index(target_record, symbol, &path)
             {
                 let (projected_subject, _) = self.project_record(subject, record);
-                return Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::IsCase {
+                return Ok(Expression::new(
+                    ExpressionKind::IsCase {
                         subject: std::sync::Arc::new(projected_subject),
                         case,
                     },
-                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                    Some(ValueType::plain(ScalarType::Boolean)),
                     source,
-                });
+                ));
             }
         }
         if let Some(item) = symbol.and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
@@ -47,11 +46,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return self
                 .lower_selected_domain_predicate(subject, &path, arguments, source, domain)?
                 .ok_or_else(|| {
-                    refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("unresolved membership predicate"),
-                    )
+                    Unserved::Expression("unresolved membership predicate")
+                        .at_machine(self.machine_id)
                 });
         }
         if let Some(predicate) =
@@ -61,18 +57,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
         if arguments.is_empty() && self.context.is_declared_domain_name(&path) {
             // Built-in arithmetic policies impose no value predicate.
-            return Ok(Expression {
-                call_context: None,
-                kind: ExpressionKind::Boolean(true),
-                result: Some(ValueType::plain(ScalarType::Boolean)),
+            return Ok(Expression::new(
+                ExpressionKind::Boolean(true),
+                Some(ValueType::plain(ScalarType::Boolean)),
                 source,
-            });
+            ));
         }
-        Err(refuse(
-            self.machine_id,
-            Construct::Machine,
-            Unserved::Expression("unknown sum case or domain in membership expression"),
-        ))
+        Err(
+            Unserved::Expression("unknown sum case or domain in membership expression")
+                .at_machine(self.machine_id),
+        )
     }
 
     pub(super) fn lower_domain_membership_predicate(
@@ -217,33 +211,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     None
                 };
                 if let Some(is_member) = nominal_match {
-                    return Ok(Some(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Boolean(is_member),
-                        result: Some(ValueType::plain(ScalarType::Boolean)),
+                    return Ok(Some(Expression::new(
+                        ExpressionKind::Boolean(is_member),
+                        Some(ValueType::plain(ScalarType::Boolean)),
                         source,
-                    }));
+                    )));
                 }
-                return Err(refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("nominal domain membership without lowered carrier facts"),
-                ));
+                return Err(Unserved::Expression(
+                    "nominal domain membership without lowered carrier facts",
+                )
+                .at_machine(self.machine_id));
             }
-            Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::Boolean(true),
-                result: Some(ValueType::plain(ScalarType::Boolean)),
+            Some(Expression::new(
+                ExpressionKind::Boolean(true),
+                Some(ValueType::plain(ScalarType::Boolean)),
                 source,
-            })
+            ))
         } else {
             let name = domain_def.name.as_str(syntax);
             if self.active_domains.contains(&name) || self.active_domains.len() >= 64 {
-                return Err(refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("recursive or excessive domain membership expansion"),
-                ));
+                return Err(Unserved::Expression(
+                    "recursive or excessive domain membership expansion",
+                )
+                .at_machine(self.machine_id));
             }
             self.active_domains.push(name);
             let previous_self = self
@@ -275,16 +265,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let (Some(domain), Some(tested_subject), Some(predicate)) =
             (domain_instance, subject_for_membership, predicate.as_ref())
         {
-            return Ok(Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::TestMembership {
+            return Ok(Some(Expression::new(
+                ExpressionKind::TestMembership {
                     subject: std::sync::Arc::new(tested_subject),
                     domain,
                     predicate: std::sync::Arc::new(predicate.clone()),
                 },
-                result: Some(ValueType::plain(ScalarType::Boolean)),
+                Some(ValueType::plain(ScalarType::Boolean)),
                 source,
-            }));
+            )));
         }
         Ok(predicate)
     }
@@ -686,16 +675,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         {
                             let selector_guard = if arm.guard.is_valid() {
                                 let guard_expr = self.lower_expression(arm.guard)?;
-                                Expression {
-                                    call_context: None,
-                                    kind: ExpressionKind::ShortCircuit {
+                                Expression::new(
+                                    ExpressionKind::ShortCircuit {
                                         conjunction: true,
                                         left: std::sync::Arc::new(domain_pred),
                                         right: std::sync::Arc::new(guard_expr),
                                     },
-                                    result: Some(ValueType::plain(ScalarType::Boolean)),
-                                    source: arm_origin,
-                                }
+                                    Some(ValueType::plain(ScalarType::Boolean)),
+                                    arm_origin,
+                                )
                             } else {
                                 domain_pred
                             };
@@ -710,27 +698,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             let pattern_val = self.lower_expression(pattern_expr)?;
                             if arm.guard.is_valid() {
                                 let guard_expr = self.lower_expression(arm.guard)?;
-                                let eq_expr = Expression {
-                                    call_context: None,
-                                    kind: ExpressionKind::Strict {
+                                let eq_expr = Expression::new(
+                                    ExpressionKind::Strict {
                                         operation: Strict::Equal,
                                         policy: None,
                                         left: std::sync::Arc::new(subject_expr.clone()),
                                         right: std::sync::Arc::new(pattern_val),
                                     },
-                                    result: Some(ValueType::plain(ScalarType::Boolean)),
-                                    source: arm_origin,
-                                };
-                                let combined = Expression {
-                                    call_context: None,
-                                    kind: ExpressionKind::ShortCircuit {
+                                    Some(ValueType::plain(ScalarType::Boolean)),
+                                    arm_origin,
+                                );
+                                let combined = Expression::new(
+                                    ExpressionKind::ShortCircuit {
                                         conjunction: true,
                                         left: std::sync::Arc::new(eq_expr),
                                         right: std::sync::Arc::new(guard_expr),
                                     },
-                                    result: Some(ValueType::plain(ScalarType::Boolean)),
-                                    source: arm_origin,
-                                };
+                                    Some(ValueType::plain(ScalarType::Boolean)),
+                                    arm_origin,
+                                );
                                 push_arm(Some(Selector::Guard(combined)), arm_value);
                             } else if exhaustive_bool_pair && arm_index == 1 {
                                 push_arm(None, arm_value);
@@ -764,15 +750,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let (final_cond, raw_arm_value) = lowered_arm?;
                         let arm_value = if let Some(stmt) = binding_stmt {
                             let val_result = raw_arm_value.result;
-                            Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Block {
+                            Expression::new(
+                                ExpressionKind::Block {
                                     statements: std::sync::Arc::from([stmt]),
                                     value: Some(std::sync::Arc::new(raw_arm_value)),
                                 },
-                                result: val_result,
-                                source: arm_origin,
-                            }
+                                val_result,
+                                arm_origin,
+                            )
                         } else {
                             raw_arm_value
                         };
@@ -833,15 +818,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 raw_arm_value
                             } else {
                                 let val_result = raw_arm_value.result;
-                                Expression {
-                                    call_context: None,
-                                    kind: ExpressionKind::Block {
+                                Expression::new(
+                                    ExpressionKind::Block {
                                         statements: std::sync::Arc::from(field_bindings),
                                         value: Some(std::sync::Arc::new(raw_arm_value)),
                                     },
-                                    result: val_result,
-                                    source: arm_origin,
-                                }
+                                    val_result,
+                                    arm_origin,
+                                )
                             };
                             self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                             push_arm(
@@ -886,25 +870,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 raw_arm_value
                             } else {
                                 let val_result = raw_arm_value.result;
-                                Expression {
-                                    call_context: None,
-                                    kind: ExpressionKind::Block {
+                                Expression::new(
+                                    ExpressionKind::Block {
                                         statements: std::sync::Arc::from(field_bindings),
                                         value: Some(std::sync::Arc::new(raw_arm_value)),
                                     },
-                                    result: val_result,
-                                    source: arm_origin,
-                                }
+                                    val_result,
+                                    arm_origin,
+                                )
                             };
                             self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                             push_arm(final_cond.map(Selector::Guard), arm_value);
                         } else {
                             self.saved_subjects.truncate(saved_subjects_checkpoint);
-                            return Err(refuse(
-                                self.machine_id,
-                                Construct::Machine,
-                                Unserved::Expression("destructure match arm on non-sum subject"),
-                            ));
+                            return Err(Unserved::Expression(
+                                "destructure match arm on non-sum subject",
+                            )
+                            .at_machine(self.machine_id));
                         }
                     }
                 }
@@ -930,26 +912,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if named_domain_excluded || has_mixed_case_and_non_case {
                 for (selector, arm_value) in &mut arms {
                     if let Selector::Case(case_sel) = selector {
-                        let case_test = Expression {
-                            call_context: None,
-                            kind: ExpressionKind::IsCase {
+                        let case_test = Expression::new(
+                            ExpressionKind::IsCase {
                                 subject: std::sync::Arc::new(subject_expr.clone()),
                                 case: case_sel.case,
                             },
-                            result: Some(ValueType::plain(ScalarType::Boolean)),
-                            source: arm_value.source,
-                        };
+                            Some(ValueType::plain(ScalarType::Boolean)),
+                            arm_value.source,
+                        );
                         let guard_expr = match case_sel.condition.take() {
-                            Some(extra) => Expression {
-                                call_context: None,
-                                kind: ExpressionKind::ShortCircuit {
+                            Some(extra) => Expression::new(
+                                ExpressionKind::ShortCircuit {
                                     conjunction: true,
                                     left: std::sync::Arc::new(case_test),
                                     right: extra,
                                 },
-                                result: Some(ValueType::plain(ScalarType::Boolean)),
-                                source: arm_value.source,
-                            },
+                                Some(ValueType::plain(ScalarType::Boolean)),
+                                arm_value.source,
+                            ),
                             None => case_test,
                         };
                         *selector = Selector::Guard(guard_expr);
@@ -995,15 +975,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     raw_arm_value
                 } else {
                     let val_result = raw_arm_value.result;
-                    Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Block {
+                    Expression::new(
+                        ExpressionKind::Block {
                             statements: std::sync::Arc::from(arm_bindings),
                             value: Some(std::sync::Arc::new(raw_arm_value)),
                         },
-                        result: val_result,
-                        source: arm_origin,
-                    }
+                        val_result,
+                        arm_origin,
+                    )
                 };
                 self.label_match_arm(&arm_value, &arm_patterns, arm.guard);
                 push_arm(arm_cond.map(Selector::Guard), arm_value);
@@ -1030,12 +1009,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         for (_, arm_value) in &mut arms {
             let taken = std::mem::replace(
                 arm_value,
-                Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Boolean(false),
-                    result: None,
-                    source,
-                },
+                Expression::new(ExpressionKind::Boolean(false), None, source),
             );
             *arm_value = unwrap_slice_view_borrow(taken);
         }
@@ -1141,16 +1115,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 inferred_result = Some(ref_ty);
             }
         }
-        Ok(Expression {
-            call_context: None,
-            kind: ExpressionKind::Match {
+        Ok(Expression::new(
+            ExpressionKind::Match {
                 subjects: std::sync::Arc::from(lowered_subjects),
                 arms: std::sync::Arc::from(arms),
                 default,
             },
-            result: inferred_result.or(result_type),
+            inferred_result.or(result_type),
             source,
-        })
+        ))
     }
 
     pub(super) fn sum_case_exclusion(
@@ -1264,9 +1237,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ordinal
             };
             let field_type = field_types.get(field_index).copied();
-            let payload_expr = Expression {
-                call_context: None,
-                kind: if is_record {
+            let payload_expr = Expression::new(
+                if is_record {
                     ExpressionKind::Field {
                         base: std::sync::Arc::new(subject_expr.clone()),
                         field: field_index,
@@ -1278,21 +1250,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         field: field_index,
                     }
                 },
-                result: field_type,
-                source: arm_origin,
-            };
+                field_type,
+                arm_origin,
+            );
             match &field.action {
                 MatchFieldAction::Bind(ident) => {
                     if emit_bindings {
                         let binding_name = ident.as_str(self.context.syntax).to_owned();
                         let Some(value_type) = field_type else {
-                            return Err(refuse(
-                                self.machine_id,
-                                Construct::Machine,
-                                Unserved::Expression(
-                                    "destructure payload binding missing field type",
-                                ),
-                            ));
+                            return Err(Unserved::Expression(
+                                "destructure payload binding missing field type",
+                            )
+                            .at_machine(self.machine_id));
                         };
                         let slot = self.scope.push_local(value_type, None, binding_name);
                         bindings.push(Statement::Bind {
@@ -1303,29 +1272,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 MatchFieldAction::Equal(eq_handle) => {
                     let rhs = self.lower_expression(*eq_handle)?;
-                    let eq_expr = Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Strict {
+                    let eq_expr = Expression::new(
+                        ExpressionKind::Strict {
                             operation: Strict::Equal,
                             policy: None,
                             left: std::sync::Arc::new(payload_expr),
                             right: std::sync::Arc::new(rhs),
                         },
-                        result: Some(ValueType::plain(ScalarType::Boolean)),
-                        source: arm_origin,
-                    };
+                        Some(ValueType::plain(ScalarType::Boolean)),
+                        arm_origin,
+                    );
                     condition = Some(match condition {
                         None => eq_expr,
-                        Some(existing) => Expression {
-                            call_context: None,
-                            kind: ExpressionKind::ShortCircuit {
+                        Some(existing) => Expression::new(
+                            ExpressionKind::ShortCircuit {
                                 conjunction: true,
                                 left: std::sync::Arc::new(existing),
                                 right: std::sync::Arc::new(eq_expr),
                             },
-                            result: Some(ValueType::plain(ScalarType::Boolean)),
-                            source: arm_origin,
-                        },
+                            Some(ValueType::plain(ScalarType::Boolean)),
+                            arm_origin,
+                        ),
                     });
                 }
                 MatchFieldAction::Waive => {}
@@ -1516,31 +1483,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let case_index = self.resolve_case_index(record_id, pattern_expr)?;
                     Ok((
                         Vec::new(),
-                        Some(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::IsCase {
+                        Some(Expression::new(
+                            ExpressionKind::IsCase {
                                 subject: std::sync::Arc::new(subject_expr.clone()),
                                 case: case_index,
                             },
-                            result: Some(ValueType::plain(ScalarType::Boolean)),
-                            source: arm_origin,
-                        }),
+                            Some(ValueType::plain(ScalarType::Boolean)),
+                            arm_origin,
+                        )),
                     ))
                 } else {
                     let rhs = self.lower_expression(pattern_expr)?;
                     Ok((
                         Vec::new(),
-                        Some(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Strict {
+                        Some(Expression::new(
+                            ExpressionKind::Strict {
                                 operation: Strict::Equal,
                                 policy: None,
                                 left: std::sync::Arc::new(subject_expr.clone()),
                                 right: std::sync::Arc::new(rhs),
                             },
-                            result: Some(ValueType::plain(ScalarType::Boolean)),
-                            source: arm_origin,
-                        }),
+                            Some(ValueType::plain(ScalarType::Boolean)),
+                            arm_origin,
+                        )),
                     ))
                 }
             }
@@ -1555,22 +1520,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             MatchPattern::Destructure(destructure) => {
                 let Some(record_id) = sum_record_id else {
-                    return Err(refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("destructure pattern on non-sum subject"),
-                    ));
+                    return Err(
+                        Unserved::Expression("destructure pattern on non-sum subject")
+                            .at_machine(self.machine_id),
+                    );
                 };
                 let case_index = self.resolve_case_index(record_id, destructure.head)?;
-                let is_case = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::IsCase {
+                let is_case = Expression::new(
+                    ExpressionKind::IsCase {
                         subject: std::sync::Arc::new(subject_expr.clone()),
                         case: case_index,
                     },
-                    result: Some(ValueType::plain(ScalarType::Boolean)),
-                    source: arm_origin,
-                };
+                    Some(ValueType::plain(ScalarType::Boolean)),
+                    arm_origin,
+                );
                 let emit_bindings =
                     self.destructure_arm_needs_explicit_bindings(destructure, arm_value, arm_guard);
                 let (bindings, field_cond) = self.lower_destructure_fields(
@@ -1601,16 +1564,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let next = self.lower_expression(guard_handle)?;
         Ok(Some(match existing {
             None => next,
-            Some(prev) => Expression {
-                call_context: None,
-                kind: ExpressionKind::ShortCircuit {
+            Some(prev) => Expression::new(
+                ExpressionKind::ShortCircuit {
                     conjunction: true,
                     left: std::sync::Arc::new(prev),
                     right: std::sync::Arc::new(next),
                 },
-                result: Some(ValueType::plain(ScalarType::Boolean)),
-                source: origin,
-            },
+                Some(ValueType::plain(ScalarType::Boolean)),
+                origin,
+            ),
         }))
     }
 
@@ -1620,11 +1582,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         pattern_expr: ExpressionHandle,
     ) -> Checked<usize> {
         let pattern_refusal = |detail| {
-            let mut error = refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Transition(detail),
-            );
+            let mut error = Unserved::Transition(detail).at_machine(self.machine_id);
             error.source_span = Some(self.context.syntax.expressions.source_span(pattern_expr));
             error
         };
@@ -1708,11 +1666,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let ExpressionNode::Name { members, .. } =
             self.context.syntax.expressions.expression(subject_binding)
         else {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Transition("irrefutable subject binding must be an identifier"),
-            ));
+            return Err(
+                Unserved::Transition("irrefutable subject binding must be an identifier")
+                    .at_machine(self.machine_id),
+            );
         };
         let Some(ident) = self
             .context
@@ -1721,22 +1678,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .identifier_path_members(*members)
             .first()
         else {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Transition("irrefutable subject binding has no identifier"),
-            ));
+            return Err(
+                Unserved::Transition("irrefutable subject binding has no identifier")
+                    .at_machine(self.machine_id),
+            );
         };
         let binding_name = ident.as_str(self.context.syntax).to_owned();
         if binding_name == "_" {
             return Ok(None);
         }
         let Some(value_type) = subject_expr.result else {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Transition("irrefutable subject binding missing subject type"),
-            ));
+            return Err(
+                Unserved::Transition("irrefutable subject binding missing subject type")
+                    .at_machine(self.machine_id),
+            );
         };
         let symbol = self
             .context

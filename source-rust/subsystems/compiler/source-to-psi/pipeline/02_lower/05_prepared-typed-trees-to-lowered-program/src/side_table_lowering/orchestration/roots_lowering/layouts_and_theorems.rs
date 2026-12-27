@@ -11,7 +11,7 @@ pub(super) fn publish_layouts_and_theorems(
     elaboration: &mut Elaboration,
 ) -> Checked<Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>> {
     let activation_steps = activation::publish(context, &mut elaboration.module)
-        .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Machine(reason)))?;
+        .map_err(|reason| Unserved::Machine(reason).at_machine(entry))?;
     for method in &context.specialized_boundary_methods {
         let is_core_task_start = context
             .item_for_symbol(method.requirement.owner.raw())
@@ -127,11 +127,7 @@ pub(super) fn publish_layouts_and_theorems(
                 .ok()
                 .and_then(semantic_vocabulary::ScalarApplicationId::new)
                 .ok_or_else(|| {
-                    refuse(
-                        entry,
-                        Construct::Machine,
-                        Unserved::Declaration("scalar application identity overflow"),
-                    )
+                    Unserved::Declaration("scalar application identity overflow").at_machine(entry)
                 })?;
             let app = match *entry_row {
                 context::ScalarAppEntry::LayoutObservation(subject, measurement) => {
@@ -152,11 +148,10 @@ pub(super) fn publish_layouts_and_theorems(
             };
             let inserted = elaboration.module.scalars.scalar_applications.insert(app);
             if inserted != Ok(expected_id) {
-                return Err(refuse(
-                    entry,
-                    Construct::Machine,
-                    Unserved::Declaration("layout observation application identity mismatch"),
-                ));
+                return Err(Unserved::Declaration(
+                    "layout observation application identity mismatch",
+                )
+                .at_machine(entry));
             }
         }
     }
@@ -205,11 +200,8 @@ pub(super) fn publish_layouts_and_theorems(
                     )
                 })
                 .ok_or_else(|| {
-                    refuse(
-                        entry,
-                        Construct::Machine,
-                        Unserved::Declaration("opaque representation lost its carrier storage"),
-                    )
+                    Unserved::Declaration("opaque representation lost its carrier storage")
+                        .at_machine(entry)
                 })?;
             let mut remapped_record_fields: Vec<semantic_vocabulary::StructuralFieldId> =
                 Vec::new();
@@ -248,11 +240,8 @@ pub(super) fn publish_layouts_and_theorems(
                 .structural_types
                 .binary_search_by_key(&opaque, |row| row.id)
                 .map_err(|_| {
-                    refuse(
-                        entry,
-                        Construct::Machine,
-                        Unserved::Declaration("opaque representation lost its opaque storage"),
-                    )
+                    Unserved::Declaration("opaque representation lost its opaque storage")
+                        .at_machine(entry)
                 })?;
             let opaque_storage_identity =
                 elaboration.module.types.structural_types[opaque_index].identity;
@@ -265,13 +254,8 @@ pub(super) fn publish_layouts_and_theorems(
                     let fields: Vec<terminal_psi::NativeLayoutFieldIdentity> = layouts
                         .fields(carrier_layout)
                         .map_err(|_| {
-                            refuse(
-                                entry,
-                                Construct::Machine,
-                                Unserved::Declaration(
-                                    "opaque carrier lost its native layout fields",
-                                ),
-                            )
+                            Unserved::Declaration("opaque carrier lost its native layout fields")
+                                .at_machine(entry)
                         })?
                         .iter()
                         .zip(remapped_record_fields.iter().copied())
@@ -285,13 +269,10 @@ pub(super) fn publish_layouts_and_theorems(
                     let realizations: Vec<terminal_psi::NativeLayoutRealization> = layouts
                         .realizations(carrier_layout)
                         .map_err(|_| {
-                            refuse(
-                                entry,
-                                Construct::Machine,
-                                Unserved::Declaration(
-                                    "opaque carrier lost its native layout realizations",
-                                ),
+                            Unserved::Declaration(
+                                "opaque carrier lost its native layout realizations",
                             )
+                            .at_machine(entry)
                         })?
                         .to_vec();
                     Some((
@@ -337,11 +318,8 @@ pub(super) fn publish_layouts_and_theorems(
         records.sort_unstable_by_key(|layout| layout.record);
         let mut ordered = terminal_psi::NativeLayoutCatalog::default();
         let invalid = |_| {
-            refuse(
-                entry,
-                Construct::Machine,
-                Unserved::Declaration("opaque representation has stale native layout storage"),
-            )
+            Unserved::Declaration("opaque representation has stale native layout storage")
+                .at_machine(entry)
         };
         for layout in records {
             ordered.insert(
@@ -362,13 +340,8 @@ pub(super) fn publish_layouts_and_theorems(
     for group in context.finite_contracts.chunk_by(|a, b| a.0 == b.0) {
         let record = group[0].0;
         let declarations = &mut elaboration.module.types.structural_types;
-        let missing = || {
-            refuse(
-                entry,
-                Construct::Machine,
-                Unserved::Declaration("missing finite callable family record"),
-            )
-        };
+        let missing =
+            || Unserved::Declaration("missing finite callable family record").at_machine(entry);
         let index = declarations
             .binary_search_by_key(&record, |declaration| declaration.id)
             .map_err(|_| missing())?;
@@ -777,23 +750,16 @@ pub(super) fn publish_layouts_and_theorems(
                 .get(id.get() as usize - 1)
                 .filter(|plan| plan.machine_id == id)
                 .ok_or_else(|| {
-                    refuse(
-                        id,
-                        Construct::Machine,
-                        Unserved::Machine("missing source plan for indexed law"),
-                    )
+                    Unserved::Machine("missing source plan for indexed law").at_machine(id)
                 })?;
             elaboration.machines.push(indexed::machine_symbol(id));
             if let Some((_, _, _, theorem)) =
                 context.indexed.theorems.iter().find(|row| row.0 == id)
             {
-                let tables = elaboration.tables.machines.get_mut(id).ok_or_else(|| {
-                    refuse(
-                        id,
-                        Construct::Machine,
-                        Unserved::Machine("missing induction tables"),
-                    )
-                })?;
+                let tables =
+                    elaboration.tables.machines.get_mut(id).ok_or_else(|| {
+                        Unserved::Machine("missing induction tables").at_machine(id)
+                    })?;
                 tables.has_body_law_contract = machine.contract.requires.is_empty()
                     && machine.contract.source_checked_requires.is_empty()
                     && machine.contract.membership_requires.is_empty()

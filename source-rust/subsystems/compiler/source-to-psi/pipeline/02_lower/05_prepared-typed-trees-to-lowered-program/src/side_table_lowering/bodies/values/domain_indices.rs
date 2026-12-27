@@ -19,13 +19,10 @@ pub(super) struct Marker {
 
 impl BodyLowerer<'_, '_> {
     pub(super) fn index_error(&self) -> terminal_check_tables::Refusal {
-        refuse(
-            self.machine_id,
-            Construct::Machine,
-            Unserved::Expression(
-                "marker domain requires a matching index or a proved equality of its selected trait",
-            ),
+        Unserved::Expression(
+            "marker domain requires a matching index or a proved equality of its selected trait",
         )
+        .at_machine(self.machine_id)
     }
 
     fn marker(
@@ -195,12 +192,11 @@ impl BodyLowerer<'_, '_> {
             .find(|(bound, _)| *bound == slot)
             .ok_or_else(|| self.index_error())?;
         self.require_transport(source, target)?;
-        Ok(Expression {
-            call_context: None,
-            kind: ExpressionKind::Slot(slot),
-            result: self.scope.slot_type(slot),
-            source: self.origin_for_expression(value),
-        })
+        Ok(Expression::new(
+            ExpressionKind::Slot(slot),
+            self.scope.slot_type(slot),
+            self.origin_for_expression(value),
+        ))
     }
 
     fn require_transport(&self, source: Marker, target: Marker) -> Checked<()> {

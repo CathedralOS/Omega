@@ -247,25 +247,22 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
 
     // Fail closed if any upstream stage recorded a refusal.
     if !input.resolved.is_ok() {
-        return Err(refuse(
-            entry_fallback,
-            Construct::Machine,
-            Unserved::Declaration("upstream Stage 02 ResolvedSideTable contains refusals"),
-        ));
+        return Err(
+            Unserved::Declaration("upstream Stage 02 ResolvedSideTable contains refusals")
+                .at_machine(entry_fallback),
+        );
     }
     if !input.typed.is_ok() {
-        return Err(refuse(
-            entry_fallback,
-            Construct::Machine,
-            Unserved::Typing("upstream Stage 03 TypedSideTable contains refusals"),
-        ));
+        return Err(
+            Unserved::Typing("upstream Stage 03 TypedSideTable contains refusals")
+                .at_machine(entry_fallback),
+        );
     }
     if !input.prepared.is_ok() {
-        return Err(refuse(
-            entry_fallback,
-            Construct::Machine,
-            Unserved::Declaration("upstream Stage 04 PreparedSideTable contains refusals"),
-        ));
+        return Err(
+            Unserved::Declaration("upstream Stage 04 PreparedSideTable contains refusals")
+                .at_machine(entry_fallback),
+        );
     }
 
     let matched_prelude_declarations = prelude_reuse.declarations.filter(|snapshot| {
@@ -371,20 +368,16 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         && !matches!(scope, EntryScope::Initializer(_))
         && !is_declaration_product
     {
-        return Err(refuse(
-            entry_fallback,
-            Construct::Machine,
-            Unserved::Machine("no machines available to lower from side-tables"),
-        ));
+        return Err(
+            Unserved::Machine("no machines available to lower from side-tables")
+                .at_machine(entry_fallback),
+        );
     }
 
     let program_entry = if let Some(entry_spec) = input.entry_specialization {
         Some(context.machine_for_spec(entry_spec).ok_or_else(|| {
-            refuse(
-                entry_fallback,
-                Construct::Machine,
-                Unserved::Machine("requested entry specialization was not lowered"),
-            )
+            Unserved::Machine("requested entry specialization was not lowered")
+                .at_machine(entry_fallback)
         })?)
     } else {
         // Conformance members are planned to implement selected requirements.
@@ -408,11 +401,10 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         None if matches!(scope, EntryScope::Initializer(_)) => entry_fallback,
         None if is_declaration_product => entry_fallback,
         None => {
-            return Err(refuse(
-                entry_fallback,
-                Construct::Machine,
-                Unserved::Machine("no free machine available as a program entry"),
-            ));
+            return Err(
+                Unserved::Machine("no free machine available as a program entry")
+                    .at_machine(entry_fallback),
+            );
         }
     };
 
@@ -485,33 +477,17 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
     let (entry, initializer_name) = if let EntryScope::Initializer(item) = scope {
         use crate::body::{Ceiling, CrashCeiling, Signature, Termination};
         let syntax_trees::item::Item::Const(constant) = input.syntax.items.item(item) else {
-            return Err(refuse(
-                entry,
-                Construct::Machine,
-                Unserved::Machine("expected a constant initializer"),
-            ));
+            return Err(Unserved::Machine("expected a constant initializer").at_machine(entry));
         };
         // A nested helper can return only one part of an aggregate. The
         // initializer's caller returns the type of the entire constant.
         let result_type = context
             .type_reference_type(constant.type_reference)
             .or_else(|| context.effective_expression_type(None, constant.value()))
-            .ok_or_else(|| {
-                refuse(
-                    entry,
-                    Construct::Machine,
-                    Unserved::Type("missing constant type"),
-                )
-            })?;
+            .ok_or_else(|| Unserved::Type("missing constant type").at_machine(entry))?;
         let result = context
             .lower_type_for_reference(entry, constant.type_reference, result_type, &[])?
-            .ok_or_else(|| {
-                refuse(
-                    entry,
-                    Construct::Machine,
-                    Unserved::Type("constant has no result type"),
-                )
-            })?;
+            .ok_or_else(|| Unserved::Type("constant has no result type").at_machine(entry))?;
         let mut signature = Signature::unread();
         signature.result = Some(result);
         signature.crashes = CrashCeiling::DeclaredNone;
@@ -543,13 +519,8 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
 
     if !context.indexed.records.is_empty() || !context.structural_laws.is_empty() {
         let output = mathematics.ok_or_else(|| {
-            refuse(
-                entry,
-                Construct::Machine,
-                Unserved::Type(
-                    "indexed evidence requires a compilation-wide mathematical signature",
-                ),
-            )
+            Unserved::Type("indexed evidence requires a compilation-wide mathematical signature")
+                .at_machine(entry)
         })?;
         if !context.indexed.records.is_empty() {
             for (theorem_id, _, theorem_names, _) in &mut context.indexed.theorems {
@@ -661,11 +632,8 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
     let mut declarations = Vec::with_capacity(signatures.len());
     for plan in &context.machine_plans {
         let machine = context.machine_decl(plan.source).ok_or_else(|| {
-            refuse(
-                plan.machine_id,
-                Construct::Machine,
-                Unserved::Machine("planned machine has no source declaration"),
-            )
+            Unserved::Machine("planned machine has no source declaration")
+                .at_machine(plan.machine_id)
         })?;
         let name = machine.name.as_str(context.syntax);
         let state = context

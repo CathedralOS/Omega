@@ -26,24 +26,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             backing.qualification(),
             regions,
         ));
-        let parent = Expression {
-            call_context: None,
-            kind: ExpressionKind::Requalify(std::sync::Arc::new(operand)),
-            result: Some(ValueType::Record(descriptor, qualification, regions)),
+        let parent = Expression::new(
+            ExpressionKind::Requalify(std::sync::Arc::new(operand)),
+            Some(ValueType::Record(descriptor, qualification, regions)),
             source,
-        };
+        );
         if access == language_core::ReferenceAccess::Mutable {
             return Ok(parent);
         }
-        let place = Expression {
-            call_context: None,
-            kind: ExpressionKind::Referent(std::sync::Arc::new(parent)),
+        let place = Expression::new(
+            ExpressionKind::Referent(std::sync::Arc::new(parent)),
             result,
             source,
-        };
-        Ok(Expression {
-            call_context: None,
-            kind: ExpressionKind::Borrow {
+        );
+        Ok(Expression::new(
+            ExpressionKind::Borrow {
                 access: language_core::ReferenceAccess::Shared,
                 place: std::sync::Arc::new(place),
                 home: None,
@@ -51,7 +48,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             },
             result,
             source,
-        })
+        ))
     }
 
     pub(super) fn lower_cast_expression(
@@ -294,12 +291,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     ExpressionKind::WideInteger(std::sync::Arc::new(exact_int))
                 };
-                return Ok(Expression {
-                    call_context: None,
-                    kind,
-                    result: Some(target_ty),
-                    source,
-                });
+                return Ok(Expression::new(kind, Some(target_ty), source));
             }
         }
         // The syntax node still holds the decoded bytes. Lowering an
@@ -461,12 +453,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             } else {
                 ValueType::Scalar(scalar, qualification)
             };
-            return Ok(Expression {
-                call_context: None,
-                kind: ExpressionKind::Requalify(std::sync::Arc::new(operand)),
-                result: Some(result),
+            return Ok(Expression::new(
+                ExpressionKind::Requalify(std::sync::Arc::new(operand)),
+                Some(result),
                 source,
-            });
+            ));
         }
         if let language_core::cast_form::CastForm::Entry(entry) = cast.form
             && let Some(ValueType::Record(carrier, mut qualification, regions)) = operand.result
@@ -517,17 +508,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if let ExpressionKind::Slot(slot) = operand.kind
                     && let Some(access) = self.scope.borrowed_access(slot)
                 {
-                    return Ok(Expression {
-                        call_context: None,
-                        source,
-                        result,
-                        kind: ExpressionKind::Borrow {
+                    return Ok(Expression::new(
+                        ExpressionKind::Borrow {
                             access,
                             place: std::sync::Arc::new(operand),
                             home: None,
                             window: None,
                         },
-                    });
+                        result,
+                        source,
+                    ));
                 }
                 if matches!(operand.kind, ExpressionKind::Borrow { .. }) {
                     operand.result = result;
@@ -569,19 +559,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if !self.coerce_reference_field_value(&mut operand, held, source) {
                     return Err(self.index_error());
                 }
-                return Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Requalify(std::sync::Arc::new(operand)),
-                    result: Some(ValueType::Record(descriptor, qualification, regions)),
+                return Ok(Expression::new(
+                    ExpressionKind::Requalify(std::sync::Arc::new(operand)),
+                    Some(ValueType::Record(descriptor, qualification, regions)),
                     source,
-                });
+                ));
             }
-            return Ok(Expression {
-                call_context: None,
-                kind: ExpressionKind::Requalify(std::sync::Arc::new(operand)),
+            return Ok(Expression::new(
+                ExpressionKind::Requalify(std::sync::Arc::new(operand)),
                 result,
                 source,
-            });
+            ));
         }
         let target_type = match result_type {
             Some(ty) => Some(ty),
@@ -607,22 +595,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             let bit = ValueType::plain(ScalarType::Integer(
                 IntegerType::new(IntegerSign::Unsigned, 1).expect("u1"),
             ));
-            let literal = |value| Expression {
-                call_context: None,
-                kind: ExpressionKind::Integer(IntegerValue::Unsigned(value)),
-                result: Some(bit),
-                source,
+            let literal = |value| {
+                Expression::new(
+                    ExpressionKind::Integer(IntegerValue::Unsigned(value)),
+                    Some(bit),
+                    source,
+                )
             };
-            operand = Expression {
-                call_context: None,
-                kind: ExpressionKind::Match {
+            operand = Expression::new(
+                ExpressionKind::Match {
                     subjects: std::sync::Arc::from([]),
                     arms: std::sync::Arc::from([(Selector::Guard(operand), literal(1))]),
                     default: Some(std::sync::Arc::new(literal(0))),
                 },
-                result: Some(bit),
+                Some(bit),
                 source,
-            };
+            );
         }
         let (kind, effective_result) = if let Some(policy) = Policy::of_domain(cast.domain) {
             let qualified_result = target_type
@@ -637,12 +625,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     ValueType::plain(target_scalar),
                 );
                 if operand.result.and_then(ValueType::scalar) != Some(target_scalar) {
-                    operand = Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Cast(std::sync::Arc::new(operand)),
-                        result: Some(ValueType::plain(target_scalar)),
+                    operand = Expression::new(
+                        ExpressionKind::Cast(std::sync::Arc::new(operand)),
+                        Some(ValueType::plain(target_scalar)),
                         source,
-                    };
+                    );
                 }
             }
             (
@@ -796,17 +783,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         name,
                         &[],
                     );
-                    return Ok(Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Establish {
+                    return Ok(Expression::new(ExpressionKind::Establish {
                                     operand: std::sync::Arc::new(operand),
                                     clauses: std::sync::Arc::from([predicate]),
                                     const_values: std::sync::Arc::from([]),
                                     stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(statement.into_boxed_str()),
-                                },
-                                result: Some(carrier),
-                                source,
-                            });
+                                }, Some(carrier), source));
                 }
                 if !routed.is_empty() {
                     if !cast.semantic_domain_arguments.is_empty()
@@ -969,13 +951,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Some(language_core::ReferenceAccess::Mutable)
                         }
                         ExpressionKind::Borrow { .. } => {
-                            return Err(refuse(
-                                self.machine_id,
-                                Construct::Machine,
-                                Unserved::Contract(
+                            return Err(Unserved::Contract(
                                     "a shared requalification must preserve the referent's issued domains",
-                                ),
-                            ));
+                                ).at_machine(self.machine_id));
                         }
                         _ => None,
                     };
@@ -1132,12 +1110,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         None => ExpressionKind::Requalify(std::sync::Arc::new(operand)),
                     };
-                    return Ok(Expression {
-                        call_context: None,
-                        kind,
-                        result: Some(effective_result),
-                        source,
-                    });
+                    return Ok(Expression::new(kind, Some(effective_result), source));
                 }
             }
             // Domain entry cast (`as +Domain`) must establish the domain's predicates
@@ -1232,19 +1205,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         domain_name,
                         &const_args,
                     );
-                    return Ok(Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Establish {
+                    return Ok(Expression::new(ExpressionKind::Establish {
                                     operand: std::sync::Arc::new(operand),
                                     clauses: std::sync::Arc::from(clauses),
                                     const_values: std::sync::Arc::from([]),
                                     stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
                                         stated_domain.into_boxed_str(),
                                     ),
-                                },
-                                result: effective,
-                                source,
-                            });
+                                }, effective, source));
                 } else if let Some(ValueType::Record(..)) = operand.result
                     && let Some(domain_name) = self
                         .context
@@ -1291,19 +1259,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 domain_name,
                                 &[],
                             );
-                        return Ok(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Establish {
+                        return Ok(Expression::new(ExpressionKind::Establish {
                                 operand: std::sync::Arc::new(operand),
                                 clauses: std::sync::Arc::from([predicate]),
                                 const_values: std::sync::Arc::from([]),
                                 stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
                                     stated_domain.into_boxed_str(),
                                 ),
-                            },
-                            result: target_type.or(Some(carrier)),
-                            source,
-                        });
+                            }, target_type.or(Some(carrier)), source));
                     }
                 }
             }
@@ -1333,20 +1296,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             ValueType::plain(target_scalar),
                         );
                         if operand.result.and_then(ValueType::scalar) != Some(target_scalar) {
-                            operand = Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Cast(std::sync::Arc::new(operand)),
-                                result: Some(ValueType::plain(target_scalar)),
+                            operand = Expression::new(
+                                ExpressionKind::Cast(std::sync::Arc::new(operand)),
+                                Some(ValueType::plain(target_scalar)),
                                 source,
-                            };
+                            );
                         }
                     }
-                    return Ok(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Requalify(std::sync::Arc::new(operand)),
-                        result: qualified,
+                    return Ok(Expression::new(
+                        ExpressionKind::Requalify(std::sync::Arc::new(operand)),
+                        qualified,
                         source,
-                    });
+                    ));
                 }
             }
             if let language_core::cast_form::CastForm::Entry(entry) = cast.form
@@ -1396,12 +1357,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     application.borrowed_carriers.push(referent);
                 }
-                return Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Requalify(std::sync::Arc::new(operand)),
-                    result: Some(ValueType::Record(descriptor, qualification, regions)),
+                return Ok(Expression::new(
+                    ExpressionKind::Requalify(std::sync::Arc::new(operand)),
+                    Some(ValueType::Record(descriptor, qualification, regions)),
                     source,
-                });
+                ));
             }
             if let language_core::cast_form::CastForm::Entry(entry) = cast.form
                 && entry.kind == language_core::cast_form::CastEntryKind::Keep
@@ -1565,12 +1525,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     ValueType::Scalar(scalar, qualification)
                 };
-                return Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Requalify(std::sync::Arc::new(operand)),
-                    result: Some(result),
+                return Ok(Expression::new(
+                    ExpressionKind::Requalify(std::sync::Arc::new(operand)),
+                    Some(result),
                     source,
-                });
+                ));
             }
             // Domain exit cast (`as -Domain`), predicate-free domain entry, or identity
             // carrier cast preserves the carrier value.
@@ -1610,9 +1569,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         semantic_vocabulary::ValueId::new(1).expect("fixed predicate formal"),
                         ScalarType::Integer(from_int),
                     );
-                    let established = Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Establish {
+                    let established = Expression::new(ExpressionKind::Establish {
                                     operand: std::sync::Arc::new(operand),
                                     clauses: std::sync::Arc::from([Proposition::IntegerIeeeFloatExact {
                                         source: source_term,
@@ -1629,10 +1586,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         )
                                         .into_boxed_str(),
                                     ),
-                                },
-                                result: Some(ValueType::plain(from_scalar)),
-                                source,
-                            };
+                                }, Some(ValueType::plain(from_scalar)), source);
                     (meaning, established)
                 }
                 (ScalarType::IeeeFloat(from_fmt), ScalarType::Integer(to_int)) => {
@@ -1646,9 +1600,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         semantic_vocabulary::ValueId::new(1).expect("fixed predicate formal"),
                         ScalarType::IeeeFloat(from_fmt),
                     );
-                    let established = Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Establish {
+                    let established = Expression::new(ExpressionKind::Establish {
                                     operand: std::sync::Arc::new(operand),
                                     clauses: std::sync::Arc::from([Proposition::IeeeFloatIntegerExact {
                                         source: source_term,
@@ -1660,10 +1612,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                             "the float value is exactly representable in the target integer",
                                         ),
                                     ),
-                                },
-                                result: Some(ValueType::plain(from_scalar)),
-                                source,
-                            };
+                                }, Some(ValueType::plain(from_scalar)), source);
                     (meaning, established)
                 }
                 (ScalarType::IeeeFloat(from_fmt), ScalarType::IeeeFloat(to_fmt)) => {
@@ -1718,12 +1667,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 target_type,
             )
         };
-        Ok(Expression {
-            call_context: None,
-            kind,
-            result: effective_result,
-            source,
-        })
+        Ok(Expression::new(kind, effective_result, source))
     }
 
     fn lower_slice_element_cast(
@@ -2021,17 +1965,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 before_elem_qual,
                 structural_access,
             );
-            operand = Expression {
-                call_context: None,
-                kind: ExpressionKind::CollectionView {
+            operand = Expression::new(
+                ExpressionKind::CollectionView {
                     base: std::sync::Arc::new(operand),
                     access: ref_access,
                     element,
                     contract: None,
                 },
-                result: Some(ValueType::Record(before_view, whole_qual, regions)),
+                Some(ValueType::Record(before_view, whole_qual, regions)),
                 source,
-            };
+            );
         }
         let effective_access =
             access.or_else(|| slot_borrow_access.map(crate::lower::places::borrowed_access));
@@ -2043,11 +1986,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .intern_unborrowed_slice_record(element, elem_qual)
         };
 
-        Ok(Expression {
-            call_context: None,
-            kind: ExpressionKind::Requalify(std::sync::Arc::new(operand)),
-            result: Some(ValueType::Record(new_view, whole_qual, regions)),
+        Ok(Expression::new(
+            ExpressionKind::Requalify(std::sync::Arc::new(operand)),
+            Some(ValueType::Record(new_view, whole_qual, regions)),
             source,
-        })
+        ))
     }
 }

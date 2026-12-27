@@ -4,6 +4,7 @@
 use super::*;
 use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
 use register_environment::baseline_target_register_environment;
+use selected_instructions::SelectedInstructionKind as Kind;
 use selected_instructions::{
     SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
     SelectedTerminator,
@@ -12,6 +13,26 @@ use semantic_vocabulary::{BlockId, EdgeId, MachineId, ValueId};
 use std::sync::Arc;
 use target::NativeTarget;
 use target_vocabulary::TerminalPsiProvenance;
+
+// Select the constraint row explicitly. A test may use a different kind with
+// the same operand layout, including in deliberately malformed inputs.
+fn instruction<const N: usize>(
+    id: u32,
+    kind: SelectedInstructionKind,
+    row: &RegisterInstructionConstraint,
+    registers: [u32; N],
+) -> SelectedInstruction {
+    SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: row.key,
+        operands: make_operands(row, &registers.map(VirtualRegisterId)).into(),
+        implicit_uses: row.implicit_uses.as_slice().into(),
+        implicit_defs: row.implicit_defs.as_slice().into(),
+        clobbers: row.clobbers.as_slice().into(),
+        provenance: SelectedInstructionProvenance::default(),
+    }
+}
 
 fn u64_type() -> ScalarType {
     ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
@@ -118,7 +139,6 @@ pub(super) fn build_single_block_fn(
 
 #[test]
 fn immediate_products_preserve_the_original_checked_operands() {
-    use SelectedInstructionKind as Kind;
     let target = NativeTarget::linux_x64();
     let environment = baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
@@ -210,36 +230,15 @@ fn aegraph_dp_prefers_add_shifted_left_over_mul_by_3_5_9_on_both_isas() {
             let mul_row = env.constraint(keys.multiply_i64).unwrap();
 
             let insts = vec![
-                SelectedInstruction {
-                    id: SelectedInstructionId(0),
-                    kind: SelectedInstructionKind::MaterializeI64 {
+                instruction(
+                    0,
+                    Kind::MaterializeI64 {
                         value: IntegerValue::Unsigned(u128::from(multiplier)),
                     },
-                    constraint: keys.materialize_i64,
-                    operands: make_operands(mat_row, &[VirtualRegisterId(1)]).into(),
-                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                    clobbers: (mat_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                SelectedInstruction {
-                    id: SelectedInstructionId(1),
-                    kind: SelectedInstructionKind::WrappingMultiplyI64,
-                    constraint: keys.multiply_i64,
-                    operands: make_operands(
-                        mul_row,
-                        &[
-                            VirtualRegisterId(0),
-                            VirtualRegisterId(1),
-                            VirtualRegisterId(2),
-                        ],
-                    )
-                    .into(),
-                    implicit_uses: (mul_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (mul_row.implicit_defs.as_slice()).into(),
-                    clobbers: (mul_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
+                    mat_row,
+                    [1],
+                ),
+                instruction(1, Kind::WrappingMultiplyI64, mul_row, [0, 1, 2]),
             ];
             let (mut func, env, keys, gpr64) =
                 build_single_block_fn(target, 1, 2, insts, VirtualRegisterId(2));
@@ -271,42 +270,8 @@ fn aegraph_dp_fuses_multiply_add_into_madd_on_aarch64_and_keeps_valid_on_x86_64(
 
         // v3 = v0 * v1; v4 = v2 + v3; return v4
         let insts = vec![
-            SelectedInstruction {
-                id: SelectedInstructionId(0),
-                kind: SelectedInstructionKind::WrappingMultiplyI64,
-                constraint: keys.multiply_i64,
-                operands: make_operands(
-                    mul_row,
-                    &[
-                        VirtualRegisterId(0),
-                        VirtualRegisterId(1),
-                        VirtualRegisterId(3),
-                    ],
-                )
-                .into(),
-                implicit_uses: (mul_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (mul_row.implicit_defs.as_slice()).into(),
-                clobbers: (mul_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
-            SelectedInstruction {
-                id: SelectedInstructionId(1),
-                kind: SelectedInstructionKind::WrappingAddI64,
-                constraint: keys.add_i64,
-                operands: make_operands(
-                    add_row,
-                    &[
-                        VirtualRegisterId(2),
-                        VirtualRegisterId(3),
-                        VirtualRegisterId(4),
-                    ],
-                )
-                .into(),
-                implicit_uses: (add_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (add_row.implicit_defs.as_slice()).into(),
-                clobbers: (add_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
+            instruction(0, Kind::WrappingMultiplyI64, mul_row, [0, 1, 3]),
+            instruction(1, Kind::WrappingAddI64, add_row, [2, 3, 4]),
         ];
         let (mut func, env, keys, gpr64) =
             build_single_block_fn(target, 3, 2, insts, VirtualRegisterId(4));
@@ -348,52 +313,9 @@ fn aegraph_eliminates_redundant_algebra_and_uses_proved_value_ranges() {
     // v2 = ZeroExtendU8(v0) (elided via ProvedValueRanges: 0 <= v0 <= 255!)
     // v3 = v2 + v1 (= v0 + 0 = v0!)
     let insts = vec![
-        SelectedInstruction {
-            id: SelectedInstructionId(0),
-            kind: SelectedInstructionKind::BitwiseXorI64,
-            constraint: keys.subtract_i64,
-            operands: make_operands(
-                sub_row,
-                &[
-                    VirtualRegisterId(0),
-                    VirtualRegisterId(0),
-                    VirtualRegisterId(1),
-                ],
-            )
-            .into(),
-            implicit_uses: (sub_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (sub_row.implicit_defs.as_slice()).into(),
-            clobbers: (sub_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(1),
-            kind: SelectedInstructionKind::ZeroExtendU8,
-            constraint: keys.extend_integer_word,
-            operands: make_operands(ext_row, &[VirtualRegisterId(0), VirtualRegisterId(2)]).into(),
-            implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
-            clobbers: (ext_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(2),
-            kind: SelectedInstructionKind::WrappingAddI64,
-            constraint: keys.add_i64,
-            operands: make_operands(
-                add_row,
-                &[
-                    VirtualRegisterId(2),
-                    VirtualRegisterId(1),
-                    VirtualRegisterId(3),
-                ],
-            )
-            .into(),
-            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
-            clobbers: (add_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+        instruction(0, Kind::BitwiseXorI64, sub_row, [0, 0, 1]),
+        instruction(1, Kind::ZeroExtendU8, ext_row, [0, 2]),
+        instruction(2, Kind::WrappingAddI64, add_row, [2, 1, 3]),
     ];
     let (mut func, env, keys, gpr64) =
         build_single_block_fn(target, 1, 3, insts, VirtualRegisterId(3));
@@ -583,56 +505,17 @@ fn aegraph_respects_memory_and_flag_barriers_without_reordering() {
     // On x86-64, ShiftLeftI64Immediate clobbers RFLAGS, so aegraph MUST NOT
     // introduce ShiftLeftI64Immediate while flags are live!
     let insts = vec![
-        SelectedInstruction {
-            id: SelectedInstructionId(0),
-            kind: SelectedInstructionKind::CompareI64,
-            constraint: keys.compare_i64,
-            operands: make_operands(cmp_row, &[VirtualRegisterId(0), VirtualRegisterId(1)]).into(),
-            implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
-            clobbers: (cmp_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(1),
-            kind: SelectedInstructionKind::MaterializeI64 {
+        instruction(0, Kind::CompareI64, cmp_row, [0, 1]),
+        instruction(
+            1,
+            Kind::MaterializeI64 {
                 value: IntegerValue::Unsigned(4),
             },
-            constraint: keys.materialize_i64,
-            operands: make_operands(mat_row, &[VirtualRegisterId(2)]).into(),
-            implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-            clobbers: (mat_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(2),
-            kind: SelectedInstructionKind::WrappingMultiplyI64,
-            constraint: keys.multiply_i64,
-            operands: make_operands(
-                mul_row,
-                &[
-                    VirtualRegisterId(0),
-                    VirtualRegisterId(2),
-                    VirtualRegisterId(3),
-                ],
-            )
-            .into(),
-            implicit_uses: (mul_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mul_row.implicit_defs.as_slice()).into(),
-            clobbers: (mul_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(3),
-            kind: SelectedInstructionKind::MaterializeBooleanEqual,
-            constraint: keys.materialize_boolean,
-            operands: make_operands(mat_bool_row, &[VirtualRegisterId(4)]).into(),
-            implicit_uses: (mat_bool_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mat_bool_row.implicit_defs.as_slice()).into(),
-            clobbers: (mat_bool_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+            mat_row,
+            [2],
+        ),
+        instruction(2, Kind::WrappingMultiplyI64, mul_row, [0, 2, 3]),
+        instruction(3, Kind::MaterializeBooleanEqual, mat_bool_row, [4]),
     ];
 
     let (mut func, env, keys, gpr64) =
@@ -669,46 +552,10 @@ fn aegraph_fuses_chained_shifts_and_eliminates_double_negation() {
 
     // v1 = ~v0; v2 = ~v1 (= v0); v3 = v2 << 2; v4 = v3 << 3 (= v0 << 5)
     let insts = vec![
-        SelectedInstruction {
-            id: SelectedInstructionId(0),
-            kind: SelectedInstructionKind::BitwiseNotI64,
-            constraint: keys.extend_integer_word,
-            operands: make_operands(ext_row, &[VirtualRegisterId(0), VirtualRegisterId(1)]).into(),
-            implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
-            clobbers: (ext_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(1),
-            kind: SelectedInstructionKind::BitwiseNotI64,
-            constraint: keys.extend_integer_word,
-            operands: make_operands(ext_row, &[VirtualRegisterId(1), VirtualRegisterId(2)]).into(),
-            implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
-            clobbers: (ext_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(2),
-            kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
-            constraint: keys.extend_integer_word,
-            operands: make_operands(ext_row, &[VirtualRegisterId(2), VirtualRegisterId(3)]).into(),
-            implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
-            clobbers: (ext_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(3),
-            kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 3 },
-            constraint: keys.extend_integer_word,
-            operands: make_operands(ext_row, &[VirtualRegisterId(3), VirtualRegisterId(4)]).into(),
-            implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
-            clobbers: (ext_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+        instruction(0, Kind::BitwiseNotI64, ext_row, [0, 1]),
+        instruction(1, Kind::BitwiseNotI64, ext_row, [1, 2]),
+        instruction(2, Kind::ShiftLeftI64Immediate { shift: 2 }, ext_row, [2, 3]),
+        instruction(3, Kind::ShiftLeftI64Immediate { shift: 3 }, ext_row, [3, 4]),
     ];
 
     let (mut func, env, keys, gpr64) =
@@ -741,44 +588,9 @@ fn aegraph_only_folds_a_shift_across_an_independent_load_with_lookback() {
     // Load64 is a memory barrier splitting v1 and v3 into separate regions;
     // Load64 must stay in order and never be moved or fused.
     let insts = vec![
-        SelectedInstruction {
-            id: SelectedInstructionId(0),
-            kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
-            constraint: keys.extend_integer_word,
-            operands: make_operands(ext_row, &[VirtualRegisterId(0), VirtualRegisterId(1)]).into(),
-            implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
-            clobbers: (ext_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(1),
-            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
-            constraint: load_key,
-            operands: make_operands(load_row, &[VirtualRegisterId(0), VirtualRegisterId(2)]).into(),
-            implicit_uses: (load_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load_row.implicit_defs.as_slice()).into(),
-            clobbers: (load_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(2),
-            kind: SelectedInstructionKind::WrappingAddI64,
-            constraint: keys.add_i64,
-            operands: make_operands(
-                add_row,
-                &[
-                    VirtualRegisterId(2),
-                    VirtualRegisterId(1),
-                    VirtualRegisterId(3),
-                ],
-            )
-            .into(),
-            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
-            clobbers: (add_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+        instruction(0, Kind::ShiftLeftI64Immediate { shift: 2 }, ext_row, [0, 1]),
+        instruction(1, Kind::Load64 { byte_offset: 0 }, load_row, [0, 2]),
+        instruction(2, Kind::WrappingAddI64, add_row, [2, 1, 3]),
     ];
 
     for (load_base, lookback) in [(0, false), (1, false), (0, true), (1, true)] {
@@ -892,35 +704,8 @@ fn aegraph_fuses_shifted_sub_and_bitwise_shifted_forms_on_aarch64() {
         for (bin_kind, expected_op) in cases {
             // v2 = v1 << 3; v3 = v0 <op> v2
             let insts = vec![
-                SelectedInstruction {
-                    id: SelectedInstructionId(0),
-                    kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 3 },
-                    constraint: keys.extend_integer_word,
-                    operands: make_operands(ext_row, &[VirtualRegisterId(1), VirtualRegisterId(2)])
-                        .into(),
-                    implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
-                    clobbers: (ext_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                SelectedInstruction {
-                    id: SelectedInstructionId(1),
-                    kind: bin_kind,
-                    constraint: keys.subtract_i64,
-                    operands: make_operands(
-                        sub_row,
-                        &[
-                            VirtualRegisterId(0),
-                            VirtualRegisterId(2),
-                            VirtualRegisterId(3),
-                        ],
-                    )
-                    .into(),
-                    implicit_uses: (sub_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (sub_row.implicit_defs.as_slice()).into(),
-                    clobbers: (sub_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
+                instruction(0, Kind::ShiftLeftI64Immediate { shift: 3 }, ext_row, [1, 2]),
+                instruction(1, bin_kind, sub_row, [0, 2, 3]),
             ];
             let (mut func, env, keys, gpr64) =
                 build_single_block_fn(target, 2, 2, insts, VirtualRegisterId(3));
@@ -969,7 +754,7 @@ fn arithmetic_select_folds_only_encodable_arms_on_aarch64() {
         ] {
             for on_true in [false, true] {
                 let mut insts = Vec::new();
-                let mut push = |kind, constraint, regs: &[u32]| {
+                let mut push = |kind, constraint: RegisterConstraintKey, regs: &[u32]| {
                     let row = env.constraint(constraint).unwrap();
                     let regs = regs
                         .iter()
@@ -1076,37 +861,15 @@ fn aegraph_eliminates_identical_and_constant_condition_select_on_both_isas() {
 
         // Case 1: select(eq, v0, v0) -> v0
         let insts_same = vec![
-            SelectedInstruction {
-                id: SelectedInstructionId(0),
-                kind: SelectedInstructionKind::CompareI64,
-                constraint: keys.compare_i64,
-                operands: make_operands(cmp_row, &[VirtualRegisterId(0), VirtualRegisterId(1)])
-                    .into(),
-                implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
-                clobbers: (cmp_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
-            SelectedInstruction {
-                id: SelectedInstructionId(1),
-                kind: SelectedInstructionKind::SelectI64 {
+            instruction(0, Kind::CompareI64, cmp_row, [0, 1]),
+            instruction(
+                1,
+                Kind::SelectI64 {
                     condition: SelectI64Condition::Equal,
                 },
-                constraint: select_key,
-                operands: make_operands(
-                    select_row,
-                    &[
-                        VirtualRegisterId(0),
-                        VirtualRegisterId(0),
-                        VirtualRegisterId(2),
-                    ],
-                )
-                .into(),
-                implicit_uses: (select_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (select_row.implicit_defs.as_slice()).into(),
-                clobbers: (select_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
+                select_row,
+                [0, 0, 2],
+            ),
         ];
         let (mut func, env, keys, gpr64) =
             build_single_block_fn(target, 2, 1, insts_same, VirtualRegisterId(2));
@@ -1128,47 +891,21 @@ fn aegraph_eliminates_identical_and_constant_condition_select_on_both_isas() {
             (SelectI64Condition::NotEqual, VirtualRegisterId(1)),
         ] {
             let insts_const = vec![
-                SelectedInstruction {
-                    id: SelectedInstructionId(0),
-                    kind: SelectedInstructionKind::MaterializeI64 {
+                instruction(
+                    0,
+                    Kind::MaterializeI64 {
                         value: IntegerValue::Unsigned(7),
                     },
-                    constraint: keys.materialize_i64,
-                    operands: make_operands(mat_row, &[VirtualRegisterId(2)]).into(),
-                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                    clobbers: (mat_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                SelectedInstruction {
-                    id: SelectedInstructionId(1),
-                    kind: SelectedInstructionKind::CompareI64,
-                    constraint: keys.compare_i64,
-                    operands: make_operands(cmp_row, &[VirtualRegisterId(2), VirtualRegisterId(2)])
-                        .into(),
-                    implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
-                    clobbers: (cmp_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                SelectedInstruction {
-                    id: SelectedInstructionId(2),
-                    kind: SelectedInstructionKind::SelectI64 { condition: cond },
-                    constraint: select_key,
-                    operands: make_operands(
-                        select_row,
-                        &[
-                            VirtualRegisterId(0),
-                            VirtualRegisterId(1),
-                            VirtualRegisterId(3),
-                        ],
-                    )
-                    .into(),
-                    implicit_uses: (select_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (select_row.implicit_defs.as_slice()).into(),
-                    clobbers: (select_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
+                    mat_row,
+                    [2],
+                ),
+                instruction(1, Kind::CompareI64, cmp_row, [2, 2]),
+                instruction(
+                    2,
+                    Kind::SelectI64 { condition: cond },
+                    select_row,
+                    [0, 1, 3],
+                ),
             ];
             let (mut func, env, keys, gpr64) =
                 build_single_block_fn(target, 2, 2, insts_const, VirtualRegisterId(3));
@@ -1215,56 +952,20 @@ fn aegraph_x86_64_lea_folds_scaled_add_and_displacement_chains() {
     // Reassociates and folds to 2 `lea`s:
     //   t = AddShiftedLeft(v0, v1, 2); v5 = AddImm(t, 40)
     let insts = vec![
-        SelectedInstruction {
-            id: SelectedInstructionId(0),
-            kind: SelectedInstructionKind::WrappingAddI64Immediate { offset: 16 },
-            constraint: keys.add_i64_immediate,
-            operands: make_operands(add_imm_row, &[VirtualRegisterId(0), VirtualRegisterId(2)])
-                .into(),
-            implicit_uses: (add_imm_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (add_imm_row.implicit_defs.as_slice()).into(),
-            clobbers: (add_imm_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(1),
-            kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
-            constraint: keys.extend_integer_word,
-            operands: make_operands(ext_row, &[VirtualRegisterId(1), VirtualRegisterId(3)]).into(),
-            implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
-            clobbers: (ext_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(2),
-            kind: SelectedInstructionKind::WrappingAddI64,
-            constraint: keys.add_i64,
-            operands: make_operands(
-                add_row,
-                &[
-                    VirtualRegisterId(2),
-                    VirtualRegisterId(3),
-                    VirtualRegisterId(4),
-                ],
-            )
-            .into(),
-            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
-            clobbers: (add_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(3),
-            kind: SelectedInstructionKind::WrappingAddI64Immediate { offset: 24 },
-            constraint: keys.add_i64_immediate,
-            operands: make_operands(add_imm_row, &[VirtualRegisterId(4), VirtualRegisterId(5)])
-                .into(),
-            implicit_uses: (add_imm_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (add_imm_row.implicit_defs.as_slice()).into(),
-            clobbers: (add_imm_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+        instruction(
+            0,
+            Kind::WrappingAddI64Immediate { offset: 16 },
+            add_imm_row,
+            [0, 2],
+        ),
+        instruction(1, Kind::ShiftLeftI64Immediate { shift: 2 }, ext_row, [1, 3]),
+        instruction(2, Kind::WrappingAddI64, add_row, [2, 3, 4]),
+        instruction(
+            3,
+            Kind::WrappingAddI64Immediate { offset: 24 },
+            add_imm_row,
+            [4, 5],
+        ),
     ];
     let (mut func, env, keys, gpr64) =
         build_single_block_fn(target, 2, 4, insts, VirtualRegisterId(5));
@@ -1309,108 +1010,39 @@ fn aegraph_fuses_vector_mls_sqshrun_and_tracks_vec_register_pressure() {
     // v6 = v5 >> 4; v7 = narrow(v6) (fuses to sqshrun.8b #4!);
     // v8 = PackedToGpr64(v7); return v8.
     let insts = vec![
-        SelectedInstruction {
-            id: SelectedInstructionId(0),
-            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-            constraint: load_vec_key,
-            operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(1)])
-                .into(),
-            implicit_uses: (load_vec_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load_vec_row.implicit_defs.as_slice()).into(),
-            clobbers: (load_vec_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(1),
-            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
-            constraint: load_vec_key,
-            operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(2)])
-                .into(),
-            implicit_uses: (load_vec_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load_vec_row.implicit_defs.as_slice()).into(),
-            clobbers: (load_vec_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(2),
-            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 32 },
-            constraint: load_vec_key,
-            operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(3)])
-                .into(),
-            implicit_uses: (load_vec_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load_vec_row.implicit_defs.as_slice()).into(),
-            clobbers: (load_vec_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(3),
-            kind: SelectedInstructionKind::PackedMulI16x8Reg,
-            constraint: mul16_key,
-            operands: make_operands(
-                mul16_row,
-                &[
-                    VirtualRegisterId(1),
-                    VirtualRegisterId(2),
-                    VirtualRegisterId(4),
-                ],
-            )
-            .into(),
-            implicit_uses: (mul16_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mul16_row.implicit_defs.as_slice()).into(),
-            clobbers: (mul16_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(4),
-            kind: SelectedInstructionKind::PackedSubI16x8Reg,
-            constraint: sub16_key,
-            operands: make_operands(
-                sub16_row,
-                &[
-                    VirtualRegisterId(3),
-                    VirtualRegisterId(4),
-                    VirtualRegisterId(5),
-                ],
-            )
-            .into(),
-            implicit_uses: (sub16_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (sub16_row.implicit_defs.as_slice()).into(),
-            clobbers: (sub16_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(5),
-            kind: SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count: 4 },
-            constraint: sra16_key,
-            operands: make_operands(sra16_row, &[VirtualRegisterId(5), VirtualRegisterId(6)])
-                .into(),
-            implicit_uses: (sra16_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (sra16_row.implicit_defs.as_slice()).into(),
-            clobbers: (sra16_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(6),
-            kind: SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg,
-            constraint: narrow_key,
-            operands: make_operands(narrow_row, &[VirtualRegisterId(6), VirtualRegisterId(7)])
-                .into(),
-            implicit_uses: (narrow_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (narrow_row.implicit_defs.as_slice()).into(),
-            clobbers: (narrow_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(7),
-            kind: SelectedInstructionKind::PackedToGpr64,
-            constraint: to_gpr_key,
-            operands: make_operands(to_gpr_row, &[VirtualRegisterId(7), VirtualRegisterId(8)])
-                .into(),
-            implicit_uses: (to_gpr_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (to_gpr_row.implicit_defs.as_slice()).into(),
-            clobbers: (to_gpr_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+        instruction(
+            0,
+            Kind::PackedLoad128 { byte_offset: 0 },
+            load_vec_row,
+            [0, 1],
+        ),
+        instruction(
+            1,
+            Kind::PackedLoad128 { byte_offset: 16 },
+            load_vec_row,
+            [0, 2],
+        ),
+        instruction(
+            2,
+            Kind::PackedLoad128 { byte_offset: 32 },
+            load_vec_row,
+            [0, 3],
+        ),
+        instruction(3, Kind::PackedMulI16x8Reg, mul16_row, [1, 2, 4]),
+        instruction(4, Kind::PackedSubI16x8Reg, sub16_row, [3, 4, 5]),
+        instruction(
+            5,
+            Kind::PackedShiftRightArithmeticI16x8Reg { count: 4 },
+            sra16_row,
+            [5, 6],
+        ),
+        instruction(
+            6,
+            Kind::PackedNarrowI16x8ToU8x8SaturatingReg,
+            narrow_row,
+            [6, 7],
+        ),
+        instruction(7, Kind::PackedToGpr64, to_gpr_row, [7, 8]),
     ];
 
     let (mut func, env, keys, _) = build_single_block_fn(target, 1, 8, insts, VirtualRegisterId(8));
@@ -1454,86 +1086,27 @@ fn aegraph_fuses_vector_mls_sqshrun_and_tracks_vec_register_pressure() {
     let mul32_row = env.constraint(mul32_key).unwrap();
     let sub32_row = env.constraint(sub32_key).unwrap();
     let insts32 = vec![
-        SelectedInstruction {
-            id: SelectedInstructionId(0),
-            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-            constraint: load_vec_key,
-            operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(1)])
-                .into(),
-            implicit_uses: (load_vec_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load_vec_row.implicit_defs.as_slice()).into(),
-            clobbers: (load_vec_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(1),
-            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
-            constraint: load_vec_key,
-            operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(2)])
-                .into(),
-            implicit_uses: (load_vec_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load_vec_row.implicit_defs.as_slice()).into(),
-            clobbers: (load_vec_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(2),
-            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 32 },
-            constraint: load_vec_key,
-            operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(3)])
-                .into(),
-            implicit_uses: (load_vec_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load_vec_row.implicit_defs.as_slice()).into(),
-            clobbers: (load_vec_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(3),
-            kind: SelectedInstructionKind::PackedMulI32x4Reg,
-            constraint: mul32_key,
-            operands: make_operands(
-                mul32_row,
-                &[
-                    VirtualRegisterId(1),
-                    VirtualRegisterId(2),
-                    VirtualRegisterId(4),
-                ],
-            )
-            .into(),
-            implicit_uses: (mul32_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mul32_row.implicit_defs.as_slice()).into(),
-            clobbers: (mul32_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(4),
-            kind: SelectedInstructionKind::PackedSubI32x4Reg,
-            constraint: sub32_key,
-            operands: make_operands(
-                sub32_row,
-                &[
-                    VirtualRegisterId(3),
-                    VirtualRegisterId(4),
-                    VirtualRegisterId(5),
-                ],
-            )
-            .into(),
-            implicit_uses: (sub32_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (sub32_row.implicit_defs.as_slice()).into(),
-            clobbers: (sub32_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(5),
-            kind: SelectedInstructionKind::PackedToGpr64,
-            constraint: to_gpr_key,
-            operands: make_operands(to_gpr_row, &[VirtualRegisterId(5), VirtualRegisterId(6)])
-                .into(),
-            implicit_uses: (to_gpr_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (to_gpr_row.implicit_defs.as_slice()).into(),
-            clobbers: (to_gpr_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+        instruction(
+            0,
+            Kind::PackedLoad128 { byte_offset: 0 },
+            load_vec_row,
+            [0, 1],
+        ),
+        instruction(
+            1,
+            Kind::PackedLoad128 { byte_offset: 16 },
+            load_vec_row,
+            [0, 2],
+        ),
+        instruction(
+            2,
+            Kind::PackedLoad128 { byte_offset: 32 },
+            load_vec_row,
+            [0, 3],
+        ),
+        instruction(3, Kind::PackedMulI32x4Reg, mul32_row, [1, 2, 4]),
+        instruction(4, Kind::PackedSubI32x4Reg, sub32_row, [3, 4, 5]),
+        instruction(5, Kind::PackedToGpr64, to_gpr_row, [5, 6]),
     ];
     let (mut func32, env32, keys32, _) =
         build_single_block_fn(target, 1, 6, insts32, VirtualRegisterId(6));
@@ -1605,66 +1178,24 @@ fn aegraph_syncs_instruction_result_origins_for_compaction_safety() {
 
     // v1 = Const(6); v2 = v0 * v1; v3 = v2 + 0 (v2 is dead; v3 becomes ShlImm(AddShiftedLeft(v0, v0, 1), 1))
     let insts = vec![
-        SelectedInstruction {
-            id: SelectedInstructionId(10),
-            kind: SelectedInstructionKind::MaterializeI64 {
+        instruction(
+            10,
+            Kind::MaterializeI64 {
                 value: IntegerValue::Unsigned(6),
             },
-            constraint: keys.materialize_i64,
-            operands: make_operands(mat_row, &[VirtualRegisterId(1)]).into(),
-            implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-            clobbers: (mat_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(11),
-            kind: SelectedInstructionKind::WrappingMultiplyI64,
-            constraint: keys.multiply_i64,
-            operands: make_operands(
-                mul_row,
-                &[
-                    VirtualRegisterId(0),
-                    VirtualRegisterId(1),
-                    VirtualRegisterId(2),
-                ],
-            )
-            .into(),
-            implicit_uses: (mul_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mul_row.implicit_defs.as_slice()).into(),
-            clobbers: (mul_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(12),
-            kind: SelectedInstructionKind::MaterializeI64 {
+            mat_row,
+            [1],
+        ),
+        instruction(11, Kind::WrappingMultiplyI64, mul_row, [0, 1, 2]),
+        instruction(
+            12,
+            Kind::MaterializeI64 {
                 value: IntegerValue::Unsigned(0),
             },
-            constraint: keys.materialize_i64,
-            operands: make_operands(mat_row, &[VirtualRegisterId(3)]).into(),
-            implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-            clobbers: (mat_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(13),
-            kind: SelectedInstructionKind::WrappingAddI64,
-            constraint: keys.add_i64,
-            operands: make_operands(
-                add_row,
-                &[
-                    VirtualRegisterId(2),
-                    VirtualRegisterId(3),
-                    VirtualRegisterId(4),
-                ],
-            )
-            .into(),
-            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
-            clobbers: (add_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+            mat_row,
+            [3],
+        ),
+        instruction(13, Kind::WrappingAddI64, add_row, [2, 3, 4]),
     ];
 
     let (mut func, env, keys, gpr64) =
@@ -1716,89 +1247,31 @@ fn aegraph_range_proven_simd_width_narrowing_positive_and_negative_twins() {
             // v6 = MulI32x4(v2, v4), v7 = MulI32x4(v3, v5)
             // v8 = PackI32x4PairToI16x8Sat(v6, v7)
             // v9 = PackedToGpr64(v8) (return root)
-            let mk = |id: u32,
-                      kind: SelectedInstructionKind,
-                      key: RegisterConstraintKey,
-                      row: &RegisterInstructionConstraint,
-                      regs: &[VirtualRegisterId]| SelectedInstruction {
-                id: SelectedInstructionId(id),
-                kind,
-                constraint: key,
-                operands: make_operands(row, regs).into(),
-                implicit_uses: (row.implicit_uses.as_slice()).into(),
-                implicit_defs: (row.implicit_defs.as_slice()).into(),
-                clobbers: (row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            };
+
             let insts = vec![
-                mk(
-                    0,
-                    SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
-                    widen_lo_key,
-                    widen_lo_row,
-                    &[VirtualRegisterId(0), VirtualRegisterId(2)],
-                ),
-                mk(
+                instruction(0, Kind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_row, [0, 2]),
+                instruction(
                     1,
-                    SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
-                    widen_hi_key,
+                    Kind::PackedWidenHighI16x8ToI32x4Reg,
                     widen_hi_row,
-                    &[VirtualRegisterId(0), VirtualRegisterId(3)],
+                    [0, 3],
                 ),
-                mk(
-                    2,
-                    SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
-                    widen_lo_key,
-                    widen_lo_row,
-                    &[VirtualRegisterId(1), VirtualRegisterId(4)],
-                ),
-                mk(
+                instruction(2, Kind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_row, [1, 4]),
+                instruction(
                     3,
-                    SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
-                    widen_hi_key,
+                    Kind::PackedWidenHighI16x8ToI32x4Reg,
                     widen_hi_row,
-                    &[VirtualRegisterId(1), VirtualRegisterId(5)],
+                    [1, 5],
                 ),
-                mk(
-                    4,
-                    SelectedInstructionKind::PackedMulI32x4Reg,
-                    mul32_key,
-                    mul32_row,
-                    &[
-                        VirtualRegisterId(2),
-                        VirtualRegisterId(4),
-                        VirtualRegisterId(6),
-                    ],
-                ),
-                mk(
-                    5,
-                    SelectedInstructionKind::PackedMulI32x4Reg,
-                    mul32_key,
-                    mul32_row,
-                    &[
-                        VirtualRegisterId(3),
-                        VirtualRegisterId(5),
-                        VirtualRegisterId(7),
-                    ],
-                ),
-                mk(
+                instruction(4, Kind::PackedMulI32x4Reg, mul32_row, [2, 4, 6]),
+                instruction(5, Kind::PackedMulI32x4Reg, mul32_row, [3, 5, 7]),
+                instruction(
                     6,
-                    SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
-                    pack_key,
+                    Kind::PackedPackI32x4PairToI16x8SaturatingReg,
                     pack_row,
-                    &[
-                        VirtualRegisterId(6),
-                        VirtualRegisterId(7),
-                        VirtualRegisterId(8),
-                    ],
+                    [6, 7, 8],
                 ),
-                mk(
-                    7,
-                    SelectedInstructionKind::PackedToGpr64,
-                    to_gpr_key,
-                    to_gpr_row,
-                    &[VirtualRegisterId(8), VirtualRegisterId(9)],
-                ),
+                instruction(7, Kind::PackedToGpr64, to_gpr_row, [8, 9]),
             ];
 
             let (mut func, env, keys, _) =
@@ -1922,130 +1395,55 @@ fn aegraph_range_proven_simd_narrowing_propagates_u8_widen_across_memory_barrier
     let to_gpr_row = env.constraint(to_gpr_key).unwrap();
     let vec128_class = widen_u8_row.operands[0].class;
 
-    let mk = |id: u32,
-              kind: SelectedInstructionKind,
-              key: RegisterConstraintKey,
-              row: &RegisterInstructionConstraint,
-              regs: &[VirtualRegisterId]| SelectedInstruction {
-        id: SelectedInstructionId(id),
-        kind,
-        constraint: key,
-        operands: make_operands(row, regs).into(),
-        implicit_uses: (row.implicit_uses.as_slice()).into(),
-        implicit_defs: (row.implicit_defs.as_slice()).into(),
-        clobbers: (row.clobbers.as_slice()).into(),
-        provenance: SelectedInstructionProvenance::default(),
-    };
-
     // Region 1: v1 = WidenU8x8ToI16x8(raw_a) -> proves [0, 255]
     //           v2 = WidenU8x8ToI16x8(raw_b) -> proves [0, 255]
     // Barrier:  v3 = PackedLoad128(ptr)       (splits pure region!)
     // Region 2: widen v1, v2 to i32x4 pairs, add ([0, 510] <= 32767), pack to i16x8.
     let insts = vec![
-        mk(
+        instruction(
             0,
-            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-            load_vec_key,
+            Kind::PackedLoad128 { byte_offset: 0 },
             load_vec_row,
-            &[VirtualRegisterId(0), VirtualRegisterId(1)],
+            [0, 1],
         ),
-        mk(
+        instruction(
             1,
-            SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
-            load_vec_key,
+            Kind::PackedLoad128 { byte_offset: 16 },
             load_vec_row,
-            &[VirtualRegisterId(0), VirtualRegisterId(2)],
+            [0, 2],
         ),
-        mk(
-            2,
-            SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
-            widen_u8_key,
-            widen_u8_row,
-            &[VirtualRegisterId(1), VirtualRegisterId(3)],
-        ),
-        mk(
-            3,
-            SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
-            widen_u8_key,
-            widen_u8_row,
-            &[VirtualRegisterId(2), VirtualRegisterId(4)],
-        ),
+        instruction(2, Kind::PackedWidenU8x8ToI16x8Reg, widen_u8_row, [1, 3]),
+        instruction(3, Kind::PackedWidenU8x8ToI16x8Reg, widen_u8_row, [2, 4]),
         // Memory barrier between Region 1 and Region 2!
-        mk(
+        instruction(
             4,
-            SelectedInstructionKind::PackedLoad128 { byte_offset: 32 },
-            load_vec_key,
+            Kind::PackedLoad128 { byte_offset: 32 },
             load_vec_row,
-            &[VirtualRegisterId(0), VirtualRegisterId(5)],
+            [0, 5],
         ),
-        mk(
-            5,
-            SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
-            widen_lo_key,
-            widen_lo_row,
-            &[VirtualRegisterId(3), VirtualRegisterId(6)],
-        ),
-        mk(
+        instruction(5, Kind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_row, [3, 6]),
+        instruction(
             6,
-            SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
-            widen_hi_key,
+            Kind::PackedWidenHighI16x8ToI32x4Reg,
             widen_hi_row,
-            &[VirtualRegisterId(3), VirtualRegisterId(7)],
+            [3, 7],
         ),
-        mk(
-            7,
-            SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
-            widen_lo_key,
-            widen_lo_row,
-            &[VirtualRegisterId(4), VirtualRegisterId(8)],
-        ),
-        mk(
+        instruction(7, Kind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_row, [4, 8]),
+        instruction(
             8,
-            SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
-            widen_hi_key,
+            Kind::PackedWidenHighI16x8ToI32x4Reg,
             widen_hi_row,
-            &[VirtualRegisterId(4), VirtualRegisterId(9)],
+            [4, 9],
         ),
-        mk(
-            9,
-            SelectedInstructionKind::PackedAddU32x4Reg,
-            add32_key,
-            add32_row,
-            &[
-                VirtualRegisterId(6),
-                VirtualRegisterId(8),
-                VirtualRegisterId(10),
-            ],
-        ),
-        mk(
-            10,
-            SelectedInstructionKind::PackedAddU32x4Reg,
-            add32_key,
-            add32_row,
-            &[
-                VirtualRegisterId(7),
-                VirtualRegisterId(9),
-                VirtualRegisterId(11),
-            ],
-        ),
-        mk(
+        instruction(9, Kind::PackedAddU32x4Reg, add32_row, [6, 8, 10]),
+        instruction(10, Kind::PackedAddU32x4Reg, add32_row, [7, 9, 11]),
+        instruction(
             11,
-            SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
-            pack_key,
+            Kind::PackedPackI32x4PairToI16x8SaturatingReg,
             pack_row,
-            &[
-                VirtualRegisterId(10),
-                VirtualRegisterId(11),
-                VirtualRegisterId(12),
-            ],
+            [10, 11, 12],
         ),
-        mk(
-            12,
-            SelectedInstructionKind::PackedToGpr64,
-            to_gpr_key,
-            to_gpr_row,
-            &[VirtualRegisterId(12), VirtualRegisterId(13)],
-        ),
+        instruction(12, Kind::PackedToGpr64, to_gpr_row, [12, 13]),
     ];
 
     let (mut func, env, keys, _) =
@@ -2101,128 +1499,41 @@ fn aegraph_range_proven_simd_chained_mul_add_collapses_to_single_mla_i16x8_on_aa
     let to_gpr_row = env.constraint(to_gpr_key).unwrap();
     let vec128_class = widen_lo_row.operands[0].class;
 
-    let mk = |id: u32,
-              kind: SelectedInstructionKind,
-              key: RegisterConstraintKey,
-              row: &RegisterInstructionConstraint,
-              regs: &[VirtualRegisterId]| SelectedInstruction {
-        id: SelectedInstructionId(id),
-        kind,
-        constraint: key,
-        operands: make_operands(row, regs).into(),
-        implicit_uses: (row.implicit_uses.as_slice()).into(),
-        implicit_defs: (row.implicit_defs.as_slice()).into(),
-        clobbers: (row.clobbers.as_slice()).into(),
-        provenance: SelectedInstructionProvenance::default(),
-    };
-
     // Entry params: v0 (a in [-100, 100]), v1 (b in [-100, 100]), v2 (c in [-1000, 1000]).
     // 11-op i32x4 widen-mul-add-pack chain -> must collapse to single `PackedMulAddI16x8Reg` (mla.8h)!
     let insts = vec![
-        mk(
-            0,
-            SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
-            widen_lo_key,
-            widen_lo_row,
-            &[VirtualRegisterId(0), VirtualRegisterId(3)],
-        ),
-        mk(
+        instruction(0, Kind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_row, [0, 3]),
+        instruction(
             1,
-            SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
-            widen_hi_key,
+            Kind::PackedWidenHighI16x8ToI32x4Reg,
             widen_hi_row,
-            &[VirtualRegisterId(0), VirtualRegisterId(4)],
+            [0, 4],
         ),
-        mk(
-            2,
-            SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
-            widen_lo_key,
-            widen_lo_row,
-            &[VirtualRegisterId(1), VirtualRegisterId(5)],
-        ),
-        mk(
+        instruction(2, Kind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_row, [1, 5]),
+        instruction(
             3,
-            SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
-            widen_hi_key,
+            Kind::PackedWidenHighI16x8ToI32x4Reg,
             widen_hi_row,
-            &[VirtualRegisterId(1), VirtualRegisterId(6)],
+            [1, 6],
         ),
-        mk(
-            4,
-            SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
-            widen_lo_key,
-            widen_lo_row,
-            &[VirtualRegisterId(2), VirtualRegisterId(7)],
-        ),
-        mk(
+        instruction(4, Kind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_row, [2, 7]),
+        instruction(
             5,
-            SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
-            widen_hi_key,
+            Kind::PackedWidenHighI16x8ToI32x4Reg,
             widen_hi_row,
-            &[VirtualRegisterId(2), VirtualRegisterId(8)],
+            [2, 8],
         ),
-        mk(
-            6,
-            SelectedInstructionKind::PackedMulI32x4Reg,
-            mul32_key,
-            mul32_row,
-            &[
-                VirtualRegisterId(3),
-                VirtualRegisterId(5),
-                VirtualRegisterId(9),
-            ],
-        ),
-        mk(
-            7,
-            SelectedInstructionKind::PackedMulI32x4Reg,
-            mul32_key,
-            mul32_row,
-            &[
-                VirtualRegisterId(4),
-                VirtualRegisterId(6),
-                VirtualRegisterId(10),
-            ],
-        ),
-        mk(
-            8,
-            SelectedInstructionKind::PackedAddU32x4Reg,
-            add32_key,
-            add32_row,
-            &[
-                VirtualRegisterId(9),
-                VirtualRegisterId(7),
-                VirtualRegisterId(11),
-            ],
-        ),
-        mk(
-            9,
-            SelectedInstructionKind::PackedAddU32x4Reg,
-            add32_key,
-            add32_row,
-            &[
-                VirtualRegisterId(10),
-                VirtualRegisterId(8),
-                VirtualRegisterId(12),
-            ],
-        ),
-        mk(
+        instruction(6, Kind::PackedMulI32x4Reg, mul32_row, [3, 5, 9]),
+        instruction(7, Kind::PackedMulI32x4Reg, mul32_row, [4, 6, 10]),
+        instruction(8, Kind::PackedAddU32x4Reg, add32_row, [9, 7, 11]),
+        instruction(9, Kind::PackedAddU32x4Reg, add32_row, [10, 8, 12]),
+        instruction(
             10,
-            SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
-            pack_key,
+            Kind::PackedPackI32x4PairToI16x8SaturatingReg,
             pack_row,
-            &[
-                VirtualRegisterId(11),
-                VirtualRegisterId(12),
-                VirtualRegisterId(13),
-            ],
+            [11, 12, 13],
         ),
-        mk(
-            11,
-            SelectedInstructionKind::PackedToGpr64,
-            to_gpr_key,
-            to_gpr_row,
-            &[VirtualRegisterId(13), VirtualRegisterId(14)],
-        ),
+        instruction(11, Kind::PackedToGpr64, to_gpr_row, [13, 14]),
     ];
 
     let (mut func, env, keys, _) =
@@ -2308,54 +1619,16 @@ fn aegraph_reanchors_entry_fixed_view_abi_transport_when_entry_anchor_is_folded(
     // inst 1: v2 = v0 * v1       (rewritten to v2 = v0 << 3)
     // inst 2: v3 = v2 + v0       (uses v0 so v0 is live!)
     let insts = vec![
-        SelectedInstruction {
-            id: SelectedInstructionId(0),
-            kind: SelectedInstructionKind::MaterializeI64 {
+        instruction(
+            0,
+            Kind::MaterializeI64 {
                 value: IntegerValue::Unsigned(8),
             },
-            constraint: keys.materialize_i64,
-            operands: make_operands(mat_row, &[VirtualRegisterId(1)]).into(),
-            implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-            clobbers: (mat_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(1),
-            kind: SelectedInstructionKind::WrappingMultiplyI64,
-            constraint: keys.multiply_i64,
-            operands: make_operands(
-                mul_row,
-                &[
-                    VirtualRegisterId(0),
-                    VirtualRegisterId(1),
-                    VirtualRegisterId(2),
-                ],
-            )
-            .into(),
-            implicit_uses: (mul_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mul_row.implicit_defs.as_slice()).into(),
-            clobbers: (mul_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(2),
-            kind: SelectedInstructionKind::WrappingAddI64,
-            constraint: keys.add_i64,
-            operands: make_operands(
-                add_row,
-                &[
-                    VirtualRegisterId(2),
-                    VirtualRegisterId(0),
-                    VirtualRegisterId(3),
-                ],
-            )
-            .into(),
-            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
-            clobbers: (add_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+            mat_row,
+            [1],
+        ),
+        instruction(1, Kind::WrappingMultiplyI64, mul_row, [0, 1, 2]),
+        instruction(2, Kind::WrappingAddI64, add_row, [2, 0, 3]),
     ];
 
     let (mut func, env, keys, gpr64) =
@@ -2436,16 +1709,8 @@ fn aegraph_treats_edge_transfer_argument_defs_as_barriers() {
     let jump_row = env.constraint(keys.jump).unwrap();
     let gpr64 = copy_row.operands[0].class;
 
-    let mk_copy = |id: u32, src: u32, dst: u32| SelectedInstruction {
-        id: SelectedInstructionId(id),
-        kind: SelectedInstructionKind::CopyI64,
-        constraint: keys.copy_i64,
-        operands: make_operands(copy_row, &[VirtualRegisterId(src), VirtualRegisterId(dst)]).into(),
-        implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
-        implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
-        clobbers: (copy_row.clobbers.as_slice()).into(),
-        provenance: SelectedInstructionProvenance::default(),
-    };
+    let mk_copy =
+        |id: u32, src: u32, dst: u32| instruction(id, Kind::CopyI64, copy_row, [src, dst]);
 
     // v0: entry param (v_new)
     // v1: block param0 of block 0
@@ -2600,34 +1865,19 @@ fn aegraph_region_rewrite_conserves_work_settlements_without_double_counting() {
     // `v2`'s own work settlement must NOT be doubled.
     let insts = vec![
         SelectedInstruction {
-            id: SelectedInstructionId(0),
-            kind: SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(7),
-            },
-            constraint: keys.materialize_i64,
-            operands: make_operands(mat_row, &[VirtualRegisterId(1)]).into(),
-            implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-            clobbers: (mat_row.clobbers.as_slice()).into(),
             provenance: const_prov,
+            ..instruction(
+                0,
+                Kind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(7),
+                },
+                mat_row,
+                [1],
+            )
         },
         SelectedInstruction {
-            id: SelectedInstructionId(1),
-            kind: SelectedInstructionKind::WrappingAddI64,
-            constraint: keys.add_i64,
-            operands: make_operands(
-                add_row,
-                &[
-                    VirtualRegisterId(0),
-                    VirtualRegisterId(1),
-                    VirtualRegisterId(2),
-                ],
-            )
-            .into(),
-            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
-            clobbers: (add_row.clobbers.as_slice()).into(),
             provenance: add_prov,
+            ..instruction(1, Kind::WrappingAddI64, add_row, [0, 1, 2])
         },
     ];
 

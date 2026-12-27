@@ -86,17 +86,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             Ok(std::sync::Arc::new(expression))
         };
-        Ok(Some(Expression {
-            call_context: None,
-            kind: ExpressionKind::Strict {
+        Ok(Some(Expression::new(
+            ExpressionKind::Strict {
                 operation,
                 policy: None,
                 left: operand(value, parameters[0])?,
                 right: operand(count, parameters[1])?,
             },
-            result: Some(parameters[0]),
+            Some(parameters[0]),
             source,
-        }))
+        )))
     }
 
     // Conflicts between arguments point at the call. Conflicts with a
@@ -245,15 +244,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .context
             .cpu_feature_query(self.machine_id, handle, call)?
         {
-            return Ok(Expression {
-                call_context: None,
-                kind: match self.context.target.cpu_support(feature) {
+            return Ok(Expression::new(
+                match self.context.target.cpu_support(feature) {
                     Some(value) => ExpressionKind::Boolean(value),
                     None => ExpressionKind::CpuSupports(feature),
                 },
-                result: result_type,
+                result_type,
                 source,
-            });
+            ));
         }
         if let Some(expression) = self.access_operation(call, expected, source)? {
             return Ok(expression);
@@ -387,11 +385,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 _ => raw_recv,
             };
             let Some(ValueType::Record(recv_rec_id, _, _)) = base_recv.result else {
-                let mut error = refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("unresolved call target in PreparedSideTable"),
-                );
+                let mut error = Unserved::Call("unresolved call target in PreparedSideTable")
+                    .at_machine(self.machine_id);
                 error.source_span = source.span();
                 return Err(error);
             };
@@ -413,11 +408,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             })
                     })
             else {
-                let mut error = refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("unresolved call target in PreparedSideTable"),
-                );
+                let mut error = Unserved::Call("unresolved call target in PreparedSideTable")
+                    .at_machine(self.machine_id);
                 error.source_span = source.span();
                 return Err(error);
             };
@@ -428,37 +420,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .and_then(|rec| rec.fields().get(field_index))
                 .map(|field| field.value_type)
             else {
-                let mut error = refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("unresolved call target in PreparedSideTable"),
-                );
+                let mut error = Unserved::Call("unresolved call target in PreparedSideTable")
+                    .at_machine(self.machine_id);
                 error.source_span = source.span();
                 return Err(error);
             };
             let field_source = self.origin_for_expression(call.callee);
             let field_ty = self.opened_field(recv_rec_id, &base_recv, field_ty, field_source)?;
             let ValueType::Scalar(ScalarType::Callable(contract), _) = field_ty else {
-                let mut error = refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("unresolved call target in PreparedSideTable"),
-                );
+                let mut error = Unserved::Call("unresolved call target in PreparedSideTable")
+                    .at_machine(self.machine_id);
                 error.source_span = source.span();
                 return Err(error);
             };
             receiver_consumed_by_callable_field = true;
             self.has_selected_call = true;
             CallTarget::Selected {
-                callable: std::sync::Arc::new(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Field {
+                callable: std::sync::Arc::new(Expression::new(
+                    ExpressionKind::Field {
                         base: std::sync::Arc::new(base_recv),
                         field: field_index,
                     },
-                    result: Some(field_ty),
-                    source: field_source,
-                }),
+                    Some(field_ty),
+                    field_source,
+                )),
                 contract,
             }
         } else if call.callee.is_valid() {
@@ -540,29 +525,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let mut arms = Vec::with_capacity(values.len());
                     let result = self.scope.slot_type(slot);
                     for value in values {
-                        let condition = Expression {
-                            kind: ExpressionKind::Strict {
+                        let condition = Expression::new(
+                            ExpressionKind::Strict {
                                 operation: Strict::Equal,
                                 policy: None,
-                                left: std::sync::Arc::new(Expression {
-                                    kind: ExpressionKind::Slot(slot),
+                                left: std::sync::Arc::new(Expression::new(
+                                    ExpressionKind::Slot(slot),
                                     result,
                                     source,
-                                    call_context: None,
-                                }),
-                                right: std::sync::Arc::new(Expression {
-                                    kind: ExpressionKind::Integer(IntegerValue::Unsigned(
-                                        value.into(),
-                                    )),
+                                )),
+                                right: std::sync::Arc::new(Expression::new(
+                                    ExpressionKind::Integer(IntegerValue::Unsigned(value.into())),
                                     result,
                                     source,
-                                    call_context: None,
-                                }),
+                                )),
                             },
-                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            Some(ValueType::plain(ScalarType::Boolean)),
                             source,
-                            call_context: None,
-                        };
+                        );
                         let row = self.lower_call_row(
                             handle,
                             Some(value),
@@ -582,16 +562,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         suspension_position,
                         source,
                     )?;
-                    return Ok(Expression {
-                        kind: ExpressionKind::Match {
+                    return Ok(Expression::new(
+                        ExpressionKind::Match {
                             subjects: std::sync::Arc::from([]),
                             arms: std::sync::Arc::from(arms),
                             default: Some(std::sync::Arc::new(remaining)),
                         },
-                        result: result_type,
+                        result_type,
                         source,
-                        call_context: None,
-                    });
+                    ));
                 }
                 if selected.is_none()
                     && let [argument] = arguments
@@ -619,30 +598,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .enumerate()
                     .find(|&(_, &(_, value, _))| Some(value) == selected)
                 else {
-                    return Err(refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Call("constant family row outside declared domain"),
-                    ));
+                    return Err(
+                        Unserved::Call("constant family row outside declared domain")
+                            .at_machine(self.machine_id),
+                    );
                 };
-                callable_expr = Expression {
-                    kind: ExpressionKind::Field {
+                callable_expr = Expression::new(
+                    ExpressionKind::Field {
                         base: std::sync::Arc::new(callable_expr),
                         field,
                     },
-                    call_context: None,
-                    result: Some(ValueType::plain(ScalarType::Callable(contract))),
+                    Some(ValueType::plain(ScalarType::Callable(contract))),
                     source,
-                };
+                );
                 selected_constant = true;
             }
             let Some(ValueType::Scalar(ScalarType::Callable(contract), _)) = callable_expr.result
             else {
-                let mut error = refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("unresolved call target in PreparedSideTable"),
-                );
+                let mut error = Unserved::Call("unresolved call target in PreparedSideTable")
+                    .at_machine(self.machine_id);
                 error.source_span = source.span();
                 return Err(error);
             };
@@ -652,11 +626,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 contract,
             }
         } else {
-            let mut error = refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Call("unresolved call target in PreparedSideTable"),
-            );
+            let mut error = Unserved::Call("unresolved call target in PreparedSideTable")
+                .at_machine(self.machine_id);
             error.source_span = source.span();
             return Err(error);
         };
@@ -757,12 +728,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     arg_handle,
                 )?
             {
-                arguments.push(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Slot(slot),
-                    result: Some(ValueType::plain(ScalarType::Boolean)),
-                    source: self.origin_for_expression(arg_handle),
-                });
+                arguments.push(Expression::new(
+                    ExpressionKind::Slot(slot),
+                    Some(ValueType::plain(ScalarType::Boolean)),
+                    self.origin_for_expression(arg_handle),
+                ));
                 continue;
             }
             let expected = callee_sig_info
@@ -790,11 +760,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     return Err(crate::reject(self.machine_id, arg_expr.source, detail));
                 }
-                return Err(refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("argument type disagrees with specialized family row"),
-                ));
+                return Err(
+                    Unserved::Call("argument type disagrees with specialized family row")
+                        .at_machine(self.machine_id),
+                );
             }
             let mut pushed_qualified_generic = false;
             if let Some(actual) = arg_expr.result
@@ -1150,11 +1119,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .as_ref()
                         .and_then(|(params, _)| params.get(arguments.len()).copied());
                     let Some(static_arg) = static_args.get(tp_index) else {
-                        return Err(refuse(
-                            self.machine_id,
-                            Construct::Machine,
-                            Unserved::Call("missing runtime value generic argument at call"),
-                        ));
+                        return Err(Unserved::Call(
+                            "missing runtime value generic argument at call",
+                        )
+                        .at_machine(self.machine_id));
                     };
                     let lowered_val =
                         self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
@@ -1194,11 +1162,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     continue;
                 }
                 let Some(static_arg) = static_args.get(tp_index) else {
-                    return Err(refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Call("missing runtime value generic argument at call"),
-                    ));
+                    return Err(
+                        Unserved::Call("missing runtime value generic argument at call")
+                            .at_machine(self.machine_id),
+                    );
                 };
                 if super::super::contracts::is_theorem_type_parameter(self.context, tparam) {
                     let proof_source = self.resolve_theorem_static_arg(static_arg)?;
@@ -1257,22 +1224,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .iter()
                 .any(|row| row.0 == target)
         {
-            return Ok(Expression {
-                call_context: None,
-                kind: ExpressionKind::TheoremApplication {
+            return Ok(Expression::new(
+                ExpressionKind::TheoremApplication {
                     source: terminal_psi::TheoremSource::Named(target),
                     arguments: std::sync::Arc::from(arguments),
                     fields: std::sync::Arc::from([]),
                     sums: std::sync::Arc::from([]),
                     instantiation: std::sync::Arc::from([]),
                 },
-                result: None,
+                None,
                 source,
-            });
+            ));
         }
-        let mut expression = Expression {
-            call_context: None,
-            kind: ExpressionKind::Call {
+        let mut expression = Expression::new(
+            ExpressionKind::Call {
                 callee,
                 required_contract: None,
                 static_reach_binding: None,
@@ -1282,9 +1247,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 arguments: std::sync::Arc::from(arguments),
                 designated: None,
             },
-            result: callee_result_type.or(result_type),
+            callee_result_type.or(result_type),
             source,
-        };
+        );
         crate::lower::operational::retain(
             &mut expression,
             call.operational_acknowledgement,

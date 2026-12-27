@@ -1400,6 +1400,56 @@ fn sorted_local_address_and_return_cleanup_and_invoke_no_normal_select_cleanly()
     );
 }
 
+fn structural_type(
+    id: StructuralTypeId,
+    identity: u32,
+    shape: terminal_psi::StructuralTypeShape,
+) -> terminal_psi::StructuralTypeDeclaration {
+    use terminal_psi::{StructuralMultiplicity, StructuralTypeDeclaration, TerminalIdentityIndex};
+    StructuralTypeDeclaration {
+        declaration_identity: TerminalIdentityIndex(identity),
+        quotient_carrier: None,
+        id,
+        identity: TerminalIdentityIndex(identity),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+        requires: vec![],
+    }
+}
+
+fn relevant_field(
+    id: StructuralFieldId,
+    identity: u32,
+    field_type: terminal_psi::StructuralFieldType,
+) -> terminal_psi::StructuralFieldDeclaration {
+    use terminal_psi::{BindingRelevance, StructuralFieldDeclaration, TerminalIdentityIndex};
+    StructuralFieldDeclaration {
+        declaration_identity: TerminalIdentityIndex(identity),
+        inline_carrier: None,
+        id,
+        identity: TerminalIdentityIndex(identity),
+        relevance: BindingRelevance::Relevant,
+        field_type,
+        storage: None,
+    }
+}
+
+fn scalar_initializer(field: StructuralFieldId, value: ValueId) -> RecordFieldInitializer {
+    RecordFieldInitializer {
+        field,
+        value: RecordFieldValue::Scalar {
+            value,
+            range_obligation: None,
+        },
+    }
+}
+
 #[test]
 fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups() {
     use calling_conventions::{
@@ -1408,48 +1458,21 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
     use legalized_operations::LegalizedScalarSuccessor;
     use semantic_vocabulary::{EdgeId, ObligationId, OperationId, ScalarType};
     use target_vocabulary::{CallSiteOwner, NativeCallOrigin, ValueBinding};
-    use terminal_psi::{
-        ArrayExtent, StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape,
-        TerminalIdentityIndex,
-    };
+    use terminal_psi::{ArrayExtent, StructuralTypeShape};
 
     let make_array_storage = |scalar: ScalarType, len: u64| {
         let leaf_id = tid(1);
         let arr_id = tid(2);
         let rows = [
-            StructuralTypeDeclaration {
-                declaration_identity: TerminalIdentityIndex(1),
-                quotient_carrier: None,
-                id: leaf_id,
-                identity: TerminalIdentityIndex(1),
-                owns_linear_claim: false,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: false,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                shape: StructuralTypeShape::PrimitiveScalar(scalar),
-                scalar_restriction: None,
-                requires: vec![],
-            },
-            StructuralTypeDeclaration {
-                declaration_identity: TerminalIdentityIndex(2),
-                quotient_carrier: None,
-                id: arr_id,
-                identity: TerminalIdentityIndex(2),
-                owns_linear_claim: false,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: false,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                shape: StructuralTypeShape::FixedArray {
+            structural_type(leaf_id, 1, StructuralTypeShape::PrimitiveScalar(scalar)),
+            structural_type(
+                arr_id,
+                2,
+                StructuralTypeShape::FixedArray {
                     element: leaf_id,
                     length: ArrayExtent::Literal(len),
                 },
-                scalar_restriction: None,
-                requires: vec![],
-            },
+            ),
         ];
         StructuralLayouts::new(&rows)
             .unwrap()
@@ -1678,8 +1701,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
     use semantic_vocabulary::{ScalarType, StructuralFieldId};
     use terminal_psi::{
         BindingRelevance, StructuralAccess, StructuralArgument, StructuralFieldDeclaration,
-        StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,
-        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+        StructuralFieldType, StructuralRecordStorage, StructuralTypeShape, TerminalIdentityIndex,
     };
 
     let v = |n| vid(n);
@@ -1704,18 +1726,10 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
             storage: None,
         }
     };
-    let rows = vec![StructuralTypeDeclaration {
-        declaration_identity: TerminalIdentityIndex(1),
-        quotient_carrier: None,
-        id: rec_id,
-        identity: TerminalIdentityIndex(1),
-        owns_linear_claim: false,
-        multiplicity: StructuralMultiplicity::Unrestricted,
-        no_code_affine_cleanup: false,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::Record {
+    let rows = vec![structural_type(
+        rec_id,
+        1,
+        StructuralTypeShape::Record {
             fields: vec![
                 field_decl(
                     1,
@@ -1753,9 +1767,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
             ],
             storage: StructuralRecordStorage::Packed,
         },
-        scalar_restriction: None,
-        requires: vec![],
-    }];
+    )];
     let resolver = StructuralLayoutResolver::new(&rows).unwrap();
     let mut rec_fields = Vec::new();
     collect_record_fields(&resolver, p(1), rec_id, &mut rec_fields).unwrap();
@@ -1769,31 +1781,13 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
 
     // Establish, read every field (including negative signed i16/i32), then overwrite i32 and read back.
     let inits = vec![
-        RecordFieldInitializer {
-            field: f(1),
-            value: RecordFieldValue::Scalar {
-                value: v(1),
-                range_obligation: None,
-            },
-        },
-        RecordFieldInitializer {
-            field: f(2),
-            value: RecordFieldValue::Scalar {
-                value: v(2),
-                range_obligation: None,
-            },
-        },
+        scalar_initializer(f(1), v(1)),
+        scalar_initializer(f(2), v(2)),
         RecordFieldInitializer {
             field: f(3),
             value: RecordFieldValue::PendingScalar { value: v(3) },
         },
-        RecordFieldInitializer {
-            field: f(4),
-            value: RecordFieldValue::Scalar {
-                value: v(4),
-                range_obligation: None,
-            },
-        },
+        scalar_initializer(f(4), v(4)),
         RecordFieldInitializer {
             field: f(5),
             value: RecordFieldValue::Uninitialized,
@@ -1992,10 +1986,8 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
     use calling_conventions::{ConventionalSumCaseLayout, PackedFieldLayout, ValueShape};
     use semantic_vocabulary::{BlockId, ScalarType, StructuralCaseId, StructuralFieldId};
     use terminal_psi::{
-        BindingRelevance, StructuralAccess, StructuralArgument, StructuralCaseDeclaration,
-        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
-        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
-        TerminalIdentityIndex,
+        StructuralAccess, StructuralArgument, StructuralCaseDeclaration, StructuralFieldType,
+        StructuralRecordStorage, StructuralTypeShape, TerminalIdentityIndex,
     };
 
     let v = |n| vid(n);
@@ -2011,52 +2003,27 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
     let i32_closed = ClosedScalarType::try_from(i32_scalar).unwrap();
     let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
 
-    let field_decl = |id: u32, field_type: StructuralFieldType| StructuralFieldDeclaration {
-        declaration_identity: TerminalIdentityIndex(id),
-        inline_carrier: None,
-        id: f(u64::from(id)),
-        identity: TerminalIdentityIndex(id),
-        relevance: BindingRelevance::Relevant,
-        field_type,
-        storage: None,
-    };
+    let field_decl =
+        |id: u32, field_type: StructuralFieldType| relevant_field(f(u64::from(id)), id, field_type);
     let inner_id = tid(1);
     let sum_id = tid(2);
     let outer_id = tid(3);
     let rows = vec![
-        StructuralTypeDeclaration {
-            declaration_identity: TerminalIdentityIndex(1),
-            quotient_carrier: None,
-            id: inner_id,
-            identity: TerminalIdentityIndex(1),
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::Record {
+        structural_type(
+            inner_id,
+            1,
+            StructuralTypeShape::Record {
                 fields: vec![
                     field_decl(1, StructuralFieldType::Scalar(u64_scalar)),
                     field_decl(2, StructuralFieldType::Scalar(i32_scalar)),
                 ],
                 storage: StructuralRecordStorage::Packed,
             },
-            scalar_restriction: None,
-            requires: vec![],
-        },
-        StructuralTypeDeclaration {
-            declaration_identity: TerminalIdentityIndex(2),
-            quotient_carrier: None,
-            id: sum_id,
-            identity: TerminalIdentityIndex(2),
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::Mixed {
+        ),
+        structural_type(
+            sum_id,
+            2,
+            StructuralTypeShape::Mixed {
                 fields: vec![field_decl(10, StructuralFieldType::Scalar(u8_scalar))],
                 cases: vec![
                     StructuralCaseDeclaration {
@@ -2092,30 +2059,18 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
                     },
                 ],
             },
-            scalar_restriction: None,
-            requires: vec![],
-        },
-        StructuralTypeDeclaration {
-            declaration_identity: TerminalIdentityIndex(3),
-            quotient_carrier: None,
-            id: outer_id,
-            identity: TerminalIdentityIndex(3),
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::Record {
+        ),
+        structural_type(
+            outer_id,
+            3,
+            StructuralTypeShape::Record {
                 fields: vec![
                     field_decl(20, StructuralFieldType::Scalar(u8_scalar)),
                     field_decl(21, StructuralFieldType::Structural(inner_id)),
                 ],
                 storage: StructuralRecordStorage::Packed,
             },
-            scalar_restriction: None,
-            requires: vec![],
-        },
+        ),
     ];
     let resolver = StructuralLayoutResolver::new(&rows).unwrap();
     let sum_layout = resolver.sum_layout(sum_id).unwrap();
@@ -2149,17 +2104,10 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
     ];
 
     // 1. Tagged sum establish (case 2 with common u8 + signed i16/i32), membership, field read, and case terminator dispatch.
-    let scalar = |field, value| RecordFieldInitializer {
-        field,
-        value: RecordFieldValue::Scalar {
-            value,
-            range_obligation: None,
-        },
-    };
     let case2_inits = vec![
-        scalar(f(10), v(1)),
-        scalar(f(11), v(2)),
-        scalar(f(12), v(3)),
+        scalar_initializer(f(10), v(1)),
+        scalar_initializer(f(11), v(2)),
+        scalar_initializer(f(12), v(3)),
     ];
     let sum_inputs = [
         (v(1), 0x7bu64),
@@ -2331,7 +2279,14 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         .establish_case(p(1), c(3), &case2_inits[..1], &sum_layout)
         .unwrap();
     selected
-        .establish_fields(p(2), None, &[scalar(f(1), v(1)), scalar(f(2), v(3))])
+        .establish_fields(
+            p(2),
+            None,
+            &[
+                scalar_initializer(f(1), v(1)),
+                scalar_initializer(f(2), v(3)),
+            ],
+        )
         .unwrap();
     let view = StructuralArgument {
         place: p(1),
@@ -2441,7 +2396,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         (c(1), vec![], 1u64, 0u64, 111u64),
         (
             c(2),
-            vec![scalar(f(30), v(1))],
+            vec![scalar_initializer(f(30), v(1))],
             0u64,
             1u64,
             0xfeed_face_cafe_1234u64,
@@ -2546,7 +2501,14 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
     sel_copy.sum_cases = cases_tbl.clone();
     // Establish inner record p(2) = { f1 = 0x1122334455667788, f2 = -777 }
     sel_copy
-        .establish_fields(p(2), None, &[scalar(f(1), v(1)), scalar(f(2), v(2))])
+        .establish_fields(
+            p(2),
+            None,
+            &[
+                scalar_initializer(f(1), v(1)),
+                scalar_initializer(f(2), v(2)),
+            ],
+        )
         .unwrap();
     // Establish outer record p(3) = { f20 = 0x55, f21 = Structural(p(2)) }, then copy whole p(3) -> p(4) (24 bytes),
     // and test looped copy (> 32 bytes: 45 bytes) from p(3) -> p(4).
@@ -2555,7 +2517,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
             p(3),
             None,
             &[
-                scalar(f(20), v(3)),
+                scalar_initializer(f(20), v(3)),
                 RecordFieldInitializer {
                     field: f(21),
                     value: RecordFieldValue::Structural(StructuralArgument {
@@ -2852,10 +2814,8 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
 fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
     use semantic_vocabulary::{ScalarType, StructuralFieldId};
     use terminal_psi::{
-        ArrayExtent, BindingRelevance, StructuralAccess, StructuralArgument,
-        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
-        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
-        TerminalIdentityIndex,
+        ArrayExtent, StructuralAccess, StructuralArgument, StructuralFieldType,
+        StructuralRecordStorage, StructuralTypeShape,
     };
 
     let v = |n| vid(n);
@@ -2873,25 +2833,9 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
     let rec_id = tid(5);
     let struct_arr_id = tid(6);
 
-    let decl =
-        |id: StructuralTypeId, raw: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
-            declaration_identity: TerminalIdentityIndex(raw),
-            quotient_carrier: None,
-            id,
-            identity: TerminalIdentityIndex(raw),
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape,
-            scalar_restriction: None,
-            requires: vec![],
-        };
     let rows = vec![
-        decl(elem_id, 1, StructuralTypeShape::PrimitiveScalar(i32_scalar)),
-        decl(
+        structural_type(elem_id, 1, StructuralTypeShape::PrimitiveScalar(i32_scalar)),
+        structural_type(
             arr_id,
             2,
             StructuralTypeShape::FixedArray {
@@ -2899,7 +2843,7 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
                 length: ArrayExtent::Literal(4),
             },
         ),
-        decl(
+        structural_type(
             mut_view_id,
             3,
             StructuralTypeShape::ElementView {
@@ -2907,7 +2851,7 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
                 access: Some(StructuralAccess::MutableBorrow),
             },
         ),
-        decl(
+        structural_type(
             shared_view_id,
             4,
             StructuralTypeShape::ElementView {
@@ -2915,34 +2859,18 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
                 access: Some(StructuralAccess::SharedBorrow),
             },
         ),
-        decl(
+        structural_type(
             rec_id,
             5,
             StructuralTypeShape::Record {
                 fields: vec![
-                    StructuralFieldDeclaration {
-                        declaration_identity: TerminalIdentityIndex(10),
-                        inline_carrier: None,
-                        id: f(10),
-                        identity: TerminalIdentityIndex(10),
-                        relevance: BindingRelevance::Relevant,
-                        field_type: StructuralFieldType::Scalar(u64_scalar),
-                        storage: None,
-                    },
-                    StructuralFieldDeclaration {
-                        declaration_identity: TerminalIdentityIndex(11),
-                        inline_carrier: None,
-                        id: f(11),
-                        identity: TerminalIdentityIndex(11),
-                        relevance: BindingRelevance::Relevant,
-                        field_type: StructuralFieldType::Scalar(i32_scalar),
-                        storage: None,
-                    },
+                    relevant_field(f(10), 10, StructuralFieldType::Scalar(u64_scalar)),
+                    relevant_field(f(11), 11, StructuralFieldType::Scalar(i32_scalar)),
                 ],
                 storage: StructuralRecordStorage::Packed,
             },
         ),
-        decl(
+        structural_type(
             struct_arr_id,
             6,
             StructuralTypeShape::FixedArray {
@@ -3033,20 +2961,8 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
             p(1),
             None,
             &[
-                RecordFieldInitializer {
-                    field: f(10),
-                    value: RecordFieldValue::Scalar {
-                        value: v(1),
-                        range_obligation: None,
-                    },
-                },
-                RecordFieldInitializer {
-                    field: f(11),
-                    value: RecordFieldValue::Scalar {
-                        value: v(2),
-                        range_obligation: None,
-                    },
-                },
+                scalar_initializer(f(10), v(1)),
+                scalar_initializer(f(11), v(2)),
             ],
         )
         .unwrap();
@@ -3055,20 +2971,8 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
             p(2),
             None,
             &[
-                RecordFieldInitializer {
-                    field: f(10),
-                    value: RecordFieldValue::Scalar {
-                        value: v(3),
-                        range_obligation: None,
-                    },
-                },
-                RecordFieldInitializer {
-                    field: f(11),
-                    value: RecordFieldValue::Scalar {
-                        value: v(4),
-                        range_obligation: None,
-                    },
-                },
+                scalar_initializer(f(10), v(3)),
+                scalar_initializer(f(11), v(4)),
             ],
         )
         .unwrap();
@@ -3116,12 +3020,11 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
 
 #[test]
 fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
-    use semantic_vocabulary::{ScalarType, StructuralFieldId};
+    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
     use terminal_psi::{
-        ArrayExtent, BindingRelevance, ByteSequenceCarrier, ElementViewRegion, StructuralAccess,
-        StructuralArgument, StructuralFieldDeclaration, StructuralFieldType,
-        StructuralMultiplicity, StructuralPathSegment, StructuralRecordStorage,
-        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+        ArrayExtent, ByteSequenceCarrier, ElementViewRegion, StructuralAccess, StructuralArgument,
+        StructuralFieldType, StructuralPathSegment, StructuralRecordStorage, StructuralTypeShape,
+        TerminalIdentityIndex,
     };
 
     let v = |n| vid(n);
@@ -3145,29 +3048,10 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     let rec_arr_ty = tid(8);
     let ref_rec_arr_ty = tid(9);
 
-    let field_decl = |id: u32, field_type: StructuralFieldType| StructuralFieldDeclaration {
-        declaration_identity: TerminalIdentityIndex(id),
-        inline_carrier: None,
-        id: f(u64::from(id)),
-        identity: TerminalIdentityIndex(id),
-        relevance: BindingRelevance::Relevant,
-        field_type,
-        storage: None,
-    };
-    let make_ty = |id: StructuralTypeId, shape: StructuralTypeShape| StructuralTypeDeclaration {
-        declaration_identity: TerminalIdentityIndex(id.get() as u32),
-        quotient_carrier: None,
-        id,
-        identity: TerminalIdentityIndex(id.get() as u32),
-        owns_linear_claim: false,
-        multiplicity: StructuralMultiplicity::Unrestricted,
-        no_code_affine_cleanup: false,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape,
-        scalar_restriction: None,
-        requires: vec![],
+    let field_decl =
+        |id: u32, field_type: StructuralFieldType| relevant_field(f(u64::from(id)), id, field_type);
+    let make_ty = |id: StructuralTypeId, shape: StructuralTypeShape| {
+        structural_type(id, id.get() as u32, shape)
     };
     let rows = vec![
         make_ty(u8_ty, StructuralTypeShape::PrimitiveScalar(u8_scalar)),
@@ -3233,27 +3117,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
 
     // 1. EstablishElementView(WholeCollection) on FixedArray[u16; 4] + EstablishElementView(WholeRepresentation) to u8 view.
     let mut sel = Selector {
-        machine: mid(1),
         resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
-        native_geometry: None,
-        result_passing: AlphaResultPassing::NoneOrZeroSized,
-        sret_slot: None,
-        call_descriptor_base: 0,
-        call_descriptor_count: 0,
-        call_copy_base: 0,
-        call_copy_words: 0,
-        owned_binding_scratch_base: 0,
-        owned_binding_scratch_words: 0,
-        record_fields: vec![],
-        sum_cases: vec![],
-        code: vec![],
-        next_label: 0,
-        descriptors: &[],
-        known_constants: &[],
-        indirect_targets: vec![],
-        uses_indirect_dispatch: false,
-        places: vec![],
-        values: Vec::new(),
+        ..selector()
     };
     sel.set_locals(vec![(p(1), 0), (p(2), 1), (p(3), 3), (p(4), 5)]);
     sel.set_place_types(vec![
@@ -3348,27 +3213,9 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     collect_record_fields(&resolver, p(2), rec_ty, &mut rec_fields).unwrap();
     rec_fields.sort_unstable_by_key(|&(key, _)| key);
     let mut sel_proj = Selector {
-        machine: mid(1),
         resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
-        native_geometry: None,
-        result_passing: AlphaResultPassing::NoneOrZeroSized,
-        sret_slot: None,
-        call_descriptor_base: 0,
-        call_descriptor_count: 0,
-        call_copy_base: 0,
-        call_copy_words: 0,
-        owned_binding_scratch_base: 0,
-        owned_binding_scratch_words: 0,
         record_fields: rec_fields,
-        sum_cases: vec![],
-        code: vec![],
-        next_label: 0,
-        descriptors: &[],
-        known_constants: &[],
-        indirect_targets: vec![],
-        uses_indirect_dispatch: false,
-        places: vec![],
-        values: Vec::new(),
+        ..selector()
     };
     sel_proj.set_locals(vec![
         (p(1), 0),
@@ -3396,20 +3243,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
             p(1),
             None,
             &[
-                RecordFieldInitializer {
-                    field: f(10),
-                    value: RecordFieldValue::Scalar {
-                        value: v(1),
-                        range_obligation: None,
-                    },
-                },
-                RecordFieldInitializer {
-                    field: f(11),
-                    value: RecordFieldValue::Scalar {
-                        value: v(2),
-                        range_obligation: None,
-                    },
-                },
+                scalar_initializer(f(10), v(1)),
+                scalar_initializer(f(11), v(2)),
             ],
         )
         .unwrap();
@@ -3418,20 +3253,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
             p(2),
             None,
             &[
-                RecordFieldInitializer {
-                    field: f(10),
-                    value: RecordFieldValue::Scalar {
-                        value: v(3),
-                        range_obligation: None,
-                    },
-                },
-                RecordFieldInitializer {
-                    field: f(11),
-                    value: RecordFieldValue::Scalar {
-                        value: v(4),
-                        range_obligation: None,
-                    },
-                },
+                scalar_initializer(f(10), v(3)),
+                scalar_initializer(f(11), v(4)),
             ],
         )
         .unwrap();
@@ -3515,27 +3338,9 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     collect_record_fields(&view_resolver, p(2), rec_ty, &mut rec_fields_param).unwrap();
     rec_fields_param.sort_unstable_by_key(|&(key, _)| key);
     let mut sel_param = Selector {
-        machine: mid(1),
         resolver: Some(view_resolver),
-        native_geometry: None,
-        result_passing: AlphaResultPassing::NoneOrZeroSized,
-        sret_slot: None,
-        call_descriptor_base: 0,
-        call_descriptor_count: 0,
-        call_copy_base: 0,
-        call_copy_words: 0,
-        owned_binding_scratch_base: 0,
-        owned_binding_scratch_words: 0,
         record_fields: rec_fields_param,
-        sum_cases: vec![],
-        code: vec![],
-        next_label: 0,
-        descriptors: &[],
-        known_constants: &[],
-        indirect_targets: vec![],
-        uses_indirect_dispatch: false,
-        places: vec![],
-        values: Vec::new(),
+        ..selector()
     };
     sel_param.set_locals(vec![
         (p(1), 0),
@@ -3566,20 +3371,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
             p(1),
             None,
             &[
-                RecordFieldInitializer {
-                    field: f(10),
-                    value: RecordFieldValue::Scalar {
-                        value: v(1),
-                        range_obligation: None,
-                    },
-                },
-                RecordFieldInitializer {
-                    field: f(11),
-                    value: RecordFieldValue::Scalar {
-                        value: v(2),
-                        range_obligation: None,
-                    },
-                },
+                scalar_initializer(f(10), v(1)),
+                scalar_initializer(f(11), v(2)),
             ],
         )
         .unwrap();
@@ -3588,20 +3381,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
             p(2),
             None,
             &[
-                RecordFieldInitializer {
-                    field: f(10),
-                    value: RecordFieldValue::Scalar {
-                        value: v(3),
-                        range_obligation: None,
-                    },
-                },
-                RecordFieldInitializer {
-                    field: f(11),
-                    value: RecordFieldValue::Scalar {
-                        value: v(4),
-                        range_obligation: None,
-                    },
-                },
+                scalar_initializer(f(10), v(3)),
+                scalar_initializer(f(11), v(4)),
             ],
         )
         .unwrap();
@@ -3671,9 +3452,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
 fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
     use semantic_vocabulary::{ScalarType, StructuralFieldId};
     use terminal_psi::{
-        BindingRelevance, StructuralAccess, StructuralArgument, StructuralFieldDeclaration,
-        StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,
-        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+        StructuralAccess, StructuralArgument, StructuralFieldType, StructuralRecordStorage,
+        StructuralTypeDeclaration, StructuralTypeShape,
     };
 
     let p = |id: u64| pid(id);
@@ -3683,41 +3463,18 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
     let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
     let rec_ty = tid(1);
     let rows = vec![StructuralTypeDeclaration {
-        declaration_identity: TerminalIdentityIndex(1),
-        quotient_carrier: None,
-        id: rec_ty,
-        identity: TerminalIdentityIndex(1),
-        owns_linear_claim: false,
-        multiplicity: StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::Record {
-            fields: vec![
-                StructuralFieldDeclaration {
-                    declaration_identity: TerminalIdentityIndex(10),
-                    inline_carrier: None,
-                    id: f(1),
-                    identity: TerminalIdentityIndex(10),
-                    field_type: StructuralFieldType::Scalar(u64_scalar),
-                    relevance: BindingRelevance::Relevant,
-                    storage: None,
-                },
-                StructuralFieldDeclaration {
-                    declaration_identity: TerminalIdentityIndex(11),
-                    inline_carrier: None,
-                    id: f(2),
-                    identity: TerminalIdentityIndex(11),
-                    field_type: StructuralFieldType::Scalar(u64_scalar),
-                    relevance: BindingRelevance::Relevant,
-                    storage: None,
-                },
-            ],
-            storage: StructuralRecordStorage::Packed,
-        },
-        scalar_restriction: None,
-        requires: vec![],
+        ..structural_type(
+            rec_ty,
+            1,
+            StructuralTypeShape::Record {
+                fields: vec![
+                    relevant_field(f(1), 10, StructuralFieldType::Scalar(u64_scalar)),
+                    relevant_field(f(2), 11, StructuralFieldType::Scalar(u64_scalar)),
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+        )
     }];
     let binding =
         |parameter: PlaceId, place: PlaceId, access: StructuralAccess| LegalizedStructuralBinding {
@@ -3739,27 +3496,11 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
     rec_fields.sort_unstable_by_key(|&(key, _)| key);
 
     let mut sel = Selector {
-        machine: mid(1),
         resolver: Some(resolver),
-        native_geometry: None,
-        result_passing: AlphaResultPassing::NoneOrZeroSized,
-        sret_slot: None,
-        call_descriptor_base: 0,
-        call_descriptor_count: 0,
-        call_copy_base: 0,
-        call_copy_words: 0,
         owned_binding_scratch_base: 7,
         owned_binding_scratch_words: 4,
         record_fields: rec_fields,
-        sum_cases: vec![],
-        code: vec![],
-        next_label: 0,
-        descriptors: &[],
-        known_constants: &[],
-        indirect_targets: vec![],
-        uses_indirect_dispatch: false,
-        places: vec![],
-        values: Vec::new(),
+        ..selector()
     };
     sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 5), (p(5), 6)]);
     sel.set_param_pointers(vec![p(3), p(4), p(5)]);
@@ -3808,20 +3549,8 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
         p(1),
         None,
         &[
-            RecordFieldInitializer {
-                field: f(1),
-                value: RecordFieldValue::Scalar {
-                    value: v(1),
-                    range_obligation: None,
-                },
-            },
-            RecordFieldInitializer {
-                field: f(2),
-                value: RecordFieldValue::Scalar {
-                    value: v(2),
-                    range_obligation: None,
-                },
-            },
+            scalar_initializer(f(1), v(1)),
+            scalar_initializer(f(2), v(2)),
         ],
     )
     .unwrap();
@@ -3829,20 +3558,8 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
         p(2),
         None,
         &[
-            RecordFieldInitializer {
-                field: f(1),
-                value: RecordFieldValue::Scalar {
-                    value: v(3),
-                    range_obligation: None,
-                },
-            },
-            RecordFieldInitializer {
-                field: f(2),
-                value: RecordFieldValue::Scalar {
-                    value: v(4),
-                    range_obligation: None,
-                },
-            },
+            scalar_initializer(f(1), v(3)),
+            scalar_initializer(f(2), v(4)),
         ],
     )
     .unwrap();
@@ -4145,10 +3862,9 @@ fn alpha_encoded_scalar_load_and_store_execute_on_alpha_vm() {
 
 #[test]
 fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
-    use semantic_vocabulary::{ScalarType, StructuralFieldId};
+    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
     use terminal_psi::{
-        BindingRelevance, ByteSequenceCarrier, StructuralAccess, StructuralArgument,
-        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        ByteSequenceCarrier, StructuralAccess, StructuralArgument, StructuralFieldType,
         StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
         TerminalIdentityIndex,
     };
@@ -4159,19 +3875,8 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
     let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
     let u8_closed = ClosedScalarType::try_from(u8_scalar).unwrap();
     let make_ty = |id: StructuralTypeId, shape: StructuralTypeShape| StructuralTypeDeclaration {
-        declaration_identity: TerminalIdentityIndex(id.get() as u32),
-        quotient_carrier: None,
-        id,
-        identity: TerminalIdentityIndex(id.get() as u32),
-        owns_linear_claim: false,
-        multiplicity: StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape,
-        scalar_restriction: None,
-        requires: vec![],
+        ..structural_type(id, id.get() as u32, shape)
     };
     let bounded_ty = tid(1);
     let shared_view_ty = tid(2);
@@ -4198,24 +3903,8 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
             holder_ty,
             StructuralTypeShape::Record {
                 fields: vec![
-                    StructuralFieldDeclaration {
-                        declaration_identity: TerminalIdentityIndex(10),
-                        inline_carrier: None,
-                        id: f(1),
-                        identity: TerminalIdentityIndex(10),
-                        field_type: StructuralFieldType::Structural(bounded_ty),
-                        relevance: BindingRelevance::Relevant,
-                        storage: None,
-                    },
-                    StructuralFieldDeclaration {
-                        declaration_identity: TerminalIdentityIndex(11),
-                        inline_carrier: None,
-                        id: f(2),
-                        identity: TerminalIdentityIndex(11),
-                        field_type: StructuralFieldType::Structural(shared_view_ty),
-                        relevance: BindingRelevance::Relevant,
-                        storage: None,
-                    },
+                    relevant_field(f(1), 10, StructuralFieldType::Structural(bounded_ty)),
+                    relevant_field(f(2), 11, StructuralFieldType::Structural(shared_view_ty)),
                 ],
                 storage: StructuralRecordStorage::Packed,
             },
@@ -4225,27 +3914,8 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
     let holder_words = (resolver.shape(holder_ty).unwrap().byte_size as usize).div_ceil(8);
     // p(1) = Holder (owned), p(2) = source literal view, p(3) = second literal view.
     let mut sel = Selector {
-        machine: mid(1),
         resolver: Some(resolver),
-        native_geometry: None,
-        result_passing: AlphaResultPassing::NoneOrZeroSized,
-        sret_slot: None,
-        call_descriptor_base: 0,
-        call_descriptor_count: 0,
-        call_copy_base: 0,
-        call_copy_words: 0,
-        owned_binding_scratch_base: 0,
-        owned_binding_scratch_words: 0,
-        record_fields: vec![],
-        sum_cases: vec![],
-        code: vec![],
-        next_label: 0,
-        descriptors: &[],
-        known_constants: &[],
-        indirect_targets: vec![],
-        uses_indirect_dispatch: false,
-        places: vec![],
-        values: Vec::new(),
+        ..selector()
     };
     sel.set_locals(vec![
         (p(1), 0),
@@ -4426,8 +4096,7 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
     use semantic_vocabulary::{AtomicCellType, ClosedIntegerType, ClosedScalarType, ScalarType};
     use terminal_psi::{
         AtomicAccessEvent, AtomicReadModifyWrite, MemoryOrdering, StorageLocationQuery,
-        StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralTypeDeclaration,
-        StructuralTypeShape, TerminalIdentityIndex,
+        StructuralAccess, StructuralArgument, StructuralTypeShape,
     };
 
     let p = |n: u64| pid(n);
@@ -4439,67 +4108,29 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
     let addr_scalar = ClosedScalarType::Integer(ClosedIntegerType::address(64).unwrap());
 
     let decls = vec![
-        StructuralTypeDeclaration {
-            declaration_identity: TerminalIdentityIndex(1),
-            quotient_carrier: None,
-            id: ty(1),
-            identity: TerminalIdentityIndex(1),
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::AtomicCell(
+        structural_type(
+            ty(1),
+            1,
+            StructuralTypeShape::AtomicCell(
                 AtomicCellType::from_scalar(ScalarType::Integer(u64_closed.as_checking())).unwrap(),
             ),
-            requires: vec![],
-            scalar_restriction: None,
-        },
-        StructuralTypeDeclaration {
-            declaration_identity: TerminalIdentityIndex(2),
-            quotient_carrier: None,
-            id: ty(2),
-            identity: TerminalIdentityIndex(2),
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::AtomicCell(
+        ),
+        structural_type(
+            ty(2),
+            2,
+            StructuralTypeShape::AtomicCell(
                 AtomicCellType::from_scalar(ScalarType::Integer(i32_closed.as_checking())).unwrap(),
             ),
-            requires: vec![],
-            scalar_restriction: None,
-        },
+        ),
     ];
     let resolver = StructuralLayoutResolver::new(&decls).unwrap();
     let native_geometry =
         NativeGeometry::new(&decls, target::NativeTarget::alpha_bootstrap()).unwrap();
 
     let mut sel = Selector {
-        machine: mid(1),
-        descriptors: &[],
-        known_constants: &[],
         resolver: Some(resolver),
         native_geometry: Some(native_geometry),
-        result_passing: AlphaResultPassing::NoneOrZeroSized,
-        sret_slot: None,
-        call_descriptor_base: 0,
-        call_descriptor_count: 0,
-        call_copy_base: 0,
-        call_copy_words: 0,
-        owned_binding_scratch_base: 0,
-        owned_binding_scratch_words: 0,
-        record_fields: vec![],
-        sum_cases: vec![],
-        indirect_targets: vec![],
-        uses_indirect_dispatch: false,
-        code: vec![],
-        next_label: 0,
-        places: vec![],
-        values: Vec::new(),
+        ..selector()
     };
     sel.set_locals(vec![(p(1), 0), (p(2), 1)]);
     sel.set_place_types(vec![(p(1), ty(1)), (p(2), ty(2))]);
@@ -4692,11 +4323,8 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
 
 #[test]
 fn raw_borrows_execute_on_alpha_vm() {
-    use semantic_vocabulary::{ScalarType, StructuralTypeId};
-    use terminal_psi::{
-        StructuralAccess, StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape,
-        TerminalIdentityIndex,
-    };
+    use semantic_vocabulary::ScalarType;
+    use terminal_psi::{StructuralAccess, StructuralTypeShape, TerminalIdentityIndex};
 
     let v = |n| vid(n);
     let p = |n| pid(n);
@@ -4711,26 +4339,10 @@ fn raw_borrows_execute_on_alpha_vm() {
     let shared_u32_slice = tid(5);
     let mut_u32_slice = tid(6);
 
-    let decl =
-        |id: StructuralTypeId, raw: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
-            declaration_identity: TerminalIdentityIndex(raw),
-            quotient_carrier: None,
-            id,
-            identity: TerminalIdentityIndex(raw),
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape,
-            scalar_restriction: None,
-            requires: vec![],
-        };
     let rows = vec![
-        decl(u32_ty, 1, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
-        decl(u64_ty, 2, StructuralTypeShape::PrimitiveScalar(u64_scalar)),
-        decl(
+        structural_type(u32_ty, 1, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
+        structural_type(u64_ty, 2, StructuralTypeShape::PrimitiveScalar(u64_scalar)),
+        structural_type(
             shared_u32_ref,
             3,
             StructuralTypeShape::Reference {
@@ -4738,7 +4350,7 @@ fn raw_borrows_execute_on_alpha_vm() {
                 access: StructuralAccess::SharedBorrow,
             },
         ),
-        decl(
+        structural_type(
             mut_u32_ref,
             4,
             StructuralTypeShape::Reference {
@@ -4746,7 +4358,7 @@ fn raw_borrows_execute_on_alpha_vm() {
                 access: StructuralAccess::MutableBorrow,
             },
         ),
-        decl(
+        structural_type(
             shared_u32_slice,
             5,
             StructuralTypeShape::ElementView {
@@ -4754,7 +4366,7 @@ fn raw_borrows_execute_on_alpha_vm() {
                 access: Some(StructuralAccess::SharedBorrow),
             },
         ),
-        decl(
+        structural_type(
             mut_u32_slice,
             6,
             StructuralTypeShape::ElementView {
@@ -4839,34 +4451,26 @@ fn raw_borrows_execute_on_alpha_vm() {
     let f2 = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
     let mut rec_rows = rows;
     rec_rows.extend([
-        decl(
+        structural_type(
             rec_ty,
             7,
             StructuralTypeShape::Record {
                 fields: vec![
-                    terminal_psi::StructuralFieldDeclaration {
-                        declaration_identity: TerminalIdentityIndex(70),
-                        inline_carrier: None,
-                        id: f1,
-                        identity: TerminalIdentityIndex(70),
-                        relevance: terminal_psi::BindingRelevance::Relevant,
-                        field_type: terminal_psi::StructuralFieldType::Scalar(u32_scalar),
-                        storage: None,
-                    },
-                    terminal_psi::StructuralFieldDeclaration {
-                        declaration_identity: TerminalIdentityIndex(71),
-                        inline_carrier: None,
-                        id: f2,
-                        identity: TerminalIdentityIndex(71),
-                        relevance: terminal_psi::BindingRelevance::Relevant,
-                        field_type: terminal_psi::StructuralFieldType::Scalar(u32_scalar),
-                        storage: None,
-                    },
+                    relevant_field(
+                        f1,
+                        70,
+                        terminal_psi::StructuralFieldType::Scalar(u32_scalar),
+                    ),
+                    relevant_field(
+                        f2,
+                        71,
+                        terminal_psi::StructuralFieldType::Scalar(u32_scalar),
+                    ),
                 ],
                 storage: terminal_psi::StructuralRecordStorage::Packed,
             },
         ),
-        decl(
+        structural_type(
             shared_rec_ref,
             8,
             StructuralTypeShape::Reference {
@@ -4874,7 +4478,7 @@ fn raw_borrows_execute_on_alpha_vm() {
                 access: StructuralAccess::SharedBorrow,
             },
         ),
-        decl(
+        structural_type(
             mut_rec_ref,
             9,
             StructuralTypeShape::Reference {
@@ -4931,11 +4535,9 @@ fn raw_borrows_execute_on_alpha_vm() {
 #[test]
 fn activation_claims_execute_on_alpha_vm() {
     use calling_conventions::{ConventionalSumCaseLayout, PackedFieldLayout, ValueShape};
-    use semantic_vocabulary::{ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId};
+    use semantic_vocabulary::{ScalarType, StructuralCaseId, StructuralFieldId};
     use terminal_psi::{
-        BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
-        StructuralFieldType, StructuralMultiplicity, StructuralTypeDeclaration,
-        StructuralTypeShape, TerminalIdentityIndex,
+        StructuralCaseDeclaration, StructuralFieldType, StructuralTypeShape, TerminalIdentityIndex,
     };
 
     let v = |n| vid(n);
@@ -4954,29 +4556,13 @@ fn activation_claims_execute_on_alpha_vm() {
     let established_case = c(10);
     let rejected_case = c(11);
 
-    let decl =
-        |id: StructuralTypeId, raw: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
-            declaration_identity: TerminalIdentityIndex(raw),
-            quotient_carrier: None,
-            id,
-            identity: TerminalIdentityIndex(raw),
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape,
-            scalar_restriction: None,
-            requires: vec![],
-        };
     let rows = vec![
-        decl(
+        structural_type(
             claim_ty,
             1,
             StructuralTypeShape::PrimitiveScalar(u64_scalar),
         ),
-        decl(
+        structural_type(
             result_ty,
             2,
             StructuralTypeShape::Sum {
@@ -4985,15 +4571,11 @@ fn activation_claims_execute_on_alpha_vm() {
                         declaration_identity: TerminalIdentityIndex(10),
                         id: established_case,
                         identity: TerminalIdentityIndex(10),
-                        fields: vec![StructuralFieldDeclaration {
-                            declaration_identity: TerminalIdentityIndex(20),
-                            inline_carrier: None,
-                            id: f(20),
-                            identity: TerminalIdentityIndex(20),
-                            relevance: BindingRelevance::Relevant,
-                            field_type: StructuralFieldType::Structural(claim_ty),
-                            storage: None,
-                        }],
+                        fields: vec![relevant_field(
+                            f(20),
+                            20,
+                            StructuralFieldType::Structural(claim_ty),
+                        )],
                     },
                     StructuralCaseDeclaration {
                         declaration_identity: TerminalIdentityIndex(11),
@@ -5267,14 +4849,11 @@ fn storage_and_access_references_execute_on_alpha_vm() {
     use abstract_operations::{
         AccessReferenceBacking, BorrowedExtentBacking, ResidentReferenceBacking,
     };
-    use semantic_vocabulary::{
-        ScalarType, StructuralDomainId, StructuralFieldId, StructuralTypeId,
-    };
+    use semantic_vocabulary::{ScalarType, StructuralDomainId, StructuralFieldId};
     use terminal_psi::{
-        ArrayExtent, BindingRelevance, ReferenceStorageView, ResidentReferenceSource,
-        StructuralAccess, StructuralArgument, StructuralFieldDeclaration, StructuralFieldType,
-        StructuralMultiplicity, StructuralPathSegment, StructuralRecordStorage,
-        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+        ArrayExtent, ReferenceStorageView, ResidentReferenceSource, StructuralAccess,
+        StructuralArgument, StructuralFieldType, StructuralPathSegment, StructuralRecordStorage,
+        StructuralTypeShape, TerminalIdentityIndex,
     };
 
     let v = |n| vid(n);
@@ -5305,36 +4884,14 @@ fn storage_and_access_references_execute_on_alpha_vm() {
     let ref_rec_mut = tid(11);
     let owner_ty = tid(12);
 
-    let decl =
-        |id: StructuralTypeId, raw: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
-            declaration_identity: TerminalIdentityIndex(raw),
-            quotient_carrier: None,
-            id,
-            identity: TerminalIdentityIndex(raw),
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape,
-            scalar_restriction: None,
-            requires: vec![],
-        };
-    let field = |raw: u32, scalar: ScalarType| StructuralFieldDeclaration {
-        declaration_identity: TerminalIdentityIndex(raw),
-        inline_carrier: None,
-        id: f(u64::from(raw)),
-        identity: TerminalIdentityIndex(raw),
-        relevance: BindingRelevance::Relevant,
-        field_type: StructuralFieldType::Scalar(scalar),
-        storage: None,
+    let field = |raw: u32, scalar: ScalarType| {
+        relevant_field(f(u64::from(raw)), raw, StructuralFieldType::Scalar(scalar))
     };
     let rows = vec![
-        decl(u8_ty, 1, StructuralTypeShape::PrimitiveScalar(u8_scalar)),
-        decl(i8_ty, 2, StructuralTypeShape::PrimitiveScalar(i8_scalar)),
-        decl(u32_ty, 3, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
-        decl(
+        structural_type(u8_ty, 1, StructuralTypeShape::PrimitiveScalar(u8_scalar)),
+        structural_type(i8_ty, 2, StructuralTypeShape::PrimitiveScalar(i8_scalar)),
+        structural_type(u32_ty, 3, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
+        structural_type(
             bytes8_ty,
             4,
             StructuralTypeShape::FixedArray {
@@ -5342,7 +4899,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
                 length: ArrayExtent::Literal(8),
             },
         ),
-        decl(
+        structural_type(
             ref_u8_shared,
             5,
             StructuralTypeShape::Reference {
@@ -5350,7 +4907,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
                 access: StructuralAccess::SharedBorrow,
             },
         ),
-        decl(
+        structural_type(
             ref_i8_shared,
             6,
             StructuralTypeShape::Reference {
@@ -5358,7 +4915,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
                 access: StructuralAccess::SharedBorrow,
             },
         ),
-        decl(
+        structural_type(
             ref_u32_shared,
             7,
             StructuralTypeShape::Reference {
@@ -5366,7 +4923,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
                 access: StructuralAccess::SharedBorrow,
             },
         ),
-        decl(
+        structural_type(
             ref_u32_mut,
             8,
             StructuralTypeShape::Reference {
@@ -5374,7 +4931,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
                 access: StructuralAccess::MutableBorrow,
             },
         ),
-        decl(
+        structural_type(
             rec_ty,
             9,
             StructuralTypeShape::Record {
@@ -5382,7 +4939,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
                 storage: StructuralRecordStorage::Packed,
             },
         ),
-        decl(
+        structural_type(
             ref_rec_shared,
             10,
             StructuralTypeShape::Reference {
@@ -5390,7 +4947,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
                 access: StructuralAccess::SharedBorrow,
             },
         ),
-        decl(
+        structural_type(
             ref_rec_mut,
             11,
             StructuralTypeShape::Reference {
@@ -5398,7 +4955,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
                 access: StructuralAccess::MutableBorrow,
             },
         ),
-        decl(
+        structural_type(
             owner_ty,
             12,
             StructuralTypeShape::Record {
@@ -5970,12 +5527,40 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
     );
 }
 
+fn float_realization(
+    format: semantic_vocabulary::IeeeFloatFormat,
+    operation: target_vocabulary::IeeeFloatArithmeticOperation,
+) -> target_vocabulary::NearestIeeeFloatArithmeticRealization {
+    target_vocabulary::NearestIeeeFloatArithmeticRealization {
+        operation,
+        format,
+        x86_scalar_fma: None,
+    }
+}
+
+#[track_caller]
+fn assert_binary64_rejected(
+    selector: &mut Selector<'_>,
+    result: ValueId,
+    operation: target_vocabulary::IeeeFloatArithmeticOperation,
+    operands: &[ValueId],
+) {
+    let realization = float_realization(semantic_vocabulary::IeeeFloatFormat::Binary64, operation);
+    assert!(
+        selector
+            .nearest_ieee_float_arithmetic(result, realization, operands)
+            .is_err()
+    );
+}
+
+fn binary32_input(bits: u32) -> (u64, u32) {
+    (u64::from(bits), bits)
+}
+
 #[test]
 fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_alpha_vm() {
     use semantic_vocabulary::{IeeeFloatComparisonOperation as Rel, IeeeFloatFormat, ScalarType};
-    use target_vocabulary::{
-        IeeeFloatArithmeticOperation as Op, NearestIeeeFloatArithmeticRealization,
-    };
+    use target_vocabulary::IeeeFloatArithmeticOperation as Op;
 
     let v = |n| vid(n);
     let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
@@ -5984,41 +5569,27 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
     ))
     .unwrap();
-    let real = |format, operation| NearestIeeeFloatArithmeticRealization {
-        operation,
-        format,
-        x86_scalar_fma: None,
-    };
 
     let f32_samples: &[(u64, u32)] = &[
-        (u64::from(0.0f32.to_bits()), 0.0f32.to_bits()),
+        binary32_input(0.0f32.to_bits()),
         (
             (0xDEAD_BEEFu64 << 32) | u64::from((-0.0f32).to_bits()),
             (-0.0f32).to_bits(),
         ),
-        (u64::from(1u32), 1u32),
+        binary32_input(1u32),
         (
             (0x8000_0001u64 << 32) | u64::from(0x8000_0001u32),
             0x8000_0001u32,
         ),
-        (u64::from(0x007f_ffffu32), 0x007f_ffffu32),
-        (u64::from(0x807f_ffffu32), 0x807f_ffffu32),
-        (
-            u64::from(f32::MIN_POSITIVE.to_bits()),
-            f32::MIN_POSITIVE.to_bits(),
-        ),
-        (
-            u64::from((-f32::MIN_POSITIVE).to_bits()),
-            (-f32::MIN_POSITIVE).to_bits(),
-        ),
-        (u64::from(1.5f32.to_bits()), 1.5f32.to_bits()),
-        (u64::from((-2.5f32).to_bits()), (-2.5f32).to_bits()),
-        (u64::from(f32::INFINITY.to_bits()), f32::INFINITY.to_bits()),
-        (
-            u64::from(f32::NEG_INFINITY.to_bits()),
-            f32::NEG_INFINITY.to_bits(),
-        ),
-        (u64::from(0x7fc0_1234u32), 0x7fc0_1234u32),
+        binary32_input(0x007f_ffffu32),
+        binary32_input(0x807f_ffffu32),
+        binary32_input(f32::MIN_POSITIVE.to_bits()),
+        binary32_input((-f32::MIN_POSITIVE).to_bits()),
+        binary32_input(1.5f32.to_bits()),
+        binary32_input((-2.5f32).to_bits()),
+        binary32_input(f32::INFINITY.to_bits()),
+        binary32_input(f32::NEG_INFINITY.to_bits()),
+        binary32_input(0x7fc0_1234u32),
         (
             (0xFFFF_FFFFu64 << 32) | u64::from(0xff80_0001u32),
             0xff80_0001u32,
@@ -6068,8 +5639,12 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
     for op in predicates {
         let mut s32 = selector();
         s32.set_value_types(vec![(v(1), f32_closed), (v(2), ClosedScalarType::Boolean)]);
-        s32.nearest_ieee_float_arithmetic(v(2), real(IeeeFloatFormat::Binary32, op), &[v(1)])
-            .unwrap();
+        s32.nearest_ieee_float_arithmetic(
+            v(2),
+            float_realization(IeeeFloatFormat::Binary32, op),
+            &[v(1)],
+        )
+        .unwrap();
         for &(raw, bits) in f32_samples {
             let x = f32::from_bits(bits);
             let expected = predicate_expected(
@@ -6089,8 +5664,12 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
 
         let mut s64 = selector();
         s64.set_value_types(vec![(v(1), f64_closed), (v(2), ClosedScalarType::Boolean)]);
-        s64.nearest_ieee_float_arithmetic(v(2), real(IeeeFloatFormat::Binary64, op), &[v(1)])
-            .unwrap();
+        s64.nearest_ieee_float_arithmetic(
+            v(2),
+            float_realization(IeeeFloatFormat::Binary64, op),
+            &[v(1)],
+        )
+        .unwrap();
         for &bits in f64_samples {
             let x = f64::from_bits(bits);
             let expected = predicate_expected(
@@ -6115,7 +5694,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         s32.set_value_types(vec![(v(1), f32_closed), (v(2), f32_closed)]);
         s32.nearest_ieee_float_arithmetic(
             v(2),
-            real(IeeeFloatFormat::Binary32, Op::Negate),
+            float_realization(IeeeFloatFormat::Binary32, Op::Negate),
             &[v(1)],
         )
         .unwrap();
@@ -6131,7 +5710,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         s64.set_value_types(vec![(v(1), f64_closed), (v(2), f64_closed)]);
         s64.nearest_ieee_float_arithmetic(
             v(2),
-            real(IeeeFloatFormat::Binary64, Op::Negate),
+            float_realization(IeeeFloatFormat::Binary64, Op::Negate),
             &[v(1)],
         )
         .unwrap();
@@ -6152,8 +5731,12 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
             (v(2), f32_closed),
             (v(3), f32_closed),
         ]);
-        s32.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary32, op), &[v(1), v(2)])
-            .unwrap();
+        s32.nearest_ieee_float_arithmetic(
+            v(3),
+            float_realization(IeeeFloatFormat::Binary32, op),
+            &[v(1), v(2)],
+        )
+        .unwrap();
         for &(l_raw, l_bits) in f32_samples {
             for &(r_raw, r_bits) in f32_samples {
                 let l = f32::from_bits(l_bits);
@@ -6180,8 +5763,12 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
             (v(2), f64_closed),
             (v(3), f64_closed),
         ]);
-        s64.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary64, op), &[v(1), v(2)])
-            .unwrap();
+        s64.nearest_ieee_float_arithmetic(
+            v(3),
+            float_realization(IeeeFloatFormat::Binary64, op),
+            &[v(1), v(2)],
+        )
+        .unwrap();
         for &l_bits in f64_samples {
             for &r_bits in f64_samples {
                 let l = f64::from_bits(l_bits);
@@ -6213,7 +5800,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         ]);
         sc.nearest_ieee_float_arithmetic(
             v(3),
-            real(IeeeFloatFormat::Binary64, Op::Compare(Rel::Less)),
+            float_realization(IeeeFloatFormat::Binary64, Op::Compare(Rel::Less)),
             &[v(1), v(2)],
         )
         .unwrap();
@@ -6250,7 +5837,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         sk.set_value_types(vec![(v(1), f32_closed), (v(2), u64_closed)]);
         sk.nearest_ieee_float_arithmetic(
             v(2),
-            real(IeeeFloatFormat::Binary32, Op::Classify),
+            float_realization(IeeeFloatFormat::Binary32, Op::Classify),
             &[v(1)],
         )
         .unwrap();
@@ -6288,64 +5875,15 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         (v(4), ClosedScalarType::Boolean),
     ]);
     // Wrong arity.
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(4),
-            real(IeeeFloatFormat::Binary64, Op::IsNan),
-            &[v(2), v(2)]
-        )
-        .is_err()
-    );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(2),
-            real(IeeeFloatFormat::Binary64, Op::Minimum),
-            &[v(2)]
-        )
-        .is_err()
-    );
+    assert_binary64_rejected(&mut bad, v(4), Op::IsNan, &[v(2), v(2)]);
+    assert_binary64_rejected(&mut bad, v(2), Op::Minimum, &[v(2)]);
     // Operand / result type mismatch.
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(4),
-            real(IeeeFloatFormat::Binary64, Op::IsNan),
-            &[v(1)]
-        )
-        .is_err()
-    );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(2),
-            real(IeeeFloatFormat::Binary64, Op::IsNan),
-            &[v(2)]
-        )
-        .is_err()
-    );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(3),
-            real(IeeeFloatFormat::Binary64, Op::Negate),
-            &[v(2)]
-        )
-        .is_err()
-    );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(4),
-            real(IeeeFloatFormat::Binary64, Op::Classify),
-            &[v(2)]
-        )
-        .is_err()
-    );
+    assert_binary64_rejected(&mut bad, v(4), Op::IsNan, &[v(1)]);
+    assert_binary64_rejected(&mut bad, v(2), Op::IsNan, &[v(2)]);
+    assert_binary64_rejected(&mut bad, v(3), Op::Negate, &[v(2)]);
+    assert_binary64_rejected(&mut bad, v(4), Op::Classify, &[v(2)]);
     // Wrong arity fails closed.
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(2),
-            real(IeeeFloatFormat::Binary64, Op::FusedMultiplyAdd),
-            &[v(2), v(2)]
-        )
-        .is_err()
-    );
+    assert_binary64_rejected(&mut bad, v(2), Op::FusedMultiplyAdd, &[v(2), v(2)]);
 }
 
 #[test]
@@ -6353,7 +5891,7 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
     use semantic_vocabulary::{IeeeFloatFormat, ScalarType};
     use target_vocabulary::{
         IeeeFloatArithmeticOperation as Op, IeeeFloatIntegerCarrier as Carrier,
-        IeeeFloatToIntegerDomain as Domain, NearestIeeeFloatArithmeticRealization,
+        IeeeFloatToIntegerDomain as Domain,
     };
 
     let v = |n| vid(n);
@@ -6362,53 +5900,39 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
     let carrier_closed = |carrier: Carrier| {
         ClosedScalarType::try_from(ScalarType::Integer(carrier.integer_type())).unwrap()
     };
-    let real = |format, operation| NearestIeeeFloatArithmeticRealization {
-        operation,
-        format,
-        x86_scalar_fma: None,
-    };
 
     // 1. ConvertFormat: f32 -> f64 (widening).
     let f32_to_f64_samples: &[(u64, u32)] = &[
-        (u64::from(0.0f32.to_bits()), 0.0f32.to_bits()),
+        binary32_input(0.0f32.to_bits()),
         (
             (0xDEAD_BEEFu64 << 32) | u64::from((-0.0f32).to_bits()),
             (-0.0f32).to_bits(),
         ),
-        (u64::from(1u32), 1u32),
+        binary32_input(1u32),
         (
             (0xCAFE_BABEu64 << 32) | u64::from(0x8000_0001u32),
             0x8000_0001u32,
         ),
-        (u64::from(0x0040_0000u32), 0x0040_0000u32),
-        (u64::from(0x007f_ffffu32), 0x007f_ffffu32),
-        (u64::from(0x807f_ffffu32), 0x807f_ffffu32),
-        (
-            u64::from(f32::MIN_POSITIVE.to_bits()),
-            f32::MIN_POSITIVE.to_bits(),
-        ),
-        (
-            u64::from((-f32::MIN_POSITIVE).to_bits()),
-            (-f32::MIN_POSITIVE).to_bits(),
-        ),
-        (u64::from(1.5f32.to_bits()), 1.5f32.to_bits()),
-        (u64::from((-3.25f32).to_bits()), (-3.25f32).to_bits()),
-        (u64::from(f32::MAX.to_bits()), f32::MAX.to_bits()),
-        (u64::from((-f32::MAX).to_bits()), (-f32::MAX).to_bits()),
-        (u64::from(f32::INFINITY.to_bits()), f32::INFINITY.to_bits()),
-        (
-            u64::from(f32::NEG_INFINITY.to_bits()),
-            f32::NEG_INFINITY.to_bits(),
-        ),
-        (u64::from(0x7fc0_1234u32), 0x7fc0_1234u32),
-        (u64::from(0xff80_0001u32), 0xff80_0001u32),
+        binary32_input(0x0040_0000u32),
+        binary32_input(0x007f_ffffu32),
+        binary32_input(0x807f_ffffu32),
+        binary32_input(f32::MIN_POSITIVE.to_bits()),
+        binary32_input((-f32::MIN_POSITIVE).to_bits()),
+        binary32_input(1.5f32.to_bits()),
+        binary32_input((-3.25f32).to_bits()),
+        binary32_input(f32::MAX.to_bits()),
+        binary32_input((-f32::MAX).to_bits()),
+        binary32_input(f32::INFINITY.to_bits()),
+        binary32_input(f32::NEG_INFINITY.to_bits()),
+        binary32_input(0x7fc0_1234u32),
+        binary32_input(0xff80_0001u32),
     ];
     {
         let mut s = selector();
         s.set_value_types(vec![(v(1), f32_closed), (v(2), f64_closed)]);
         s.nearest_ieee_float_arithmetic(
             v(2),
-            real(IeeeFloatFormat::Binary64, Op::ConvertFormat),
+            float_realization(IeeeFloatFormat::Binary64, Op::ConvertFormat),
             &[v(1)],
         )
         .unwrap();
@@ -6467,7 +5991,7 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
         s.set_value_types(vec![(v(1), f64_closed), (v(2), f32_closed)]);
         s.nearest_ieee_float_arithmetic(
             v(2),
-            real(IeeeFloatFormat::Binary32, Op::ConvertFormat),
+            float_realization(IeeeFloatFormat::Binary32, Op::ConvertFormat),
             &[v(1)],
         )
         .unwrap();
@@ -6547,8 +6071,12 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
                 (v(1), src_ty),
                 (v(2), ClosedScalarType::IeeeFloat(format)),
             ]);
-            s.nearest_ieee_float_arithmetic(v(2), real(format, Op::FromInteger(carrier)), &[v(1)])
-                .unwrap();
+            s.nearest_ieee_float_arithmetic(
+                v(2),
+                float_realization(format, Op::FromInteger(carrier)),
+                &[v(1)],
+            )
+            .unwrap();
             let check_signed = |vals: &[i64]| {
                 for &x in vals {
                     let expected = match format {
@@ -6705,7 +6233,7 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
             s64.set_value_types(vec![(v(1), f64_closed), (v(2), dst_ty)]);
             s64.nearest_ieee_float_arithmetic(
                 v(2),
-                real(
+                float_realization(
                     IeeeFloatFormat::Binary64,
                     Op::TruncateToInteger {
                         target: carrier,
@@ -6739,7 +6267,7 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
             s32.set_value_types(vec![(v(1), f32_closed), (v(2), dst_ty)]);
             s32.nearest_ieee_float_arithmetic(
                 v(2),
-                real(
+                float_realization(
                     IeeeFloatFormat::Binary32,
                     Op::TruncateToInteger {
                         target: carrier,
@@ -6776,106 +6304,61 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
         (v(4), carrier_closed(Carrier::U32)),
     ]);
     // ConvertFormat source/result mismatch.
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(2),
-            real(IeeeFloatFormat::Binary64, Op::ConvertFormat),
-            &[v(2)]
-        )
-        .is_err()
-    );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(1),
-            real(IeeeFloatFormat::Binary64, Op::ConvertFormat),
-            &[v(1)]
-        )
-        .is_err()
-    );
+    assert_binary64_rejected(&mut bad, v(2), Op::ConvertFormat, &[v(2)]);
+    assert_binary64_rejected(&mut bad, v(1), Op::ConvertFormat, &[v(1)]);
     // FromInteger carrier mismatch.
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(2),
-            real(IeeeFloatFormat::Binary64, Op::FromInteger(Carrier::I32)),
-            &[v(4)]
-        )
-        .is_err()
-    );
+    assert_binary64_rejected(&mut bad, v(2), Op::FromInteger(Carrier::I32), &[v(4)]);
     // TruncateToInteger target mismatch.
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(3),
-            real(
-                IeeeFloatFormat::Binary64,
-                Op::TruncateToInteger {
-                    target: Carrier::U32,
-                    domain: Domain::Saturating,
-                }
-            ),
-            &[v(2)]
-        )
-        .is_err()
+    assert_binary64_rejected(
+        &mut bad,
+        v(3),
+        Op::TruncateToInteger {
+            target: Carrier::U32,
+            domain: Domain::Saturating,
+        },
+        &[v(2)],
     );
 }
 
 #[test]
 fn ieee_float_add_and_subtract_execute_on_alpha_vm() {
     use semantic_vocabulary::IeeeFloatFormat;
-    use target_vocabulary::{
-        IeeeFloatArithmeticOperation as Op, NearestIeeeFloatArithmeticRealization,
-    };
+    use target_vocabulary::IeeeFloatArithmeticOperation as Op;
 
     let v = |n| vid(n);
     let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
     let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
-    let real = |format, operation| NearestIeeeFloatArithmeticRealization {
-        operation,
-        format,
-        x86_scalar_fma: None,
-    };
 
     // 22 tricky f32 values covering signed zeros, dirty upper bits, min/max subnormals,
     // min/2*min normals, 1.0, 1.0+1ulp, 0.5ulp, 0.25ulp, tiny sticky bits, f32::MAX,
     // f32::MAX half-ulp overflow boundary, +/-Inf, and qNaN/sNaN -> 484 pairs x 2 ops = 968 runs.
     let f32_samples: &[(u64, u32)] = &[
-        (u64::from(0.0f32.to_bits()), 0.0f32.to_bits()),
+        binary32_input(0.0f32.to_bits()),
         (
             (0xDEAD_BEEFu64 << 32) | u64::from((-0.0f32).to_bits()),
             (-0.0f32).to_bits(),
         ),
-        (u64::from(1u32), 1u32),
-        (u64::from(0x8000_0001u32), 0x8000_0001u32),
-        (u64::from(0x007f_ffffu32), 0x007f_ffffu32),
-        (u64::from(0x807f_ffffu32), 0x807f_ffffu32),
-        (
-            u64::from(f32::MIN_POSITIVE.to_bits()),
-            f32::MIN_POSITIVE.to_bits(),
-        ),
-        (
-            u64::from((-f32::MIN_POSITIVE).to_bits()),
-            (-f32::MIN_POSITIVE).to_bits(),
-        ),
-        (
-            u64::from((2.0f32 * f32::MIN_POSITIVE).to_bits()),
-            (2.0f32 * f32::MIN_POSITIVE).to_bits(),
-        ),
-        (u64::from(1.0f32.to_bits()), 1.0f32.to_bits()),
-        (u64::from((-1.0f32).to_bits()), (-1.0f32).to_bits()),
-        (u64::from(0x3f80_0001u32), 0x3f80_0001u32), // 1.0 + 1 ulp (odd LSB)
-        (u64::from(0x3380_0000u32), 0x3380_0000u32), // 2^-24 (0.5 ulp at 1.0)
-        (u64::from(0x3380_0001u32), 0x3380_0001u32), // 2^-24 + tiny sticky
-        (u64::from(0x3300_0000u32), 0x3300_0000u32), // 2^-25 (0.25 ulp at 1.0)
-        (u64::from(0xb300_0000u32), 0xb300_0000u32), // -2^-25
-        (u64::from(1.5e-30f32.to_bits()), 1.5e-30f32.to_bits()), // far sticky bit
-        (u64::from(f32::MAX.to_bits()), f32::MAX.to_bits()),
-        (u64::from((-f32::MAX).to_bits()), (-f32::MAX).to_bits()),
-        (u64::from(0x7380_0000u32), 0x7380_0000u32), // 2^104 = 0.5 ulp at f32::MAX (overflows!)
-        (u64::from(f32::INFINITY.to_bits()), f32::INFINITY.to_bits()),
-        (
-            u64::from(f32::NEG_INFINITY.to_bits()),
-            f32::NEG_INFINITY.to_bits(),
-        ),
-        (u64::from(0x7fc0_0001u32), 0x7fc0_0001u32),
+        binary32_input(1u32),
+        binary32_input(0x8000_0001u32),
+        binary32_input(0x007f_ffffu32),
+        binary32_input(0x807f_ffffu32),
+        binary32_input(f32::MIN_POSITIVE.to_bits()),
+        binary32_input((-f32::MIN_POSITIVE).to_bits()),
+        binary32_input((2.0f32 * f32::MIN_POSITIVE).to_bits()),
+        binary32_input(1.0f32.to_bits()),
+        binary32_input((-1.0f32).to_bits()),
+        binary32_input(0x3f80_0001u32),       // 1.0 + 1 ulp (odd LSB)
+        binary32_input(0x3380_0000u32),       // 2^-24 (0.5 ulp at 1.0)
+        binary32_input(0x3380_0001u32),       // 2^-24 + tiny sticky
+        binary32_input(0x3300_0000u32),       // 2^-25 (0.25 ulp at 1.0)
+        binary32_input(0xb300_0000u32),       // -2^-25
+        binary32_input(1.5e-30f32.to_bits()), // far sticky bit
+        binary32_input(f32::MAX.to_bits()),
+        binary32_input((-f32::MAX).to_bits()),
+        binary32_input(0x7380_0000u32), // 2^104 = 0.5 ulp at f32::MAX (overflows!)
+        binary32_input(f32::INFINITY.to_bits()),
+        binary32_input(f32::NEG_INFINITY.to_bits()),
+        binary32_input(0x7fc0_0001u32),
         (
             (0xFFFF_FFFFu64 << 32) | u64::from(0xff80_0001u32),
             0xff80_0001u32,
@@ -6917,8 +6400,12 @@ fn ieee_float_add_and_subtract_execute_on_alpha_vm() {
             (v(2), f32_closed),
             (v(3), f32_closed),
         ]);
-        s32.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary32, op), &[v(1), v(2)])
-            .unwrap();
+        s32.nearest_ieee_float_arithmetic(
+            v(3),
+            float_realization(IeeeFloatFormat::Binary32, op),
+            &[v(1), v(2)],
+        )
+        .unwrap();
         for &(l_raw, l_bits) in f32_samples {
             for &(r_raw, r_bits) in f32_samples {
                 let actual = eval_selected_with_locals(
@@ -6952,8 +6439,12 @@ fn ieee_float_add_and_subtract_execute_on_alpha_vm() {
             (v(2), f64_closed),
             (v(3), f64_closed),
         ]);
-        s64.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary64, op), &[v(1), v(2)])
-            .unwrap();
+        s64.nearest_ieee_float_arithmetic(
+            v(3),
+            float_realization(IeeeFloatFormat::Binary64, op),
+            &[v(1), v(2)],
+        )
+        .unwrap();
         for &l_bits in f64_samples {
             for &r_bits in f64_samples {
                 let actual = eval_selected_with_locals(
@@ -6989,77 +6480,47 @@ fn ieee_float_add_and_subtract_execute_on_alpha_vm() {
         (v(2), f64_closed),
         (v(3), f64_closed),
     ]);
-    assert!(
-        bad.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary64, Op::Add), &[v(2)])
-            .is_err()
-    );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(3),
-            real(IeeeFloatFormat::Binary64, Op::Subtract),
-            &[v(1), v(2)]
-        )
-        .is_err()
-    );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(1),
-            real(IeeeFloatFormat::Binary64, Op::Add),
-            &[v(2), v(3)]
-        )
-        .is_err()
-    );
+    assert_binary64_rejected(&mut bad, v(3), Op::Add, &[v(2)]);
+    assert_binary64_rejected(&mut bad, v(3), Op::Subtract, &[v(1), v(2)]);
+    assert_binary64_rejected(&mut bad, v(1), Op::Add, &[v(2), v(3)]);
 }
 
 #[test]
 fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
     use semantic_vocabulary::IeeeFloatFormat;
-    use target_vocabulary::{
-        IeeeFloatArithmeticOperation as Op, NearestIeeeFloatArithmeticRealization,
-    };
+    use target_vocabulary::IeeeFloatArithmeticOperation as Op;
 
     let v = |n| vid(n);
     let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
     let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
-    let real = |format, operation| NearestIeeeFloatArithmeticRealization {
-        operation,
-        format,
-        x86_scalar_fma: None,
-    };
 
     let f32_samples: &[(u64, u32)] = &[
-        (u64::from(0.0f32.to_bits()), 0.0f32.to_bits()),
+        binary32_input(0.0f32.to_bits()),
         (
             (0xDEAD_BEEFu64 << 32) | u64::from((-0.0f32).to_bits()),
             (-0.0f32).to_bits(),
         ),
-        (u64::from(1u32), 1u32),                     // min subnormal 2^-149
-        (u64::from(0x8000_0001u32), 0x8000_0001u32), // -min subnormal
-        (u64::from(0x0040_0000u32), 0x0040_0000u32), // half min normal
-        (u64::from(0x007f_ffffu32), 0x007f_ffffu32), // max subnormal
-        (
-            u64::from(f32::MIN_POSITIVE.to_bits()),
-            f32::MIN_POSITIVE.to_bits(),
-        ),
-        (u64::from(0x1a00_0000u32), 0x1a00_0000u32), // 2^-75 (square = 2^-150 exact tie)
-        (u64::from(0x1a00_0001u32), 0x1a00_0001u32), // 2^-75 * (1+2^-23)
-        (u64::from(0.5f32.to_bits()), 0.5f32.to_bits()),
-        (u64::from(1.0f32.to_bits()), 1.0f32.to_bits()),
-        (u64::from((-1.0f32).to_bits()), (-1.0f32).to_bits()),
-        (u64::from(0x3f7f_ffffu32), 0x3f7f_ffffu32), // 1.0 - 2^-24
-        (u64::from(0x3f80_0001u32), 0x3f80_0001u32), // 1.0 + 2^-23 (odd LSB)
-        (u64::from(1.5f32.to_bits()), 1.5f32.to_bits()),
-        (u64::from(2.0f32.to_bits()), 2.0f32.to_bits()),
-        (u64::from(3.0f32.to_bits()), 3.0f32.to_bits()),
-        (u64::from(0x5f80_0000u32), 0x5f80_0000u32), // 2^64 (square overflows)
-        (u64::from(f32::MAX.to_bits()), f32::MAX.to_bits()),
-        (u64::from((-f32::MAX).to_bits()), (-f32::MAX).to_bits()),
-        (u64::from(f32::INFINITY.to_bits()), f32::INFINITY.to_bits()),
-        (
-            u64::from(f32::NEG_INFINITY.to_bits()),
-            f32::NEG_INFINITY.to_bits(),
-        ),
-        (u64::from(0x7fc0_0001u32), 0x7fc0_0001u32),
+        binary32_input(1u32),           // min subnormal 2^-149
+        binary32_input(0x8000_0001u32), // -min subnormal
+        binary32_input(0x0040_0000u32), // half min normal
+        binary32_input(0x007f_ffffu32), // max subnormal
+        binary32_input(f32::MIN_POSITIVE.to_bits()),
+        binary32_input(0x1a00_0000u32), // 2^-75 (square = 2^-150 exact tie)
+        binary32_input(0x1a00_0001u32), // 2^-75 * (1+2^-23)
+        binary32_input(0.5f32.to_bits()),
+        binary32_input(1.0f32.to_bits()),
+        binary32_input((-1.0f32).to_bits()),
+        binary32_input(0x3f7f_ffffu32), // 1.0 - 2^-24
+        binary32_input(0x3f80_0001u32), // 1.0 + 2^-23 (odd LSB)
+        binary32_input(1.5f32.to_bits()),
+        binary32_input(2.0f32.to_bits()),
+        binary32_input(3.0f32.to_bits()),
+        binary32_input(0x5f80_0000u32), // 2^64 (square overflows)
+        binary32_input(f32::MAX.to_bits()),
+        binary32_input((-f32::MAX).to_bits()),
+        binary32_input(f32::INFINITY.to_bits()),
+        binary32_input(f32::NEG_INFINITY.to_bits()),
+        binary32_input(0x7fc0_0001u32),
         (
             (0xFFFF_FFFFu64 << 32) | u64::from(0xff80_0001u32),
             0xff80_0001u32,
@@ -7124,8 +6585,12 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
             (v(2), f32_closed),
             (v(3), f32_closed),
         ]);
-        s32.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary32, op), &[v(1), v(2)])
-            .unwrap();
+        s32.nearest_ieee_float_arithmetic(
+            v(3),
+            float_realization(IeeeFloatFormat::Binary32, op),
+            &[v(1), v(2)],
+        )
+        .unwrap();
         for &(l_raw, l_bits) in f32_samples {
             for &(r_raw, r_bits) in f32_samples {
                 let actual = eval_selected_with_locals(
@@ -7151,8 +6616,12 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
             (v(2), f64_closed),
             (v(3), f64_closed),
         ]);
-        s64.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary64, op), &[v(1), v(2)])
-            .unwrap();
+        s64.nearest_ieee_float_arithmetic(
+            v(3),
+            float_realization(IeeeFloatFormat::Binary64, op),
+            &[v(1), v(2)],
+        )
+        .unwrap();
         for &l_bits in f64_samples {
             for &r_bits in f64_samples {
                 let actual = eval_selected_with_locals(
@@ -7175,21 +6644,21 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
 
     // 2. SquareRoot across f32 (with dirty upper bits) and f64.
     let sqrt_f32_extra: &[(u64, u32)] = &[
-        (u64::from(2u32), 2u32),
-        (u64::from(3u32), 3u32),
-        (u64::from(0x0080_0001u32), 0x0080_0001u32),
-        (u64::from(0.25f32.to_bits()), 0.25f32.to_bits()),
-        (u64::from(4.0f32.to_bits()), 4.0f32.to_bits()),
-        (u64::from(9.0f32.to_bits()), 9.0f32.to_bits()),
-        (u64::from(1e-30f32.to_bits()), 1e-30f32.to_bits()),
-        (u64::from(1e30f32.to_bits()), 1e30f32.to_bits()),
+        binary32_input(2u32),
+        binary32_input(3u32),
+        binary32_input(0x0080_0001u32),
+        binary32_input(0.25f32.to_bits()),
+        binary32_input(4.0f32.to_bits()),
+        binary32_input(9.0f32.to_bits()),
+        binary32_input(1e-30f32.to_bits()),
+        binary32_input(1e30f32.to_bits()),
     ];
     {
         let mut s32 = selector();
         s32.set_value_types(vec![(v(1), f32_closed), (v(2), f32_closed)]);
         s32.nearest_ieee_float_arithmetic(
             v(2),
-            real(IeeeFloatFormat::Binary32, Op::SquareRoot),
+            float_realization(IeeeFloatFormat::Binary32, Op::SquareRoot),
             &[v(1)],
         )
         .unwrap();
@@ -7219,7 +6688,7 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
         s64.set_value_types(vec![(v(1), f64_closed), (v(2), f64_closed)]);
         s64.nearest_ieee_float_arithmetic(
             v(2),
-            real(IeeeFloatFormat::Binary64, Op::SquareRoot),
+            float_realization(IeeeFloatFormat::Binary64, Op::SquareRoot),
             &[v(1)],
         )
         .unwrap();
@@ -7245,7 +6714,7 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
         ]);
         s32.nearest_ieee_float_arithmetic(
             v(4),
-            real(IeeeFloatFormat::Binary32, Op::MultiplyThenAdd),
+            float_realization(IeeeFloatFormat::Binary32, Op::MultiplyThenAdd),
             &[v(1), v(2), v(3)],
         )
         .unwrap();
@@ -7291,7 +6760,7 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
         ]);
         s64.nearest_ieee_float_arithmetic(
             v(4),
-            real(IeeeFloatFormat::Binary64, Op::MultiplyThenAdd),
+            float_realization(IeeeFloatFormat::Binary64, Op::MultiplyThenAdd),
             &[v(1), v(2), v(3)],
         )
         .unwrap();
@@ -7337,46 +6806,11 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
         (v(3), f64_closed),
         (v(4), f64_closed),
     ]);
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(3),
-            real(IeeeFloatFormat::Binary64, Op::Multiply),
-            &[v(2)]
-        )
-        .is_err()
-    );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(3),
-            real(IeeeFloatFormat::Binary64, Op::Divide),
-            &[v(1), v(2)]
-        )
-        .is_err()
-    );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(3),
-            real(IeeeFloatFormat::Binary64, Op::SquareRoot),
-            &[v(2), v(3)]
-        )
-        .is_err()
-    );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(4),
-            real(IeeeFloatFormat::Binary64, Op::MultiplyThenAdd),
-            &[v(2), v(3)]
-        )
-        .is_err()
-    );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(4),
-            real(IeeeFloatFormat::Binary64, Op::MultiplyThenAdd),
-            &[v(2), v(3), v(1)]
-        )
-        .is_err()
-    );
+    assert_binary64_rejected(&mut bad, v(3), Op::Multiply, &[v(2)]);
+    assert_binary64_rejected(&mut bad, v(3), Op::Divide, &[v(1), v(2)]);
+    assert_binary64_rejected(&mut bad, v(3), Op::SquareRoot, &[v(2), v(3)]);
+    assert_binary64_rejected(&mut bad, v(4), Op::MultiplyThenAdd, &[v(2), v(3)]);
+    assert_binary64_rejected(&mut bad, v(4), Op::MultiplyThenAdd, &[v(2), v(3), v(1)]);
 }
 
 #[test]
@@ -7384,17 +6818,12 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
     use semantic_vocabulary::IeeeFloatFormat;
     use target_vocabulary::{
         IeeeFloatArithmeticOperation as Op, IeeeFloatBinaryOperation as BinOp,
-        IeeeFloatRoundingDirection as Dir, NearestIeeeFloatArithmeticRealization,
+        IeeeFloatRoundingDirection as Dir,
     };
 
     let v = |n| vid(n);
     let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
     let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
-    let real = |format, operation| NearestIeeeFloatArithmeticRealization {
-        operation,
-        format,
-        x86_scalar_fma: None,
-    };
 
     let run_bin = |format, op, dir, a: u64, b: u64| -> u64 {
         let ty = ClosedScalarType::IeeeFloat(format);
@@ -7402,7 +6831,7 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
         s.set_value_types(vec![(v(1), ty), (v(2), ty), (v(3), ty)]);
         s.nearest_ieee_float_arithmetic(
             v(3),
-            real(
+            float_realization(
                 format,
                 Op::DirectedBinary {
                     operation: op,
@@ -7421,7 +6850,7 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
         s.set_value_types(vec![(v(1), ty), (v(2), ty)]);
         s.nearest_ieee_float_arithmetic(
             v(2),
-            real(format, Op::DirectedSquareRoot { rounding: dir }),
+            float_realization(format, Op::DirectedSquareRoot { rounding: dir }),
             &[v(1)],
         )
         .unwrap();
@@ -7859,32 +7288,22 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
         (v(2), f64_closed),
         (v(3), f64_closed),
     ]);
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(3),
-            real(
-                f64_fmt,
-                Op::DirectedBinary {
-                    operation: BinOp::Add,
-                    rounding: Dir::TowardNegative
-                }
-            ),
-            &[v(1), v(2)]
-        )
-        .is_err()
+    assert_binary64_rejected(
+        &mut bad,
+        v(3),
+        Op::DirectedBinary {
+            operation: BinOp::Add,
+            rounding: Dir::TowardNegative,
+        },
+        &[v(1), v(2)],
     );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(3),
-            real(
-                f64_fmt,
-                Op::DirectedSquareRoot {
-                    rounding: Dir::TowardPositive
-                }
-            ),
-            &[v(2), v(3)]
-        )
-        .is_err()
+    assert_binary64_rejected(
+        &mut bad,
+        v(3),
+        Op::DirectedSquareRoot {
+            rounding: Dir::TowardPositive,
+        },
+        &[v(2), v(3)],
     );
 }
 
@@ -7893,35 +7312,29 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
     use semantic_vocabulary::IeeeFloatFormat;
     use target_vocabulary::{
         IeeeFloatArithmeticOperation as Op, IeeeFloatRoundingDirection as Dir,
-        NearestIeeeFloatArithmeticRealization,
     };
 
     let v = |n| vid(n);
     let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
     let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
-    let real = |format, operation| NearestIeeeFloatArithmeticRealization {
-        operation,
-        format,
-        x86_scalar_fma: None,
-    };
 
     // 1. Dense 12x12x12 = 1,728 triple oracle matrix for f32::mul_add (with dirty upper bits).
     let f32_vals: &[(u64, u32)] = &[
-        (u64::from(0.0f32.to_bits()), 0.0f32.to_bits()),
+        binary32_input(0.0f32.to_bits()),
         (
             (0xDEAD_BEEFu64 << 32) | u64::from((-0.0f32).to_bits()),
             (-0.0f32).to_bits(),
         ),
-        (u64::from(1u32), 1u32),                     // min subnormal
-        (u64::from(0x007f_ffffu32), 0x007f_ffffu32), // max subnormal
-        (u64::from(0x3f80_0001u32), 0x3f80_0001u32), // 1 + 2^-23
-        (u64::from(0x3f7f_fffeu32), 0x3f7f_fffeu32), // 1 - 2^-23
-        (u64::from((-1.0f32).to_bits()), (-1.0f32).to_bits()),
-        (u64::from(2.0f32.to_bits()), 2.0f32.to_bits()),
-        (u64::from(f32::MAX.to_bits()), f32::MAX.to_bits()),
-        (u64::from((-f32::MAX).to_bits()), (-f32::MAX).to_bits()),
-        (u64::from(f32::INFINITY.to_bits()), f32::INFINITY.to_bits()),
-        (u64::from(0x7fc0_0001u32), 0x7fc0_0001u32),
+        binary32_input(1u32),           // min subnormal
+        binary32_input(0x007f_ffffu32), // max subnormal
+        binary32_input(0x3f80_0001u32), // 1 + 2^-23
+        binary32_input(0x3f7f_fffeu32), // 1 - 2^-23
+        binary32_input((-1.0f32).to_bits()),
+        binary32_input(2.0f32.to_bits()),
+        binary32_input(f32::MAX.to_bits()),
+        binary32_input((-f32::MAX).to_bits()),
+        binary32_input(f32::INFINITY.to_bits()),
+        binary32_input(0x7fc0_0001u32),
     ];
     {
         let mut s = selector();
@@ -7933,7 +7346,7 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
         ]);
         s.nearest_ieee_float_arithmetic(
             v(4),
-            real(IeeeFloatFormat::Binary32, Op::FusedMultiplyAdd),
+            float_realization(IeeeFloatFormat::Binary32, Op::FusedMultiplyAdd),
             &[v(1), v(2), v(3)],
         )
         .unwrap();
@@ -8064,7 +7477,7 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
         ]);
         s.nearest_ieee_float_arithmetic(
             v(4),
-            real(IeeeFloatFormat::Binary64, Op::FusedMultiplyAdd),
+            float_realization(IeeeFloatFormat::Binary64, Op::FusedMultiplyAdd),
             &[v(1), v(2), v(3)],
         )
         .unwrap();
@@ -8123,7 +7536,7 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
         s.set_value_types(vec![(v(1), ty), (v(2), ty), (v(3), ty), (v(4), ty)]);
         s.nearest_ieee_float_arithmetic(
             v(4),
-            real(format, Op::DirectedFusedMultiplyAdd { rounding: dir }),
+            float_realization(format, Op::DirectedFusedMultiplyAdd { rounding: dir }),
             &[v(1), v(2), v(3)],
         )
         .unwrap();
@@ -8220,26 +7633,14 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
         (v(3), f64_closed),
         (v(4), f64_closed),
     ]);
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(4),
-            real(IeeeFloatFormat::Binary64, Op::FusedMultiplyAdd),
-            &[v(2), v(3)]
-        )
-        .is_err()
-    );
-    assert!(
-        bad.nearest_ieee_float_arithmetic(
-            v(4),
-            real(
-                IeeeFloatFormat::Binary64,
-                Op::DirectedFusedMultiplyAdd {
-                    rounding: Dir::TowardNegative
-                }
-            ),
-            &[v(2), v(3), v(1)]
-        )
-        .is_err()
+    assert_binary64_rejected(&mut bad, v(4), Op::FusedMultiplyAdd, &[v(2), v(3)]);
+    assert_binary64_rejected(
+        &mut bad,
+        v(4),
+        Op::DirectedFusedMultiplyAdd {
+            rounding: Dir::TowardNegative,
+        },
+        &[v(2), v(3), v(1)],
     );
 }
 
@@ -8518,19 +7919,8 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
     let i16_ty =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 16).unwrap());
     let make_ty = |id: StructuralTypeId, shape: StructuralTypeShape| StructuralTypeDeclaration {
-        declaration_identity: TerminalIdentityIndex(id.get() as u32),
-        quotient_carrier: None,
-        id,
-        identity: TerminalIdentityIndex(id.get() as u32),
-        owns_linear_claim: false,
-        multiplicity: StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape,
-        scalar_restriction: None,
-        requires: vec![],
+        ..structural_type(id, id.get() as u32, shape)
     };
 
     // t(1): Token { a: u64, b: u64 } (16 bytes)
@@ -8548,24 +7938,16 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
             tok_ty,
             StructuralTypeShape::Record {
                 fields: vec![
-                    StructuralFieldDeclaration {
-                        declaration_identity: TerminalIdentityIndex(10),
-                        inline_carrier: None,
-                        id: f(1),
-                        identity: TerminalIdentityIndex(10),
-                        field_type: StructuralFieldType::Scalar(ScalarType::from(u64_ty)),
-                        relevance: BindingRelevance::Relevant,
-                        storage: None,
-                    },
-                    StructuralFieldDeclaration {
-                        declaration_identity: TerminalIdentityIndex(11),
-                        inline_carrier: None,
-                        id: f(2),
-                        identity: TerminalIdentityIndex(11),
-                        field_type: StructuralFieldType::Scalar(ScalarType::from(u64_ty)),
-                        relevance: BindingRelevance::Relevant,
-                        storage: None,
-                    },
+                    relevant_field(
+                        f(1),
+                        10,
+                        StructuralFieldType::Scalar(ScalarType::from(u64_ty)),
+                    ),
+                    relevant_field(
+                        f(2),
+                        11,
+                        StructuralFieldType::Scalar(ScalarType::from(u64_ty)),
+                    ),
                 ],
                 storage: StructuralRecordStorage::Packed,
             },
@@ -8637,27 +8019,9 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
     //   p(4) @ word 6: 16-byte displaced Token output from Swap
     //   p(5) @ word 8: 16-byte taken Token output from Take
     let mut sel = Selector {
-        machine: mid(1),
         resolver: Some(resolver),
         native_geometry: Some(native_geometry),
-        result_passing: AlphaResultPassing::NoneOrZeroSized,
-        sret_slot: None,
-        call_descriptor_base: 0,
-        call_descriptor_count: 0,
-        call_copy_base: 0,
-        call_copy_words: 0,
-        owned_binding_scratch_base: 0,
-        owned_binding_scratch_words: 0,
-        record_fields: vec![],
-        sum_cases: vec![],
-        code: vec![],
-        next_label: 0,
-        descriptors: &[],
-        known_constants: &[],
-        indirect_targets: vec![],
-        uses_indirect_dispatch: false,
-        places: vec![],
-        values: Vec::new(),
+        ..selector()
     };
     sel.set_locals(vec![(p(1), 0), (p(2), 3), (p(3), 4), (p(4), 6), (p(5), 8)]);
     sel.set_place_types(vec![
@@ -9244,6 +8608,98 @@ fn wide_128_bit_arithmetic_bitwise_shifts_compare_and_casts_execute_on_alpha_vm(
     );
 }
 
+fn packed_argument(index: u64) -> terminal_psi::StructuralArgument {
+    terminal_psi::StructuralArgument {
+        place: pid(index),
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    }
+}
+
+fn write_packed_16(selector: &mut Selector<'_>, place: PlaceId, bytes: [u8; 16]) {
+    let low = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+    let high = u64::from_le_bytes(bytes[8..].try_into().unwrap());
+    selector.local_address(place).unwrap();
+    selector.code.extend([
+        Instruction::Imm(TEMP1, low),
+        Instruction::Imm(TEMP2, high),
+        Instruction::Store(SCRATCH, TEMP1),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Store(SCRATCH, TEMP2),
+    ]);
+}
+
+fn read_packed_16(selector: Selector<'_>, slot: usize, low: ValueId, high: ValueId) -> [u8; 16] {
+    let mut low_code = selector.code.clone();
+    low_code.extend([
+        Instruction::LocalAddress(slot),
+        Instruction::Load(Value(low), SCRATCH),
+    ]);
+    let mut high_code = selector.code;
+    high_code.extend([
+        Instruction::LocalAddress(slot),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Load(Value(high), SCRATCH),
+    ]);
+    let low_word = eval_selected_with_locals(&low_code, &[], low, slot + 2).unwrap();
+    let high_word = eval_selected_with_locals(&high_code, &[], high, slot + 2).unwrap();
+    let mut bytes = [0u8; 16];
+    bytes[..8].copy_from_slice(&low_word.to_le_bytes());
+    bytes[8..].copy_from_slice(&high_word.to_le_bytes());
+    bytes
+}
+
+fn run_packed_16(
+    inputs: &[[u8; 16]],
+    emit: impl FnOnce(&mut Selector<'_>, PlaceId) -> Result<(), String>,
+) -> [u8; 16] {
+    // Each operand takes two words. The last slot holds the result.
+    let mut selector = selector();
+    selector.set_locals((0..=inputs.len()).map(|index| (pid(index as u64 + 1), index * 2)));
+    for (index, &bytes) in inputs.iter().enumerate() {
+        write_packed_16(&mut selector, pid(index as u64 + 1), bytes);
+    }
+    emit(&mut selector, pid(inputs.len() as u64 + 1)).unwrap();
+    let output = vid(90);
+    read_packed_16(selector, inputs.len() * 2, output, output)
+}
+
+fn run_unary_16(
+    operation: semantic_vocabulary::PackedIntegerUnaryOperation,
+    input: [u8; 16],
+) -> [u8; 16] {
+    run_packed_16(&[input], |selector, result| {
+        selector.packed_integer_unary(result, operation, &packed_argument(1))
+    })
+}
+
+fn run_binary_16(
+    operation: semantic_vocabulary::PackedIntegerBinaryOperation,
+    left: [u8; 16],
+    right: [u8; 16],
+) -> [u8; 16] {
+    run_packed_16(&[left, right], |selector, result| {
+        selector.packed_integer_binary(result, operation, &packed_argument(1), &packed_argument(2))
+    })
+}
+
+fn run_ternary_16(
+    operation: semantic_vocabulary::PackedIntegerTernaryOperation,
+    first: [u8; 16],
+    second: [u8; 16],
+    third: [u8; 16],
+) -> [u8; 16] {
+    run_packed_16(&[first, second, third], |selector, result| {
+        selector.packed_integer_ternary(
+            result,
+            operation,
+            &packed_argument(1),
+            &packed_argument(2),
+            &packed_argument(3),
+        )
+    })
+}
+
 #[test]
 fn packed_integer_14_ops_execute_bit_exact_on_alpha_vm() {
     use semantic_vocabulary::{
@@ -9259,42 +8715,11 @@ fn packed_integer_14_ops_execute_bit_exact_on_alpha_vm() {
         path: vec![],
     };
 
-    let emit_write_16 = |sel: &mut Selector<'_>, place: PlaceId, bytes: [u8; 16]| {
-        let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
-        let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
-        sel.local_address(place).unwrap();
-        sel.code.extend([
-            Instruction::Imm(TEMP1, lo),
-            Instruction::Imm(TEMP2, hi),
-            Instruction::Store(SCRATCH, TEMP1),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Store(SCRATCH, TEMP2),
-        ]);
-    };
-
     let eval_16 = |build: &dyn Fn(&mut Selector<'_>) -> Result<(), String>| -> [u8; 16] {
         let mut sel = selector();
         sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4)]);
         build(&mut sel).unwrap();
-        let out_lo = v(50);
-        let out_hi = v(51);
-        let mut lo_code = sel.code.clone();
-        lo_code.extend([
-            Instruction::LocalAddress(4),
-            Instruction::Load(Value(out_lo), SCRATCH),
-        ]);
-        let mut hi_code = sel.code;
-        hi_code.extend([
-            Instruction::LocalAddress(4),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(Value(out_hi), SCRATCH),
-        ]);
-        let lo = eval_selected_with_locals(&lo_code, &[], out_lo, 6).unwrap();
-        let hi = eval_selected_with_locals(&hi_code, &[], out_hi, 6).unwrap();
-        let mut out = [0u8; 16];
-        out[0..8].copy_from_slice(&lo.to_le_bytes());
-        out[8..16].copy_from_slice(&hi.to_le_bytes());
-        out
+        read_packed_16(sel, 4, v(50), v(51))
     };
 
     let left: [u8; 16] = [
@@ -9337,8 +8762,8 @@ fn packed_integer_14_ops_execute_bit_exact_on_alpha_vm() {
         (BinOp::UnpackHighQuadwordsU8x16, expected_unpack_hi),
     ] {
         let got = eval_16(&|sel| {
-            emit_write_16(sel, p(1), left);
-            emit_write_16(sel, p(2), right);
+            write_packed_16(sel, p(1), left);
+            write_packed_16(sel, p(2), right);
             sel.packed_integer_binary(p(3), op, &arg(p(1)), &arg(p(2)))
         });
         assert_eq!(got, expected, "PackedIntegerBinary {op:?}");
@@ -9352,7 +8777,7 @@ fn packed_integer_14_ops_execute_bit_exact_on_alpha_vm() {
         UnOp::StoreLeU16x8,
     ] {
         let got = eval_16(&|sel| {
-            emit_write_16(sel, p(1), left);
+            write_packed_16(sel, p(1), left);
             sel.packed_integer_unary(p(3), op, &arg(p(1)))
         });
         assert_eq!(got, left, "PackedIntegerUnary {op:?}");
@@ -9367,7 +8792,7 @@ fn packed_integer_14_ops_execute_bit_exact_on_alpha_vm() {
             expected[2 * lane..2 * lane + 2].copy_from_slice(&shifted.to_le_bytes());
         }
         let got = eval_16(&|sel| {
-            emit_write_16(sel, p(1), left);
+            write_packed_16(sel, p(1), left);
             sel.packed_integer_unary(p(3), UnOp::ShiftRightLogicalI16x8 { count }, &arg(p(1)))
         });
         assert_eq!(got, expected, "ShiftRightLogicalI16x8 {{ count: {count} }}");
@@ -9381,7 +8806,7 @@ fn packed_integer_14_ops_execute_bit_exact_on_alpha_vm() {
         }
     }
     let got_mask_bytes = eval_16(&|sel| {
-        emit_write_16(sel, p(1), left);
+        write_packed_16(sel, p(1), left);
         sel.packed_integer_unary(p(3), UnOp::MovemaskU8x16, &arg(p(1)))
     });
     assert_eq!(
@@ -9904,59 +9329,15 @@ fn packed_integer_bitcasts_halves_concat_and_wide_bitwise_execute_on_alpha_vm() 
 #[test]
 fn packed_integer_lane_binary_ops_execute_bit_exact_on_alpha_vm() {
     use semantic_vocabulary::PackedIntegerBinaryOperation as BinOp;
-    use terminal_psi::{StructuralAccess, StructuralArgument};
-
-    let p = |n: u64| pid(n);
-    let v = |n: u64| vid(n);
-    let arg = |place: PlaceId| StructuralArgument {
-        place,
-        access: StructuralAccess::SharedBorrow,
-        path: vec![],
-    };
-    let run_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
-        let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4)]);
-        for (place, bytes) in [(p(1), a), (p(2), b)] {
-            let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
-            let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
-            sel.local_address(place).unwrap();
-            sel.code.extend([
-                Instruction::Imm(TEMP1, lo),
-                Instruction::Imm(TEMP2, hi),
-                Instruction::Store(SCRATCH, TEMP1),
-                Instruction::Add(SCRATCH, STRIDE),
-                Instruction::Store(SCRATCH, TEMP2),
-            ]);
-        }
-        sel.packed_integer_binary(p(3), op, &arg(p(1)), &arg(p(2)))
-            .unwrap();
-        let mut lo_code = sel.code.clone();
-        lo_code.extend([
-            Instruction::LocalAddress(4),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let mut hi_code = sel.code;
-        hi_code.extend([
-            Instruction::LocalAddress(4),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let lo = eval_selected_with_locals(&lo_code, &[], v(90), 6).unwrap();
-        let hi = eval_selected_with_locals(&hi_code, &[], v(90), 6).unwrap();
-        let mut out = [0u8; 16];
-        out[0..8].copy_from_slice(&lo.to_le_bytes());
-        out[8..16].copy_from_slice(&hi.to_le_bytes());
-        out
-    };
 
     // 1. SaturatingAddI8x16, SaturatingSubU8x16, AvgU8x16.
     let a8: [u8; 16] = [
         120, 200, 128, 10, 0, 255, 1, 2, 127, 128, 50, 200, 3, 4, 5, 6,
     ];
     let b8: [u8; 16] = [20, 200, 128, 30, 1, 1, 2, 1, 1, 255, 60, 100, 3, 5, 4, 6];
-    let sat_add_i8 = run_16(BinOp::SaturatingAddI8x16, a8, b8);
-    let sat_sub_u8 = run_16(BinOp::SaturatingSubU8x16, a8, b8);
-    let avg_u8 = run_16(BinOp::AvgU8x16, a8, b8);
+    let sat_add_i8 = run_binary_16(BinOp::SaturatingAddI8x16, a8, b8);
+    let sat_sub_u8 = run_binary_16(BinOp::SaturatingSubU8x16, a8, b8);
+    let avg_u8 = run_binary_16(BinOp::AvgU8x16, a8, b8);
     for i in 0..16 {
         assert_eq!(
             sat_add_i8[i] as i8,
@@ -9978,12 +9359,12 @@ fn packed_integer_lane_binary_ops_execute_bit_exact_on_alpha_vm() {
         a16_bytes[2 * i..2 * i + 2].copy_from_slice(&a16[i].to_le_bytes());
         b16_bytes[2 * i..2 * i + 2].copy_from_slice(&b16[i].to_le_bytes());
     }
-    let mul_i16 = run_16(BinOp::WrappingMulI16x8, a16_bytes, b16_bytes);
-    let sat_i16 = run_16(BinOp::SaturatingAddI16x8, a16_bytes, b16_bytes);
-    let abs_i16 = run_16(BinOp::AbsDiffI16x8, a16_bytes, b16_bytes);
-    let ge_u16 = run_16(BinOp::CmpGeU16x8, a16_bytes, b16_bytes);
-    let min_i16 = run_16(BinOp::MinI16x8, a16_bytes, b16_bytes);
-    let max_u16 = run_16(BinOp::MaxU16x8, a16_bytes, b16_bytes);
+    let mul_i16 = run_binary_16(BinOp::WrappingMulI16x8, a16_bytes, b16_bytes);
+    let sat_i16 = run_binary_16(BinOp::SaturatingAddI16x8, a16_bytes, b16_bytes);
+    let abs_i16 = run_binary_16(BinOp::AbsDiffI16x8, a16_bytes, b16_bytes);
+    let ge_u16 = run_binary_16(BinOp::CmpGeU16x8, a16_bytes, b16_bytes);
+    let min_i16 = run_binary_16(BinOp::MinI16x8, a16_bytes, b16_bytes);
+    let max_u16 = run_binary_16(BinOp::MaxU16x8, a16_bytes, b16_bytes);
     for i in 0..8 {
         let r = |buf: [u8; 16]| i16::from_le_bytes([buf[2 * i], buf[2 * i + 1]]);
         assert_eq!(r(mul_i16), a16[i].wrapping_mul(b16[i]));
@@ -10013,14 +9394,14 @@ fn packed_integer_lane_binary_ops_execute_bit_exact_on_alpha_vm() {
         a32_bytes[4 * i..4 * i + 4].copy_from_slice(&a32[i].to_le_bytes());
         b32_bytes[4 * i..4 * i + 4].copy_from_slice(&b32[i].to_le_bytes());
     }
-    let sub_i32 = run_16(BinOp::WrappingSubI32x4, a32_bytes, b32_bytes);
-    let gt_i32 = run_16(BinOp::CmpGtI32x4, a32_bytes, b32_bytes);
+    let sub_i32 = run_binary_16(BinOp::WrappingSubI32x4, a32_bytes, b32_bytes);
+    let gt_i32 = run_binary_16(BinOp::CmpGtI32x4, a32_bytes, b32_bytes);
     for i in 0..4 {
         let r = |buf: [u8; 16]| i32::from_le_bytes(buf[4 * i..4 * i + 4].try_into().unwrap());
         assert_eq!(r(sub_i32), a32[i].wrapping_sub(b32[i]));
         assert_eq!(r(gt_i32), if a32[i] > b32[i] { -1 } else { 0 });
     }
-    let gt_i64 = run_16(BinOp::CmpGtI64x2, a32_bytes, b32_bytes);
+    let gt_i64 = run_binary_16(BinOp::CmpGtI64x2, a32_bytes, b32_bytes);
     for i in 0..2 {
         let a64 = i64::from_le_bytes(a32_bytes[8 * i..8 * i + 8].try_into().unwrap());
         let b64 = i64::from_le_bytes(b32_bytes[8 * i..8 * i + 8].try_into().unwrap());
@@ -10032,47 +9413,6 @@ fn packed_integer_lane_binary_ops_execute_bit_exact_on_alpha_vm() {
 #[test]
 fn packed_integer_unary_movemask_abs_shifts_and_reduce_execute_on_alpha_vm() {
     use semantic_vocabulary::PackedIntegerUnaryOperation as UnOp;
-    use terminal_psi::{StructuralAccess, StructuralArgument};
-
-    let p = |n: u64| pid(n);
-    let v = |n: u64| vid(n);
-    let arg = |place: PlaceId| StructuralArgument {
-        place,
-        access: StructuralAccess::SharedBorrow,
-        path: vec![],
-    };
-    let run_unary_16 = |op: UnOp, input: [u8; 16]| -> [u8; 16] {
-        let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 2)]);
-        let lo = u64::from_le_bytes(input[0..8].try_into().unwrap());
-        let hi = u64::from_le_bytes(input[8..16].try_into().unwrap());
-        sel.local_address(p(1)).unwrap();
-        sel.code.extend([
-            Instruction::Imm(TEMP1, lo),
-            Instruction::Imm(TEMP2, hi),
-            Instruction::Store(SCRATCH, TEMP1),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Store(SCRATCH, TEMP2),
-        ]);
-        sel.packed_integer_unary(p(2), op, &arg(p(1))).unwrap();
-        let mut lo_code = sel.code.clone();
-        lo_code.extend([
-            Instruction::LocalAddress(2),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let mut hi_code = sel.code;
-        hi_code.extend([
-            Instruction::LocalAddress(2),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 4).unwrap();
-        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 4).unwrap();
-        let mut out = [0u8; 16];
-        out[0..8].copy_from_slice(&rlo.to_le_bytes());
-        out[8..16].copy_from_slice(&rhi.to_le_bytes());
-        out
-    };
 
     // 1. MovemaskU32x4 and MovemaskU64x2.
     let mut u32_bytes = [0u8; 16];
@@ -10152,82 +9492,6 @@ fn packed_integer_unpack_widen_narrow_and_byte_shifts_execute_on_alpha_vm() {
     use semantic_vocabulary::{
         PackedIntegerBinaryOperation as BinOp, PackedIntegerUnaryOperation as UnOp,
     };
-    use terminal_psi::{StructuralAccess, StructuralArgument};
-
-    let p = |n: u64| pid(n);
-    let v = |n: u64| vid(n);
-    let arg = |place: PlaceId| StructuralArgument {
-        place,
-        access: StructuralAccess::SharedBorrow,
-        path: vec![],
-    };
-    let run_unary_16 = |op: UnOp, input: [u8; 16]| -> [u8; 16] {
-        let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 2)]);
-        let lo = u64::from_le_bytes(input[0..8].try_into().unwrap());
-        let hi = u64::from_le_bytes(input[8..16].try_into().unwrap());
-        sel.local_address(p(1)).unwrap();
-        sel.code.extend([
-            Instruction::Imm(TEMP1, lo),
-            Instruction::Imm(TEMP2, hi),
-            Instruction::Store(SCRATCH, TEMP1),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Store(SCRATCH, TEMP2),
-        ]);
-        sel.packed_integer_unary(p(2), op, &arg(p(1))).unwrap();
-        let mut lo_code = sel.code.clone();
-        lo_code.extend([
-            Instruction::LocalAddress(2),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let mut hi_code = sel.code;
-        hi_code.extend([
-            Instruction::LocalAddress(2),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 4).unwrap();
-        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 4).unwrap();
-        let mut out = [0u8; 16];
-        out[0..8].copy_from_slice(&rlo.to_le_bytes());
-        out[8..16].copy_from_slice(&rhi.to_le_bytes());
-        out
-    };
-    let run_bin_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
-        let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4)]);
-        for (place, bytes) in [(p(1), a), (p(2), b)] {
-            let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
-            let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
-            sel.local_address(place).unwrap();
-            sel.code.extend([
-                Instruction::Imm(TEMP1, lo),
-                Instruction::Imm(TEMP2, hi),
-                Instruction::Store(SCRATCH, TEMP1),
-                Instruction::Add(SCRATCH, STRIDE),
-                Instruction::Store(SCRATCH, TEMP2),
-            ]);
-        }
-        sel.packed_integer_binary(p(3), op, &arg(p(1)), &arg(p(2)))
-            .unwrap();
-        let mut lo_code = sel.code.clone();
-        lo_code.extend([
-            Instruction::LocalAddress(4),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let mut hi_code = sel.code;
-        hi_code.extend([
-            Instruction::LocalAddress(4),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 6).unwrap();
-        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 6).unwrap();
-        let mut out = [0u8; 16];
-        out[0..8].copy_from_slice(&rlo.to_le_bytes());
-        out[8..16].copy_from_slice(&rhi.to_le_bytes());
-        out
-    };
 
     // 1. WidenU8x4ToI16x8, WidenHighI16x8ToI32x4, NarrowI16x8ToU8x8Saturating.
     let src_u8: [u8; 16] = [10, 200, 3, 255, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
@@ -10267,21 +9531,21 @@ fn packed_integer_unpack_widen_narrow_and_byte_shifts_execute_on_alpha_vm() {
     let b: [u8; 16] = [
         100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115,
     ];
-    let unpack_lo = run_bin_16(BinOp::UnpackLowBytesU8x16, a, b);
+    let unpack_lo = run_binary_16(BinOp::UnpackLowBytesU8x16, a, b);
     assert_eq!(
         unpack_lo,
         [
             0, 100, 1, 101, 2, 102, 3, 103, 4, 104, 5, 105, 6, 106, 7, 107
         ]
     );
-    let unpack_hi_w = run_bin_16(BinOp::UnpackHighWordsU8x16, a, b);
+    let unpack_hi_w = run_binary_16(BinOp::UnpackHighWordsU8x16, a, b);
     assert_eq!(
         unpack_hi_w,
         [
             8, 9, 108, 109, 10, 11, 110, 111, 12, 13, 112, 113, 14, 15, 114, 115
         ]
     );
-    let concat = run_bin_16(BinOp::ConcatU8x8, a, b);
+    let concat = run_binary_16(BinOp::ConcatU8x8, a, b);
     assert_eq!(&concat[0..8], &a[0..8]);
     assert_eq!(&concat[8..16], &b[0..8]);
 }
@@ -10289,50 +9553,6 @@ fn packed_integer_unpack_widen_narrow_and_byte_shifts_execute_on_alpha_vm() {
 #[test]
 fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
     use semantic_vocabulary::PackedIntegerBinaryOperation as BinOp;
-    use terminal_psi::{StructuralAccess, StructuralArgument};
-
-    let p = |n: u64| pid(n);
-    let v = |n: u64| vid(n);
-    let arg = |place: PlaceId| StructuralArgument {
-        place,
-        access: StructuralAccess::SharedBorrow,
-        path: vec![],
-    };
-    let run_bin_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
-        let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4)]);
-        for (place, bytes) in [(p(1), a), (p(2), b)] {
-            let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
-            let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
-            sel.local_address(place).unwrap();
-            sel.code.extend([
-                Instruction::Imm(TEMP1, lo),
-                Instruction::Imm(TEMP2, hi),
-                Instruction::Store(SCRATCH, TEMP1),
-                Instruction::Add(SCRATCH, STRIDE),
-                Instruction::Store(SCRATCH, TEMP2),
-            ]);
-        }
-        sel.packed_integer_binary(p(3), op, &arg(p(1)), &arg(p(2)))
-            .unwrap();
-        let mut lo_code = sel.code.clone();
-        lo_code.extend([
-            Instruction::LocalAddress(4),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let mut hi_code = sel.code;
-        hi_code.extend([
-            Instruction::LocalAddress(4),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 6).unwrap();
-        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 6).unwrap();
-        let mut out = [0u8; 16];
-        out[0..8].copy_from_slice(&rlo.to_le_bytes());
-        out[8..16].copy_from_slice(&rhi.to_le_bytes());
-        out
-    };
 
     // 1. MulHighI16x8, MulHighU16x8, MulHighRoundScaleI16x8 (incl. MIN * MIN -> MAX), SubHalvingU16x8.
     let a16: [i16; 8] = [-32768, 32767, -1000, 1000, -1, 0, 16384, -16384];
@@ -10343,11 +9563,11 @@ fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
         a16_b[2 * i..2 * i + 2].copy_from_slice(&a16[i].to_le_bytes());
         b16_b[2 * i..2 * i + 2].copy_from_slice(&b16[i].to_le_bytes());
     }
-    let mh_i16 = run_bin_16(BinOp::MulHighI16x8, a16_b, b16_b);
-    let mh_u16 = run_bin_16(BinOp::MulHighU16x8, a16_b, b16_b);
-    let mhrs = run_bin_16(BinOp::MulHighRoundScaleI16x8, a16_b, b16_b);
-    let subh = run_bin_16(BinOp::SubHalvingU16x8, a16_b, b16_b);
-    let madd = run_bin_16(BinOp::MulAddWordsToI32x4, a16_b, b16_b);
+    let mh_i16 = run_binary_16(BinOp::MulHighI16x8, a16_b, b16_b);
+    let mh_u16 = run_binary_16(BinOp::MulHighU16x8, a16_b, b16_b);
+    let mhrs = run_binary_16(BinOp::MulHighRoundScaleI16x8, a16_b, b16_b);
+    let subh = run_binary_16(BinOp::SubHalvingU16x8, a16_b, b16_b);
+    let madd = run_binary_16(BinOp::MulAddWordsToI32x4, a16_b, b16_b);
     for i in 0..8 {
         let r = |buf: [u8; 16]| i16::from_le_bytes([buf[2 * i], buf[2 * i + 1]]);
         assert_eq!(
@@ -10382,7 +9602,7 @@ fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
         a32_b[4 * i..4 * i + 4].copy_from_slice(&a32[i].to_le_bytes());
         b32_b[4 * i..4 * i + 4].copy_from_slice(&b32[i].to_le_bytes());
     }
-    let packed_i16 = run_bin_16(BinOp::PackI32x4PairToI16x8Saturating, a32_b, b32_b);
+    let packed_i16 = run_binary_16(BinOp::PackI32x4PairToI16x8Saturating, a32_b, b32_b);
     let expected_pack: [i16; 8] = [i16::MIN, i16::MAX, -100, 100, i16::MAX, i16::MIN, 0, 32767];
     for i in 0..8 {
         assert_eq!(
@@ -10390,7 +9610,7 @@ fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
             expected_pack[i]
         );
     }
-    let narrow_pair = run_bin_16(BinOp::NarrowPairI16x8ToU8x16Saturating, a16_b, b16_b);
+    let narrow_pair = run_binary_16(BinOp::NarrowPairI16x8ToU8x16Saturating, a16_b, b16_b);
     for i in 0..8 {
         assert_eq!(narrow_pair[i], a16[i].clamp(0, 255) as u8);
         assert_eq!(narrow_pair[8 + i], b16[i].clamp(0, 255) as u8);
@@ -10401,8 +9621,8 @@ fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
     let u8_b: [u8; 16] = [
         10, 20, 30, 40, 50, 60, 70, 80, 100, 100, 100, 100, 100, 100, 100, 100,
     ];
-    let wadd_hi = run_bin_16(BinOp::WidenAddHighU8x16ToI16x8, u8_a, u8_b);
-    let wmul = run_bin_16(BinOp::WidenMulU8x8ToU16x8, u8_a, u8_b);
+    let wadd_hi = run_binary_16(BinOp::WidenAddHighU8x16ToI16x8, u8_a, u8_b);
+    let wmul = run_binary_16(BinOp::WidenMulU8x8ToU16x8, u8_a, u8_b);
     for i in 0..8 {
         assert_eq!(
             i16::from_le_bytes([wadd_hi[2 * i], wadd_hi[2 * i + 1]]),
@@ -10419,82 +9639,6 @@ fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
 fn packed_integer_rounding_shift_shuffle_dot_and_mul_add_bytes_execute_on_alpha_vm() {
     use semantic_vocabulary::{
         PackedIntegerBinaryOperation as BinOp, PackedIntegerUnaryOperation as UnOp,
-    };
-    use terminal_psi::{StructuralAccess, StructuralArgument};
-
-    let p = |n: u64| pid(n);
-    let v = |n: u64| vid(n);
-    let arg = |place: PlaceId| StructuralArgument {
-        place,
-        access: StructuralAccess::SharedBorrow,
-        path: vec![],
-    };
-    let run_unary_16 = |op: UnOp, input: [u8; 16]| -> [u8; 16] {
-        let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 2)]);
-        let lo = u64::from_le_bytes(input[0..8].try_into().unwrap());
-        let hi = u64::from_le_bytes(input[8..16].try_into().unwrap());
-        sel.local_address(p(1)).unwrap();
-        sel.code.extend([
-            Instruction::Imm(TEMP1, lo),
-            Instruction::Imm(TEMP2, hi),
-            Instruction::Store(SCRATCH, TEMP1),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Store(SCRATCH, TEMP2),
-        ]);
-        sel.packed_integer_unary(p(2), op, &arg(p(1))).unwrap();
-        let mut lo_code = sel.code.clone();
-        lo_code.extend([
-            Instruction::LocalAddress(2),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let mut hi_code = sel.code;
-        hi_code.extend([
-            Instruction::LocalAddress(2),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 4).unwrap();
-        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 4).unwrap();
-        let mut out = [0u8; 16];
-        out[0..8].copy_from_slice(&rlo.to_le_bytes());
-        out[8..16].copy_from_slice(&rhi.to_le_bytes());
-        out
-    };
-    let run_bin_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
-        let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4)]);
-        for (place, bytes) in [(p(1), a), (p(2), b)] {
-            let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
-            let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
-            sel.local_address(place).unwrap();
-            sel.code.extend([
-                Instruction::Imm(TEMP1, lo),
-                Instruction::Imm(TEMP2, hi),
-                Instruction::Store(SCRATCH, TEMP1),
-                Instruction::Add(SCRATCH, STRIDE),
-                Instruction::Store(SCRATCH, TEMP2),
-            ]);
-        }
-        sel.packed_integer_binary(p(3), op, &arg(p(1)), &arg(p(2)))
-            .unwrap();
-        let mut lo_code = sel.code.clone();
-        lo_code.extend([
-            Instruction::LocalAddress(4),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let mut hi_code = sel.code;
-        hi_code.extend([
-            Instruction::LocalAddress(4),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 6).unwrap();
-        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 6).unwrap();
-        let mut out = [0u8; 16];
-        out[0..8].copy_from_slice(&rlo.to_le_bytes());
-        out[8..16].copy_from_slice(&rhi.to_le_bytes());
-        out
     };
 
     // 1. ShuffleU32x4 and RoundingShiftRightArithmeticI32x4.
@@ -10551,7 +9695,7 @@ fn packed_integer_rounding_shift_shuffle_dot_and_mul_add_bytes_execute_on_alpha_
     // 3. UdotU8x16ToU32x4 and MulAddBytesU8x16I8x16SaturatingToI16x8.
     let u_a: [u8; 16] = [255, 255, 1, 2, 3, 4, 5, 6, 10, 20, 30, 40, 255, 255, 0, 1];
     let i_b: [u8; 16] = [127, 127, 255, 2, 1, 1, 1, 1, 2, 3, 4, 5, 128, 128, 10, 20];
-    let udot = run_bin_16(BinOp::UdotU8x16ToU32x4, u_a, i_b);
+    let udot = run_binary_16(BinOp::UdotU8x16ToU32x4, u_a, i_b);
     for g in 0..4 {
         let expected: u32 = (0..4)
             .map(|k| u32::from(u_a[4 * g + k]) * u32::from(i_b[4 * g + k]))
@@ -10561,7 +9705,7 @@ fn packed_integer_rounding_shift_shuffle_dot_and_mul_add_bytes_execute_on_alpha_
             expected
         );
     }
-    let pmadd = run_bin_16(BinOp::MulAddBytesU8x16I8x16SaturatingToI16x8, u_a, i_b);
+    let pmadd = run_binary_16(BinOp::MulAddBytesU8x16I8x16SaturatingToI16x8, u_a, i_b);
     for i in 0..8 {
         let s = i32::from(u_a[2 * i]) * i32::from(i_b[2 * i] as i8)
             + i32::from(u_a[2 * i + 1]) * i32::from(i_b[2 * i + 1] as i8);
@@ -10578,57 +9722,13 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
     use semantic_vocabulary::{
         PackedIntegerBinaryOperation as BinOp, PackedIntegerUnaryOperation as UnOp,
     };
-    use terminal_psi::{StructuralAccess, StructuralArgument};
-
-    let p = |n: u64| pid(n);
-    let v = |n: u64| vid(n);
-    let arg = |place: PlaceId| StructuralArgument {
-        place,
-        access: StructuralAccess::SharedBorrow,
-        path: vec![],
-    };
-    let run_bin_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
-        let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4)]);
-        for (place, bytes) in [(p(1), a), (p(2), b)] {
-            let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
-            let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
-            sel.local_address(place).unwrap();
-            sel.code.extend([
-                Instruction::Imm(TEMP1, lo),
-                Instruction::Imm(TEMP2, hi),
-                Instruction::Store(SCRATCH, TEMP1),
-                Instruction::Add(SCRATCH, STRIDE),
-                Instruction::Store(SCRATCH, TEMP2),
-            ]);
-        }
-        sel.packed_integer_binary(p(3), op, &arg(p(1)), &arg(p(2)))
-            .unwrap();
-        let mut lo_code = sel.code.clone();
-        lo_code.extend([
-            Instruction::LocalAddress(4),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let mut hi_code = sel.code;
-        hi_code.extend([
-            Instruction::LocalAddress(4),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 6).unwrap();
-        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 6).unwrap();
-        let mut out = [0u8; 16];
-        out[0..8].copy_from_slice(&rlo.to_le_bytes());
-        out[8..16].copy_from_slice(&rhi.to_le_bytes());
-        out
-    };
 
     // 1. Deinterleave3U8x16 followed by Interleave3U8x16 round-trips 48 bytes.
     {
         let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 6), (p(3), 12)]);
+        sel.set_locals(vec![(pid(1), 0), (pid(2), 6), (pid(3), 12)]);
         let input: [u8; 48] = std::array::from_fn(|i| (i * 3 + 7) as u8);
-        sel.local_address(p(1)).unwrap();
+        sel.local_address(pid(1)).unwrap();
         for w in 0..6 {
             let word = u64::from_le_bytes(input[w * 8..(w + 1) * 8].try_into().unwrap());
             sel.code.push(Instruction::Imm(TEMP1, word));
@@ -10637,9 +9737,9 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
                 sel.code.push(Instruction::Add(SCRATCH, STRIDE));
             }
         }
-        sel.packed_integer_unary(p(2), UnOp::Deinterleave3U8x16, &arg(p(1)))
+        sel.packed_integer_unary(pid(2), UnOp::Deinterleave3U8x16, &packed_argument(1))
             .unwrap();
-        sel.packed_integer_unary(p(3), UnOp::Interleave3U8x16, &arg(p(2)))
+        sel.packed_integer_unary(pid(3), UnOp::Interleave3U8x16, &packed_argument(2))
             .unwrap();
         let mut roundtrip = [0u8; 48];
         for w in 0..6 {
@@ -10648,8 +9748,8 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
             for _ in 0..w {
                 probe.push(Instruction::Add(SCRATCH, STRIDE));
             }
-            probe.push(Instruction::Load(Value(v(90)), SCRATCH));
-            let word = eval_selected_with_locals(&probe, &[], v(90), 18).unwrap();
+            probe.push(Instruction::Load(Value(vid(90)), SCRATCH));
+            let word = eval_selected_with_locals(&probe, &[], vid(90), 18).unwrap();
             roundtrip[w * 8..(w + 1) * 8].copy_from_slice(&word.to_le_bytes());
         }
         assert_eq!(roundtrip, input);
@@ -10664,7 +9764,7 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
         a16_b[2 * i..2 * i + 2].copy_from_slice(&a16[i].to_le_bytes());
         b16_b[2 * i..2 * i + 2].copy_from_slice(&b16[i].to_le_bytes());
     }
-    let shuf16 = run_bin_16(
+    let shuf16 = run_binary_16(
         BinOp::ShuffleI16x8 {
             lanes: [0, 8, 1, 9, 7, 15, 3, 11],
         },
@@ -10681,7 +9781,7 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
         );
     }
 
-    let align5 = run_bin_16(BinOp::AlignRightBytesU8x16 { count: 5 }, a16_b, b16_b);
+    let align5 = run_binary_16(BinOp::AlignRightBytesU8x16 { count: 5 }, a16_b, b16_b);
     for i in 0..16 {
         let expected = if i + 5 < 16 {
             b16_b[i + 5]
@@ -10691,8 +9791,8 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
         assert_eq!(align5[i], expected);
     }
 
-    let sh_i16 = run_bin_16(BinOp::ShiftLanesI16x8, a16_b, b16_b);
-    let sh_u16 = run_bin_16(BinOp::ShiftLanesU16x8, a16_b, b16_b);
+    let sh_i16 = run_binary_16(BinOp::ShiftLanesI16x8, a16_b, b16_b);
+    let sh_u16 = run_binary_16(BinOp::ShiftLanesU16x8, a16_b, b16_b);
     for i in 0..8 {
         let shift = (b16[i] as u16 as u8) as i8;
         let exp_i = if shift >= 0 {
@@ -10745,37 +9845,37 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
     cl_a[8..16].copy_from_slice(&a_hi.to_le_bytes());
     cl_b[0..8].copy_from_slice(&b_lo.to_le_bytes());
     cl_b[8..16].copy_from_slice(&b_hi.to_le_bytes());
-    let cl_out = run_bin_16(BinOp::ClmulStepU64x2, cl_a, cl_b);
+    let cl_out = run_binary_16(BinOp::ClmulStepU64x2, cl_a, cl_b);
     let expected_cl = clmul64(a_lo, b_lo) ^ clmul64(a_hi, b_hi);
     assert_eq!(u128::from_le_bytes(cl_out), expected_cl);
 
     // 4. BroadcastPairI16x4ToI16x16 & Permute2x128I16x16.
     {
         let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 1), (p(3), 2), (p(4), 6)]);
-        sel.local_address(p(1)).unwrap();
+        sel.set_locals(vec![(pid(1), 0), (pid(2), 1), (pid(3), 2), (pid(4), 6)]);
+        sel.local_address(pid(1)).unwrap();
         sel.code.extend([
             Instruction::Imm(TEMP1, 0x1111_2222_3333_4444u64),
             Instruction::Store(SCRATCH, TEMP1),
         ]);
-        sel.local_address(p(2)).unwrap();
+        sel.local_address(pid(2)).unwrap();
         sel.code.extend([
             Instruction::Imm(TEMP1, 0x5555_6666_7777_8888u64),
             Instruction::Store(SCRATCH, TEMP1),
         ]);
         sel.packed_integer_binary(
-            p(3),
+            pid(3),
             BinOp::BroadcastPairI16x4ToI16x16,
-            &arg(p(1)),
-            &arg(p(2)),
+            &packed_argument(1),
+            &packed_argument(2),
         )
         .unwrap();
         // Permute2x128 with imm = 0x81: low half = left high (1), high half = zero (8).
         sel.packed_integer_binary(
-            p(4),
+            pid(4),
             BinOp::Permute2x128I16x16 { imm: 0x81 },
-            &arg(p(3)),
-            &arg(p(3)),
+            &packed_argument(3),
+            &packed_argument(3),
         )
         .unwrap();
         let read_w = |slot: usize, idx: usize| {
@@ -10784,8 +9884,8 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
             for _ in 0..idx {
                 probe.push(Instruction::Add(SCRATCH, STRIDE));
             }
-            probe.push(Instruction::Load(Value(v(90)), SCRATCH));
-            eval_selected_with_locals(&probe, &[], v(90), 10).unwrap()
+            probe.push(Instruction::Load(Value(vid(90)), SCRATCH));
+            eval_selected_with_locals(&probe, &[], vid(90), 10).unwrap()
         };
         assert_eq!(read_w(2, 0), 0x1111_2222_3333_4444u64);
         assert_eq!(read_w(2, 1), 0x1111_2222_3333_4444u64);
@@ -10801,56 +9901,12 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
 #[test]
 fn packed_integer_ternary_all_10_ops_execute_bit_exact_on_alpha_vm() {
     use semantic_vocabulary::PackedIntegerTernaryOperation as TernOp;
-    use terminal_psi::{StructuralAccess, StructuralArgument};
-
-    let p = |n: u64| pid(n);
-    let v = |n: u64| vid(n);
-    let arg = |place: PlaceId| StructuralArgument {
-        place,
-        access: StructuralAccess::SharedBorrow,
-        path: vec![],
-    };
-    let run_tern_16 = |op: TernOp, a: [u8; 16], b: [u8; 16], c: [u8; 16]| -> [u8; 16] {
-        let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 6)]);
-        for (place, bytes) in [(p(1), a), (p(2), b), (p(3), c)] {
-            let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
-            let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
-            sel.local_address(place).unwrap();
-            sel.code.extend([
-                Instruction::Imm(TEMP1, lo),
-                Instruction::Imm(TEMP2, hi),
-                Instruction::Store(SCRATCH, TEMP1),
-                Instruction::Add(SCRATCH, STRIDE),
-                Instruction::Store(SCRATCH, TEMP2),
-            ]);
-        }
-        sel.packed_integer_ternary(p(4), op, &arg(p(1)), &arg(p(2)), &arg(p(3)))
-            .unwrap();
-        let mut lo_code = sel.code.clone();
-        lo_code.extend([
-            Instruction::LocalAddress(6),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let mut hi_code = sel.code;
-        hi_code.extend([
-            Instruction::LocalAddress(6),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(Value(v(90)), SCRATCH),
-        ]);
-        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 8).unwrap();
-        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 8).unwrap();
-        let mut out = [0u8; 16];
-        out[0..8].copy_from_slice(&rlo.to_le_bytes());
-        out[8..16].copy_from_slice(&rhi.to_le_bytes());
-        out
-    };
 
     // 1. TableLookup2U8x16.
     let t0: [u8; 16] = std::array::from_fn(|i| 10 + i as u8);
     let t1: [u8; 16] = std::array::from_fn(|i| 100 + i as u8);
     let idx: [u8; 16] = [0, 15, 16, 31, 32, 255, 5, 20, 1, 17, 14, 30, 33, 0, 16, 200];
-    let tbl = run_tern_16(TernOp::TableLookup2U8x16, t0, t1, idx);
+    let tbl = run_ternary_16(TernOp::TableLookup2U8x16, t0, t1, idx);
     for i in 0..16 {
         let exp = if idx[i] < 16 {
             t0[usize::from(idx[i])]
@@ -10874,8 +9930,8 @@ fn packed_integer_ternary_all_10_ops_execute_bit_exact_on_alpha_vm() {
         b16_b[2 * i..2 * i + 2].copy_from_slice(&b16[i].to_le_bytes());
         c16_b[2 * i..2 * i + 2].copy_from_slice(&c16[i].to_le_bytes());
     }
-    let madd16 = run_tern_16(TernOp::MulAddI16x8, a16_b, b16_b, c16_b);
-    let msub16 = run_tern_16(TernOp::MulSubI16x8, a16_b, b16_b, c16_b);
+    let madd16 = run_ternary_16(TernOp::MulAddI16x8, a16_b, b16_b, c16_b);
+    let msub16 = run_ternary_16(TernOp::MulSubI16x8, a16_b, b16_b, c16_b);
     for i in 0..8 {
         assert_eq!(
             i16::from_le_bytes([madd16[2 * i], madd16[2 * i + 1]]),
@@ -10888,7 +9944,7 @@ fn packed_integer_ternary_all_10_ops_execute_bit_exact_on_alpha_vm() {
     }
 
     // 3. WidenMulAddU8x8ToU16x8, UdotAddU8x16ToU32x4, SdotAddI8x16ToI32x4, UsdotAddU8I8x16ToI32x4.
-    let wma = run_tern_16(TernOp::WidenMulAddU8x8ToU16x8, t0, t1, c16_b);
+    let wma = run_ternary_16(TernOp::WidenMulAddU8x8ToU16x8, t0, t1, c16_b);
     for i in 0..8 {
         let acc = u16::from_le_bytes([c16_b[2 * i], c16_b[2 * i + 1]]);
         assert_eq!(
@@ -10896,9 +9952,9 @@ fn packed_integer_ternary_all_10_ops_execute_bit_exact_on_alpha_vm() {
             acc.wrapping_add(u16::from(t0[i]) * u16::from(t1[i]))
         );
     }
-    let udot = run_tern_16(TernOp::UdotAddU8x16ToU32x4, t0, t1, c16_b);
-    let sdot = run_tern_16(TernOp::SdotAddI8x16ToI32x4, t0, idx, c16_b);
-    let usdot = run_tern_16(TernOp::UsdotAddU8I8x16ToI32x4, t0, idx, c16_b);
+    let udot = run_ternary_16(TernOp::UdotAddU8x16ToU32x4, t0, t1, c16_b);
+    let sdot = run_ternary_16(TernOp::SdotAddI8x16ToI32x4, t0, idx, c16_b);
+    let usdot = run_ternary_16(TernOp::UsdotAddU8I8x16ToI32x4, t0, idx, c16_b);
     for g in 0..4 {
         let acc_u = u32::from_le_bytes(c16_b[4 * g..4 * g + 4].try_into().unwrap());
         let acc_i = acc_u as i32;
@@ -10926,67 +9982,86 @@ fn packed_integer_ternary_all_10_ops_execute_bit_exact_on_alpha_vm() {
     }
 }
 
+// Float vectors may span up to eight words. Give each input and the
+// result its own eight-word slot regardless of the active lane count.
+fn run_packed_float(
+    inputs: &[&[u8]],
+    output_size: usize,
+    emit: impl FnOnce(&mut Selector<'_>, PlaceId) -> Result<(), String>,
+) -> Vec<u8> {
+    let mut selector = selector();
+    selector.set_locals((0..=inputs.len()).map(|index| (pid(index as u64 + 1), index * 8)));
+    for (index, input) in inputs.iter().enumerate() {
+        write_packed_bytes(&mut selector, pid(index as u64 + 1), input);
+    }
+    emit(&mut selector, pid(inputs.len() as u64 + 1)).unwrap();
+    let output_slot = inputs.len() * 8;
+    read_packed_bytes(&selector, output_slot, output_size, output_slot + 8)
+}
+
+fn pack_f32(values: &[f32]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect()
+}
+
+fn pack_f64(values: &[f64]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect()
+}
+
+fn unpack_u32(bytes: &[u8]) -> Vec<u32> {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(u32::from_le_bytes)
+        .collect()
+}
+
+fn unpack_u64(bytes: &[u8]) -> Vec<u64> {
+    bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .copied()
+        .map(u64::from_le_bytes)
+        .collect()
+}
+
 #[test]
 fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     use semantic_vocabulary::{
         PackedFloatBinaryOperation as BinOp, PackedFloatTernaryOperation as TernOp,
     };
-    use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| pid(n);
-    let arg = |place: PlaceId| StructuralArgument {
-        place,
-        access: StructuralAccess::SharedBorrow,
-        path: vec![],
-    };
-
-    let run_bin = |op: BinOp, a: &[u8], b: &[u8], out_len: usize| -> Vec<u8> {
-        let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 8), (p(3), 16)]);
-        write_packed_bytes(&mut sel, p(1), a);
-        write_packed_bytes(&mut sel, p(2), b);
-        sel.packed_float_binary(p(3), op, &arg(p(1)), &arg(p(2)))
-            .unwrap();
-        read_packed_bytes(&sel, 16, out_len, 24)
+    let run_bin = |operation: BinOp, left: &[u8], right: &[u8], output_size: usize| {
+        run_packed_float(&[left, right], output_size, |selector, result| {
+            selector.packed_float_binary(
+                result,
+                operation,
+                &packed_argument(1),
+                &packed_argument(2),
+            )
+        })
     };
 
-    let run_tern = |op: TernOp, a: &[u8], b: &[u8], c: &[u8], out_len: usize| -> Vec<u8> {
-        let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 8), (p(3), 16), (p(4), 24)]);
-        for (place, data) in [(p(1), a), (p(2), b), (p(3), c)] {
-            write_packed_bytes(&mut sel, place, data);
-        }
-        sel.packed_float_ternary(p(4), op, &arg(p(1)), &arg(p(2)), &arg(p(3)))
-            .unwrap();
-        read_packed_bytes(&sel, 24, out_len, 32)
-    };
-
-    let pack_f32 = |vals: &[f32]| -> Vec<u8> {
-        vals.iter()
-            .flat_map(|v| v.to_bits().to_le_bytes())
-            .collect()
-    };
-    let unpack_f32 = |bytes: &[u8]| -> Vec<u32> {
-        bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&chunk| u32::from_le_bytes(chunk))
-            .collect()
-    };
-    let pack_f64 = |vals: &[f64]| -> Vec<u8> {
-        vals.iter()
-            .flat_map(|v| v.to_bits().to_le_bytes())
-            .collect()
-    };
-    let unpack_f64 = |bytes: &[u8]| -> Vec<u64> {
-        bytes
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|&chunk| u64::from_le_bytes(chunk))
-            .collect()
-    };
+    let run_tern =
+        |operation: TernOp, first: &[u8], second: &[u8], third: &[u8], output_size: usize| {
+            run_packed_float(&[first, second, third], output_size, |selector, result| {
+                selector.packed_float_ternary(
+                    result,
+                    operation,
+                    &packed_argument(1),
+                    &packed_argument(2),
+                    &packed_argument(3),
+                )
+            })
+        };
 
     // F32x4 binary ops (including -0.0 / +0.0 / NaN edge cases).
     let a4 = [1.5f32, -2.25, -0.0, f32::NAN];
@@ -10994,7 +10069,7 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     let a4_b = pack_f32(&a4);
     let b4_b = pack_f32(&b4);
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::AddF32x4, &a4_b, &b4_b, 16))[..3],
+        unpack_u32(&run_bin(BinOp::AddF32x4, &a4_b, &b4_b, 16))[..3],
         [
             (1.5f32 + 0.5).to_bits(),
             (-2.25f32 + -2.25).to_bits(),
@@ -11002,7 +10077,7 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
         ]
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::SubF32x4, &a4_b, &b4_b, 16))[..3],
+        unpack_u32(&run_bin(BinOp::SubF32x4, &a4_b, &b4_b, 16))[..3],
         [
             (1.5f32 - 0.5).to_bits(),
             (-2.25f32 - -2.25).to_bits(),
@@ -11010,7 +10085,7 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
         ]
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::MulF32x4, &a4_b, &b4_b, 16))[..3],
+        unpack_u32(&run_bin(BinOp::MulF32x4, &a4_b, &b4_b, 16))[..3],
         [
             (1.5f32 * 0.5).to_bits(),
             (-2.25f32 * -2.25).to_bits(),
@@ -11018,23 +10093,23 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
         ]
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::DivF32x4, &a4_b, &b4_b, 16))[..2],
+        unpack_u32(&run_bin(BinOp::DivF32x4, &a4_b, &b4_b, 16))[..2],
         [(1.5f32 / 0.5).to_bits(), (-2.25f32 / -2.25).to_bits()]
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::CmpEqF32x4, &a4_b, &b4_b, 16)),
+        unpack_u32(&run_bin(BinOp::CmpEqF32x4, &a4_b, &b4_b, 16)),
         vec![0, u32::MAX, u32::MAX, 0]
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::CmpLtF32x4, &a4_b, &b4_b, 16)),
+        unpack_u32(&run_bin(BinOp::CmpLtF32x4, &a4_b, &b4_b, 16)),
         vec![0, 0, 0, 0]
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::CmpLeF32x4, &a4_b, &b4_b, 16)),
+        unpack_u32(&run_bin(BinOp::CmpLeF32x4, &a4_b, &b4_b, 16)),
         vec![0, u32::MAX, u32::MAX, 0]
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::MinF32x4, &a4_b, &b4_b, 16)),
+        unpack_u32(&run_bin(BinOp::MinF32x4, &a4_b, &b4_b, 16)),
         vec![
             0.5f32.to_bits(),
             (-2.25f32).to_bits(),
@@ -11043,7 +10118,7 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
         ]
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::MaxF32x4, &a4_b, &b4_b, 16)),
+        unpack_u32(&run_bin(BinOp::MaxF32x4, &a4_b, &b4_b, 16)),
         vec![
             1.5f32.to_bits(),
             (-2.25f32).to_bits(),
@@ -11061,42 +10136,42 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     let a8_b = pack_f32(&a8);
     let b8_b = pack_f32(&b8);
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::AddF32x8, &a8_b, &b8_b, 32)),
+        unpack_u32(&run_bin(BinOp::AddF32x8, &a8_b, &b8_b, 32)),
         a8.iter()
             .zip(b8.iter())
             .map(|(x, y)| (x + y).to_bits())
             .collect::<Vec<_>>()
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::SubF32x8, &a8_b, &b8_b, 32)),
+        unpack_u32(&run_bin(BinOp::SubF32x8, &a8_b, &b8_b, 32)),
         a8.iter()
             .zip(b8.iter())
             .map(|(x, y)| (x - y).to_bits())
             .collect::<Vec<_>>()
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::MulF32x8, &a8_b, &b8_b, 32)),
+        unpack_u32(&run_bin(BinOp::MulF32x8, &a8_b, &b8_b, 32)),
         a8.iter()
             .zip(b8.iter())
             .map(|(x, y)| (x * y).to_bits())
             .collect::<Vec<_>>()
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::CmpLtF32x8, &a8_b, &b8_b, 32)),
+        unpack_u32(&run_bin(BinOp::CmpLtF32x8, &a8_b, &b8_b, 32)),
         a8.iter()
             .zip(b8.iter())
             .map(|(x, y)| if x < y { u32::MAX } else { 0 })
             .collect::<Vec<_>>()
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::MinF32x8, &a8_b, &b8_b, 32)),
+        unpack_u32(&run_bin(BinOp::MinF32x8, &a8_b, &b8_b, 32)),
         a8.iter()
             .zip(b8.iter())
             .map(|(x, y)| x.min(*y).to_bits())
             .collect::<Vec<_>>()
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::MaxF32x8, &a8_b, &b8_b, 32)),
+        unpack_u32(&run_bin(BinOp::MaxF32x8, &a8_b, &b8_b, 32)),
         a8.iter()
             .zip(b8.iter())
             .map(|(x, y)| x.max(*y).to_bits())
@@ -11109,14 +10184,14 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     let a16_b = pack_f32(&a16);
     let b16_b = pack_f32(&b16);
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::AddF32x16, &a16_b, &b16_b, 64)),
+        unpack_u32(&run_bin(BinOp::AddF32x16, &a16_b, &b16_b, 64)),
         a16.iter()
             .zip(b16.iter())
             .map(|(x, y)| (x + y).to_bits())
             .collect::<Vec<_>>()
     );
     assert_eq!(
-        unpack_f32(&run_bin(BinOp::MulF32x16, &a16_b, &b16_b, 64)),
+        unpack_u32(&run_bin(BinOp::MulF32x16, &a16_b, &b16_b, 64)),
         a16.iter()
             .zip(b16.iter())
             .map(|(x, y)| (x * y).to_bits())
@@ -11129,23 +10204,23 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     let a2_b = pack_f64(&a2);
     let b2_b = pack_f64(&b2);
     assert_eq!(
-        unpack_f64(&run_bin(BinOp::AddF64x2, &a2_b, &b2_b, 16)),
+        unpack_u64(&run_bin(BinOp::AddF64x2, &a2_b, &b2_b, 16)),
         vec![(1.25f64 + 2.5).to_bits(), (-3.5f64 + -3.5).to_bits()]
     );
     assert_eq!(
-        unpack_f64(&run_bin(BinOp::DivF64x2, &a2_b, &b2_b, 16)),
+        unpack_u64(&run_bin(BinOp::DivF64x2, &a2_b, &b2_b, 16)),
         vec![(1.25f64 / 2.5).to_bits(), (-3.5f64 / -3.5).to_bits()]
     );
     assert_eq!(
-        unpack_f64(&run_bin(BinOp::CmpLtF64x2, &a2_b, &b2_b, 16)),
+        unpack_u64(&run_bin(BinOp::CmpLtF64x2, &a2_b, &b2_b, 16)),
         vec![u64::MAX, 0]
     );
     assert_eq!(
-        unpack_f64(&run_bin(BinOp::CmpLeF64x2, &a2_b, &b2_b, 16)),
+        unpack_u64(&run_bin(BinOp::CmpLeF64x2, &a2_b, &b2_b, 16)),
         vec![u64::MAX, u64::MAX]
     );
     assert_eq!(
-        unpack_f64(&run_bin(BinOp::MaxF64x2, &a2_b, &b2_b, 16)),
+        unpack_u64(&run_bin(BinOp::MaxF64x2, &a2_b, &b2_b, 16)),
         vec![2.5f64.to_bits(), (-3.5f64).to_bits()]
     );
 
@@ -11154,7 +10229,7 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     let fma4_a = [1.5f32, -2.25, 3.0, -4.0];
     let fma4_b = [0.5f32, 4.0, -1.5, 2.5];
     assert_eq!(
-        unpack_f32(&run_tern(
+        unpack_u32(&run_tern(
             TernOp::FmaF32x4,
             &pack_f32(&fma4_a),
             &pack_f32(&fma4_b),
@@ -11167,7 +10242,7 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     );
     let c8 = [10.0f32; 8];
     assert_eq!(
-        unpack_f32(&run_tern(
+        unpack_u32(&run_tern(
             TernOp::FmaF32x8,
             &pack_f32(&c8),
             &a8_b,
@@ -11180,7 +10255,7 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     );
     let c16 = vec![0.125f32; 16];
     assert_eq!(
-        unpack_f32(&run_tern(
+        unpack_u32(&run_tern(
             TernOp::FmaF32x16,
             &pack_f32(&c16),
             &a16_b,
@@ -11193,7 +10268,7 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     );
     let c2 = [0.75f64, -1.25];
     assert_eq!(
-        unpack_f64(&run_tern(
+        unpack_u64(&run_tern(
             TernOp::FmaF64x2,
             &a2_b,
             &b2_b,
@@ -11240,48 +10315,11 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
 #[test]
 fn packed_float_unary_all_30_ops_execute_bit_exact_on_alpha_vm() {
     use semantic_vocabulary::PackedFloatUnaryOperation as UnOp;
-    use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| pid(n);
-    let arg = |place: PlaceId| StructuralArgument {
-        place,
-        access: StructuralAccess::SharedBorrow,
-        path: vec![],
-    };
-
-    let run_un = |op: UnOp, src: &[u8], out_len: usize| -> Vec<u8> {
-        let mut sel = selector();
-        sel.set_locals(vec![(p(1), 0), (p(2), 8)]);
-        write_packed_bytes(&mut sel, p(1), src);
-        sel.packed_float_unary(p(2), op, &arg(p(1))).unwrap();
-        read_packed_bytes(&sel, 8, out_len, 16)
-    };
-
-    let pack_f32 = |vals: &[f32]| -> Vec<u8> {
-        vals.iter()
-            .flat_map(|x| x.to_bits().to_le_bytes())
-            .collect()
-    };
-    let unpack_u32 = |bytes: &[u8]| -> Vec<u32> {
-        bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&chunk| u32::from_le_bytes(chunk))
-            .collect()
-    };
-    let pack_f64 = |vals: &[f64]| -> Vec<u8> {
-        vals.iter()
-            .flat_map(|x| x.to_bits().to_le_bytes())
-            .collect()
-    };
-    let unpack_u64 = |bytes: &[u8]| -> Vec<u64> {
-        bytes
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|&chunk| u64::from_le_bytes(chunk))
-            .collect()
+    let run_un = |operation: UnOp, input: &[u8], output_size: usize| {
+        run_packed_float(&[input], output_size, |selector, result| {
+            selector.packed_float_unary(result, operation, &packed_argument(1))
+        })
     };
 
     // 1. Copy / Half / Load / Store / Splat / Shuffle / Neg / Abs.

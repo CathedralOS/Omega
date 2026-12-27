@@ -553,7 +553,7 @@ pub(super) fn publish_services_and_primitives(
         }
     }
     queue_checked_numeric(context, elaboration, &mut identities)
-        .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Declaration(reason)))?;
+        .map_err(|reason| Unserved::Declaration(reason).at_machine(entry))?;
     attach_side_table_hosted_process_exit_primitive(
         context,
         &mut elaboration.module,
