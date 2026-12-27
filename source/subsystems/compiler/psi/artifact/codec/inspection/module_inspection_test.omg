@@ -1802,8 +1802,16 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     crashes? Trap
 {
     mutable writer: |wire|::WireWriter;
+    // The identity prefix precedes every region reference. A names the
+    // requirement and application, B names the declaring trait.
+    put_bytes(@mutable writer, @mutable bufs.semantic[..], "AB");
+    let candidate_start: u64 = writer.offset;
     candidate(@mutable writer, @mutable bufs.semantic[..]);
-    let read: |providers|::CatalogResult = |providers|::decode_provider_candidate_catalog(@bufs.semantic[..], 0, @mutable bufs.tables.provider_candidates[..]);
+    let read: |providers|::CatalogResult = |providers|::decode_provider_candidate_catalog(
+        @bufs.semantic[..],
+        candidate_start,
+        @mutable bufs.tables.provider_candidates[..]
+    );
     require_ok(read.status == |codec|::CODEC_OK && read.next == writer.offset && read.count == 1);
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
     counts.provider_candidate_count = read.count;
@@ -1847,17 +1855,11 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     require_ok(!valid(bufs, @counts));
     counts.service_count = 1;
     require_ok(valid(bufs, @counts));
-    // Resolve the explicit export against the same candidate. Identity 1
-    // is the requirement and application, identity 2 is its declaring trait.
-    bufs.semantic[510] = 65;
-    bufs.semantic[511] = 66;
-    bufs.identities[1] = |prefix|::IdentitySlot { start: 510, end: 511 };
-    bufs.identities[2] = |prefix|::IdentitySlot { start: 511, end: 512 };
-    writer.offset = 512;
+    let schema_start: u64 = writer.offset;
     surface(@mutable writer, @mutable bufs.semantic[..]);
     let schemas: |providers|::CatalogResult = |providers|::decode_service_schema_catalog(
         @bufs.semantic[..],
-        512,
+        schema_start,
         @mutable bufs.tables.service_schemas[..],
         @mutable bufs.tables.service_schema_identities[..]
     );
