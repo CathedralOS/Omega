@@ -123,15 +123,6 @@ machine install(
     }
 }
 
-machine site_order_less(
-    left_machine: u64,
-    left_operation: u64,
-    right_machine: u64,
-    right_operation: u64
-) -> bool8 {
-    left_machine < right_machine || (left_machine == right_machine && left_operation < right_operation)
-}
-
 machine site_order_le(
     left_machine: u64,
     left_operation: u64,
