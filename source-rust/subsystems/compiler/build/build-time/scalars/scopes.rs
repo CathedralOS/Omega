@@ -67,14 +67,16 @@ impl<R: TargetImportRealizations> ScalarApplicationCompletion<R> {
         }
         let mut scopes = self.scopes.into_iter().map(Some).collect::<Vec<_>>();
         complete_scopes(
-            &self.artifact,
-            self.primary.as_deref(),
-            deployment_scopes,
-            requested,
-            self.sponsor.as_ref(),
+            ScopeCompletionRequest {
+                artifact: &self.artifact,
+                primary: self.primary.as_deref(),
+                deployment_scopes,
+                requested,
+                sponsor: self.sponsor.as_ref(),
+                previous: Some(&self.completed),
+            },
             accounting,
             None,
-            Some(&self.completed),
             &mut |target| {
                 let position = scopes
                     .iter()
@@ -109,14 +111,16 @@ pub fn prepare_scalar_applications<'scope, R: TargetImportRealizations>(
     let primary = primary.into();
     let mut scopes = Vec::new();
     let completed = complete_scopes(
-        artifact,
-        primary,
-        deployment_scopes,
-        requested,
-        sponsor,
+        ScopeCompletionRequest {
+            artifact,
+            primary,
+            deployment_scopes,
+            requested,
+            sponsor,
+            previous: None,
+        },
         accounting,
         Some(&mut scopes),
-        None,
         &mut select,
     )?;
     Ok(ScalarApplicationCompletion {
@@ -128,18 +132,30 @@ pub fn prepare_scalar_applications<'scope, R: TargetImportRealizations>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct ScopeCompletionRequest<'a> {
+    artifact: &'a std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+    primary: Option<&'a str>,
+    deployment_scopes: Option<&'a [String]>,
+    requested: &'a [ScalarApplicationId],
+    sponsor: Option<&'a build_model::accounting::EvaluationInvocationAccount>,
+    previous: Option<&'a psi_scalar_applications::AdmittedScalarApplications>,
+}
+
 fn complete_scopes<R: TargetImportRealizations>(
-    artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
-    primary: Option<&str>,
-    deployment_scopes: Option<&[String]>,
-    requested: &[ScalarApplicationId],
-    sponsor: Option<&build_model::accounting::EvaluationInvocationAccount>,
+    request: ScopeCompletionRequest<'_>,
     accounting: &mut impl Extend<CanonicalScalarEvaluationReceipt>,
     mut completed_scopes: Option<&mut Vec<ScalarScopeEvaluation<R>>>,
-    previous: Option<&psi_scalar_applications::AdmittedScalarApplications>,
     select: &mut impl FnMut(Option<&str>) -> Result<ScalarScopeEvaluation<R>, String>,
 ) -> Result<psi_scalar_applications::AdmittedScalarApplications, String> {
+    let ScopeCompletionRequest {
+        artifact,
+        primary,
+        deployment_scopes,
+        requested,
+        sponsor,
+        previous,
+    } = request;
     let mut closure = ScalarApplicationClosure::new(artifact.view(), primary);
     if let Some(scopes) = deployment_scopes {
         closure = closure.with_deployment_scopes(scopes);

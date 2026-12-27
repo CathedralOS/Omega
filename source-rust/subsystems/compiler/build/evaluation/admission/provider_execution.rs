@@ -175,29 +175,7 @@ impl BuildProviderScope {
     pub(crate) fn admit_for_summary(
         &self,
         program: &source_compiler::publication::ProducedTerminalProgram,
-        dependency_calls: &semantic_vocabulary::dependency_reach::DependencyCallOrigins,
-        diagnostic_output_bytes: Option<u64>,
-        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
-        network: &BuildNetworkInvocation,
-        root_path: &std::path::Path,
-    ) -> Result<BuildProviderInstallation, Vec<Diagnostic>> {
-        self.admit_with_unsafe_services(
-            program,
-            dependency_calls,
-            None,
-            diagnostic_output_bytes,
-            filesystem_scope,
-            network,
-            root_path,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn admit_with_unsafe_services(
-        &self,
-        program: &source_compiler::publication::ProducedTerminalProgram,
         side_table_dependency_calls: &semantic_vocabulary::dependency_reach::DependencyCallOrigins,
-        unsafe_services: Option<&semantic_vocabulary::dependency_reach::UnsafeServices>,
         diagnostic_output_bytes: Option<u64>,
         filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
         network: &BuildNetworkInvocation,
@@ -224,7 +202,7 @@ impl BuildProviderScope {
             })
             .collect::<Vec<_>>();
         let has_source_selections = program.source_selections().is_some();
-        if has_source_selections || unsafe_services.is_some() {
+        if has_source_selections {
             let selections = program
                 .source_selections()
                 .and_then(|selections| selections.questions_for(artifact))
@@ -237,7 +215,7 @@ impl BuildProviderScope {
                 None,
                 psi_provider_selections::dependency_reach::SourceReach {
                     policy: &self.reach_policy,
-                    unsafe_services: unsafe_services.unwrap_or(&empty_unsafe),
+                    unsafe_services: &empty_unsafe,
                     imported_calls: &selections.dependency_calls,
                 },
                 psi_provider_selections::dependency_reach::Findings::Admission,

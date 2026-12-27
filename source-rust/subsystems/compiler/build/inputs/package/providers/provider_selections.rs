@@ -431,14 +431,16 @@ impl PackageCompilationInputs {
             {
                 let selected_paths = selected.as_ref().map(|(_, selected_paths)| selected_paths);
                 defaults.reached_source_seeds_into(
-                    self,
-                    toolchain_filesystem,
-                    package_sliced,
-                    selected_paths,
+                    super::provider_defaults::ReachedSourceSeedContext {
+                        inputs: self,
+                        toolchain_filesystem,
+                        package_sliced,
+                        selected_paths,
+                        custody_verified,
+                    },
                     verified_sources,
                     &mut needed_sources,
                     &mut seed_indices,
-                    custody_verified,
                 )?;
             }
             verified_sources.record_verified_handoff_custody(bundle.package());

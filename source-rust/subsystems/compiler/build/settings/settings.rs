@@ -1010,13 +1010,16 @@ fn decode_cpu_features(
                                 continue;
                             }
                             Ok(selected) => {
-                                let decoded = decode_cpu_feature_setting(
+                                let slot = CpuFeatureSlot {
                                     instance,
                                     cursor,
-                                    Some(walker),
-                                    field.id,
-                                    target_field.id,
+                                    cpu_features_field_id: field.id,
+                                    target_field_id: target_field.id,
                                     element_index,
+                                };
+                                let decoded = decode_cpu_feature_setting(
+                                    slot,
+                                    Some(walker),
                                     cases,
                                     selected,
                                     baseline,
@@ -1045,17 +1048,16 @@ fn decode_cpu_features(
                     if Some(selected) == unset_case_id {
                         continue;
                     }
-                    if let Some(pair) = decode_cpu_feature_setting(
+                    let slot = CpuFeatureSlot {
                         instance,
                         cursor,
-                        None,
-                        field.id,
-                        target_field.id,
+                        cpu_features_field_id: field.id,
+                        target_field_id: target_field.id,
                         element_index,
-                        cases,
-                        selected,
-                        baseline,
-                    )? {
+                    };
+                    if let Some(pair) =
+                        decode_cpu_feature_setting(slot, None, cases, selected, baseline)?
+                    {
                         features.push(pair);
                     }
                 }
@@ -1077,45 +1079,41 @@ fn decode_cpu_features(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
-fn decode_cpu_feature_setting(
-    instance: &TerminalInstance<'_, '_>,
-    cursor: &TerminalStorageCursor<'_, '_>,
-    mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
+#[derive(Clone, Copy)]
+struct CpuFeatureSlot<'instance, 'a, 'b> {
+    instance: &'instance TerminalInstance<'a, 'b>,
+    cursor: &'instance TerminalStorageCursor<'a, 'b>,
     cpu_features_field_id: semantic_vocabulary::StructuralFieldId,
     target_field_id: semantic_vocabulary::StructuralFieldId,
     element_index: u64,
+}
+
+fn decode_cpu_feature_setting(
+    slot: CpuFeatureSlot<'_, '_, '_>,
+    mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     cases: &[StructuralCaseDeclaration],
     selected: StructuralCaseId,
     baseline: TargetBaselineFeatures,
 ) -> Result<Option<(CpuFeature, CpuFeaturePolicy)>, String> {
     let case = find_case(cases, selected)?;
-    let tag = label(instance, case.identity)?;
+    let tag = label(slot.instance, case.identity)?;
     if tag == "Unset" && case.fields.is_empty() {
         return Ok(None);
     }
     let [feature_field, policy_field] = case.fields.as_slice() else {
         for payload_field in &case.fields {
-            validate_plain_field_type(instance, payload_field)?;
+            validate_plain_field_type(slot.instance, payload_field)?;
         }
         return Err("a CPU feature policy setting must carry a feature and a policy".to_owned());
     };
     if tag != "Set" {
-        validate_plain_field_type(instance, feature_field)?;
-        validate_plain_field_type(instance, policy_field)?;
+        validate_plain_field_type(slot.instance, feature_field)?;
+        validate_plain_field_type(slot.instance, policy_field)?;
         return Err(format!("unknown CPU feature setting `{tag}`"));
     }
 
-    let feature_name = decode_cpu_feature_unit_case(
-        instance,
-        cursor,
-        walker.as_deref_mut(),
-        cpu_features_field_id,
-        target_field_id,
-        element_index,
-        case.id,
-        feature_field,
-    )?;
+    let feature_name =
+        decode_cpu_feature_unit_case(slot, walker.as_deref_mut(), case.id, feature_field)?;
     let architecture = match baseline {
         TargetBaselineFeatures::X86_64(_) => CpuFeatureArchitecture::X86_64,
         TargetBaselineFeatures::Aarch64(_) => CpuFeatureArchitecture::Aarch64,
@@ -1124,16 +1122,7 @@ fn decode_cpu_feature_setting(
         format!("CPU feature `{feature_name}` is invalid for this target architecture")
     })?;
 
-    let policy_name = decode_cpu_feature_unit_case(
-        instance,
-        cursor,
-        walker,
-        cpu_features_field_id,
-        target_field_id,
-        element_index,
-        case.id,
-        policy_field,
-    )?;
+    let policy_name = decode_cpu_feature_unit_case(slot, walker, case.id, policy_field)?;
     let policy = match policy_name {
         "Runtime" => CpuFeaturePolicy::Runtime,
         "Guaranteed" => CpuFeaturePolicy::Guaranteed,
@@ -1143,22 +1132,17 @@ fn decode_cpu_feature_setting(
     Ok(Some((feature, policy)))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn decode_cpu_feature_unit_case<'instance>(
-    instance: &'instance TerminalInstance<'_, '_>,
-    cursor: &TerminalStorageCursor<'_, '_>,
+    slot: CpuFeatureSlot<'instance, '_, '_>,
     walker: Option<&mut TerminalStorageWalker<'_, '_>>,
-    cpu_features_field_id: semantic_vocabulary::StructuralFieldId,
-    target_field_id: semantic_vocabulary::StructuralFieldId,
-    element_index: u64,
     parent_case: StructuralCaseId,
     payload_field: &StructuralFieldDeclaration,
 ) -> Result<&'instance str, String> {
-    validate_plain_field_type(instance, payload_field)?;
+    validate_plain_field_type(slot.instance, payload_field)?;
     let StructuralFieldType::Structural(sum_type) = payload_field.field_type else {
         return Err("CPU feature policy must be a case".to_owned());
     };
-    let declaration = structural_declaration(instance, sum_type)?;
+    let declaration = structural_declaration(slot.instance, sum_type)?;
     let StructuralTypeShape::Sum { cases } = &declaration.shape else {
         return Err("CPU feature policy must be a case".to_owned());
     };
@@ -1173,18 +1157,18 @@ fn decode_cpu_feature_unit_case<'instance>(
         observed?
     } else {
         observe_sum_case_by_path(
-            cursor,
+            slot.cursor,
             &[
-                Path::Field(cpu_features_field_id),
-                Path::Field(target_field_id),
-                Path::FixedIndex(element_index),
+                Path::Field(slot.cpu_features_field_id),
+                Path::Field(slot.target_field_id),
+                Path::FixedIndex(slot.element_index),
                 Path::Case(parent_case),
                 Path::Field(payload_field.id),
             ],
         )?
     };
     let case = find_case(cases, selected)?;
-    let variant = label(instance, case.identity)?;
+    let variant = label(slot.instance, case.identity)?;
     if !case.fields.is_empty() {
         return Err(format!(
             "CPU feature policy case `{variant}` cannot carry a payload"
