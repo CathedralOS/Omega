@@ -8,6 +8,9 @@ use type_system_indices.omg as ep;
 use type_rows.omg as rows;
 
 public trait TypeSystemIndicesTests {
+    machine page_growth()
+        crashes? Trap;
+
     machine run()
         crashes? Trap;
 }
@@ -1392,7 +1395,7 @@ public machine test_domain_index_param_symbols_erased_data_and_generic_carrier_m
 // A page's extents bound only the next reset. The planted rows past them show
 // which rows that reset visited.
 public machine test_typed_reset_clears_the_active_page()
-    satisfies TypeSystemIndicesTests::run
+    satisfies TypeSystemIndicesTests::page_growth
     crashes? Trap {
     match |side|::typed_syntax_side_table_create() {
         |side|::TypedSyntaxSideTableCreateOutcome::Failed -> {

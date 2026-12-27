@@ -665,7 +665,7 @@ machine drain_expr_worklist(
     transition fuel == 0u64 || stack.len == 0u64 || !|tside|::is_ok(typed) {
         true -> {
             match fuel == 0u64 && stack.len > 0u64 && |tside|::is_ok(typed) {
-                true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                 false -> {}
             };
         },
@@ -674,7 +674,7 @@ machine drain_expr_worklist(
             stack.len = top_idx;
             let items: @[|tside|::ExprWorkItem] = |dyn|::as_slice::<|tside|::ExprWorkItem>(@typed.scratch.expressions);
             match top_idx < items.length {
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                 true -> {
                     let work: |tside|::ExprWorkItem = items[top_idx];
                     match {
@@ -858,10 +858,10 @@ machine drain_expr_worklist(
                                                             |work|::push_expr_work(stack, |work|::WORK_CHECK_ASSIGN, work.handle, 0u32, 0u32, typed);
                                                             let rhs: u64 = stack.len;
                                                             |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, value.value, 0u32, 0u32, typed);
-                                                            let items: @mutable [|tside|::ExprWorkItem] = |dyn|::as_mut_slice::<|tside|::ExprWorkItem>(@mutable typed.scratch.expressions);
-                                                            match rhs < stack.len && rhs < items.length {
+                                                            let rhs_items: @mutable [|tside|::ExprWorkItem] = |dyn|::as_mut_slice::<|tside|::ExprWorkItem>(@mutable typed.scratch.expressions);
+                                                            match rhs < stack.len && rhs < rhs_items.length {
                                                                 true -> {
-                                                                    items[rhs].write_target = value.target;
+                                                                    rhs_items[rhs].write_target = value.target;
                                                                 },
                                                                 false -> {}
                                                             };

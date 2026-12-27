@@ -49,6 +49,8 @@ public const COLD_RANKING_EXPRESSION_CUSTODY: u32 = 1u32 << 21u32;
 public const COLD_SYM_STORAGE_USAGE: u32 = 1u32 << 22u32;
 
 public const MAX_TYPED_SYMBOLS: u64 = |symbols|::MAX_SYMBOLS;
+// Initial syntax page sizes retained for callers that provision a full page.
+// The typed columns grow to the submitted extent.
 public const MAX_TYPE_REF_TYPES: u64 = |types|::TYPE_NODE_CAPACITY;
 public const MAX_EXPR_TYPES: u64 = |values|::EXPRESSION_CAPACITY;
 
@@ -163,7 +165,7 @@ public const TYPE_REFUSAL_REFINED_BLOCKING: u8 = 33u8;
 public const TYPE_REFUSAL_REFINED_SUSPENSION: u8 = 34u8;
 
 // Stage 03 carried caller lifetime parameter rows per elided local binding.
-// Stored in caller-owned slices to avoid fixed-capacity MAX_* arrays on TypedSyntaxSideTable.
+// The body walk grows the backing buffer and resets the active count for each context.
 public const CARRIED_LIFETIME_OK: u8 = 0u8;
 public const CARRIED_LIFETIME_CAPACITY: u8 = 1u8;
 
@@ -699,7 +701,7 @@ machine clear_expressions(
     match typed.expression_extent {
         |symbols|::ExpressionExtent::Unknown -> clear_expression_columns(typed),
         |symbols|::ExpressionExtent::Rows { count } ->
-            match count < MAX_EXPR_TYPES {
+            match count < typed.expr_types.length {
                 true -> clear_expression_rows(typed, count),
                 false -> clear_expression_columns(typed)
             }
@@ -710,8 +712,7 @@ machine clear_expressions(
 public machine clear_expression_rows(
     typed: @mutable TypedSyntaxSideTable,
     count: u64
-)
-    requires count <= MAX_EXPR_TYPES {
+) {
     let dirty: u32 = typed.expr_dirty;
     clear_u32_col(expr_types_mut_slice(typed), count);
     clear_u32_col(call_targets_mut_slice(typed), count);
@@ -808,7 +809,7 @@ public machine clear_expression_range(
     from: u64,
     to: u64
 )
-    requires from <= to && to <= MAX_EXPR_TYPES {
+    requires from <= to {
     transition from < to {
         false -> {},
         true -> {
@@ -861,8 +862,7 @@ public machine clear_u8_range(
 public machine clear_expression(
     typed: @mutable TypedSyntaxSideTable,
     slot: u64
-)
-    requires slot < MAX_EXPR_TYPES {
+) {
     expr_types_set(typed, slot, 0);
     member_fields_set(typed, slot, 0);
     initializer_fields_set(typed, slot, 0);

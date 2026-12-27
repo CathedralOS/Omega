@@ -18,7 +18,11 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 machine expression_work_budget(
     tables: @|trees|::SyntaxTreeTables
 ) -> u64 {
-    tables.expressions.nodes.length *| 3u64 +| tables.statements.statements.length *| 3u64 +| (tables.expressions.arm_count as u64) +| tables.statements.targets.length *| 2u64
+    // Each span entry can revisit a shared node. Charge its cursor, statement,
+    // expansion and finish independently of the number of distinct nodes.
+    let statements: u64 = (tables.statements.handle_count as u64) + (tables.statements.block_count as u64);
+    let expressions: u64 = tables.expressions.handle_count as u64;
+    tables.expressions.nodes.length *| 3u64 +| tables.statements.statements.length *| 3u64 +| statements *| 4u64 +| expressions *| 3u64 +| (tables.expressions.arm_count as u64) +| tables.statements.targets.length *| 2u64
 }
 
 const WORK_STMT: u8 = 1u8;
@@ -629,5 +633,27 @@ machine record_local_binding(
             typed.metrics.local_bindings_indexed = |type_declarations|::increment_metric_u32(typed.metrics.local_bindings_indexed);
         },
         _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, symbol, 0)
+    }
+}
+
+machine record_carried_lifetime(
+    context: @mutable LocalTypeContext,
+    symbol: u32,
+    ordinal: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let count: u64 = context.local_carried_table.count;
+    let ready: bool8 = count < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<|tside|::LocalCarriedLifetimeEntry>(
+        @mutable typed.scratch.carried,
+        count + 1
+    );
+    match ready && |tside|::local_carried_lifetimes_record(
+            @mutable context.local_carried_table,
+            |dyn|::as_mut_slice::<|tside|::LocalCarriedLifetimeEntry>(@mutable typed.scratch.carried),
+            symbol,
+            ordinal
+        ) == |tside|::CARRIED_LIFETIME_OK {
+        true -> {},
+        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, symbol, 0)
     }
 }

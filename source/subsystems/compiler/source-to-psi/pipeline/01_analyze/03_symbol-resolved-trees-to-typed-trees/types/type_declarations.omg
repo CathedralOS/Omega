@@ -1865,7 +1865,7 @@ machine lower_type_worklist(
         transition fuel == 0u64 || stack.len == 0u64 || !|tside|::is_ok(typed) {
             true -> {
                 match fuel == 0u64 && stack.len > 0u64 && |tside|::is_ok(typed) {
-                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                     false -> {}
                 };
             },
@@ -1874,7 +1874,7 @@ machine lower_type_worklist(
                 stack.len = top_idx;
                 let items_slice: @[TypeWorkItem] = |dyn|::as_slice::<TypeWorkItem>(@stack.items);
                 match top_idx < items_slice.length {
-                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                     true -> {
                         let work: TypeWorkItem = items_slice[top_idx];
                         match {
@@ -4249,6 +4249,23 @@ public machine type_nested_signatures(
     }
 }
 
+machine push_nested_machine(
+    stack: @mutable MachineBodyStack,
+    machine_slot: u32,
+    symbol: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = stack.len;
+    match index < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<|tside|::MachineBodyItem>(@mutable typed.scratch.machines, index + 1) {
+        true -> {
+            let items: @mutable [|tside|::MachineBodyItem] = |dyn|::as_mut_slice::<|tside|::MachineBodyItem>(@mutable typed.scratch.machines);
+            items[index] = |tside|::MachineBodyItem { machine_slot: machine_slot, machine_sym: symbol };
+            stack.len = index + 1u64;
+        },
+        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+    };
+}
+
 public machine enqueue_nested_machines(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -4291,18 +4308,7 @@ public machine enqueue_nested_machines(
                 };
                 match found_sym != |rside|::SYMBOL_NONE {
                     true -> {
-                        let index: u64 = stack.len;
-                        match index < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<|tside|::MachineBodyItem>(
-                                @mutable typed.scratch.machines,
-                                index + 1
-                            ) {
-                            true -> {
-                                let items: @mutable [|tside|::MachineBodyItem] = |dyn|::as_mut_slice::<|tside|::MachineBodyItem>(@mutable typed.scratch.machines);
-                                items[index] = |tside|::MachineBodyItem { machine_slot: mslot, machine_sym: found_sym };
-                                stack.len = index + 1u64;
-                            },
-                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
-                        };
+                        push_nested_machine(stack, mslot, found_sym, typed);
                     },
                     false -> {}
                 };

@@ -9853,13 +9853,19 @@ public machine test_growing_body_scratch_and_bounds()
             mutable context: |work|::LocalTypeContext;
             mutable stack: |work|::ExprWorkStack;
             |work|::init_local_type_context(@mutable context);
-            fill(@mutable context, @mutable stack, @mutable typed, 600);
+            mutable nested: |type_declarations|::MachineBodyStack;
+            fill(@mutable context, @mutable stack, @mutable nested, @mutable typed, 600);
+            let machines: @[|tside|::MachineBodyItem] = |dyn|::as_slice::<|tside|::MachineBodyItem>(@typed.scratch.machines);
+            require_ok(nested.len == 600 && machines.length >= 600 && machines[0].machine_sym == 600 && machines[599].machine_sym == 1);
+            let carried: @[|tside|::LocalCarriedLifetimeEntry] = |dyn|::as_slice::<|tside|::LocalCarriedLifetimeEntry>(@typed.scratch.carried);
+            require_ok(context.local_carried_table.count == 600 && |tside|::local_carried_lifetimes_contains(@context.local_carried_table, carried, 1, 0));
             require_ok(context.binding_count == 600 && stack.len == 600 && |tside|::is_ok(@typed));
             require_ok(|work|::lookup_binding(@context, @typed.scratch, 1).type_id == 1);
             require_ok(|work|::lookup_binding(@context, @typed.scratch, 600).type_id == 600);
             let items: @[|tside|::ExprWorkItem] = |dyn|::as_slice::<|tside|::ExprWorkItem>(@typed.scratch.expressions);
             require_ok(items.length >= 600 && items[0].index == 600 && items[599].index == 1);
             |work|::init_local_type_context(@mutable context);
+            require_ok(context.local_carried_table.count == 0);
             |work|::record_local_binding(@mutable context, 1, 2, @mutable typed);
             require_ok(|work|::lookup_binding(@context, @typed.scratch, 600).type_id == |tside|::TYPE_NONE);
             require_ok(|work|::lookup_binding(@context, @typed.scratch, 1).type_id == 2);
@@ -9876,6 +9882,7 @@ public machine test_growing_body_scratch_and_bounds()
     machine fill(
         context: @mutable |work|::LocalTypeContext,
         stack: @mutable |work|::ExprWorkStack,
+        nested: @mutable |type_declarations|::MachineBodyStack,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         remaining: u32
     )
@@ -9883,8 +9890,10 @@ public machine test_growing_body_scratch_and_bounds()
         transition remaining > 0 {
             true -> {
                 |work|::record_local_binding(context, remaining, remaining, typed);
+                |work|::record_carried_lifetime(context, remaining, 0, typed);
                 |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, make_handle(1), 0, remaining, typed);
-                fill(context, stack, typed, remaining - 1)
+                |type_declarations|::push_nested_machine(nested, remaining - 1, remaining, typed);
+                fill(context, stack, nested, typed, remaining - 1)
             },
             false -> {}
         }
@@ -13372,6 +13381,36 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
         }
     };
 
+    machine projection_declaration(
+        parameters: @mutable |machines|::ParameterPage,
+        sample: u32
+    ) -> |machines|::Machine {
+        transition sample == 0 {
+            true -> |machines|::Machine { clauses: make_span(0, 1), .. },
+            false -> {
+                |machines|::param_items_set(parameters, 0, |machines|::StateParameterNode { name: make_ident(0, 6),.. });
+                parameters.used = 1;
+                |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. }
+            }
+        }
+    }
+
+    machine projection_signature(
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        sample: u32,
+        sum_ty: u32
+    ) -> u32 {
+        transition sample == 0 {
+            true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, sum_ty),
+            false -> {
+                |type_declarations|::set_sym_type(typed, sample, sum_ty);
+                let offset: u32 = typed.pool.args_count;
+                _ = |tside|::append_type_arg(@mutable typed.pool, sum_ty);
+                |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, offset, 1, |tside|::TYPE_BOOL)
+            }
+        }
+    }
+
     machine check_projection(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -13398,15 +13437,7 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                 let first: u32 = typed.pool.args_count;
                 _ = |tside|::append_type_arg(@mutable typed.pool, argument);
                 let sum_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, fixture.owner, first, 1);
-                let fn_ty: u32 = match sample == 0 {
-                    true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, sum_ty),
-                    false -> {
-                        |type_declarations|::set_sym_type(@mutable typed, sample, sum_ty);
-                        let offset: u32 = typed.pool.args_count;
-                        _ = |tside|::append_type_arg(@mutable typed.pool, sum_ty);
-                        |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, offset, 1, |tside|::TYPE_BOOL)
-                    }
-                };
+                let fn_ty: u32 = projection_signature(@mutable typed, sample, sum_ty);
                 match fixture.owner > 0 && (fixture.owner as u64) <= typed.data_parameters.length {
                     true -> |tside|::data_parameters_set(@mutable typed, (fixture.owner - 1) as u64, |tside|::DataParameters { arguments: 1,.. }),
                     false -> {
@@ -13437,14 +13468,7 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                     |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                         mutable parameters: |machines|::ParameterPage = move parameters_init;
                         shrink_test_parameters(@mutable parameters);
-                        let declaration: |machines|::Machine = match sample == 0 {
-                            true -> |machines|::Machine { clauses: make_span(0, 1), .. },
-                            false -> {
-                                |machines|::param_items_set(@mutable parameters, 0, |machines|::StateParameterNode { name: make_ident(0, 6),.. });
-                                parameters.used = 1;
-                                |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. }
-                            }
-                        };
+                        let declaration: |machines|::Machine = projection_declaration(@mutable parameters, sample);
                         |typer|::type_machine_body(tables, resolved, @parameters, clauses, declaration, fixture.fn_sym, @mutable typed);
                         match accepted {
                             true ->
@@ -13533,7 +13557,7 @@ public machine test_statement_span_cursor_handles_over_worklist_cap_and_rejects_
                                     mutable clauses: |machines|::ClausePage = move clauses_init;
                                     shrink_test_clauses(@mutable clauses);
 
-                                    // Positive twin: 600 statements (> EXPR_WORKLIST_CAP = 512) typecheck in O(1) stack depth.
+                                    // Positive twin: 600 statements typecheck in O(1) stack depth.
                                     match |tside|::typed_syntax_side_table_create() {
                                         |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
                                             crash Trap;

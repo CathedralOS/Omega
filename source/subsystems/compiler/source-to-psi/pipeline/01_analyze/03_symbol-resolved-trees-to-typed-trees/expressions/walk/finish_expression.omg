@@ -2795,24 +2795,8 @@ machine record_local_binding_lifetimes(
         transition entry_index >= carried.count || entry_index >= entries.length || !|tside|::is_ok(typed) {
             true -> {},
             false -> {
-                let count: u64 = local_ctx.local_carried_table.count;
-                let status: u8 = match count < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<|tside|::LocalCarriedLifetimeEntry>(
-                        @mutable typed.scratch.carried,
-                        count + 1
-                    ) {
-                    false -> |tside|::CARRIED_LIFETIME_CAPACITY,
-                    true ->
-                        |tside|::local_carried_lifetimes_record(
-                            @mutable local_ctx.local_carried_table,
-                            |dyn|::as_mut_slice::<|tside|::LocalCarriedLifetimeEntry>(@mutable typed.scratch.carried),
-                            local_sym,
-                            entries[entry_index]
-                        )
-                };
-                match status == |tside|::CARRIED_LIFETIME_OK {
-                    true -> append_carried(local_ctx, local_sym, carried, entry_index + 1u64, typed),
-                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, local_sym, 0u32)
-                }
+                |work|::record_carried_lifetime(local_ctx, local_sym, entries[entry_index], typed);
+                append_carried(local_ctx, local_sym, carried, entry_index + 1u64, typed)
             }
         }
     }
