@@ -1302,10 +1302,10 @@ machine translate_roots_loop(
                     range_value
                 },
                 |parser|::Root::Domain { declaration } -> {
-                    mutable right_value: |projection|::RootItem = |projection|::empty_item();
-                    right_value.kind = |projection|::ITEM_DOMAIN;
-                    right_value.name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, declaration.name);
-                    right_value
+                    mutable domain_item: |projection|::RootItem = |projection|::empty_item();
+                    domain_item.kind = |projection|::ITEM_DOMAIN;
+                    domain_item.name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, declaration.name);
+                    domain_item
                 },
                 |parser|::Root::Trait { declaration } -> {
                     mutable row: |projection|::RootItem = |projection|::empty_item();
@@ -1617,24 +1617,24 @@ machine plan_install_in_workspace(
             let norm_ok: bool8 = match !needs_head_default {
                 true -> true,
                 false -> {
-                    let alias_src: @[u8] = slice_arg(request_bytes, request.alias);
-                    let primary_src: @[u8] = slice_arg(request_bytes, request.primary);
-                    let sel_src: @[u8] = slice_arg(request_bytes, request.selection_package);
-                    let head_src: @[u8] = "HEAD";
-                    match alias_src.length <= 2048u64 && primary_src.length <= 4096u64 && sel_src.length <= 2048u64 && alias_src.length + primary_src.length + sel_src.length + head_src.length <= edges_pool_mut.length {
+                    let alias_bytes: @[u8] = slice_arg(request_bytes, request.alias);
+                    let primary_bytes: @[u8] = slice_arg(request_bytes, request.primary);
+                    let selection_bytes: @[u8] = slice_arg(request_bytes, request.selection_package);
+                    let revision_bytes: @[u8] = "HEAD";
+                    match alias_bytes.length <= 2048u64 && primary_bytes.length <= 4096u64 && selection_bytes.length <= 2048u64 && alias_bytes.length + primary_bytes.length + selection_bytes.length + revision_bytes.length <= edges_pool_mut.length {
                         false -> false,
                         true -> {
-                            let a_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, 0u64, alias_src);
-                            let u1: u64 = alias_src.length;
-                            let p_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, u1, primary_src);
-                            let u2: u64 = u1 + primary_src.length;
-                            let r_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, u2, head_src);
-                            let u3: u64 = u2 + head_src.length;
-                            let s_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, u3, sel_src);
-                            normalized_req.alias = a_span;
-                            normalized_req.primary = p_span;
-                            normalized_req.revision = r_span;
-                            normalized_req.selection_package = s_span;
+                            let alias_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, 0u64, alias_bytes);
+                            let primary_offset: u64 = alias_bytes.length;
+                            let primary_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, primary_offset, primary_bytes);
+                            let revision_offset: u64 = primary_offset + primary_bytes.length;
+                            let revision_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, revision_offset, revision_bytes);
+                            let selection_offset: u64 = revision_offset + revision_bytes.length;
+                            let selection_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, selection_offset, selection_bytes);
+                            normalized_req.alias = alias_span;
+                            normalized_req.primary = primary_span;
+                            normalized_req.revision = revision_span;
+                            normalized_req.selection_package = selection_span;
                             true
                         }
                     }

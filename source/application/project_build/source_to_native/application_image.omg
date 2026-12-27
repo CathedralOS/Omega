@@ -710,28 +710,28 @@ machine emit_artifact(
     image: @mutable [u8]
 ) -> Outcome
     reaches |vm|::OsPageMemory {
-    let ids_cap: u64 = sized_identity_slots(artifact);
-    match ids_cap <= 256u64 {
+    let identity_slot_capacity: u64 = sized_identity_slots(artifact);
+    match identity_slot_capacity <= 256u64 {
         true -> {
-            mutable ids_stack: [|prefix|::IdentitySlot; 256];
-            emit_with_slots(artifact, origin, target, optimizations, imports, @mutable ids_stack[..ids_cap], workspace, image)
+            mutable stack_identity_slots: [|prefix|::IdentitySlot; 256];
+            emit_with_slots(artifact, origin, target, optimizations, imports, @mutable stack_identity_slots[..identity_slot_capacity], workspace, image)
         },
         false ->
-            match |dyn|::allocate_zeroed::<|prefix|::IdentitySlot>(ids_cap) {
+            match |dyn|::allocate_zeroed::<|prefix|::IdentitySlot>(identity_slot_capacity) {
                 |dyn|::CreateOutcome::Failed -> Outcome::PublicationFailed,
-                |dyn|::CreateOutcome::Ok { buffer as ids_raw } -> {
-                    mutable ids_buf: |dyn|::DynamicBuffer<|prefix|::IdentitySlot> = move ids_raw;
+                |dyn|::CreateOutcome::Ok { buffer as allocated_identity_slots } -> {
+                    mutable identity_slot_buffer: |dyn|::DynamicBuffer<|prefix|::IdentitySlot> = move allocated_identity_slots;
                     let outcome: Outcome = emit_with_slots(
                         artifact,
                         origin,
                         target,
                         optimizations,
                         imports,
-                        |dyn|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable ids_buf),
+                        |dyn|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
                         workspace,
                         image
                     );
-                    |dyn|::release::<|prefix|::IdentitySlot>(move ids_buf);
+                    |dyn|::release::<|prefix|::IdentitySlot>(move identity_slot_buffer);
                     outcome
                 }
             }
@@ -1295,15 +1295,15 @@ public machine format_publication_failure(
     let diagnostic: |frontend|::PublicationDiagnostic = |frontend|::publication_diagnostic(@workspace.publication);
     let prefix: u64 = |text|::append_bytes(message, 0, "omega: could not publish the selected program entry to checked Psi (step=");
     let step_end: u64 = |text|::append_u64_decimal(message, prefix, diagnostic.step as u64);
-    let code_label: u64 = |text|::append_bytes(message, step_end, ", code=");
-    let code_end: u64 = |text|::append_u64_decimal(message, code_label, diagnostic.code as u64);
-    let machine_label: u64 = |text|::append_bytes(message, code_end, ", machine=");
-    let machine_end: u64 = |text|::append_u64_decimal(message, machine_label, diagnostic.machine_slot);
-    let inst_label: u64 = |text|::append_bytes(message, machine_end, ", inst=");
-    let inst_end: u64 = |text|::append_u64_decimal(message, inst_label, diagnostic.inst);
-    let op_label: u64 = |text|::append_bytes(message, inst_end, ", op=");
-    let op_end: u64 = |text|::append_u64_decimal(message, op_label, diagnostic.op as u64);
-    |text|::append_bytes(message, op_end, ")")
+    let code_label_end: u64 = |text|::append_bytes(message, step_end, ", code=");
+    let code_end: u64 = |text|::append_u64_decimal(message, code_label_end, diagnostic.code as u64);
+    let machine_label_end: u64 = |text|::append_bytes(message, code_end, ", machine=");
+    let machine_end: u64 = |text|::append_u64_decimal(message, machine_label_end, diagnostic.machine_slot);
+    let instruction_label_end: u64 = |text|::append_bytes(message, machine_end, ", inst=");
+    let instruction_number_end: u64 = |text|::append_u64_decimal(message, instruction_label_end, diagnostic.inst);
+    let operation_label_end: u64 = |text|::append_bytes(message, instruction_number_end, ", op=");
+    let operation_number_end: u64 = |text|::append_u64_decimal(message, operation_label_end, diagnostic.op as u64);
+    |text|::append_bytes(message, operation_number_end, ")")
 }
 
 public machine retain_portable(
@@ -1345,27 +1345,27 @@ public machine inspect_saved_application(
     workspace: @mutable Workspace
 ) -> SavedInspection
     reaches |vm|::OsPageMemory {
-    let ids_cap: u64 = sized_identity_slots(artifact);
-    match ids_cap <= 256u64 {
+    let identity_slot_capacity: u64 = sized_identity_slots(artifact);
+    match identity_slot_capacity <= 256u64 {
         true -> {
-            mutable ids_stack: [|prefix|::IdentitySlot; 256];
-            inspect_saved_input(artifact, manifest, @mutable ids_stack[..ids_cap], @mutable workspace.verification)
+            mutable stack_identity_slots: [|prefix|::IdentitySlot; 256];
+            inspect_saved_input(artifact, manifest, @mutable stack_identity_slots[..identity_slot_capacity], @mutable workspace.verification)
         },
         false ->
-            match |dyn|::allocate_zeroed::<|prefix|::IdentitySlot>(ids_cap) {
+            match |dyn|::allocate_zeroed::<|prefix|::IdentitySlot>(identity_slot_capacity) {
                 |dyn|::CreateOutcome::Failed ->
                     SavedInspection::Malformed {
                         reason: |inspection|::ModuleInspection::InvalidCatalog { status: 0u8, failed_section: 0u8, failed_offset: 0u64 }
                     },
-                |dyn|::CreateOutcome::Ok { buffer as ids_raw } -> {
-                    mutable ids_buf: |dyn|::DynamicBuffer<|prefix|::IdentitySlot> = move ids_raw;
+                |dyn|::CreateOutcome::Ok { buffer as allocated_identity_slots } -> {
+                    mutable identity_slot_buffer: |dyn|::DynamicBuffer<|prefix|::IdentitySlot> = move allocated_identity_slots;
                     let res: SavedInspection = inspect_saved_input(
                         artifact,
                         manifest,
-                        |dyn|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable ids_buf),
+                        |dyn|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
                         @mutable workspace.verification
                     );
-                    |dyn|::release::<|prefix|::IdentitySlot>(move ids_buf);
+                    |dyn|::release::<|prefix|::IdentitySlot>(move identity_slot_buffer);
                     res
                 }
             }

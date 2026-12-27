@@ -417,7 +417,7 @@ fn write_operation_summary(
             let callee_attachment = module
                 .machine(*callee)
                 .and_then(|machine| machine.attachment)
-                .and_then(|id| structural_type_identity(module, id))
+                .and_then(|structural_type_id| structural_type_identity(module, structural_type_id))
                 .unwrap_or("none");
             let _ = writeln!(
                 output,
@@ -625,7 +625,7 @@ fn bracketed<'a, T>(
 
 fn attachment_identity(module: &TerminalModule, attachment: Option<StructuralTypeId>) -> &str {
     attachment
-        .and_then(|id| structural_type_identity(module, id))
+        .and_then(|structural_type_id| structural_type_identity(module, structural_type_id))
         .unwrap_or("none")
 }
 
@@ -649,15 +649,18 @@ fn argument_places(arguments: &[StructuralArgument]) -> impl fmt::Display + '_ {
     })
 }
 
-fn structural_type_identity(module: &TerminalModule, id: StructuralTypeId) -> Option<&str> {
+fn structural_type_identity(
+    module: &TerminalModule,
+    structural_type_id: StructuralTypeId,
+) -> Option<&str> {
     module
-        .structural_type(id)
+        .structural_type(structural_type_id)
         .and_then(|declaration| module.identities.text(declaration.identity))
 }
 
-fn service_identity(module: &TerminalModule, id: ServiceId) -> Option<&str> {
+fn service_identity(module: &TerminalModule, service_id: ServiceId) -> Option<&str> {
     module
-        .service(id)
+        .service(service_id)
         .and_then(|declaration| module.identities.text(declaration.identity))
 }
 

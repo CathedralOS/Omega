@@ -88,7 +88,7 @@ pub(crate) fn run(arguments: CompileArguments, output: DiagnosticOutput) {
     if arguments
         .root_path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("psi"))
     {
         let outcome = build_saved(arguments).unwrap_or_else(|error| {
             eprintln!("{error}");
@@ -291,11 +291,11 @@ impl BuildObserver for CliBuildObserver<'_> {
         if let Some(receipt) = &committed.rollback {
             writeln!(publications, "optimizer rollback: {receipt}").unwrap();
         }
-        if let Some(dir) = &committed.completed_outputs_dir {
+        if let Some(completed_outputs_directory) = &committed.completed_outputs_dir {
             writeln!(
                 publications,
                 "published completed build outputs to {}",
-                dir.display()
+                completed_outputs_directory.display()
             )
             .unwrap();
         }
@@ -508,25 +508,29 @@ fn boundary_summary(phase: &PhaseTiming) -> impl std::fmt::Display + '_ {
             phase.output_units,
             phase.output_kind,
         ) {
-            (Some(input), Some(in_kind), Some(output), Some(out_kind)) => {
-                write!(formatter, "{input} {in_kind} -> {output} {out_kind}")?;
+            (Some(input_units), Some(input_kind), Some(output_units), Some(output_kind)) => {
+                write!(
+                    formatter,
+                    "{input_units} {input_kind} -> {output_units} {output_kind}"
+                )?;
             }
-            (Some(input), Some(in_kind), _, _) => {
-                write!(formatter, "{input} {in_kind}")?;
+            (Some(input_units), Some(input_kind), _, _) => {
+                write!(formatter, "{input_units} {input_kind}")?;
             }
-            (_, _, Some(output), Some(out_kind)) => {
-                write!(formatter, "-> {output} {out_kind}")?;
+            (_, _, Some(output_units), Some(output_kind)) => {
+                write!(formatter, "-> {output_units} {output_kind}")?;
             }
             _ => return Ok(()),
         }
-        if let (Some(input), Some(in_kind)) = (phase.input_units, phase.input_kind)
-            && input > 0
+        if let (Some(input_units), Some(input_kind)) = (phase.input_units, phase.input_kind)
+            && input_units > 0
             && phase.microseconds > 0
         {
-            let rate = (input as f64) * 1_000_000.0 / (phase.microseconds as f64);
+            let input_units_per_second =
+                (input_units as f64) * 1_000_000.0 / (phase.microseconds as f64);
             formatter.write_str(", ")?;
-            write_rate(formatter, rate)?;
-            write!(formatter, " {in_kind}/s")?;
+            write_rate(formatter, input_units_per_second)?;
+            write!(formatter, " {input_kind}/s")?;
         }
         Ok(())
     })

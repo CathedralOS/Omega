@@ -136,25 +136,25 @@ fn write_grouped_diagnostics(
     } else {
         Vec::new()
     };
-    let mut cause_buf = String::new();
+    let mut cause_buffer = String::new();
     for (position, diagnostic) in diagnostics.iter().enumerate() {
         // Notes describe the preceding diagnostic, even when two declarations
         // have identical note text. Keep a leading note if the input starts with one.
         if position != 0 && diagnostic.severity == DiagnosticSeverity::Note {
             continue;
         }
-        write_cause_of(&diagnostic.message, &mut cause_buf);
+        write_cause_of(&diagnostic.message, &mut cause_buffer);
         let cause_hash = fnv1a_cause_hash(
             diagnostic.stage,
             diagnostic.build_context,
-            cause_buf.as_str(),
+            cause_buffer.as_str(),
         );
         let same_cause = |group: &CauseGroup| {
             group.cause_hash == cause_hash
                 && diagnostics[group.first_position].severity == diagnostic.severity
                 && group.stage == diagnostic.stage
                 && group.build_context == diagnostic.build_context
-                && group.cause == cause_buf
+                && group.cause == cause_buffer
         };
         let existing_index = if cause_slots.is_empty() {
             causes.iter().position(same_cause)
@@ -162,13 +162,13 @@ fn write_grouped_diagnostics(
             let mask = cause_slots.len() - 1;
             let mut slot = (cause_hash as usize) & mask;
             loop {
-                let raw = cause_slots[slot];
-                if raw == EMPTY_CAUSE_SLOT {
+                let stored_group_index = cause_slots[slot];
+                if stored_group_index == EMPTY_CAUSE_SLOT {
                     break None;
                 }
-                let index = raw as usize;
-                if same_cause(&causes[index]) {
-                    break Some(index);
+                let group_index = stored_group_index as usize;
+                if same_cause(&causes[group_index]) {
+                    break Some(group_index);
                 }
                 slot = (slot + 1) & mask;
             }
@@ -187,7 +187,7 @@ fn write_grouped_diagnostics(
                 stage: diagnostic.stage,
                 build_context: diagnostic.build_context,
                 cause_hash,
-                cause: cause_buf.clone(),
+                cause: cause_buffer.clone(),
                 first_position: position,
                 last_position: position,
                 count: 1,

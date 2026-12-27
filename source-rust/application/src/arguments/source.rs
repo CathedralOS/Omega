@@ -155,13 +155,13 @@ fn rewrite_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
     let mut selection = Ok(());
     let mut saw_double_dash = false;
 
-    while let Some(arg) = if saw_double_dash {
+    while let Some(argument) = if saw_double_dash {
         arguments.next_value()
     } else {
         arguments.next_argument()
     } {
         if !saw_double_dash {
-            match arg.to_str() {
+            match argument.to_str() {
                 Some("--") => {
                     saw_double_dash = true;
                     continue;
@@ -191,12 +191,12 @@ fn rewrite_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                     continue;
                 }
                 Some(text) if text.starts_with('-') => return Err(usage()),
-                None if arg.as_encoded_bytes().starts_with(b"-") => return Err(usage()),
+                None if argument.as_encoded_bytes().starts_with(b"-") => return Err(usage()),
                 _ => {}
             }
         }
-        if let Some(previous) = root_path.replace(arg) {
-            selection = selection.and_then(|()| select_rewrite_rule(&mut query, &previous));
+        if let Some(rule_name) = root_path.replace(argument) {
+            selection = selection.and_then(|()| select_rewrite_rule(&mut query, &rule_name));
         }
     }
 
@@ -246,8 +246,8 @@ fn parse_file(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
         message: PARSE.to_owned(),
         exit: 2,
     };
-    let first = arguments.next_argument().ok_or_else(usage)?;
-    match first.to_str() {
+    let first_argument = arguments.next_argument().ok_or_else(usage)?;
+    match first_argument.to_str() {
         Some("--") => {
             let path = arguments.next_value().ok_or_else(usage)?;
             if arguments.next_value().is_some() {
@@ -262,13 +262,13 @@ fn parse_file(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
             return Ok(Invocation::Help(PARSE));
         }
         Some(text) if text.starts_with('-') => return Err(usage()),
-        None if first.as_encoded_bytes().starts_with(b"-") => return Err(usage()),
+        None if first_argument.as_encoded_bytes().starts_with(b"-") => return Err(usage()),
         _ => {}
     }
     if arguments.next_argument().is_some() {
         return Err(usage());
     }
-    Ok(Invocation::ParseSource(first.into()))
+    Ok(Invocation::ParseSource(first_argument.into()))
 }
 
 fn format_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
@@ -280,13 +280,13 @@ fn format_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
     let mut input = None;
     let mut saw_double_dash = false;
 
-    while let Some(arg) = if saw_double_dash {
+    while let Some(argument) = if saw_double_dash {
         arguments.next_value()
     } else {
         arguments.next_argument()
     } {
         if !saw_double_dash {
-            match arg.to_str() {
+            match argument.to_str() {
                 Some("--") => {
                     saw_double_dash = true;
                     continue;
@@ -312,14 +312,14 @@ fn format_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                     continue;
                 }
                 Some(text) if text.starts_with('-') => return Err(usage()),
-                None if arg.as_encoded_bytes().starts_with(b"-") => return Err(usage()),
+                None if argument.as_encoded_bytes().starts_with(b"-") => return Err(usage()),
                 _ => {}
             }
         }
         match input.get_or_insert_with(|| {
             FormatInput::Paths(Vec::with_capacity(1 + arguments.remaining.len()))
         }) {
-            FormatInput::Paths(paths) => paths.push(arg.into()),
+            FormatInput::Paths(paths) => paths.push(argument.into()),
             FormatInput::StandardInput => return Err(usage()),
         }
     }

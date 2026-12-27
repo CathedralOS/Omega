@@ -141,15 +141,15 @@ machine run_reach_test_body(
         }
     ));
     let service: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_TRAIT, "Exit");
-    mutable m0: |ir|::LoweredMachine = |ir|::machines_at(program, 0);
-    m0.sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "start");
-    expect(|ir|::set_machines_at(program, 0, m0));
-    mutable m1: |ir|::LoweredMachine = |ir|::machines_at(program, 1);
-    m1.sym_id = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_MACHINE, "live");
-    expect(|ir|::set_machines_at(program, 1, m1));
-    mutable m2: |ir|::LoweredMachine = |ir|::machines_at(program, 2);
-    m2.sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "pure");
-    expect(|ir|::set_machines_at(program, 2, m2));
+    mutable start_machine: |ir|::LoweredMachine = |ir|::machines_at(program, 0);
+    start_machine.sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "start");
+    expect(|ir|::set_machines_at(program, 0, start_machine));
+    mutable live_machine: |ir|::LoweredMachine = |ir|::machines_at(program, 1);
+    live_machine.sym_id = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_MACHINE, "live");
+    expect(|ir|::set_machines_at(program, 1, live_machine));
+    mutable pure_machine: |ir|::LoweredMachine = |ir|::machines_at(program, 2);
+    pure_machine.sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "pure");
+    expect(|ir|::set_machines_at(program, 2, pure_machine));
     program.machine_count = 3;
     expect(|ir|::set_service_row_count(@mutable program.reach, 0, 1));
     expect(|ir|::set_service_row_count(@mutable program.reach, 1, 1));
@@ -219,18 +219,18 @@ machine run_reach_test_body(
     mutable ba_init: |types|::BoundaryApplication = |types|::boundary_application_at(@program.types, 0);
     ba_init.symbol = member;
     expect(|types|::set_boundary_application_at(@mutable program.types, 0, ba_init));
-    mutable m0b: |ir|::LoweredMachine = |ir|::machines_at(program, 0);
-    m0b.block_count = 1;
-    expect(|ir|::set_machines_at(program, 0, m0b));
+    mutable entry_with_body: |ir|::LoweredMachine = |ir|::machines_at(program, 0);
+    entry_with_body.block_count = 1;
+    expect(|ir|::set_machines_at(program, 0, entry_with_body));
     program.block_count = 1;
-    mutable b0: |ir|::LoweredBlock = |ir|::blocks_at(program, 0);
-    b0.inst_count = 1;
-    expect(|ir|::set_blocks_at(program, 0, b0));
+    mutable entry_block: |ir|::LoweredBlock = |ir|::blocks_at(program, 0);
+    entry_block.inst_count = 1;
+    expect(|ir|::set_blocks_at(program, 0, entry_block));
     program.inst_count = 1;
-    mutable i0: |ir|::LoweredInst = |ir|::insts_at(program, 0);
-    i0.op = |ir|::OP_BOUNDARY_CALL;
-    i0.arg_a = 1;
-    expect(|ir|::set_insts_at(program, 0, i0));
+    mutable boundary_call: |ir|::LoweredInst = |ir|::insts_at(program, 0);
+    boundary_call.op = |ir|::OP_BOUNDARY_CALL;
+    boundary_call.arg_a = 1;
+    expect(|ir|::set_insts_at(program, 0, boundary_call));
     expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
     match |reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) {
         |reach|::Result::Unbacked { member as missing } -> expect(missing == member),

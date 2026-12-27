@@ -1,9 +1,9 @@
-use diagnostics/diagnostic_output.omg as diag_out;
-use diagnostics/diagnostics.omg as id;
+use diagnostics/diagnostic_output.omg;
+use diagnostics/diagnostics.omg;
 use inspection.omg as entrypoints;
-use metrics/measurements.omg as meas;
-use metrics/metrics.omg as met;
-use summary.omg as sum;
+use metrics/measurements.omg;
+use metrics/metrics.omg;
+use summary.omg;
 
 public trait InspectionAndDiagnosticsTests {
     machine run()
@@ -11,10 +11,10 @@ public trait InspectionAndDiagnosticsTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap {
-    match cond {
+    match condition {
         true -> {},
         false -> {
             crash Trap;
@@ -25,88 +25,56 @@ machine assert_true(
 public machine test_diagnostic_grouping_and_cause_normalization()
     satisfies InspectionAndDiagnosticsTests::run
     crashes? Trap {
-    assert_true(|id|::should_bypass_diagnostic_grouping(0u64, false));
-    assert_true(|id|::should_bypass_diagnostic_grouping(1u64, false));
-    assert_true(!|id|::should_bypass_diagnostic_grouping(2u64, false));
-    assert_true(|id|::should_bypass_diagnostic_grouping(5u64, true));
+    assert_true(|diagnostics|::should_bypass_diagnostic_grouping(0u64, false));
+    assert_true(|diagnostics|::should_bypass_diagnostic_grouping(1u64, false));
+    assert_true(!|diagnostics|::should_bypass_diagnostic_grouping(2u64, false));
+    assert_true(|diagnostics|::should_bypass_diagnostic_grouping(5u64, true));
 
-    assert_true(|id|::grouped_display_count(false, 4u64) == 1u64);
-    assert_true(|id|::grouped_display_count(true, 4u64) == 4u64);
-    assert_true(|id|::omitted_peer_count(false, 4u64) == 3u64);
-    assert_true(|id|::omitted_peer_count(true, 4u64) == 0u64);
-    assert_true(|id|::omitted_peer_count(false, 1u64) == 0u64);
+    assert_true(|diagnostics|::grouped_display_count(false, 4u64) == 1u64);
+    assert_true(|diagnostics|::grouped_display_count(true, 4u64) == 4u64);
+    assert_true(|diagnostics|::omitted_peer_count(false, 4u64) == 3u64);
+    assert_true(|diagnostics|::omitted_peer_count(true, 4u64) == 0u64);
+    assert_true(|diagnostics|::omitted_peer_count(false, 1u64) == 0u64);
 
     // "err 12 `A`; tip" (15 bytes): cuts at "; " (idx 10), collapses "12"->"#", "`A`"->"`" -> "err # `" (7 bytes).
-    let msg1: [u8; 15] = [
-        101u8,
-        114u8,
-        114u8,
-        32u8,
-        49u8,
-        50u8,
-        32u8,
-        96u8,
-        65u8,
-        96u8,
-        59u8,
-        32u8,
-        116u8,
-        105u8,
-        112u8
+    let message_with_tip: [u8; 15] = [
+        101u8, 114u8, 114u8, 32u8, 49u8, 50u8, 32u8, 96u8, 65u8, 96u8, 59u8, 32u8, 116u8, 105u8, 112u8
     ];
-    let s1: |id|::CauseNormalizeSummary = |id|::summarize_normalized_cause(@msg1[..]);
-    assert_true(s1.truncated_len == 10u64);
-    assert_true(s1.emitted_len == 7u64);
-    assert_true(s1.collapsed_quotes == 1u64);
-    assert_true(s1.collapsed_number_runs == 1u64);
+    let tip_normalization: |diagnostics|::CauseNormalizeSummary = |diagnostics|::summarize_normalized_cause(@message_with_tip[..]);
+    assert_true(tip_normalization.truncated_len == 10u64);
+    assert_true(tip_normalization.emitted_len == 7u64);
+    assert_true(tip_normalization.collapsed_quotes == 1u64);
+    assert_true(tip_normalization.collapsed_number_runs == 1u64);
 
     // "x 9 while reading y" (19 bytes): cuts at " while reading " (idx 3) -> "x #" (3 bytes).
-    let msg2: [u8; 19] = [
-        120u8,
-        32u8,
-        57u8,
-        32u8,
-        119u8,
-        104u8,
-        105u8,
-        108u8,
-        101u8,
-        32u8,
-        114u8,
-        101u8,
-        97u8,
-        100u8,
-        105u8,
-        110u8,
-        103u8,
-        32u8,
-        121u8
+    let message_with_context: [u8; 19] = [
+        120u8, 32u8, 57u8, 32u8, 119u8, 104u8, 105u8, 108u8, 101u8, 32u8, 114u8, 101u8, 97u8, 100u8, 105u8, 110u8, 103u8, 32u8, 121u8
     ];
-    let s2: |id|::CauseNormalizeSummary = |id|::summarize_normalized_cause(@msg2[..]);
-    assert_true(s2.truncated_len == 3u64);
-    assert_true(s2.emitted_len == 3u64);
-    assert_true(s2.collapsed_quotes == 0u64);
-    assert_true(s2.collapsed_number_runs == 1u64);
+    let context_normalization: |diagnostics|::CauseNormalizeSummary = |diagnostics|::summarize_normalized_cause(@message_with_context[..]);
+    assert_true(context_normalization.truncated_len == 3u64);
+    assert_true(context_normalization.emitted_len == 3u64);
+    assert_true(context_normalization.collapsed_quotes == 0u64);
+    assert_true(context_normalization.collapsed_number_runs == 1u64);
 }
 
 public machine test_terminal_summary_classifications()
     satisfies InspectionAndDiagnosticsTests::run
     crashes? Trap {
-    assert_true(|id|::result_kind_code(|id|::TerminalResultKind::Unit) == 0u64);
-    assert_true(|id|::result_kind_code(|id|::TerminalResultKind::Scalar) == 1u64);
-    assert_true(|id|::result_kind_code(|id|::TerminalResultKind::Structural) == 2u64);
+    assert_true(|diagnostics|::result_kind_code(|diagnostics|::TerminalResultKind::Unit) == 0u64);
+    assert_true(|diagnostics|::result_kind_code(|diagnostics|::TerminalResultKind::Scalar) == 1u64);
+    assert_true(|diagnostics|::result_kind_code(|diagnostics|::TerminalResultKind::Structural) == 2u64);
 
-    assert_true(!|id|::proof_formal_source_is_generic(|id|::ProofFormalSourceKind::ValueParameter));
-    assert_true(|id|::proof_formal_source_is_generic(|id|::ProofFormalSourceKind::GenericParameter));
+    assert_true(!|diagnostics|::proof_formal_source_is_generic(|diagnostics|::ProofFormalSourceKind::ValueParameter));
+    assert_true(|diagnostics|::proof_formal_source_is_generic(|diagnostics|::ProofFormalSourceKind::GenericParameter));
 
-    assert_true(|id|::type_shape_has_cases(|id|::TypeShapeSummaryKind::Sum));
-    assert_true(|id|::type_shape_has_cases(|id|::TypeShapeSummaryKind::Mixed));
-    assert_true(|id|::type_shape_has_cases(|id|::TypeShapeSummaryKind::TargetSum));
-    assert_true(!|id|::type_shape_has_cases(|id|::TypeShapeSummaryKind::Record));
+    assert_true(|diagnostics|::type_shape_has_cases(|diagnostics|::TypeShapeSummaryKind::Sum));
+    assert_true(|diagnostics|::type_shape_has_cases(|diagnostics|::TypeShapeSummaryKind::Mixed));
+    assert_true(|diagnostics|::type_shape_has_cases(|diagnostics|::TypeShapeSummaryKind::TargetSum));
+    assert_true(!|diagnostics|::type_shape_has_cases(|diagnostics|::TypeShapeSummaryKind::Record));
 
-    assert_true(|id|::type_shape_is_byte_sequence(|id|::TypeShapeSummaryKind::ByteSeqBorrowedView));
-    assert_true(|id|::type_shape_is_byte_sequence(|id|::TypeShapeSummaryKind::ByteSeqBoundedOwned));
-    assert_true(!|id|::type_shape_is_byte_sequence(|id|::TypeShapeSummaryKind::ElementView));
+    assert_true(|diagnostics|::type_shape_is_byte_sequence(|diagnostics|::TypeShapeSummaryKind::ByteSeqBorrowedView));
+    assert_true(|diagnostics|::type_shape_is_byte_sequence(|diagnostics|::TypeShapeSummaryKind::ByteSeqBoundedOwned));
+    assert_true(!|diagnostics|::type_shape_is_byte_sequence(|diagnostics|::TypeShapeSummaryKind::ElementView));
 }
 
 public machine test_only_complete_publications_supply_artifact_bytes()
@@ -123,32 +91,32 @@ public machine test_inspection_bounds_and_safe_diagnostic_formatting_twins()
     satisfies InspectionAndDiagnosticsTests::run
     crashes? Trap {
     // Positive twin: matched seals and in-bounds semantic section pass.
-    assert_true(|id|::validate_semantic_section_bounds(3u64, 3u64, 64u64, 128u64, 256u64, 512u64));
+    assert_true(|diagnostics|::validate_semantic_section_bounds(3u64, 3u64, 64u64, 128u64, 256u64, 512u64));
 
     // Negative twins: unmatched seal, semantic start past artifact, semantic overflow, or buffer overflow fail closed.
-    assert_true(!|id|::validate_semantic_section_bounds(2u64, 3u64, 64u64, 128u64, 256u64, 512u64));
-    assert_true(!|id|::validate_semantic_section_bounds(3u64, 3u64, 300u64, 10u64, 256u64, 512u64));
-    assert_true(!|id|::validate_semantic_section_bounds(3u64, 3u64, 200u64, 100u64, 256u64, 512u64));
-    assert_true(!|id|::validate_semantic_section_bounds(3u64, 3u64, 64u64, 200u64, 300u64, 250u64));
+    assert_true(!|diagnostics|::validate_semantic_section_bounds(2u64, 3u64, 64u64, 128u64, 256u64, 512u64));
+    assert_true(!|diagnostics|::validate_semantic_section_bounds(3u64, 3u64, 300u64, 10u64, 256u64, 512u64));
+    assert_true(!|diagnostics|::validate_semantic_section_bounds(3u64, 3u64, 200u64, 100u64, 256u64, 512u64));
+    assert_true(!|diagnostics|::validate_semantic_section_bounds(3u64, 3u64, 64u64, 200u64, 300u64, 250u64));
 
     // Structured refusal summary classifies grouping and cause normalization.
-    let summary: |id|::InspectionDiagnosticSummary = |id|::classify_inspection_failure(
-        |id|::InspectionRefusalKind::InvalidEnvelope,
+    let refusal_summary: |diagnostics|::InspectionDiagnosticSummary = |diagnostics|::classify_inspection_failure(
+        |diagnostics|::InspectionRefusalKind::InvalidEnvelope,
         false,
         3u64,
         false,
         "Envelope(InvalidMagic); check file"
     );
-    assert_true(!summary.is_diagnostics_error);
-    assert_true(!summary.bypass_grouping);
-    assert_true(summary.displayed_count == 1u64);
-    assert_true(summary.omitted_count == 2u64);
-    assert_true(summary.cause_summary.truncated_len == 22u64);
+    assert_true(!refusal_summary.is_diagnostics_error);
+    assert_true(!refusal_summary.bypass_grouping);
+    assert_true(refusal_summary.displayed_count == 1u64);
+    assert_true(refusal_summary.omitted_count == 2u64);
+    assert_true(refusal_summary.cause_summary.truncated_len == 22u64);
 
     // Escaping prevents forged diagnostic lines from embedded newlines or control bytes.
     let forged: [u8; 7] = [98u8, 97u8, 100u8, 10u8, 13u8, 9u8, 0u8];
     mutable escaped: [u8; 16];
-    let written: u64 = |id|::format_diagnostic_line_safe(@forged[..], @mutable escaped[..]);
+    let written: u64 = |diagnostics|::format_diagnostic_line_safe(@forged[..], @mutable escaped[..]);
     // "bad\n\r\t?" = 3 + 2 + 2 + 2 + 1 = 10 bytes
     assert_true(written == 10u64);
     assert_true(escaped[0u64] == 98u8 && escaped[1u64] == 97u8 && escaped[2u64] == 100u8);
@@ -159,43 +127,43 @@ public machine test_inspection_bounds_and_safe_diagnostic_formatting_twins()
 
     // Truncation at a 2-byte escape (\n, \r, \t) must stop immediately instead of
     // skipping the escape and splicing subsequent bytes onto the same line.
-    let spliced_nl: [u8; 3] = [97u8, 10u8, 98u8];
-    let spliced_cr: [u8; 3] = [97u8, 13u8, 98u8];
-    let spliced_tab: [u8; 3] = [97u8, 9u8, 98u8];
+    let embedded_newline: [u8; 3] = [97u8, 10u8, 98u8];
+    let embedded_carriage_return: [u8; 3] = [97u8, 13u8, 98u8];
+    let embedded_tab: [u8; 3] = [97u8, 9u8, 98u8];
     mutable two_bytes: [u8; 2] = [170u8, 170u8];
-    assert_true(|id|::format_diagnostic_line_safe(@spliced_nl[..], @mutable two_bytes[..]) == 1u64);
+    assert_true(|diagnostics|::format_diagnostic_line_safe(@embedded_newline[..], @mutable two_bytes[..]) == 1u64);
     assert_true(two_bytes[0u64] == 97u8 && two_bytes[1u64] == 170u8);
 
     two_bytes[0u64] = 170u8;
     two_bytes[1u64] = 170u8;
-    assert_true(|id|::format_diagnostic_line_safe(@spliced_cr[..], @mutable two_bytes[..]) == 1u64);
+    assert_true(|diagnostics|::format_diagnostic_line_safe(@embedded_carriage_return[..], @mutable two_bytes[..]) == 1u64);
     assert_true(two_bytes[0u64] == 97u8 && two_bytes[1u64] == 170u8);
 
     two_bytes[0u64] = 170u8;
     two_bytes[1u64] = 170u8;
-    assert_true(|id|::format_diagnostic_line_safe(@spliced_tab[..], @mutable two_bytes[..]) == 1u64);
+    assert_true(|diagnostics|::format_diagnostic_line_safe(@embedded_tab[..], @mutable two_bytes[..]) == 1u64);
     assert_true(two_bytes[0u64] == 97u8 && two_bytes[1u64] == 170u8);
 
     // Positive twin: when 3 bytes are available, "a\n" fits completely and stops before "b".
     mutable three_bytes: [u8; 3] = [170u8, 170u8, 170u8];
-    assert_true(|id|::format_diagnostic_line_safe(@spliced_nl[..], @mutable three_bytes[..]) == 3u64);
+    assert_true(|diagnostics|::format_diagnostic_line_safe(@embedded_newline[..], @mutable three_bytes[..]) == 3u64);
     assert_true(three_bytes[0u64] == 97u8 && three_bytes[1u64] == 92u8 && three_bytes[2u64] == 110u8);
 }
 
 public machine test_wired_inspection_entrypoints()
     satisfies InspectionAndDiagnosticsTests::run
     crashes? Trap {
-    mutable out_buf: [u8; 64];
-    let cause_res: |sum|::SummaryWriteResult = |entrypoints|::write_cause_of("boom", @mutable out_buf[..]);
-    assert_true(cause_res.ok && cause_res.written > 0u64);
+    mutable output_buffer: [u8; 64];
+    let cause_result: |summary|::SummaryWriteResult = |entrypoints|::write_cause_of("boom", @mutable output_buffer[..]);
+    assert_true(cause_result.ok && cause_result.written > 0u64);
 
     assert_true(|entrypoints|::should_bypass_diagnostic_grouping(1u64, false));
     assert_true(!|entrypoints|::should_bypass_diagnostic_grouping(10u64, false));
 
-    let dig_bad: |meas|::MeasurementErrorKind = |entrypoints|::validate_non_zero_hex_digest("zz", true);
+    let invalid_digest: |measurements|::MeasurementErrorKind = |entrypoints|::validate_non_zero_hex_digest("zz", true);
     assert_true(
-        match dig_bad {
-            |meas|::MeasurementErrorKind::None -> false,
+        match invalid_digest {
+            |measurements|::MeasurementErrorKind::None -> false,
             _ -> true
         }
     );
@@ -203,40 +171,50 @@ public machine test_wired_inspection_entrypoints()
     assert_true(|entrypoints|::compute_units_per_second(100u64, 1000000u64) == 100u64);
     assert_true(|entrypoints|::compute_units_per_second(100u64, 0u64) == 0u64);
 
-    let dec_res: |sum|::SummaryWriteResult = |entrypoints|::append_u64_dec(@mutable out_buf[..], 0u64, 42u64);
-    assert_true(dec_res.ok && dec_res.written == 2u64);
+    let decimal_result: |summary|::SummaryWriteResult = |entrypoints|::append_u64_dec(@mutable output_buffer[..], 0u64, 42u64);
+    assert_true(decimal_result.ok && decimal_result.written == 2u64);
 
     // Newly wired diagnostic_output, summary, diagnostics, and metrics entrypoints (positive + negative twins).
-    let hash_a: u64 = |entrypoints|::fnv1a_cause_hash(1u8, 2u8, "same");
-    let hash_b: u64 = |entrypoints|::fnv1a_cause_hash(1u8, 2u8, "same");
-    let hash_c: u64 = |entrypoints|::fnv1a_cause_hash(1u8, 2u8, "diff");
-    assert_true(hash_a == hash_b && hash_a != hash_c);
+    let original_hash: u64 = |entrypoints|::fnv1a_cause_hash(1u8, 2u8, "same");
+    let repeated_hash: u64 = |entrypoints|::fnv1a_cause_hash(1u8, 2u8, "same");
+    let different_hash: u64 = |entrypoints|::fnv1a_cause_hash(1u8, 2u8, "diff");
+    assert_true(original_hash == repeated_hash && original_hash != different_hash);
 
-    let ordered_row: [|diag_out|::DiagnosticRow; 1] = [|diag_out|::DiagnosticRow { severity: |diag_out|::DiagnosticSeverityKind::Error, stage_byte: |diag_out|::NO_STAGE_OR_CONTEXT, context_byte: |diag_out|::NO_STAGE_OR_CONTEXT, message_offset: 0u64, message_length: 4u64 }];
-    let ordered_ok: |diag_out|::DiagnosticWriteResult = |entrypoints|::write_ordered_diagnostics(@mutable out_buf[..], "boom", @ordered_row[..], false);
+    let ordered_row: [|diagnostic_output|::DiagnosticRow; 1] = [|diagnostic_output|::DiagnosticRow { severity: |diagnostic_output|::DiagnosticSeverityKind::Error, stage_byte: |diagnostic_output|::NO_STAGE_OR_CONTEXT, context_byte: |diagnostic_output|::NO_STAGE_OR_CONTEXT, message_offset: 0u64, message_length: 4u64 }];
+    let ordered_ok: |diagnostic_output|::DiagnosticWriteResult = |entrypoints|::write_ordered_diagnostics(
+        @mutable output_buffer[..],
+        "boom",
+        @ordered_row[..],
+        false
+    );
     assert_true(ordered_ok.ok && ordered_ok.written == 14u64 && ordered_ok.group_count == 1u64);
-    mutable tiny_buf: [u8; 4];
-    let ordered_tiny: |diag_out|::DiagnosticWriteResult = |entrypoints|::write_ordered_diagnostics(@mutable tiny_buf[..], "boom", @ordered_row[..], false);
+    mutable short_buffer: [u8; 4];
+    let ordered_tiny: |diagnostic_output|::DiagnosticWriteResult = |entrypoints|::write_ordered_diagnostics(
+        @mutable short_buffer[..],
+        "boom",
+        @ordered_row[..],
+        false
+    );
     assert_true(!ordered_tiny.ok);
 
-    let opaque_shape: |sum|::StructuralTypeShapeRow = |sum|::StructuralTypeShapeRow {
-        kind: |id|::TypeShapeSummaryKind::Opaque,
+    let opaque_shape: |summary|::StructuralTypeShapeRow = |summary|::StructuralTypeShapeRow {
+        kind: |diagnostics|::TypeShapeSummaryKind::Opaque,
         referent_type_id: 0u64,
-        access: |sum|::ReferenceAccessKind::Shared,
-        detail_span: |sum|::TextSpan { offset: 0u64, length: 0u64 },
+        access: |summary|::ReferenceAccessKind::Shared,
+        detail_span: |summary|::TextSpan { offset: 0u64, length: 0u64 },
         count_a: 0u64,
         count_b: 0u64
     };
-    let shape_ok: |sum|::SummaryWriteResult = |entrypoints|::format_type_shape(@mutable out_buf[..], 0u64, "", opaque_shape);
+    let shape_ok: |summary|::SummaryWriteResult = |entrypoints|::format_type_shape(@mutable output_buffer[..], 0u64, "", opaque_shape);
     assert_true(shape_ok.ok && shape_ok.written == 6u64);
-    let shape_tiny: |sum|::SummaryWriteResult = |entrypoints|::format_type_shape(@mutable tiny_buf[..], 0u64, "", opaque_shape);
+    let shape_tiny: |summary|::SummaryWriteResult = |entrypoints|::format_type_shape(@mutable short_buffer[..], 0u64, "", opaque_shape);
     assert_true(!shape_tiny.ok);
 
     assert_true(|entrypoints|::validate_semantic_section_bounds(2u64, 2u64, 16u64, 32u64, 64u64, 64u64));
     assert_true(!|entrypoints|::validate_semantic_section_bounds(1u64, 2u64, 16u64, 32u64, 64u64, 64u64));
     assert_true(|entrypoints|::grouped_display_count(false, 5u64) == 1u64);
     assert_true(|entrypoints|::omitted_peer_count(false, 5u64) == 4u64);
-    assert_true(|entrypoints|::saved_program_outcome_exit_status(|entrypoints|::saved_program_error_outcome(|met|::SavedProgramErrorKind::Internal)) == 200i32);
+    assert_true(|entrypoints|::saved_program_outcome_exit_status(|entrypoints|::saved_program_error_outcome(|metrics|::SavedProgramErrorKind::Internal)) == 200i32);
     assert_true(|entrypoints|::artifact_bytes_within_limit(100u64, 100u64, true, 128u64));
     assert_true(!|entrypoints|::artifact_bytes_within_limit(200u64, 100u64, true, 128u64));
 }

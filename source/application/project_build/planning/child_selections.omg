@@ -297,19 +297,19 @@ machine resolve_operand_in_roots(
                                     let suffix: @[u8] = |deferred|::text(written, |deferred|::member(written, @source[begin..end]));
                                     let operand_start: u64 = operand.written.start as u64;
                                     let operand_end: u64 = operand.written.end as u64;
-                                    let written_len: u64 = written.length;
+                                    let written_length: u64 = written.length;
                                     transition {
-                                        suffix.length == 0 || operand_start > operand_end || operand_end > source.length || written_len > operand_end - operand_start ->
+                                        suffix.length == 0 || operand_start > operand_end || operand_end > source.length || written_length > operand_end - operand_start ->
                                             false,
                                         _ -> {
-                                            let arg_start: u64 = operand_start +| written_len;
-                                            let arg_slice: @[u8] = match arg_start <= operand_end && operand_end <= source.length {
-                                                true -> @source[arg_start..operand_end],
+                                            let arguments_start: u64 = operand_start +| written_length;
+                                            let argument_bytes: @[u8] = match arguments_start <= operand_end && operand_end <= source.length {
+                                                true -> @source[arguments_start..operand_end],
                                                 false -> @"" [..]
                                             };
-                                            mutable first_arg: u32 = 0u32;
-                                            mutable arg_count: u32 = 0u32;
-                                            let args_ok: bool8 = match arg_slice.length == 0u64 {
+                                            mutable first_type_argument: u32 = 0u32;
+                                            mutable type_argument_count: u32 = 0u32;
+                                            let arguments_captured: bool8 = match argument_bytes.length == 0u64 {
                                                 true -> true,
                                                 false ->
                                                     capture_type_argument_list(
@@ -318,13 +318,13 @@ machine resolve_operand_in_roots(
                                                         roots.tables.text.sources[0].generation,
                                                         @|parser|::root_imports_slice(roots)[..import_count],
                                                         @|parser|::root_members_slice(roots)[..member_count],
-                                                        arg_slice,
+                                                        argument_bytes,
                                                         retained,
-                                                        @mutable first_arg,
-                                                        @mutable arg_count
+                                                        @mutable first_type_argument,
+                                                        @mutable type_argument_count
                                                     )
                                             };
-                                            transition args_ok {
+                                            transition arguments_captured {
                                                 false -> false,
                                                 true ->
                                                     retain_operand(
@@ -334,9 +334,9 @@ machine resolve_operand_in_roots(
                                                         @selected_local_paths[..],
                                                         @selected_packages[..],
                                                         suffix,
-                                                        arg_slice,
-                                                        first_arg,
-                                                        arg_count,
+                                                        argument_bytes,
+                                                        first_type_argument,
+                                                        type_argument_count,
                                                         retained,
                                                         output
                                                     )

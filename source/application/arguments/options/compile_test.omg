@@ -1,7 +1,7 @@
 use {compiler_build_settings}/optimization_requests.omg as rollback;
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 use {backend_target}/explicit_target_set.omg as sets;
-use compile.omg as pb;
+use compile.omg as compile_options;
 
 public trait ProjectBuildAndCompileFlagsTests {
     machine run()
@@ -23,87 +23,87 @@ machine assert_true(
 public machine test_batch_outcome_and_product_planning()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
-    let batch1: [|pb|::BatchOutcomeKind; 3] = [
-        |pb|::BatchOutcomeKind::Complete,
-        |pb|::BatchOutcomeKind::Incomplete,
-        |pb|::BatchOutcomeKind::Reject
+    let batch_with_rejection: [|compile_options|::BatchOutcomeKind; 3] = [
+        |compile_options|::BatchOutcomeKind::Complete,
+        |compile_options|::BatchOutcomeKind::Incomplete,
+        |compile_options|::BatchOutcomeKind::Reject
     ];
-    let second_value: |pb|::BatchOutcomeKind = |pb|::combine_batch_outcomes(@batch1[..]);
-    assert_true(|pb|::outcome_halt_code(second_value) == 1u8);
+    let rejected_outcome: |compile_options|::BatchOutcomeKind = |compile_options|::combine_batch_outcomes(@batch_with_rejection[..]);
+    assert_true(|compile_options|::outcome_halt_code(rejected_outcome) == 1u8);
 
-    let batch2: [|pb|::BatchOutcomeKind; 3] = [
-        |pb|::BatchOutcomeKind::Reject,
-        |pb|::BatchOutcomeKind::InternalFailure,
-        |pb|::BatchOutcomeKind::Complete
+    let batch_with_internal_failure: [|compile_options|::BatchOutcomeKind; 3] = [
+        |compile_options|::BatchOutcomeKind::Reject,
+        |compile_options|::BatchOutcomeKind::InternalFailure,
+        |compile_options|::BatchOutcomeKind::Complete
     ];
-    let r2: |pb|::BatchOutcomeKind = |pb|::combine_batch_outcomes(@batch2[..]);
-    assert_true(|pb|::outcome_halt_code(r2) == 3u8);
+    let failed_outcome: |compile_options|::BatchOutcomeKind = |compile_options|::combine_batch_outcomes(@batch_with_internal_failure[..]);
+    assert_true(|compile_options|::outcome_halt_code(failed_outcome) == 3u8);
 
-    let batch3: [|pb|::BatchOutcomeKind; 2] = [
-        |pb|::BatchOutcomeKind::Complete,
-        |pb|::BatchOutcomeKind::Incomplete
+    let incomplete_batch: [|compile_options|::BatchOutcomeKind; 2] = [
+        |compile_options|::BatchOutcomeKind::Complete,
+        |compile_options|::BatchOutcomeKind::Incomplete
     ];
-    let r3: |pb|::BatchOutcomeKind = |pb|::combine_batch_outcomes(@batch3[..]);
-    assert_true(|pb|::outcome_halt_code(r3) == 2u8);
+    let incomplete_outcome: |compile_options|::BatchOutcomeKind = |compile_options|::combine_batch_outcomes(@incomplete_batch[..]);
+    assert_true(|compile_options|::outcome_halt_code(incomplete_outcome) == 2u8);
 
-    assert_true(|pb|::should_isolate_scratch_build_dir(|pb|::ProjectBuildModeKind::Check, false));
-    assert_true(|pb|::should_isolate_scratch_build_dir(|pb|::ProjectBuildModeKind::EmitPsi, false));
-    assert_true(!|pb|::should_isolate_scratch_build_dir(|pb|::ProjectBuildModeKind::Check, true));
-    assert_true(!|pb|::should_isolate_scratch_build_dir(|pb|::ProjectBuildModeKind::Build, false));
+    assert_true(|compile_options|::should_isolate_scratch_build_dir(|compile_options|::ProjectBuildModeKind::Check, false));
+    assert_true(|compile_options|::should_isolate_scratch_build_dir(|compile_options|::ProjectBuildModeKind::EmitPsi, false));
+    assert_true(!|compile_options|::should_isolate_scratch_build_dir(|compile_options|::ProjectBuildModeKind::Check, true));
+    assert_true(!|compile_options|::should_isolate_scratch_build_dir(|compile_options|::ProjectBuildModeKind::Build, false));
 
-    match |pb|::select_prepared_product_kind(true, |pb|::ProjectBuildModeKind::Build, false) {
-        |pb|::PreparedProductKind::BuildOutputs -> {},
+    match |compile_options|::select_prepared_product_kind(true, |compile_options|::ProjectBuildModeKind::Build, false) {
+        |compile_options|::PreparedProductKind::BuildOutputs -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pb|::select_prepared_product_kind(false, |pb|::ProjectBuildModeKind::Build, true) {
-        |pb|::PreparedProductKind::Check -> {},
+    match |compile_options|::select_prepared_product_kind(false, |compile_options|::ProjectBuildModeKind::Build, true) {
+        |compile_options|::PreparedProductKind::Check -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pb|::select_prepared_product_kind(false, |pb|::ProjectBuildModeKind::Build, false) {
-        |pb|::PreparedProductKind::Native -> {},
+    match |compile_options|::select_prepared_product_kind(false, |compile_options|::ProjectBuildModeKind::Build, false) {
+        |compile_options|::PreparedProductKind::Native -> {},
         _ -> {
             crash Trap;
         }
     };
-    assert_true(|pb|::build_snapshot_needed(false, true));
-    assert_true(!|pb|::build_snapshot_needed(false, false));
-    assert_true(|pb|::assumption_file_within_limit(1048576u64));
-    assert_true(!|pb|::assumption_file_within_limit(1048577u64));
+    assert_true(|compile_options|::build_snapshot_needed(false, true));
+    assert_true(!|compile_options|::build_snapshot_needed(false, false));
+    assert_true(|compile_options|::assumption_file_within_limit(1048576u64));
+    assert_true(!|compile_options|::assumption_file_within_limit(1048577u64));
 }
 
 public machine test_compile_flag_combination_matrix()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
-    match |pb|::validate_compile_flag_combinations(true, true, false, false, false, false, false, false, false, false, false, false) {
-        |pb|::CompileFlagValidation::CheckWithOptimizationRollback -> {},
+    match |compile_options|::validate_compile_flag_combinations(true, true, false, false, false, false, false, false, false, false, false, false) {
+        |compile_options|::CompileFlagValidation::CheckWithOptimizationRollback -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pb|::validate_compile_flag_combinations(false, false, true, false, false, false, false, false, false, false, false, false) {
-        |pb|::CompileFlagValidation::FloorOnlyRequiresCheck -> {},
+    match |compile_options|::validate_compile_flag_combinations(false, false, true, false, false, false, false, false, false, false, false, false) {
+        |compile_options|::CompileFlagValidation::FloorOnlyRequiresCheck -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pb|::validate_compile_flag_combinations(false, false, false, false, true, true, false, false, false, false, false, false) {
-        |pb|::CompileFlagValidation::CompareTestsInvalidMode -> {},
+    match |compile_options|::validate_compile_flag_combinations(false, false, false, false, true, true, false, false, false, false, false, false) {
+        |compile_options|::CompileFlagValidation::CompareTestsInvalidMode -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pb|::validate_compile_flag_combinations(false, false, false, false, false, true, false, false, false, false, false, true) {
-        |pb|::CompileFlagValidation::EmitPsiWithBuildDir -> {},
+    match |compile_options|::validate_compile_flag_combinations(false, false, false, false, false, true, false, false, false, false, false, true) {
+        |compile_options|::CompileFlagValidation::EmitPsiWithBuildDir -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pb|::validate_compile_flag_combinations(false, false, false, false, false, false, true, false, true, true, false, true) {
-        |pb|::CompileFlagValidation::Valid -> {},
+    match |compile_options|::validate_compile_flag_combinations(false, false, false, false, false, false, true, false, true, true, false, true) {
+        |compile_options|::CompileFlagValidation::Valid -> {},
         _ -> {
             crash Trap;
         }
@@ -113,21 +113,21 @@ public machine test_compile_flag_combination_matrix()
 public machine test_build_help_and_mode_order()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
-    mutable options: |pb|::BuildOptions = |pb|::BuildOptions { .. };
-    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Refused);
+    mutable options: |compile_options|::BuildOptions = |compile_options|::BuildOptions { .. };
+    assert_true(|compile_options|::finish_build_arguments(@options) in |compile_options|::BuildDecision::Refused);
     options.check_only = true;
-    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::DiscoverRoot);
+    assert_true(|compile_options|::finish_build_arguments(@options) in |compile_options|::BuildDecision::DiscoverRoot);
     options.check_only = false;
     options.verify = true;
     options.floor_only = true;
     options.help = true;
-    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Help);
+    assert_true(|compile_options|::finish_build_arguments(@options) in |compile_options|::BuildDecision::Help);
     options.help = false;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::FloorOnly),
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::FloorOnly),
         _ -> assert_true(false)
     };
-    options = |pb|::BuildOptions {
+    options = |compile_options|::BuildOptions {
         verbose: true,
         offline: true,
         root_arg_index: 2,
@@ -136,8 +136,8 @@ public machine test_build_help_and_mode_order()
         compare_tests: true,
         ..
     };
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } -> {
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Build { request } -> {
             assert_true(request.root_arg_index == 2 && request.directory_arg_index == 4);
             assert_true(request.report_arg_index == 6);
             assert_true(request.offline && request.verbose && request.tests && request.compare_tests);
@@ -146,8 +146,8 @@ public machine test_build_help_and_mode_order()
     };
     options.input.saved = true;
     options.tests = true;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::CompareTests),
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::CompareTests),
         _ -> assert_true(false)
     }
 }
@@ -155,59 +155,60 @@ public machine test_build_help_and_mode_order()
 public machine test_build_named_targets()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
-    mutable names: |pb|::TargetNames = |pb|::TargetNames { .. };
-    assert_true(|pb|::resolve_targets(@names) in |pb|::RequestedTargets::Host);
-    |pb|::add_target(@mutable names, "windows_x86_64");
-    |pb|::add_target(@mutable names, "windows_x86_64");
-    match |pb|::resolve_targets(@names) {
-        |pb|::RequestedTargets::Single { profile } -> assert_true(profile == |tp|::PROFILE_WINDOWS_X64),
+    mutable names: |compile_options|::TargetNames = |compile_options|::TargetNames { .. };
+    assert_true(|compile_options|::resolve_targets(@names) in |compile_options|::RequestedTargets::Host);
+    |compile_options|::add_target(@mutable names, "windows_x86_64");
+    |compile_options|::add_target(@mutable names, "windows_x86_64");
+    match |compile_options|::resolve_targets(@names) {
+        |compile_options|::RequestedTargets::Single { profile } -> assert_true(profile == |target_profile|::PROFILE_WINDOWS_X64),
         _ -> assert_true(false)
     };
-    |pb|::add_target(@mutable names, "macos_x86_64");
-    |pb|::add_target(@mutable names, "linux_arm64");
-    match |pb|::resolve_targets(@names) {
-        |pb|::RequestedTargets::Batch { count, profiles } ->
-            assert_true(count == 3 && profiles[0] == |tp|::PROFILE_LINUX_ARM64 && profiles[1] == |tp|::PROFILE_MACOS_X64 && profiles[2] == |tp|::PROFILE_WINDOWS_X64),
+    |compile_options|::add_target(@mutable names, "macos_x86_64");
+    |compile_options|::add_target(@mutable names, "linux_arm64");
+    match |compile_options|::resolve_targets(@names) {
+        |compile_options|::RequestedTargets::Batch { count, profiles } ->
+            assert_true(count == 3 && profiles[0] == |target_profile|::PROFILE_LINUX_ARM64 && profiles[1] == |target_profile|::PROFILE_MACOS_X64
+                && profiles[2] == |target_profile|::PROFILE_WINDOWS_X64),
         _ -> assert_true(false)
     };
-    |pb|::add_target(@mutable names, "all");
-    |pb|::add_target(@mutable names, "bad");
-    match |pb|::resolve_targets(@names) {
-        |pb|::RequestedTargets::Refused { errors, first } -> assert_true(errors == 2 && first == |sets|::TSET_ERR_WILDCARD),
+    |compile_options|::add_target(@mutable names, "all");
+    |compile_options|::add_target(@mutable names, "bad");
+    match |compile_options|::resolve_targets(@names) {
+        |compile_options|::RequestedTargets::Refused { errors, first } -> assert_true(errors == 2 && first == |sets|::TSET_ERR_WILDCARD),
         _ -> assert_true(false)
     };
-    mutable one: |pb|::TargetNames = |pb|::TargetNames { .. };
-    |pb|::add_target(@mutable one, "all");
-    |pb|::add_target(@mutable one, "all");
-    match |pb|::resolve_targets(@one) {
-        |pb|::RequestedTargets::Refused { errors, first } -> assert_true(errors == 1 && first == |sets|::TSET_ERR_UNKNOWN_PROFILE),
+    mutable one: |compile_options|::TargetNames = |compile_options|::TargetNames { .. };
+    |compile_options|::add_target(@mutable one, "all");
+    |compile_options|::add_target(@mutable one, "all");
+    match |compile_options|::resolve_targets(@one) {
+        |compile_options|::RequestedTargets::Refused { errors, first } -> assert_true(errors == 1 && first == |sets|::TSET_ERR_UNKNOWN_PROFILE),
         _ -> assert_true(false)
     };
     one.used = one.bytes.length;
-    |pb|::add_target(@mutable one, "linux_x86_64");
-    assert_true(|pb|::resolve_targets(@one) in |pb|::RequestedTargets::Unavailable);
+    |compile_options|::add_target(@mutable one, "linux_x86_64");
+    assert_true(|compile_options|::resolve_targets(@one) in |compile_options|::RequestedTargets::Unavailable);
 }
 
 public machine test_exact_package_target_requests()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
-    mutable names: |pb|::TargetNames = |pb|::TargetNames { .. };
-    let defaults: |sets|::ExplicitTargetSetResult = |pb|::exact_targets(@names);
+    mutable names: |compile_options|::TargetNames = |compile_options|::TargetNames { .. };
+    let defaults: |sets|::ExplicitTargetSetResult = |compile_options|::exact_targets(@names);
     assert_true(defaults.ok && defaults.count == 0);
-    |pb|::add_target(@mutable names, "linux_x86_64");
-    |pb|::add_target(@mutable names, "linux_arm64");
-    |pb|::add_target(@mutable names, "linux_x86_64");
-    let sorted: |sets|::ExplicitTargetSetResult = |pb|::exact_targets(@names);
-    assert_true(sorted.ok && sorted.count == 2 && sorted.profiles[0] == |tp|::PROFILE_LINUX_ARM64 && sorted.profiles[1] == |tp|::PROFILE_LINUX_X64);
-    |pb|::add_target(@mutable names, "imaginary");
-    let unknown: |sets|::ExplicitTargetSetResult = |pb|::exact_targets(@names);
+    |compile_options|::add_target(@mutable names, "linux_x86_64");
+    |compile_options|::add_target(@mutable names, "linux_arm64");
+    |compile_options|::add_target(@mutable names, "linux_x86_64");
+    let sorted: |sets|::ExplicitTargetSetResult = |compile_options|::exact_targets(@names);
+    assert_true(sorted.ok && sorted.count == 2 && sorted.profiles[0] == |target_profile|::PROFILE_LINUX_ARM64 && sorted.profiles[1] == |target_profile|::PROFILE_LINUX_X64);
+    |compile_options|::add_target(@mutable names, "imaginary");
+    let unknown: |sets|::ExplicitTargetSetResult = |compile_options|::exact_targets(@names);
     assert_true(!unknown.ok && unknown.first_error == |sets|::TSET_ERR_UNKNOWN_PROFILE);
-    mutable one: |pb|::TargetNames = |pb|::TargetNames { .. };
-    |pb|::add_target(@mutable one, "all");
-    let wildcard: |sets|::ExplicitTargetSetResult = |pb|::exact_targets(@one);
+    mutable one: |compile_options|::TargetNames = |compile_options|::TargetNames { .. };
+    |compile_options|::add_target(@mutable one, "all");
+    let wildcard: |sets|::ExplicitTargetSetResult = |compile_options|::exact_targets(@one);
     assert_true(!wildcard.ok && wildcard.first_error == |sets|::TSET_ERR_WILDCARD);
     one.exhausted = true;
-    let unavailable: |sets|::ExplicitTargetSetResult = |pb|::exact_targets(@one);
+    let unavailable: |sets|::ExplicitTargetSetResult = |compile_options|::exact_targets(@one);
     assert_true(!unavailable.ok && unavailable.count == 0);
 }
 
@@ -215,33 +216,33 @@ public machine test_target_refusal_rendering()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
     mutable output: [u8; 512];
-    let written: u64 = |pb|::render_target_refusal("*", true, false, @mutable output[..]);
-    assert_true(written <= output.length && |tp|::bytes_eq(
+    let written: u64 = |compile_options|::render_target_refusal("*", true, false, @mutable output[..]);
+    assert_true(written <= output.length && |target_profile|::bytes_eq(
         @output[..written],
         "\n  error: target-set input `*` is not an exact target profile; name each requested profile explicitly"
     ));
-    let escaped: u64 = |pb|::render_target_refusal("foo\tbar", false, true, @mutable output[..]);
+    let escaped: u64 = |compile_options|::render_target_refusal("foo\tbar", false, true, @mutable output[..]);
     let prefix: @[u8] = "\n  error: unknown target profile `foo\\tbar`; expected linux_arm64, linux_riscv64, linux_x86_64, ";
-    assert_true(escaped > prefix.length && prefix.length <= output.length && |tp|::bytes_eq(@output[..prefix.length], prefix));
+    assert_true(escaped > prefix.length && prefix.length <= output.length && |target_profile|::bytes_eq(@output[..prefix.length], prefix));
 }
 
 public machine test_portable_output_preserves_zero_quota()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
-    mutable options: |pb|::BuildOptions = |pb|::BuildOptions { root_arg_index: 4, .. };
+    mutable options: |compile_options|::BuildOptions = |compile_options|::BuildOptions { root_arg_index: 4, .. };
     options.psi.limited = true;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::QuotaNeedsPsi),
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::QuotaNeedsPsi),
         _ -> assert_true(false)
     };
     options.psi.path_index = 3;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } -> assert_true(request.psi.path_index == 3 && request.psi.limited && request.psi.limit == 0),
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Build { request } -> assert_true(request.psi.path_index == 3 && request.psi.limited && request.psi.limit == 0),
         _ -> assert_true(false)
     };
     options.directory_arg_index = 6;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::PsiWithDirectory),
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::PsiWithDirectory),
         _ -> assert_true(false)
     };
 }
@@ -249,23 +250,23 @@ public machine test_portable_output_preserves_zero_quota()
 public machine test_bare_source_checks_select_no_product()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
-    mutable options: |pb|::BuildOptions = |pb|::BuildOptions { root_arg_index: 4, check_only: true, .. };
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::CheckOnly),
+    mutable options: |compile_options|::BuildOptions = |compile_options|::BuildOptions { root_arg_index: 4, check_only: true, .. };
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::CheckOnly),
         _ -> assert_true(false)
     };
     options.bare = true;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } ->
-            assert_true(request.mode in |pb|::ProjectBuildModeKind::Check && request.root_arg_index == 4 && !request.floor_only && !request.verify),
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Build { request } ->
+            assert_true(request.mode in |compile_options|::ProjectBuildModeKind::Check && request.root_arg_index == 4 && !request.floor_only && !request.verify),
         _ -> assert_true(false)
     };
     options.verify = true;
     options.floor_only = true;
     options.report_arg_index = 6;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } -> {
-            assert_true(request.mode in |pb|::ProjectBuildModeKind::Check);
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Build { request } -> {
+            assert_true(request.mode in |compile_options|::ProjectBuildModeKind::Check);
             assert_true(request.verify && request.floor_only && request.report_arg_index == 6);
         },
         _ -> assert_true(false)
@@ -274,14 +275,15 @@ public machine test_bare_source_checks_select_no_product()
     options.floor_only = false;
     options.report_arg_index = 0;
     options.check_only = false;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::RequiresBuild),
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::RequiresBuild),
         _ -> assert_true(false)
     };
     options.psi.path_index = 2;
     options.report_arg_index = 7;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } -> assert_true(request.mode in |pb|::ProjectBuildModeKind::EmitPsi && request.report_arg_index == 7),
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Build { request } ->
+            assert_true(request.mode in |compile_options|::ProjectBuildModeKind::EmitPsi && request.report_arg_index == 7),
         _ -> assert_true(false)
     }
 }
@@ -289,31 +291,31 @@ public machine test_bare_source_checks_select_no_product()
 public machine test_saved_native_input()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
-    mutable options: |pb|::BuildOptions = |pb|::BuildOptions { bare: true, root_arg_index: 3, .. };
+    mutable options: |compile_options|::BuildOptions = |compile_options|::BuildOptions { bare: true, root_arg_index: 3, .. };
     options.input.limited = true;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::InputLimitNeedsPsi),
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::InputLimitNeedsPsi),
         _ -> assert_true(false)
     };
     options.input.saved = true;
     options.input.trusted = true;
     options.input.identity[31] = 37;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } -> {
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Build { request } -> {
             assert_true(request.input.trusted && request.input.identity[31] == 37 && request.input.saved);
             assert_true(request.input.limited && request.input.limit == 0);
         },
         _ -> assert_true(false)
     };
     options.report_arg_index = 6;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::SavedFlags),
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::SavedFlags),
         _ -> assert_true(false)
     };
     options.report_arg_index = 0;
     options.check_only = true;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::SavedFlags),
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::SavedFlags),
         _ -> assert_true(false)
     }
 }
@@ -321,12 +323,12 @@ public machine test_saved_native_input()
 public machine test_check_after_root_discovery()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
-    mutable options: |pb|::BuildOptions = |pb|::BuildOptions { bare: true, check_only: true, offline: true, .. };
-    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::DiscoverRoot);
+    mutable options: |compile_options|::BuildOptions = |compile_options|::BuildOptions { bare: true, check_only: true, offline: true, .. };
+    assert_true(|compile_options|::finish_build_arguments(@options) in |compile_options|::BuildDecision::DiscoverRoot);
     options.discovered_length = 24;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } -> {
-            assert_true(request.mode in |pb|::ProjectBuildModeKind::Check);
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Build { request } -> {
+            assert_true(request.mode in |compile_options|::ProjectBuildModeKind::Check);
             assert_true(request.root_arg_index == 0 && request.discovered_length == 24 && request.offline);
         },
         _ -> {
@@ -334,38 +336,38 @@ public machine test_check_after_root_discovery()
         }
     };
     options.bare = false;
-    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Refused);
+    assert_true(|compile_options|::finish_build_arguments(@options) in |compile_options|::BuildDecision::Refused);
     options.check_only = false;
-    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Refused);
+    assert_true(|compile_options|::finish_build_arguments(@options) in |compile_options|::BuildDecision::Refused);
 }
 
 public machine test_wired_build_flags_and_refusal_twins()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap {
     // Positive twin: recognized build switches apply once and detect duplicates.
-    mutable switch_opts: |pb|::BuildOptions = |pb|::BuildOptions { .. };
-    assert_true(|pb|::apply_build_switch("--timings", @mutable switch_opts) in |pb|::BuildSwitchMatch::Applied);
+    mutable switch_opts: |compile_options|::BuildOptions = |compile_options|::BuildOptions { .. };
+    assert_true(|compile_options|::apply_build_switch("--timings", @mutable switch_opts) in |compile_options|::BuildSwitchMatch::Applied);
     assert_true(switch_opts.timings);
-    assert_true(|pb|::apply_build_switch("--timings", @mutable switch_opts) in |pb|::BuildSwitchMatch::Duplicate);
+    assert_true(|compile_options|::apply_build_switch("--timings", @mutable switch_opts) in |compile_options|::BuildSwitchMatch::Duplicate);
     // Negative twin: stripped un-specced build flags are rejected as unrecognized.
-    assert_true(|pb|::apply_build_switch("--no-opt", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
-    assert_true(|pb|::apply_build_switch("--dump-psi", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
-    assert_true(|pb|::apply_build_switch("--dump-checked", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
-    assert_true(|pb|::apply_build_switch("--dump-psi-opt", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
-    assert_true(|pb|::apply_build_switch("--dump-published", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
-    assert_true(|pb|::apply_build_switch("--stats", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
-    assert_true(|pb|::apply_build_switch("--timings-tsv", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
-    assert_true(|pb|::apply_build_switch("--bootstrap-assumptions", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
-    assert_true(|pb|::apply_build_switch("--interrupt-delivery-assumptions", @mutable switch_opts) in |pb|::BuildSwitchMatch::Unrecognized);
+    assert_true(|compile_options|::apply_build_switch("--no-opt", @mutable switch_opts) in |compile_options|::BuildSwitchMatch::Unrecognized);
+    assert_true(|compile_options|::apply_build_switch("--dump-psi", @mutable switch_opts) in |compile_options|::BuildSwitchMatch::Unrecognized);
+    assert_true(|compile_options|::apply_build_switch("--dump-checked", @mutable switch_opts) in |compile_options|::BuildSwitchMatch::Unrecognized);
+    assert_true(|compile_options|::apply_build_switch("--dump-psi-opt", @mutable switch_opts) in |compile_options|::BuildSwitchMatch::Unrecognized);
+    assert_true(|compile_options|::apply_build_switch("--dump-published", @mutable switch_opts) in |compile_options|::BuildSwitchMatch::Unrecognized);
+    assert_true(|compile_options|::apply_build_switch("--stats", @mutable switch_opts) in |compile_options|::BuildSwitchMatch::Unrecognized);
+    assert_true(|compile_options|::apply_build_switch("--timings-tsv", @mutable switch_opts) in |compile_options|::BuildSwitchMatch::Unrecognized);
+    assert_true(|compile_options|::apply_build_switch("--bootstrap-assumptions", @mutable switch_opts) in |compile_options|::BuildSwitchMatch::Unrecognized);
+    assert_true(|compile_options|::apply_build_switch("--interrupt-delivery-assumptions", @mutable switch_opts) in |compile_options|::BuildSwitchMatch::Unrecognized);
 
     // Exact validator lookup.
-    assert_true(|pb|::validator_flag_bit("TargetOperationCorrespondence") == 1u8);
-    assert_true(|pb|::validator_flag_bit("FixedFrameCorrespondence") == 2u8);
-    assert_true(|pb|::validator_flag_bit("FactTransportAccounting") == 4u8);
-    assert_true(|pb|::validator_flag_bit("UnknownValidator") == 0u8);
+    assert_true(|compile_options|::validator_flag_bit("TargetOperationCorrespondence") == 1u8);
+    assert_true(|compile_options|::validator_flag_bit("FixedFrameCorrespondence") == 2u8);
+    assert_true(|compile_options|::validator_flag_bit("FactTransportAccounting") == 4u8);
+    assert_true(|compile_options|::validator_flag_bit("UnknownValidator") == 0u8);
 
     // Positive: all newly wired build flags propagate into ProjectBuildRequest.
-    mutable options: |pb|::BuildOptions = |pb|::BuildOptions {
+    mutable options: |compile_options|::BuildOptions = |compile_options|::BuildOptions {
         root_arg_index: 2,
         timings: true,
         validator_mask: 5u8,
@@ -376,11 +378,11 @@ public machine test_wired_build_flags_and_refusal_twins()
         has_psi_work_budget: true,
         psi_work_budget: 5000u64,
         build_dir_mapping_count: 1,
-        grants: |pb|::BuildGrantState { allow_network: true, allow_program_launch: true },
+        grants: |compile_options|::BuildGrantState { allow_network: true, allow_program_launch: true },
         ..
     };
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } -> {
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Build { request } -> {
             assert_true(request.timings);
             assert_true(request.validator_mask == 5u8 && request.every_validator && request.profile_arg_index == 4);
             assert_true(request.tests && !request.compare_tests);
@@ -396,63 +398,64 @@ public machine test_wired_build_flags_and_refusal_twins()
     options.validator_mask = 0;
     options.every_validator = false;
     options.optimization_rollback = named.rollback;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } -> {
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Build { request } -> {
             assert_true(request.optimization_rollback.requested_disabled.mask == named.rollback.requested_disabled.mask);
-            assert_true(|pb|::hosted_build_support(request) in |pb|::HostedBuildSupport::DirectoryMappings);
+            assert_true(|compile_options|::hosted_build_support(request) in |compile_options|::HostedBuildSupport::DirectoryMappings);
         },
         _ -> assert_true(false)
     };
     options.build_dir_mapping_count = 0;
-    match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } -> assert_true(|pb|::hosted_build_support(request) in |pb|::HostedBuildSupport::Supported),
+    match |compile_options|::finish_build_arguments(@options) {
+        |compile_options|::BuildDecision::Build { request } ->
+            assert_true(|compile_options|::hosted_build_support(request) in |compile_options|::HostedBuildSupport::Supported),
         _ -> assert_true(false)
     };
     options.optimization_rollback = |rollback|::rollback_empty();
 
     // Negative twin: test selectors and work budget require --tests or --compare-tests.
-    mutable no_tests: |pb|::BuildOptions = |pb|::BuildOptions { root_arg_index: 2, has_test_selectors: true, .. };
-    match |pb|::finish_build_arguments(@no_tests) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::TestSelectorsRequireTests),
+    mutable no_tests: |compile_options|::BuildOptions = |compile_options|::BuildOptions { root_arg_index: 2, has_test_selectors: true, .. };
+    match |compile_options|::finish_build_arguments(@no_tests) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::TestSelectorsRequireTests),
         _ -> assert_true(false)
     };
     no_tests.has_test_selectors = false;
     no_tests.has_psi_work_budget = true;
     no_tests.psi_work_budget = 100u64;
-    match |pb|::finish_build_arguments(@no_tests) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::WorkBudgetRequiresTests),
+    match |compile_options|::finish_build_arguments(@no_tests) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::WorkBudgetRequiresTests),
         _ -> assert_true(false)
     };
 
     // Negative twin: newly wired build flags refused on saved .psi input.
-    mutable saved_timings: |pb|::BuildOptions = |pb|::BuildOptions {
+    mutable saved_timings: |compile_options|::BuildOptions = |compile_options|::BuildOptions {
         bare: true,
         root_arg_index: 2,
         timings: true,
-        input: |pb|::PsiInput { saved: true, trusted: true, .. },
+        input: |compile_options|::PsiInput { saved: true, trusted: true, .. },
         ..
     };
-    match |pb|::finish_build_arguments(@saved_timings) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::SavedFlags),
+    match |compile_options|::finish_build_arguments(@saved_timings) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::SavedFlags),
         _ -> assert_true(false)
     };
 
     // Negative twin: --check refuses --disable-optimization (RollbackScope::Check parity).
-    mutable check_rollback: |pb|::BuildOptions = |pb|::BuildOptions {
+    mutable check_rollback: |compile_options|::BuildOptions = |compile_options|::BuildOptions {
         bare: true,
         check_only: true,
         optimization_rollback: |rollback|::rollback_add_exact_name(|rollback|::rollback_empty(), "ControlFlowCleanup").rollback,
         root_arg_index: 2,
         ..
     };
-    match |pb|::finish_build_arguments(@check_rollback) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::CheckWithOptimizationRollback),
+    match |compile_options|::finish_build_arguments(@check_rollback) {
+        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::CheckWithOptimizationRollback),
         _ -> assert_true(false)
     };
     // Positive twin: removing optimization rollback allows --check.
     check_rollback.optimization_rollback = |rollback|::rollback_empty();
-    match |pb|::finish_build_arguments(@check_rollback) {
-        |pb|::BuildDecision::Build { request } -> assert_true(request.mode in |pb|::ProjectBuildModeKind::Check),
+    match |compile_options|::finish_build_arguments(@check_rollback) {
+        |compile_options|::BuildDecision::Build { request } -> assert_true(request.mode in |compile_options|::ProjectBuildModeKind::Check),
         _ -> assert_true(false)
     };
 }

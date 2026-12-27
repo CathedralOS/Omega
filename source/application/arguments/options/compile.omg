@@ -1,6 +1,6 @@
 use {compiler_build_settings}/optimization_requests.omg as rollback;
-use {omega_source_text}/source_text.omg as st;
-use {omega_diagnostics}/diagnostic.omg as diag;
+use {omega_source_text}/source_text.omg;
+use {omega_diagnostics}/diagnostic.omg as diagnostics;
 use {omega_diagnostics}/rendering/text.omg;
 use {wire}/codec_bytes.omg as wire;
 use {backend_target}/target_profile.omg as profile;
@@ -142,32 +142,32 @@ public machine build_snapshot_needed(
 }
 
 public machine assumption_file_within_limit(
-    byte_len: u64
+    byte_count: u64
 ) -> bool8 {
-    byte_len <= MAX_INSTALLATION_ASSUMPTION_BYTES
+    byte_count <= MAX_INSTALLATION_ASSUMPTION_BYTES
 }
 
 public machine validate_compile_flag_combinations(
-    has_disabled_opts: bool8,
+    has_disabled_optimizations: bool8,
     check_only: bool8,
     floor_only: bool8,
     verify: bool8,
     compare_tests: bool8,
     has_emit_psi: bool8,
     is_saved_psi: bool8,
-    has_max_psi_out: bool8,
-    has_max_psi_in: bool8,
+    has_psi_output_limit: bool8,
+    has_psi_input_limit: bool8,
     has_trusted_artifact: bool8,
     has_saved_disallowed_flags: bool8,
     has_build_dir: bool8
 ) -> CompileFlagValidation {
     match {
-        check_only && has_disabled_opts -> CompileFlagValidation::CheckWithOptimizationRollback,
+        check_only && has_disabled_optimizations -> CompileFlagValidation::CheckWithOptimizationRollback,
         floor_only && !check_only -> CompileFlagValidation::FloorOnlyRequiresCheck,
         verify && !check_only -> CompileFlagValidation::VerifyRequiresCheck,
         compare_tests && (check_only || has_emit_psi || is_saved_psi) -> CompileFlagValidation::CompareTestsInvalidMode,
-        has_max_psi_out && !has_emit_psi -> CompileFlagValidation::MaxPsiOutputRequiresEmitPsi,
-        has_max_psi_in && !is_saved_psi -> CompileFlagValidation::MaxPsiInputRequiresSavedPsi,
+        has_psi_output_limit && !has_emit_psi -> CompileFlagValidation::MaxPsiOutputRequiresEmitPsi,
+        has_psi_input_limit && !is_saved_psi -> CompileFlagValidation::MaxPsiInputRequiresSavedPsi,
         has_trusted_artifact && !is_saved_psi -> CompileFlagValidation::TrustedRequiresSavedPsi,
         is_saved_psi && has_saved_disallowed_flags -> CompileFlagValidation::SavedPsiDisallowedFlags,
         has_emit_psi && check_only -> CompileFlagValidation::EmitPsiDisallowedFlags,
@@ -343,14 +343,14 @@ public machine validator_flag_bit(
 public machine finish_build_arguments(
     options: @BuildOptions
 ) -> BuildDecision {
-    let has_disabled_opts: bool8 = !|rollback|::rollback_is_empty(options.optimization_rollback);
+    let has_disabled_optimizations: bool8 = !|rollback|::rollback_is_empty(options.optimization_rollback);
     let has_validators: bool8 = options.validator_mask != 0u8 || options.every_validator;
     let has_grants: bool8 = options.grants.allow_network || options.grants.allow_program_launch;
     let has_saved_disallowed: bool8 = options.offline || options.check_only || options.floor_only || options.verify || options.psi.path_index != 0
-        || options.report_arg_index != 0 || options.timings || has_disabled_opts || has_validators || options.profile_arg_index != 0 || options.build_dir_mapping_count > 0
-        || has_grants;
+        || options.report_arg_index != 0 || options.timings || has_disabled_optimizations || has_validators || options.profile_arg_index != 0
+        || options.build_dir_mapping_count > 0 || has_grants;
     let mode: CompileFlagValidation = validate_compile_flag_combinations(
-        has_disabled_opts,
+        has_disabled_optimizations,
         options.check_only,
         options.floor_only,
         options.verify,
@@ -591,7 +591,7 @@ public machine render_build_error(
     verbose: bool8,
     output: @mutable [u8]
 ) -> u64 {
-    let diagnostic: |diag|::Diagnostic = |diag|::diagnostic_error(|st|::span_new(0, message.length));
+    let diagnostic: |diagnostics|::Diagnostic = |diagnostics|::diagnostic_error(|source_text|::span_new(0, message.length));
     let result: |text|::FormatOut = match verbose {
         true -> |text|::write_full_diagnostic(message, @diagnostic, output, 0),
         false -> |text|::write_one_diagnostic(message, @diagnostic, output, 0)

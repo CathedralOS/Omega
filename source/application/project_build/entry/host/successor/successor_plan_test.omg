@@ -2152,9 +2152,9 @@ public machine test_request_closure_preserves_member_keys_and_ranges_after_issue
         @buffers.plan_buffers
     ) in |closure|::Status::Invalid);
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
-    let keys_mut_0: @mutable [|planner|::DependencyIdentity] = |children|::keys_mut_slice(@mutable buffers.work);
-    check(keys_mut_0.length > 0);
-    keys_mut_0[0] = |planner|::DependencyIdentity::Acquired { digest: root };
+    let keys_for_root: @mutable [|planner|::DependencyIdentity] = |children|::keys_mut_slice(@mutable buffers.work);
+    check(keys_for_root.length > 0);
+    keys_for_root[0] = |planner|::DependencyIdentity::Acquired { digest: root };
     check(|closure|::finish_application(
         @mutable buffers.packages,
         @mutable buffers.closure_bufs,
@@ -2167,9 +2167,9 @@ public machine test_request_closure_preserves_member_keys_and_ranges_after_issue
         @mutable plan,
         @buffers.plan_buffers
     ) in |closure|::Status::Invalid);
-    let keys_mut_1: @mutable [|planner|::DependencyIdentity] = |children|::keys_mut_slice(@mutable buffers.work);
-    check(keys_mut_1.length > 0);
-    keys_mut_1[0] = |planner|::DependencyIdentity::Acquired { digest: supplier };
+    let keys_for_supplier: @mutable [|planner|::DependencyIdentity] = |children|::keys_mut_slice(@mutable buffers.work);
+    check(keys_for_supplier.length > 0);
+    keys_for_supplier[0] = |planner|::DependencyIdentity::Acquired { digest: supplier };
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
     check(|closure|::finish_application(
         @mutable buffers.packages,

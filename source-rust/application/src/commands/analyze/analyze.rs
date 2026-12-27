@@ -37,14 +37,14 @@ fn report(request: Request, output: DiagnosticOutput) -> Result<(), String> {
             trace.begin("inspect_psi");
             let result = if request.timings {
                 analyze_timed(module, target, origins, request.config)
-                    .map(|(report, times)| (report, Some(times)))
+                    .map(|(report, analysis_timings)| (report, Some(analysis_timings)))
             } else {
                 analyze(module, target, origins, request.config).map(|report| (report, None))
             }?;
             trace.begin("release_input");
             Ok::<_, String>(result)
         };
-    let (report, times) = match request.input {
+    let (report, analysis_timings) = match request.input {
         Input::Source(path) => {
             trace.begin("build_plan");
             let source = inspect_source_with_origins(&path, target, request.timings, || {
@@ -86,7 +86,7 @@ fn report(request: Request, output: DiagnosticOutput) -> Result<(), String> {
     }
     trace.begin("render");
     render::print(&report, request.view);
-    trace.finish(times, request.config);
+    trace.finish(analysis_timings, request.config);
     Ok(())
 }
 
@@ -96,7 +96,7 @@ fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use platform_custody::record_file::{RecordFileLimits, RecordFileRoot};
     let directory = path
         .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
+        .filter(|parent_directory| !parent_directory.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let name = Path::new(path.file_name().ok_or("missing report file name")?);
     RecordFileRoot::open_directory(directory)

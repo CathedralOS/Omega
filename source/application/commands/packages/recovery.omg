@@ -801,14 +801,14 @@ machine write_state_record(
             let opened: |custody|::HostOpenOutcome = blocks? |custody|::open_file_with(@lease.root, stage, @options);
             transition {
                 opened.status == |custody|::HOST_OK -> {
-                    let write_out: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(opened.file, payload);
-                    let flush_out: |custody|::HostUnitOutcome = blocks? |custody|::sync_file(opened.file);
-                    let close_out: |custody|::HostUnitOutcome = blocks? |custody|::close_file(opened.file);
-                    let renamed: bool8 = match write_out.status == |custody|::HOST_OK && flush_out.status == |custody|::HOST_OK && close_out.status == |custody|::HOST_OK {
+                    let write_outcome: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(opened.file, payload);
+                    let sync_outcome: |custody|::HostUnitOutcome = blocks? |custody|::sync_file(opened.file);
+                    let close_outcome: |custody|::HostUnitOutcome = blocks? |custody|::close_file(opened.file);
+                    let renamed: bool8 = match write_outcome.status == |custody|::HOST_OK && sync_outcome.status == |custody|::HOST_OK && close_outcome.status == |custody|::HOST_OK {
                         false -> false,
                         true -> {
-                            let rn: |custody|::HostUnitOutcome = blocks? |custody|::rename_entry(@lease.root, stage, target_name);
-                            rn.status == |custody|::HOST_OK
+                            let rename_outcome: |custody|::HostUnitOutcome = blocks? |custody|::rename_entry(@lease.root, stage, target_name);
+                            rename_outcome.status == |custody|::HOST_OK
                         }
                     };
                     match !renamed {

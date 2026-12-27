@@ -1452,7 +1452,7 @@ fn literal_excludes_zero_status(operation: &terminal_psi::OperationKind) -> bool
 /// the distinction between explicit exit and normal return unresolved.
 fn excludes_zero_exit_status(module: &terminal_psi::Psi) -> bool {
     use terminal_psi::{OperationKind, TargetMachineCallable, Terminator};
-    let mut saw_literal = false;
+    let mut saw_nonzero_exit_literal = false;
     for machine in &module.machines {
         for block in &machine.blocks {
             let Terminator::ExternalCompletion {
@@ -1464,7 +1464,7 @@ fn excludes_zero_exit_status(module: &terminal_psi::Psi) -> bool {
             else {
                 continue;
             };
-            let (semantic_vocabulary::ExternalCompletionKind::ProcessExit, [code]) =
+            let (semantic_vocabulary::ExternalCompletionKind::ProcessExit, [exit_code_id]) =
                 (kind, arguments.as_slice())
             else {
                 return false;
@@ -1473,10 +1473,10 @@ fn excludes_zero_exit_status(module: &terminal_psi::Psi) -> bool {
                 operation
                     .result
                     .scalar_ref()
-                    .is_some_and(|result| result.id == *code)
+                    .is_some_and(|result| result.id == *exit_code_id)
                     && literal_excludes_zero_status(&operation.kind)
             }) {
-                saw_literal = true;
+                saw_nonzero_exit_literal = true;
                 continue;
             }
             // A sealed primitive can receive the public exit's code through
@@ -1485,9 +1485,9 @@ fn excludes_zero_exit_status(module: &terminal_psi::Psi) -> bool {
             let Some(site) = module.boundary_machine(*boundary) else {
                 return false;
             };
-            let public = site.external_completion_requirement();
-            if public == *boundary
-                || !matches!(machine.parameters.as_slice(), [parameter] if parameter.id == *code)
+            let public_requirement = site.external_completion_requirement();
+            if public_requirement == *boundary
+                || !matches!(machine.parameters.as_slice(), [parameter] if parameter.id == *exit_code_id)
                 || machine.blocks.len() != 1
                 || !block.operations.is_empty()
                 || !matches!(module.entry, Some(TargetMachineCallable::Machine(entry)) if entry != machine.id)
@@ -1499,30 +1499,33 @@ fn excludes_zero_exit_status(module: &terminal_psi::Psi) -> bool {
                         .module_invocations()
                         .any(|call| call.inputs.callee == machine.id)
                 })
-                || module.types.structural_types.iter().any(|ty| {
-                    ty.nominal_cleanup.as_ref().is_some_and(|cleanup| {
-                        cleanup.cleanup_machine == Some(machine.id)
-                            || cleanup.authorized_consumers.contains(&machine.id)
-                    })
+                || module.types.structural_types.iter().any(|structural_type| {
+                    structural_type
+                        .nominal_cleanup
+                        .as_ref()
+                        .is_some_and(|cleanup| {
+                            cleanup.cleanup_machine == Some(machine.id)
+                                || cleanup.authorized_consumers.contains(&machine.id)
+                        })
                 })
             {
                 return false;
             }
-            let mut matched = false;
+            let mut matched_provider = false;
             for provider in &module.interfaces.provider_candidates {
                 if provider.candidate == machine.id {
-                    if provider.boundary != public {
+                    if provider.boundary != public_requirement {
                         return false;
                     }
-                    matched = true;
+                    matched_provider = true;
                 }
             }
-            if !matched {
+            if !matched_provider {
                 return false;
             }
         }
     }
-    saw_literal
+    saw_nonzero_exit_literal
 }
 
 #[cfg(test)]
@@ -1535,16 +1538,16 @@ mod tests {
     #[test]
     fn zero_exit_status_includes_truncated_values() {
         use terminal_psi::OperationKind;
-        let excludes_zero = |code| {
+        let excludes_zero = |exit_code| {
             super::literal_excludes_zero_status(&OperationKind::IntegerConstant {
-                value: semantic_vocabulary::IntegerValue::Signed(code),
+                value: semantic_vocabulary::IntegerValue::Signed(exit_code),
             })
         };
-        for code in [0, 256, -256] {
-            assert!(!excludes_zero(code));
+        for exit_code in [0, 256, -256] {
+            assert!(!excludes_zero(exit_code));
         }
-        for code in [1, -1, 257] {
-            assert!(excludes_zero(code));
+        for exit_code in [1, -1, 257] {
+            assert!(excludes_zero(exit_code));
         }
     }
 

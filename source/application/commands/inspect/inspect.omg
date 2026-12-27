@@ -238,11 +238,11 @@ machine open_and_write_output_file(
         |fs|::OpenResult::Error { kind as _ } -> FileCreateOutcome::OpenFailed,
         |fs|::OpenResult::Ok { file } -> {
             let written: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(file, data);
-            let closed_res: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+            let close_result: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
             transition written.status == |custody|::HOST_OK {
                 false -> FileCreateOutcome::WriteFailed,
                 true ->
-                    match closed_res {
+                    match close_result {
                         |fs|::UnitResult::Ok -> FileCreateOutcome::Ok,
                         |fs|::UnitResult::Error { kind as _ } -> FileCreateOutcome::CloseFailed
                     }
@@ -285,8 +285,8 @@ machine profile_status_message(
 machine handle_profile_action(
     artifact: @[u8],
     ids: @[|prefix|::IdentitySlot],
-    sem_start: u64,
-    sem_len: u64,
+    semantic_section_offset: u64,
+    semantic_section_byte_count: u64,
     summary: @|mi|::ModuleSummary,
     has_max_bytes: bool8,
     max_bytes: u64,
@@ -300,7 +300,7 @@ machine handle_profile_action(
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires sem_start <= artifact.length, sem_len <= artifact.length - sem_start {
+    requires semantic_section_offset <= artifact.length, semantic_section_byte_count <= artifact.length - semantic_section_offset {
     match profile {
         ProfileRequest::None -> true,
         ProfileRequest::Emit { arg_index } -> {
@@ -314,7 +314,7 @@ machine handle_profile_action(
                         },
                         true -> {
                             let outcome: |mobs|::ObservationProfileResult = |mobs|::derive_and_encode_observation_profile(
-                                @artifact[sem_start..sem_start + sem_len],
+                                @artifact[semantic_section_offset..semantic_section_offset + semantic_section_byte_count],
                                 ids,
                                 summary,
                                 @scratch.tables,
@@ -379,7 +379,7 @@ machine handle_profile_action(
                                         },
                                         true -> {
                                             let status: u8 = |mobs|::verify_module_observation_profile(
-                                                @artifact[sem_start..sem_start + sem_len],
+                                                @artifact[semantic_section_offset..semantic_section_offset + semantic_section_byte_count],
                                                 ids,
                                                 summary,
                                                 @scratch.tables,
@@ -592,16 +592,16 @@ machine inspect_bytes_with_catalog(
             native_layouts
         ) {
         |mi|::ModuleInspection::Module { summary } -> {
-            let sem_start: u64 = summary.sections.semantic_start;
-            let sem_len: u64 = summary.sections.semantic_len;
+            let semantic_section_offset: u64 = summary.sections.semantic_start;
+            let semantic_section_byte_count: u64 = summary.sections.semantic_len;
             transition |diag_policy|::validate_semantic_section_bounds(
                     summary.matched_seal_count,
                     summary.seal_count,
-                    sem_start,
-                    sem_len,
+                    semantic_section_offset,
+                    semantic_section_byte_count,
                     length,
                     artifact.length
-                ) && sem_start <= artifact.length && sem_len <= artifact.length - sem_start {
+                ) && semantic_section_offset <= artifact.length && semantic_section_byte_count <= artifact.length - semantic_section_offset {
                 false -> {
                     |err|::ErrorConsole::write_line("cannot inspect Psi artifact: unmatched proof obligation seal or malformed semantic section");
                     false
@@ -610,8 +610,8 @@ machine inspect_bytes_with_catalog(
                     let profile_ok: bool8 = blocks? handle_profile_action(
                         artifact,
                         ids,
-                        sem_start,
-                        sem_len,
+                        semantic_section_offset,
+                        semantic_section_byte_count,
                         @summary,
                         has_max_bytes,
                         max_bytes,
@@ -626,7 +626,7 @@ machine inspect_bytes_with_catalog(
                         false -> false,
                         true -> {
                             let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary_selected(
-                                @artifact[sem_start..sem_start + sem_len],
+                                @artifact[semantic_section_offset..semantic_section_offset + semantic_section_byte_count],
                                 ids,
                                 @summary,
                                 @scratch.tables,

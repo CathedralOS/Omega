@@ -28,19 +28,19 @@ public machine test_failure_ordinal_follows_the_last_failing_registration()
     satisfies GroupCountsTests::run
     crashes? Trap {
     let empty: |counts|::Group = |counts|::Group { .. };
-    let left: |counts|::Group = |counts|::record(empty, 11, false);
-    let right: |counts|::Group = |counts|::record(empty, 12, false);
-    let count: |counts|::Group = |counts|::record(right, 13, false);
-    let depth: |counts|::Group = |counts|::record(count, 14, true);
-    let first: |counts|::Totals = |counts|::completed(|counts|::Totals { .. }, 0, left);
-    let second: |counts|::Totals = |counts|::completed(first, 1, depth);
-    let skipped: |counts|::Totals = |counts|::skip(second);
-    let passed: |counts|::Totals = |counts|::completed(skipped, 3, |counts|::record(empty, 15, true));
+    let single_failure_group: |counts|::Group = |counts|::record(empty, 11, false);
+    let first_failure: |counts|::Group = |counts|::record(empty, 12, false);
+    let consecutive_failures: |counts|::Group = |counts|::record(first_failure, 13, false);
+    let mixed_group: |counts|::Group = |counts|::record(consecutive_failures, 14, true);
+    let totals_after_single_failure: |counts|::Totals = |counts|::completed(|counts|::Totals { .. }, 0, single_failure_group);
+    let totals_after_mixed_group: |counts|::Totals = |counts|::completed(totals_after_single_failure, 1, mixed_group);
+    let totals_after_skip: |counts|::Totals = |counts|::skip(totals_after_mixed_group);
+    let final_totals: |counts|::Totals = |counts|::completed(totals_after_skip, 3, |counts|::record(empty, 15, true));
     transition {
-        first.failed != 1 || first.last_failed_group != 0 || first.last_failed_symbol != 11 -> {
+        totals_after_single_failure.failed != 1 || totals_after_single_failure.last_failed_group != 0 || totals_after_single_failure.last_failed_symbol != 11 -> {
             crash Trap;
         },
-        passed.executed != 5 || passed.failed != 3 || passed.last_failed_group != 1 || passed.last_failed_symbol != 13 -> {
+        final_totals.executed != 5 || final_totals.failed != 3 || final_totals.last_failed_group != 1 || final_totals.last_failed_symbol != 13 -> {
             crash Trap;
         },
         _ -> {}

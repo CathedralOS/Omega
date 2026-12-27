@@ -141,15 +141,15 @@ or a usage error. The [dispatcher](application.omg) passes the request directly
 to [run](commands/rewrite/rewrite.omg), which also owns the rewrite usage text.
 
 Follow `execute_rewrite_in_workspace` to see target and input selection.
-`analyze_and_apply_checked_rewrite` passes the checked program and source
-to [analysis](commands/rewrite/analysis/analysis.omg). For a clause edit, the
+`plan_rewrite` calls `plan_growing`, which passes the checked program and source
+to [analysis](../subsystems/compiler/facade/rewrite.omg). For a clause edit, the
 name span must match a private root machine with an ordinary body and no
 conformance contract. The planner scans once, computes machine effects
 and plans deletions against those same tokens.
 The command rechecks only a complete plan. With `--check`, it reports the
 edits and leaves files alone.
 For a write, [commit_file_edit](commands/rewrite/commit.omg) checks for a
-pending recovery journal. [Staging](commands/rewrite/stage.omg) writes a
+pending recovery journal. [Staging](staged_file.omg) writes a
 new sibling with the original permissions, syncs it and closes it. The
 commit step compares the current regular file to the planned bytes through
 EOF before renaming the sibling over the original.
@@ -179,7 +179,7 @@ checks the selected slot. The [installed publication facade](../subsystems/compi
 registers native imports from the published names and parameter kinds.
 Both default and Build-selected entries go through `finish_staged_application`.
 It publishes the installed policy with the program. Saving retains that
-exact byte prefix and its manifest. For image output, `decode_and_emit`
+exact byte prefix and its manifest. For image output, `decode_and_emit_with_grow`
 uses the checked producer identity or verifies the host-authorized
 digest on load. Both paths decode into the same `ScalarProgram` and pass
 its rows to [`compile_program`](../subsystems/compiler/facade/publication/native_image.omg).

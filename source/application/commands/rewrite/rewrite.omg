@@ -94,14 +94,14 @@ machine print_planned_edits_loop(
         true -> {},
         false -> {
             let row: |rw_plan|::PlannedEditRow = edits[edit_index];
-            mutable num_buf: [u8; 24];
+            mutable decimal_buffer: [u8; 24];
             |console|::Console::write(path);
             |console|::Console::write(":");
-            let line_len: u64 = |src|::append_u64_decimal(@mutable num_buf[..], 0u64, row.line);
-            |console|::Console::write(@num_buf[..line_len]);
+            let line_digit_count: u64 = |src|::append_u64_decimal(@mutable decimal_buffer[..], 0u64, row.line);
+            |console|::Console::write(@decimal_buffer[..line_digit_count]);
             |console|::Console::write(":");
-            let col_len: u64 = |src|::append_u64_decimal(@mutable num_buf[..], 0u64, row.column);
-            |console|::Console::write(@num_buf[..col_len]);
+            let column_digit_count: u64 = |src|::append_u64_decimal(@mutable decimal_buffer[..], 0u64, row.column);
+            |console|::Console::write(@decimal_buffer[..column_digit_count]);
             |console|::Console::write(": ");
             match |rw_rules|::rewrite_rule_is_valid(row.rule) {
                 true -> {

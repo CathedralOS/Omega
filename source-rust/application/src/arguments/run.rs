@@ -134,7 +134,7 @@ pub(super) fn parse_arguments(
     };
     let saved = main_path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"));
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("psi"));
     if saved && profile_name.is_some() {
         return Err("--profile requires a source Build".into());
     }

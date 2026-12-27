@@ -19,20 +19,21 @@ pub(super) fn retain(product: &RunProduct, directory: &Path) -> Result<(), RunEr
     // in a fixed 66-byte layout (2-byte LE vocabulary marker + 32-byte semantic
     // fingerprint + 32-byte manifest identity); consumers must still re-derive
     // both from `program.oterm`.
-    let semantic = program.artifact.view().identity();
-    let mut identity = [0u8; 66];
-    identity[..2].copy_from_slice(&semantic.vocabulary_marker.get().to_le_bytes());
-    identity[2..34].copy_from_slice(semantic.program_fingerprint.as_bytes());
-    identity[34..].copy_from_slice(program.artifact.manifest().identity().as_bytes());
-    std::fs::write(directory.join("psi.identity"), identity).map_err(RunError::ReferenceOutput)?;
+    let semantic_identity = program.artifact.view().identity();
+    let mut identity_bytes = [0u8; 66];
+    identity_bytes[..2].copy_from_slice(&semantic_identity.vocabulary_marker.get().to_le_bytes());
+    identity_bytes[2..34].copy_from_slice(semantic_identity.program_fingerprint.as_bytes());
+    identity_bytes[34..].copy_from_slice(program.artifact.manifest().identity().as_bytes());
+    std::fs::write(directory.join("psi.identity"), identity_bytes)
+        .map_err(RunError::ReferenceOutput)?;
     // A saved launch can use a separately reviewed receiver installation.
     // Record the consumed pin with this exact image for offline comparison.
     // Nothing in the compiler accepts this record as installation authority.
-    if let Some(pin) = product.receiver_lock {
-        let mut receiver = [0u8; 98];
-        receiver[..66].copy_from_slice(&identity);
-        receiver[66..].copy_from_slice(&pin);
-        std::fs::write(directory.join("psi.receiver"), receiver)
+    if let Some(receiver_lock) = product.receiver_lock {
+        let mut receiver_bytes = [0u8; 98];
+        receiver_bytes[..66].copy_from_slice(&identity_bytes);
+        receiver_bytes[66..].copy_from_slice(&receiver_lock);
+        std::fs::write(directory.join("psi.receiver"), receiver_bytes)
             .map_err(RunError::ReferenceOutput)?;
     }
     std::fs::write(directory.join("psi.vm"), control).map_err(RunError::ReferenceOutput)?;

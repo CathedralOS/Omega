@@ -82,15 +82,15 @@ public machine format_cli_version_line(
     host_profile: u8,
     out: @mutable [u8]
 ) -> VersionWriteResult {
-    let step_1: VersionWriteResult = append_literal(out, 0u64, "omega ");
-    let step_2: VersionWriteResult = append_if_ok(out, step_1, compiler_version());
-    let step_3: VersionWriteResult = append_if_ok(out, step_2, " (");
-    let step_4: VersionWriteResult = append_if_ok(out, step_3, compiler_commit());
-    let step_5: VersionWriteResult = append_if_ok(out, step_4, "; ");
-    let step_6: VersionWriteResult = append_if_ok(out, step_5, version_host_label(host_profile));
-    let step_7: VersionWriteResult = append_if_ok(out, step_6, ")");
-    match step_7.ok {
-        true -> step_7,
+    let after_program_name: VersionWriteResult = append_literal(out, 0u64, "omega ");
+    let after_version: VersionWriteResult = append_if_ok(out, after_program_name, compiler_version());
+    let after_open_parenthesis: VersionWriteResult = append_if_ok(out, after_version, " (");
+    let after_commit: VersionWriteResult = append_if_ok(out, after_open_parenthesis, compiler_commit());
+    let after_separator: VersionWriteResult = append_if_ok(out, after_commit, "; ");
+    let after_host_label: VersionWriteResult = append_if_ok(out, after_separator, version_host_label(host_profile));
+    let complete_line: VersionWriteResult = append_if_ok(out, after_host_label, ")");
+    match complete_line.ok {
+        true -> complete_line,
         false -> VersionWriteResult { ok: false, len: 0u64 }
     }
 }

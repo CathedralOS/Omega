@@ -515,26 +515,27 @@ machine find_retained_discovered(
         true -> limit,
         false -> {
             let candidate: |custody|::SourceFile = work.inputs.files[index];
-            let p: |custody|::TextSpan = candidate.path;
-            let s: |custody|::TextSpan = candidate.source;
+            let candidate_path: |custody|::TextSpan = candidate.path;
+            let candidate_source: |custody|::TextSpan = candidate.source;
             transition {
                 candidate.origin != |custody|::SOURCE_ORIGIN_USER || candidate.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || candidate.resolution_stratum != |custody|::STRATUM_BASE ->
                     find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, index + 1u64, limit),
                 candidate.source_id.index != index || !candidate.has_package_identity || !|provenance|::package_key_eq(candidate.package_identity, directory.owner) ->
                     find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, index + 1u64, limit),
-                p.len != target_path.length || p.start > work_pool.length || p.len > work_pool.length - p.start ->
+                candidate_path.len != target_path.length || candidate_path.start > work_pool.length || candidate_path.len > work_pool.length - candidate_path.start ->
                     find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, index + 1u64, limit),
-                s.start > work_pool.length || s.len > work_pool.length - s.start ->
+                candidate_source.start > work_pool.length || candidate_source.len > work_pool.length - candidate_source.start ->
                     find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, index + 1u64, limit),
-                !|views|::view_bytes_equal(work_pool, |views|::FieldSpan { offset: p.start, length: p.len }, target_path) ->
+                !|views|::view_bytes_equal(work_pool, |views|::FieldSpan { offset: candidate_path.start, length: candidate_path.len }, target_path) ->
                     find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, index + 1u64, limit),
                 _ ->
                     match |members|::file(directory_bytes, directory_files, target_path) {
                         |members|::FileLookup::Found { file } ->
-                            match file.body <= file.limit && file.limit <= directory_bytes.length && (file.limit - file.body) == s.len && |views|::view_bytes_equal(
+                            match file.body <= file.limit && file.limit <= directory_bytes.length && (file.limit - file.body) == candidate_source.len
+                                    && |views|::view_bytes_equal(
                                     directory_bytes,
-                                    |views|::FieldSpan { offset: file.body, length: s.len },
-                                    @work_pool[s.start..s.start + s.len]
+                                    |views|::FieldSpan { offset: file.body, length: candidate_source.len },
+                                    @work_pool[candidate_source.start..candidate_source.start + candidate_source.len]
                                 ) {
                                 true -> index,
                                 false -> limit

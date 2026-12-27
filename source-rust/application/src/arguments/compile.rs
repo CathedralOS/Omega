@@ -58,7 +58,7 @@ pub(super) fn parse_source(
 ) -> Result<Option<CompileArguments>, String> {
     let mut profile_name = None;
     let mut build_arguments = Vec::new();
-    let mut build_dir = None;
+    let mut build_directory = None;
     let mut build_inputs = Vec::new();
     let mut build_directories = Default::default();
     let mut grants = super::build_grants::Arguments::default();
@@ -116,7 +116,7 @@ pub(super) fn parse_source(
                     let path = PathBuf::from(super::take_value(arguments, "--emit-psi")?);
                     if !path
                         .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("psi"))
                     {
                         return Err("--emit-psi requires a .psi output file".into());
                     }
@@ -148,7 +148,7 @@ pub(super) fn parse_source(
                 })?;
             }
             Some("--build-dir") => {
-                super::set_once(&mut build_dir, "--build-dir", || {
+                super::set_once(&mut build_directory, "--build-dir", || {
                     option_value(arguments)
                         .map(PathBuf::from)
                         .ok_or_else(|| "--build-dir requires a directory".into())
@@ -216,7 +216,7 @@ pub(super) fn parse_source(
     };
     let saved = root_path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"));
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("psi"));
     if (run_tests || compare_tests) && (check_only || emit_psi.is_some() || saved) {
         let flag = if compare_tests {
             "--compare-tests"
@@ -270,7 +270,7 @@ pub(super) fn parse_source(
     if emit_psi.is_some() && check_only {
         return Err("--emit-psi requests a portable product and cannot take --check".into());
     }
-    if emit_psi.is_some() && build_dir.is_some() {
+    if emit_psi.is_some() && build_directory.is_some() {
         return Err(
             "--emit-psi saves one file for one source compilation; supply the output path directly"
                 .into(),
@@ -289,7 +289,7 @@ pub(super) fn parse_source(
         trusted_artifact,
         max_psi_input_bytes,
         max_psi_output_bytes,
-        build_dir,
+        build_dir: build_directory,
         build_inputs,
         build_directories,
         check_only,

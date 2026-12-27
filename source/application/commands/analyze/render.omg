@@ -664,7 +664,7 @@ public machine render_report(
             mutable omitted: bool8 = false;
             match report.config.padding && total <= findings.length && total <= 1048576u64 && start <= total {
                 true -> {
-                    let second_value: RuleSectionResult = render_rule_section(
+                    let padding_section: RuleSectionResult = render_rule_section(
                         out_buf,
                         @mutable st,
                         pool,
@@ -678,14 +678,14 @@ public machine render_report(
                         start,
                         view_kind
                     );
-                    start = second_value.next_start;
-                    omitted = omitted || second_value.omitted;
+                    start = padding_section.next_start;
+                    omitted = omitted || padding_section.omitted;
                 },
                 false -> {}
             };
             match report.config.sparse && total <= findings.length && total <= 1048576u64 && start <= total {
                 true -> {
-                    let r2: RuleSectionResult = render_rule_section(
+                    let sparse_access_section: RuleSectionResult = render_rule_section(
                         out_buf,
                         @mutable st,
                         pool,
@@ -699,14 +699,14 @@ public machine render_report(
                         start,
                         view_kind
                     );
-                    start = r2.next_start;
-                    omitted = omitted || r2.omitted;
+                    start = sparse_access_section.next_start;
+                    omitted = omitted || sparse_access_section.omitted;
                 },
                 false -> {}
             };
             match report.config.allocations && total <= findings.length && total <= 1048576u64 && start <= total {
                 true -> {
-                    let r3: RuleSectionResult = render_rule_section(
+                    let allocation_section: RuleSectionResult = render_rule_section(
                         out_buf,
                         @mutable st,
                         pool,
@@ -720,8 +720,8 @@ public machine render_report(
                         start,
                         view_kind
                     );
-                    start = r3.next_start;
-                    omitted = omitted || r3.omitted;
+                    start = allocation_section.next_start;
+                    omitted = omitted || allocation_section.omitted;
                 },
                 false -> {}
             };

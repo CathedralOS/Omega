@@ -1632,18 +1632,18 @@ public machine native_refusal_preserves_stage_code_and_site()
     require_ok(|application|::native_outcome(complete, 0, 0, complete.program_fingerprint, 1) in |application|::Outcome::Ready);
     require_ok(|application|::native_outcome(complete, 0, 1, complete.program_fingerprint, 1) in |application|::Outcome::IdentityMismatch);
 
-    let p2: u8 = |target_profile_mod|::PROFILE_WASM32_WASI_P2;
+    let wasi_preview_two_profile: u8 = |target_profile_mod|::PROFILE_WASM32_WASI_P2;
     mutable component: |native|::Emission = |native|::Emission {
         admitted: true,
-        target_profile: p2,
+        target_profile: wasi_preview_two_profile,
         image_byte_length: 256,
         ..
     };
-    require_ok(|application|::native_outcome(component, p2, 0, complete.program_fingerprint, 256) in |application|::Outcome::EmissionFailed);
+    require_ok(|application|::native_outcome(component, wasi_preview_two_profile, 0, complete.program_fingerprint, 256) in |application|::Outcome::EmissionFailed);
     component.wit_byte_length = 256;
-    require_ok(|application|::native_outcome(component, p2, 0, complete.program_fingerprint, 256) in |application|::Outcome::EmissionFailed);
+    require_ok(|application|::native_outcome(component, wasi_preview_two_profile, 0, complete.program_fingerprint, 256) in |application|::Outcome::EmissionFailed);
     component.wit_byte_length = 93;
-    match |application|::native_outcome(component, p2, 0, complete.program_fingerprint, 256) {
+    match |application|::native_outcome(component, wasi_preview_two_profile, 0, complete.program_fingerprint, 256) {
         |application|::Outcome::Ready { length, wit_length, entry_machine_id as _ } -> require_ok(length == 256 && wit_length == 93),
         _ -> require_ok(false)
     };

@@ -674,10 +674,10 @@ public machine align_up_16(
     requires bytes > 0u64, bytes <= 1073741824u64
     ensures result >= bytes, result > 0u64, result <= 1073741840u64, embed(result) % 16 == 0
     reaches none {
-    let q: u64 = (bytes + 15u64) / 16u64;
-    let out: u64 = q * 16u64;
-    match out >= bytes {
-        true -> out,
+    let aligned_block_count: u64 = (bytes + 15u64) / 16u64;
+    let aligned_byte_count: u64 = aligned_block_count * 16u64;
+    match aligned_byte_count >= bytes {
+        true -> aligned_byte_count,
         false -> 1073741840u64
     }
 }
@@ -1059,9 +1059,9 @@ public machine alloc_hetero8<A, B, C, D, E, F, G, H>(
                     PageHetero8Outcome::<A, B, C, D, E, F, G, H>::Failed
                 },
                 false -> {
-                    let { base, length, region as raw_r, ticket } = move mapping;
-                    let z: ZeroedExtent = ZeroedExtent { base: base, length: length, region: move raw_r };
-                    let parts: ZeroedExtentParts = split_zeroed_extent(move z, total_bytes);
+                    let { base, length, region as backing_region, ticket } = move mapping;
+                    let zeroed_extent: ZeroedExtent = ZeroedExtent { base: base, length: length, region: move backing_region };
+                    let parts: ZeroedExtentParts = split_zeroed_extent(move zeroed_extent, total_bytes);
                     let { taken, rest } = move parts;
                     let tree: Chunk8<A, B, C, D, E, F, G, H> = split_chunk8::<A, B, C, D, E, F, G, H>(
                         move taken,

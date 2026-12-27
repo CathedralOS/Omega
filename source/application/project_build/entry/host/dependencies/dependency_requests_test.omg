@@ -186,9 +186,9 @@ public machine test_bundled_and_path_requests_retain_evaluated_bytes(
     );
     |fixtures|::set_byte(@mutable buffers.vm, 0, 0u8);
     check(second.identity != 0 && second.identity != first.identity);
-    let d1: |adapter|::Dependency = dep_at(@buffers.session_buffers.host_bufs, 1);
+    let second_dependency: |adapter|::Dependency = dep_at(@buffers.session_buffers.host_bufs, 1);
     let txt1: @[u8] = |adapter|::text_slice(@buffers.session_buffers.host_bufs);
-    check(host.registrations.count == 2 && d1.alias.offset == 6 && d1.locator.offset == 9);
+    check(host.registrations.count == 2 && second_dependency.alias.offset == 6 && second_dependency.locator.offset == 9);
     check(host.used == 10 && txt1.length >= 10u64 && txt1[6] == 112 && txt1[9] == 46 && txt1[0] == 115);
 }
 

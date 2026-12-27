@@ -1844,47 +1844,47 @@ machine run_analysis_with_borrowed_views(
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
-    let g0: @mutable AnalyzeGroupLayout = @mutable extra.layout;
-    let g1: @mutable AnalyzeGroupGraph = @mutable extra.graph;
-    let g2: @mutable AnalyzeGroupRuleA = @mutable extra.rule_a;
-    let g3: @mutable AnalyzeGroupRuleB = @mutable extra.rule_b;
-    let v_type_shapes: @mutable [|geometry|::Shape] = |db|::as_mut_slice::<|geometry|::Shape>(@mutable g0.p0.type_shapes);
-    let v_declarations: @mutable [|layout|::RecordDeclSpec] = |db|::as_mut_slice::<|layout|::RecordDeclSpec>(@mutable g0.p0.declarations);
-    let v_field_specs: @mutable [|layout|::FieldSpec] = |db|::as_mut_slice::<|layout|::FieldSpec>(@mutable g0.p0.field_specs);
-    let v_field_identities: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable g0.p1.field_identities);
-    let v_field_struct_types: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g0.p1.field_struct_types);
-    let v_constraint_nodes: @mutable [|constraints|::ConstraintNode] = |db|::as_mut_slice::<|constraints|::ConstraintNode>(@mutable g0.p1.constraint_nodes);
-    let v_constraint_field_refs: @mutable [|constraints|::ConstraintFieldRef] = |db|::as_mut_slice::<|constraints|::ConstraintFieldRef>(@mutable g0.p2.constraint_field_refs);
-    let v_records_scratch: @mutable [|layout|::MeasuredRecord] = |db|::as_mut_slice::<|layout|::MeasuredRecord>(@mutable g0.p2.records_scratch);
-    let v_placements_scratch: @mutable [|ordering|::Placement] = |db|::as_mut_slice::<|ordering|::Placement>(@mutable g0.p2.placements_scratch);
-    let v_visited_scratch: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable g1.p0.visited_scratch);
-    let v_external_roots: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p0.external_roots);
-    let v_entry_bodies: @mutable [|sa|::EntryJumpBody] = |db|::as_mut_slice::<|sa|::EntryJumpBody>(@mutable g1.p0.entry_bodies);
-    let v_machine_names: @mutable [|model|::TextSlice] = |db|::as_mut_slice::<|model|::TextSlice>(@mutable g1.p0.machine_names);
-    let v_blk_ids: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p1.blk_ids);
-    let v_blk_offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p1.blk_offsets);
-    let v_blk_ops_starts: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p1.blk_ops_starts);
-    let v_blk_op_counts: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p2.blk_op_counts);
-    let v_blk_term_offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p2.blk_term_offsets);
-    let v_blk_param_offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p2.blk_param_offsets);
-    let v_blk_param_ids: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g2.p0.blk_param_ids);
-    let v_place_ids: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g2.p0.place_ids);
-    let v_place_types: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g2.p0.place_types);
-    let v_edge_offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g2.p1.edge_offsets);
-    let v_edge_targets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g2.p1.edge_targets);
-    let v_acc_seen: @mutable [|ind_rule|::SeenPair] = |db|::as_mut_slice::<|ind_rule|::SeenPair>(@mutable g2.p1.acc_seen);
-    let v_claims: @mutable [|alloc_rule|::ActivationClaim] = |db|::as_mut_slice::<|alloc_rule|::ActivationClaim>(@mutable g2.p2.claims);
-    let v_site_literals: @mutable [|alloc_vis|::ScalarLiteral] = |db|::as_mut_slice::<|alloc_vis|::ScalarLiteral>(@mutable g2.p2.site_literals);
-    let v_findings: @mutable [|model|::Finding] = |db|::as_mut_slice::<|model|::Finding>(@mutable g2.p2.findings);
-    let v_acc_blocks: @mutable [|access_rule|::CycleAccessBlock] = |db|::as_mut_slice::<|access_rule|::CycleAccessBlock>(@mutable g3.p0.acc_blocks);
-    let v_acc_ops: @mutable [|access_rule|::CycleAccessOp] = |db|::as_mut_slice::<|access_rule|::CycleAccessOp>(@mutable g3.p0.acc_ops);
-    let v_acc_segs: @mutable [|access_rule|::PathSegment] = |db|::as_mut_slice::<|access_rule|::PathSegment>(@mutable g3.p0.acc_segs);
-    let v_acc_scalar_ops: @mutable [|ind_rule|::CycleScalarOp] = |db|::as_mut_slice::<|ind_rule|::CycleScalarOp>(@mutable g3.p1.acc_scalar_ops);
-    let v_acc_param_fwds: @mutable [|ind_rule|::CycleParamForward] = |db|::as_mut_slice::<|ind_rule|::CycleParamForward>(@mutable g3.p1.acc_param_fwds);
-    let v_acc_direct: @mutable [|access_rule|::DirectAccess] = |db|::as_mut_slice::<|access_rule|::DirectAccess>(@mutable g3.p1.acc_direct);
-    let v_acc_units: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g3.p2.acc_units);
-    let v_acc_transfers: @mutable [|ind_rule|::TransferEdge] = |db|::as_mut_slice::<|ind_rule|::TransferEdge>(@mutable g3.p2.acc_transfers);
-    let v_acc_pending: @mutable [|ind_rule|::PendingStep] = |db|::as_mut_slice::<|ind_rule|::PendingStep>(@mutable g3.p2.acc_pending);
+    let layout_pools: @mutable AnalyzeGroupLayout = @mutable extra.layout;
+    let graph_pools: @mutable AnalyzeGroupGraph = @mutable extra.graph;
+    let place_and_claim_pools: @mutable AnalyzeGroupRuleA = @mutable extra.rule_a;
+    let cycle_access_pools: @mutable AnalyzeGroupRuleB = @mutable extra.rule_b;
+    let v_type_shapes: @mutable [|geometry|::Shape] = |db|::as_mut_slice::<|geometry|::Shape>(@mutable layout_pools.p0.type_shapes);
+    let v_declarations: @mutable [|layout|::RecordDeclSpec] = |db|::as_mut_slice::<|layout|::RecordDeclSpec>(@mutable layout_pools.p0.declarations);
+    let v_field_specs: @mutable [|layout|::FieldSpec] = |db|::as_mut_slice::<|layout|::FieldSpec>(@mutable layout_pools.p0.field_specs);
+    let v_field_identities: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable layout_pools.p1.field_identities);
+    let v_field_struct_types: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable layout_pools.p1.field_struct_types);
+    let v_constraint_nodes: @mutable [|constraints|::ConstraintNode] = |db|::as_mut_slice::<|constraints|::ConstraintNode>(@mutable layout_pools.p1.constraint_nodes);
+    let v_constraint_field_refs: @mutable [|constraints|::ConstraintFieldRef] = |db|::as_mut_slice::<|constraints|::ConstraintFieldRef>(@mutable layout_pools.p2.constraint_field_refs);
+    let v_records_scratch: @mutable [|layout|::MeasuredRecord] = |db|::as_mut_slice::<|layout|::MeasuredRecord>(@mutable layout_pools.p2.records_scratch);
+    let v_placements_scratch: @mutable [|ordering|::Placement] = |db|::as_mut_slice::<|ordering|::Placement>(@mutable layout_pools.p2.placements_scratch);
+    let v_visited_scratch: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable graph_pools.p0.visited_scratch);
+    let v_external_roots: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable graph_pools.p0.external_roots);
+    let v_entry_bodies: @mutable [|sa|::EntryJumpBody] = |db|::as_mut_slice::<|sa|::EntryJumpBody>(@mutable graph_pools.p0.entry_bodies);
+    let v_machine_names: @mutable [|model|::TextSlice] = |db|::as_mut_slice::<|model|::TextSlice>(@mutable graph_pools.p0.machine_names);
+    let v_blk_ids: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable graph_pools.p1.blk_ids);
+    let v_blk_offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable graph_pools.p1.blk_offsets);
+    let v_blk_ops_starts: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable graph_pools.p1.blk_ops_starts);
+    let v_blk_op_counts: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable graph_pools.p2.blk_op_counts);
+    let v_blk_term_offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable graph_pools.p2.blk_term_offsets);
+    let v_blk_param_offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable graph_pools.p2.blk_param_offsets);
+    let v_blk_param_ids: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable place_and_claim_pools.p0.blk_param_ids);
+    let v_place_ids: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable place_and_claim_pools.p0.place_ids);
+    let v_place_types: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable place_and_claim_pools.p0.place_types);
+    let v_edge_offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable place_and_claim_pools.p1.edge_offsets);
+    let v_edge_targets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable place_and_claim_pools.p1.edge_targets);
+    let v_acc_seen: @mutable [|ind_rule|::SeenPair] = |db|::as_mut_slice::<|ind_rule|::SeenPair>(@mutable place_and_claim_pools.p1.acc_seen);
+    let v_claims: @mutable [|alloc_rule|::ActivationClaim] = |db|::as_mut_slice::<|alloc_rule|::ActivationClaim>(@mutable place_and_claim_pools.p2.claims);
+    let v_site_literals: @mutable [|alloc_vis|::ScalarLiteral] = |db|::as_mut_slice::<|alloc_vis|::ScalarLiteral>(@mutable place_and_claim_pools.p2.site_literals);
+    let v_findings: @mutable [|model|::Finding] = |db|::as_mut_slice::<|model|::Finding>(@mutable place_and_claim_pools.p2.findings);
+    let v_acc_blocks: @mutable [|access_rule|::CycleAccessBlock] = |db|::as_mut_slice::<|access_rule|::CycleAccessBlock>(@mutable cycle_access_pools.p0.acc_blocks);
+    let v_acc_ops: @mutable [|access_rule|::CycleAccessOp] = |db|::as_mut_slice::<|access_rule|::CycleAccessOp>(@mutable cycle_access_pools.p0.acc_ops);
+    let v_acc_segs: @mutable [|access_rule|::PathSegment] = |db|::as_mut_slice::<|access_rule|::PathSegment>(@mutable cycle_access_pools.p0.acc_segs);
+    let v_acc_scalar_ops: @mutable [|ind_rule|::CycleScalarOp] = |db|::as_mut_slice::<|ind_rule|::CycleScalarOp>(@mutable cycle_access_pools.p1.acc_scalar_ops);
+    let v_acc_param_fwds: @mutable [|ind_rule|::CycleParamForward] = |db|::as_mut_slice::<|ind_rule|::CycleParamForward>(@mutable cycle_access_pools.p1.acc_param_fwds);
+    let v_acc_direct: @mutable [|access_rule|::DirectAccess] = |db|::as_mut_slice::<|access_rule|::DirectAccess>(@mutable cycle_access_pools.p1.acc_direct);
+    let v_acc_units: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable cycle_access_pools.p2.acc_units);
+    let v_acc_transfers: @mutable [|ind_rule|::TransferEdge] = |db|::as_mut_slice::<|ind_rule|::TransferEdge>(@mutable cycle_access_pools.p2.acc_transfers);
+    let v_acc_pending: @mutable [|ind_rule|::PendingStep] = |db|::as_mut_slice::<|ind_rule|::PendingStep>(@mutable cycle_access_pools.p2.acc_pending);
     let gc: @mutable AnalyzeCycleGroup = @mutable extra.cycle;
     let v_cycle_ws: |control_cycles|::Workspace = |control_cycles|::Workspace {
         ranges: |db|::as_mut_slice::<|control_cycles|::IndexRange>(@mutable gc.ranges),
@@ -2460,60 +2460,60 @@ machine read_successor_edge_target(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8]
 ) -> EdgeTargetRead {
-    let eid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    let tid: |wire|::ReadU64Result = match eid.status == |codec|::CODEC_OK {
+    let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let target_block_id: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, semantic),
-        false -> eid
+        false -> edge_id
     };
-    let s1: u8 = match tid.status == |codec|::CODEC_OK {
+    let value_ids_status: u8 = match target_block_id.status == |codec|::CODEC_OK {
         true -> |mbody|::skip_counted_ids(reader, semantic),
-        false -> tid.status
+        false -> target_block_id.status
     };
-    let s2: u8 = match s1 == |codec|::CODEC_OK {
+    let scalar_terms_status: u8 = match value_ids_status == |codec|::CODEC_OK {
         true -> |mbody|::skip_scalar_terms(reader, semantic),
-        false -> s1
+        false -> value_ids_status
     };
-    let s3: u8 = match s2 == |codec|::CODEC_OK {
+    let proof_terms_status: u8 = match scalar_terms_status == |codec|::CODEC_OK {
         true -> |mbody|::skip_proof_terms(reader, semantic),
-        false -> s2
+        false -> scalar_terms_status
     };
-    let s4: u8 = match s3 == |codec|::CODEC_OK {
+    let structural_arguments_status: u8 = match proof_terms_status == |codec|::CODEC_OK {
         true -> |mbody|::skip_structural_arguments_pub(reader, semantic),
-        false -> s3
+        false -> proof_terms_status
     };
-    let s5: u8 = match s4 == |codec|::CODEC_OK {
+    let cleanup_status: u8 = match structural_arguments_status == |codec|::CODEC_OK {
         true -> |mbody|::skip_cleanup_actions_pub(reader, semantic),
-        false -> s4
+        false -> structural_arguments_status
     };
-    EdgeTargetRead { status: s5, target_block: tid.value }
+    EdgeTargetRead { status: cleanup_status, target_block: target_block_id.value }
 }
 
 machine read_case_edge_target(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8]
 ) -> EdgeTargetRead {
-    let eid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    let tid: |wire|::ReadU64Result = match eid.status == |codec|::CODEC_OK {
+    let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let target_block_id: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, semantic),
-        false -> |wire|::ReadU64Result { status: eid.status, value: 0u64 }
+        false -> |wire|::ReadU64Result { status: edge_id.status, value: 0u64 }
     };
-    let cid: |wire|::ReadU64Result = match tid.status == |codec|::CODEC_OK {
+    let case_id: |wire|::ReadU64Result = match target_block_id.status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, semantic),
-        false -> |wire|::ReadU64Result { status: tid.status, value: 0u64 }
+        false -> |wire|::ReadU64Result { status: target_block_id.status, value: 0u64 }
     };
-    let s1: u8 = match cid.status == |codec|::CODEC_OK {
+    let field_ids_status: u8 = match case_id.status == |codec|::CODEC_OK {
         true -> |mbody|::skip_counted_ids(reader, semantic),
-        false -> cid.status
+        false -> case_id.status
     };
-    let s2: u8 = match s1 == |codec|::CODEC_OK {
+    let structural_arguments_status: u8 = match field_ids_status == |codec|::CODEC_OK {
         true -> |mbody|::skip_structural_arguments_pub(reader, semantic),
-        false -> s1
+        false -> field_ids_status
     };
-    let s3: u8 = match s2 == |codec|::CODEC_OK {
+    let cleanup_status: u8 = match structural_arguments_status == |codec|::CODEC_OK {
         true -> |mbody|::skip_cleanup_actions_pub(reader, semantic),
-        false -> s2
+        false -> structural_arguments_status
     };
-    EdgeTargetRead { status: s3, target_block: tid.value }
+    EdgeTargetRead { status: cleanup_status, target_block: target_block_id.value }
 }
 
 data TermEdgeResult [copy] {
@@ -2680,22 +2680,22 @@ machine scan_machine_blocks_loop(
                         true -> blk_off,
                         false -> b1_off
                     };
-                    let s0: u8 = |mbody|::skip_value_declarations(reader, semantic);
-                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                    let runtime_scalars_status: u8 = |mbody|::skip_value_declarations(reader, semantic);
+                    let erased_scalars_status: u8 = match runtime_scalars_status == |codec|::CODEC_OK {
                         true -> |mbody|::skip_value_declarations(reader, semantic),
-                        false -> s0
+                        false -> runtime_scalars_status
                     };
-                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                    let proof_formals_status: u8 = match erased_scalars_status == |codec|::CODEC_OK {
                         true -> |mbody|::skip_proof_formals(reader, semantic),
-                        false -> s1
+                        false -> erased_scalars_status
                     };
-                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                    let structural_parameters_status: u8 = match proof_formals_status == |codec|::CODEC_OK {
                         true -> |mbody|::skip_block_structural_params_pub(reader, semantic, is_entry),
-                        false -> s2
+                        false -> proof_formals_status
                     };
-                    let operation_count: |wire|::ReadU64Result = match s3 == |codec|::CODEC_OK {
+                    let operation_count: |wire|::ReadU64Result = match structural_parameters_status == |codec|::CODEC_OK {
                         true -> |wire|::read_bounded_count(reader, semantic, 12u64),
-                        false -> |wire|::ReadU64Result { status: s3, value: 0u64 }
+                        false -> |wire|::ReadU64Result { status: structural_parameters_status, value: 0u64 }
                     };
                     transition operation_count.status != |codec|::CODEC_OK {
                         true -> fail_machine_graph(operation_count.status),
@@ -3442,17 +3442,17 @@ machine skip_path_qual_list_loop(
     transition remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let scnt: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, semantic, 1u64);
-            let s1: u8 = match scnt.status == |codec|::CODEC_OK {
-                true -> skip_qual_path_segments_loop(reader, semantic, scnt.value),
-                false -> scnt.status
+            let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, semantic, 1u64);
+            let path_segments_status: u8 = match segment_count.status == |codec|::CODEC_OK {
+                true -> skip_qual_path_segments_loop(reader, semantic, segment_count.value),
+                false -> segment_count.status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let domain_id_status: u8 = match path_segments_status == |codec|::CODEC_OK {
                 true -> |wire|::read_id(reader, semantic).status,
-                false -> s1
+                false -> path_segments_status
             };
-            match s2 != |codec|::CODEC_OK {
-                true -> s2,
+            match domain_id_status != |codec|::CODEC_OK {
+                true -> domain_id_status,
                 false -> skip_path_qual_list_loop(reader, semantic, remaining - 1u64)
             }
         }
@@ -3503,40 +3503,40 @@ machine read_structural_param_places_loop(
     transition remaining == 0u64 {
         true -> pcount,
         false -> {
-            let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            let position: |wire|::ReadU32Result = match pid.status == |codec|::CODEC_OK {
+            let place_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let position: |wire|::ReadU32Result = match place_id.status == |codec|::CODEC_OK {
                 true -> |wire|::read_u32(reader, semantic),
-                false -> |wire|::ReadU32Result { status: pid.status, value: 0u32 }
+                false -> |wire|::ReadU32Result { status: place_id.status, value: 0u32 }
             };
-            let tid: |wire|::ReadU64Result = match position.status == |codec|::CODEC_OK {
+            let type_id: |wire|::ReadU64Result = match position.status == |codec|::CODEC_OK {
                 true -> |wire|::read_id(reader, semantic),
                 false -> |wire|::ReadU64Result { status: position.status, value: 0u64 }
             };
-            let s1: u8 = match tid.status == |codec|::CODEC_OK {
+            let multiplicity_status: u8 = match type_id.status == |codec|::CODEC_OK {
                 true -> |wire|::read_u8(reader, semantic).status,
-                false -> tid.status
+                false -> type_id.status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let access_status: u8 = match multiplicity_status == |codec|::CODEC_OK {
                 true -> |wire|::read_u8(reader, semantic).status,
-                false -> s1
+                false -> multiplicity_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
+            let qualification_ids_status: u8 = match access_status == |codec|::CODEC_OK {
                 true -> |mbody|::skip_counted_ids(reader, semantic),
-                false -> s2
+                false -> access_status
             };
-            let s4: u8 = match s3 == |codec|::CODEC_OK {
+            let projected_qualifications_status: u8 = match qualification_ids_status == |codec|::CODEC_OK {
                 true -> skip_path_qual_list(reader, semantic),
-                false -> s3
+                false -> qualification_ids_status
             };
-            let s5: u8 = match s4 == |codec|::CODEC_OK {
+            let additional_input_qualifications_status: u8 = match projected_qualifications_status == |codec|::CODEC_OK {
                 true -> skip_path_qual_list(reader, semantic),
-                false -> s4
+                false -> projected_qualifications_status
             };
-            transition s5 != |codec|::CODEC_OK {
+            transition additional_input_qualifications_status != |codec|::CODEC_OK {
                 true -> pcount,
                 false -> {
-                    let next_p: u64 = record_place_type(place_ids, place_types, pcount, pid.value, tid.value);
-                    read_structural_param_places_loop(reader, semantic, remaining - 1u64, place_ids, place_types, next_p)
+                    let updated_place_count: u64 = record_place_type(place_ids, place_types, pcount, place_id.value, type_id.value);
+                    read_structural_param_places_loop(reader, semantic, remaining - 1u64, place_ids, place_types, updated_place_count)
                 }
             }
         }
@@ -3638,34 +3638,41 @@ machine collect_blocks_places_and_params_loop(
         false -> {
             views.blk_param_offsets[bidx] = st.bparam_used;
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: views.blk_offsets[bidx] };
-            let bid: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
-            let next_bp: u64 = match bid.status == |codec|::CODEC_OK {
+            let block_id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+            let updated_parameter_count: u64 = match block_id.status == |codec|::CODEC_OK {
                 true -> {
-                    let pcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 16u64);
-                    match pcnt.status == |codec|::CODEC_OK {
-                        true -> read_block_scalar_param_ids_loop(@mutable reader, semantic, pcnt.value, @mutable views.blk_param_ids[..], st.bparam_used),
+                    let scalar_parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 16u64);
+                    match scalar_parameter_count.status == |codec|::CODEC_OK {
+                        true ->
+                            read_block_scalar_param_ids_loop(
+                                @mutable reader,
+                                semantic,
+                                scalar_parameter_count.value,
+                                @mutable views.blk_param_ids[..],
+                                st.bparam_used
+                            ),
                         false -> st.bparam_used
                     }
                 },
                 false -> st.bparam_used
             };
-            let s1: u8 = match bid.status == |codec|::CODEC_OK {
+            let erased_scalars_status: u8 = match block_id.status == |codec|::CODEC_OK {
                 true -> |mbody|::skip_value_declarations(@mutable reader, semantic),
-                false -> bid.status
+                false -> block_id.status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let proof_formals_status: u8 = match erased_scalars_status == |codec|::CODEC_OK {
                 true -> |mbody|::skip_proof_formals(@mutable reader, semantic),
-                false -> s1
+                false -> erased_scalars_status
             };
-            let second_param: u64 = match s2 == |codec|::CODEC_OK {
+            let places_after_parameters: u64 = match proof_formals_status == |codec|::CODEC_OK {
                 true -> {
-                    let spcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 34u64);
-                    match spcnt.status == |codec|::CODEC_OK {
+                    let structural_parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 34u64);
+                    match structural_parameter_count.status == |codec|::CODEC_OK {
                         true ->
                             read_structural_param_places_loop(
                                 @mutable reader,
                                 semantic,
-                                spcnt.value,
+                                structural_parameter_count.value,
                                 @mutable views.place_ids[..],
                                 @mutable views.place_types[..],
                                 st.pcount
@@ -3676,15 +3683,25 @@ machine collect_blocks_places_and_params_loop(
                 false -> st.pcount
             };
             mutable rop: |wire|::WireReader = |wire|::WireReader { offset: views.blk_ops_starts[bidx] };
-            let p2: u64 = collect_op_result_places_loop(
+            let places_after_operations: u64 = collect_op_result_places_loop(
                 @mutable rop,
                 semantic,
                 views.blk_op_counts[bidx],
                 @mutable views.place_ids[..],
                 @mutable views.place_types[..],
-                second_param
+                places_after_parameters
             );
-            collect_blocks_places_and_params_loop(bidx + 1u64, bcount, semantic, PlaceParamState { pcount: p2, bparam_used: next_bp }, scratch, views)
+            collect_blocks_places_and_params_loop(
+                bidx + 1u64,
+                bcount,
+                semantic,
+                PlaceParamState {
+                    pcount: places_after_operations,
+                    bparam_used: updated_parameter_count
+                },
+                scratch,
+                views
+            )
         }
     }
 }
@@ -3705,7 +3722,7 @@ machine collect_machine_places_and_block_params(
         true -> views.machines[midx],
         false -> |catalog|::MachineEntryRow { .. }
     };
-    let first_param: u64 = match count.contract.result_tag == 2u8 {
+    let places_after_result: u64 = match count.contract.result_tag == 2u8 {
         true ->
             record_place_type(
                 @mutable views.place_ids[..],
@@ -3716,30 +3733,30 @@ machine collect_machine_places_and_block_params(
             ),
         false -> 0u64
     };
-    let second_param: u64 = match count.contract.structural_parameters_start <= semantic.length {
+    let places_after_parameters: u64 = match count.contract.structural_parameters_start <= semantic.length {
         true -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: count.contract.structural_parameters_start };
-            let scnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 1u64);
-            match scnt.status == |codec|::CODEC_OK {
+            let structural_parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 1u64);
+            match structural_parameter_count.status == |codec|::CODEC_OK {
                 true ->
                     read_structural_param_places_loop(
                         @mutable reader,
                         semantic,
-                        scnt.value,
+                        structural_parameter_count.value,
                         @mutable views.place_ids[..],
                         @mutable views.place_types[..],
-                        first_param
+                        places_after_result
                     ),
-                false -> first_param
+                false -> places_after_result
             }
         },
-        false -> first_param
+        false -> places_after_result
     };
     let fin: PlaceParamState = collect_blocks_places_and_params_loop(
         0u64,
         bcount,
         semantic,
-        PlaceParamState { pcount: second_param, bparam_used: 0u64 },
+        PlaceParamState { pcount: places_after_parameters, bparam_used: 0u64 },
         scratch,
         views
     );
@@ -4140,20 +4157,20 @@ machine record_fields_has_structural_loop(
     transition remaining == 0u64 {
         true -> false,
         false -> {
-            let fid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            let vtag: |wire|::ReadU8Result = match fid.status == |codec|::CODEC_OK {
+            let field_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let value_tag: |wire|::ReadU8Result = match field_id.status == |codec|::CODEC_OK {
                 true -> |wire|::read_u8(reader, semantic),
-                false -> |wire|::ReadU8Result { status: fid.status, value: 0u8 }
+                false -> |wire|::ReadU8Result { status: field_id.status, value: 0u8 }
             };
-            transition vtag.status != |codec|::CODEC_OK || vtag.value != 1u8 {
+            transition value_tag.status != |codec|::CODEC_OK || value_tag.value != 1u8 {
                 true -> true,
                 false -> {
-                    let s1: u8 = |wire|::read_id(reader, semantic).status;
-                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                    let scalar_value_status: u8 = |wire|::read_id(reader, semantic).status;
+                    let range_obligation_status: u8 = match scalar_value_status == |codec|::CODEC_OK {
                         true -> |wire|::read_optional_id(reader, semantic).status,
-                        false -> s1
+                        false -> scalar_value_status
                     };
-                    match s2 != |codec|::CODEC_OK {
+                    match range_obligation_status != |codec|::CODEC_OK {
                         true -> true,
                         false -> record_fields_has_structural_loop(reader, semantic, remaining - 1u64)
                     }
@@ -4169,13 +4186,13 @@ machine establish_record_uses_storage(
     payload_off: u64
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: payload_off };
-    let s0: u8 = match op_tag == 83u8 {
+    let case_id_status: u8 = match op_tag == 83u8 {
         true -> |wire|::read_id(@mutable reader, semantic).status,
         false -> |codec|::CODEC_OK
     };
-    let count: |wire|::ReadU64Result = match s0 == |codec|::CODEC_OK {
+    let count: |wire|::ReadU64Result = match case_id_status == |codec|::CODEC_OK {
         true -> |wire|::read_bounded_count(@mutable reader, semantic, 9u64),
-        false -> |wire|::ReadU64Result { status: s0, value: 0u64 }
+        false -> |wire|::ReadU64Result { status: case_id_status, value: 0u64 }
     };
     match count.status != |codec|::CODEC_OK {
         true -> true,
@@ -4341,57 +4358,57 @@ machine decode_sparse_access_op(
         tag == 81u8 || tag == 92u8 -> {
             // ElementViewRead (whole=81, projected=92)
             mutable wire_reader: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
-            let fw: |wire|::ReadU64Result = |wire|::read_u64(@mutable wire_reader, semantic);
-            mutable src_place: u64 = 0u64;
-            mutable src_path_off: u64 = 0u64;
-            mutable src_path_len: u64 = 0u64;
-            let s0: u8 = match {
-                fw.status != |codec|::CODEC_OK -> fw.status,
-                fw.value != 0u64 -> {
-                    src_place = fw.value;
+            let raw_place: |wire|::ReadU64Result = |wire|::read_u64(@mutable wire_reader, semantic);
+            mutable source_place: u64 = 0u64;
+            mutable source_path_offset: u64 = 0u64;
+            mutable source_path_length: u64 = 0u64;
+            let source_status: u8 = match {
+                raw_place.status != |codec|::CODEC_OK -> raw_place.status,
+                raw_place.value != 0u64 -> {
+                    source_place = raw_place.value;
                     |codec|::CODEC_OK
                 },
                 _ -> {
-                    let dc: |wire|::ReadU32Result = |wire|::read_u32(@mutable wire_reader, semantic);
-                    let sp: |wire|::ReadU64Result = match dc.status == |codec|::CODEC_OK {
+                    let argument_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable wire_reader, semantic);
+                    let projected_place: |wire|::ReadU64Result = match argument_count.status == |codec|::CODEC_OK {
                         true -> |wire|::read_id(@mutable wire_reader, semantic),
-                        false -> |wire|::ReadU64Result { status: dc.status, value: 0u64 }
+                        false -> |wire|::ReadU64Result { status: argument_count.status, value: 0u64 }
                     };
-                    let ac: u8 = match sp.status == |codec|::CODEC_OK {
+                    let access_status: u8 = match projected_place.status == |codec|::CODEC_OK {
                         true -> |wire|::read_u8(@mutable wire_reader, semantic).status,
-                        false -> sp.status
+                        false -> projected_place.status
                     };
-                    src_place = sp.value;
-                    src_path_off = wire_reader.offset;
-                    match ac == |codec|::CODEC_OK {
+                    source_place = projected_place.value;
+                    source_path_offset = wire_reader.offset;
+                    match access_status == |codec|::CODEC_OK {
                         true -> {
-                            let pc: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, semantic, 1u64);
-                            src_path_len = pc.value;
-                            match pc.status == |codec|::CODEC_OK {
-                                true -> skip_qual_path_segments_loop(@mutable wire_reader, semantic, pc.value),
-                                false -> pc.status
+                            let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, semantic, 1u64);
+                            source_path_length = segment_count.value;
+                            match segment_count.status == |codec|::CODEC_OK {
+                                true -> skip_qual_path_segments_loop(@mutable wire_reader, semantic, segment_count.value),
+                                false -> segment_count.status
                             }
                         },
-                        false -> ac
+                        false -> access_status
                     }
                 }
             };
-            let idx_id: |wire|::ReadU64Result = match s0 == |codec|::CODEC_OK {
+            let index_value_id: |wire|::ReadU64Result = match source_status == |codec|::CODEC_OK {
                 true -> |wire|::read_id(@mutable wire_reader, semantic),
-                false -> |wire|::ReadU64Result { status: s0, value: 0u64 }
+                false -> |wire|::ReadU64Result { status: source_status, value: 0u64 }
             };
-            let s1: u8 = match idx_id.status == |codec|::CODEC_OK {
+            let length_status: u8 = match index_value_id.status == |codec|::CODEC_OK {
                 true -> |wire|::read_id(@mutable wire_reader, semantic).status,
-                false -> idx_id.status
+                false -> index_value_id.status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let obligation_status: u8 = match length_status == |codec|::CODEC_OK {
                 true -> |wire|::read_id(@mutable wire_reader, semantic).status,
-                false -> s1
+                false -> length_status
             };
-            let access_path: PathSegRead = match s2 == |codec|::CODEC_OK && tag == 92u8 {
+            let access_path: PathSegRead = match obligation_status == |codec|::CODEC_OK && tag == 92u8 {
                 true -> read_path_into_acc_segs(@mutable wire_reader, semantic, @mutable views.acc_segs[..], seg_used),
                 false -> PathSegRead {
-                        ok: s2 == |codec|::CODEC_OK,
+                        ok: obligation_status == |codec|::CODEC_OK,
                         start: seg_used,
                         count: 0u64,
                         next_seg: seg_used,
@@ -4399,7 +4416,7 @@ machine decode_sparse_access_op(
                     }
             };
             let element_type: u64 = match access_path.ok {
-                true -> resolve_collection_element_from_wire(semantic, src_place, pcount, src_path_off, src_path_len, tcount, scratch, views),
+                true -> resolve_collection_element_from_wire(semantic, source_place, pcount, source_path_offset, source_path_length, tcount, scratch, views),
                 false -> 0u64
             };
             let field: CollectionField = collection_field(tcount, element_type, access_path, 0, 0, scratch, views);
@@ -4413,8 +4430,8 @@ machine decode_sparse_access_op(
                     has_collection_element: element_type != 0u64,
                     collection_element_type_id: element_type,
                     collection_is_record: field.is_record,
-                    has_explicit_index: idx_id.status == |codec|::CODEC_OK,
-                    explicit_index_value_id: idx_id.value,
+                    has_explicit_index: index_value_id.status == |codec|::CODEC_OK,
+                    explicit_index_value_id: index_value_id.value,
                     has_explicit_field_id: false,
                     explicit_field_id: 0u64,
                     source_path_start: 0u64,
@@ -4430,23 +4447,23 @@ machine decode_sparse_access_op(
         },
         tag == 97u8 -> {
             // ElementViewWrite: destination StructuralArgument + element_path + index + value + len + ob
-            mutable range_value: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
-            let dp: |wire|::ReadU64Result = |wire|::read_id(@mutable range_value, semantic);
-            let ac: u8 = match dp.status == |codec|::CODEC_OK {
-                true -> |wire|::read_u8(@mutable range_value, semantic).status,
-                false -> dp.status
+            mutable destination_reader: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
+            let destination_place: |wire|::ReadU64Result = |wire|::read_id(@mutable destination_reader, semantic);
+            let access_status: u8 = match destination_place.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(@mutable destination_reader, semantic).status,
+                false -> destination_place.status
             };
-            let dst_path_off: u64 = range_value.offset;
-            let dpc: |wire|::ReadU64Result = match ac == |codec|::CODEC_OK {
-                true -> |wire|::read_bounded_count(@mutable range_value, semantic, 1u64),
-                false -> |wire|::ReadU64Result { status: ac, value: 0u64 }
+            let destination_path_offset: u64 = destination_reader.offset;
+            let destination_segment_count: |wire|::ReadU64Result = match access_status == |codec|::CODEC_OK {
+                true -> |wire|::read_bounded_count(@mutable destination_reader, semantic, 1u64),
+                false -> |wire|::ReadU64Result { status: access_status, value: 0u64 }
             };
-            let s0: u8 = match dpc.status == |codec|::CODEC_OK {
-                true -> skip_qual_path_segments_loop(@mutable range_value, semantic, dpc.value),
-                false -> dpc.status
+            let destination_path_status: u8 = match destination_segment_count.status == |codec|::CODEC_OK {
+                true -> skip_qual_path_segments_loop(@mutable destination_reader, semantic, destination_segment_count.value),
+                false -> destination_segment_count.status
             };
-            let access_path: PathSegRead = match s0 == |codec|::CODEC_OK {
-                true -> read_path_into_acc_segs(@mutable range_value, semantic, @mutable views.acc_segs[..], seg_used),
+            let access_path: PathSegRead = match destination_path_status == |codec|::CODEC_OK {
+                true -> read_path_into_acc_segs(@mutable destination_reader, semantic, @mutable views.acc_segs[..], seg_used),
                 false -> PathSegRead {
                         ok: false,
                         start: seg_used,
@@ -4455,12 +4472,22 @@ machine decode_sparse_access_op(
                         has_other_segment: false
                     }
             };
-            let idx_id: |wire|::ReadU64Result = match access_path.ok {
-                true -> |wire|::read_id(@mutable range_value, semantic),
+            let index_value_id: |wire|::ReadU64Result = match access_path.ok {
+                true -> |wire|::read_id(@mutable destination_reader, semantic),
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
             };
-            let element_type: u64 = match idx_id.status == |codec|::CODEC_OK {
-                true -> resolve_collection_element_from_wire(semantic, dp.value, pcount, dst_path_off, dpc.value, tcount, scratch, views),
+            let element_type: u64 = match index_value_id.status == |codec|::CODEC_OK {
+                true ->
+                    resolve_collection_element_from_wire(
+                        semantic,
+                        destination_place.value,
+                        pcount,
+                        destination_path_offset,
+                        destination_segment_count.value,
+                        tcount,
+                        scratch,
+                        views
+                    ),
                 false -> 0u64
             };
             let field: CollectionField = collection_field(tcount, element_type, access_path, 0, 0, scratch, views);
@@ -4474,8 +4501,8 @@ machine decode_sparse_access_op(
                     has_collection_element: element_type != 0u64,
                     collection_element_type_id: element_type,
                     collection_is_record: field.is_record,
-                    has_explicit_index: idx_id.status == |codec|::CODEC_OK,
-                    explicit_index_value_id: idx_id.value,
+                    has_explicit_index: index_value_id.status == |codec|::CODEC_OK,
+                    explicit_index_value_id: index_value_id.value,
                     has_explicit_field_id: false,
                     explicit_field_id: 0u64,
                     source_path_start: 0u64,
@@ -4508,11 +4535,11 @@ machine decode_sparse_access_op(
                 tag == 90u8 || tag == 116u8 -> |access_rule|::ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE,
                 _ -> |access_rule|::ACCESS_OP_STORAGE_OTHER
             };
-            mutable right_value: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
-            let rp: |wire|::ReadU64Result = |wire|::read_id(@mutable right_value, semantic);
-            let path_off: u64 = right_value.offset;
-            let access_path: PathSegRead = match rp.status == |codec|::CODEC_OK {
-                true -> read_path_into_acc_segs(@mutable right_value, semantic, @mutable views.acc_segs[..], seg_used),
+            mutable projection_reader: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
+            let root_place: |wire|::ReadU64Result = |wire|::read_id(@mutable projection_reader, semantic);
+            let path_offset: u64 = projection_reader.offset;
+            let access_path: PathSegRead = match root_place.status == |codec|::CODEC_OK {
+                true -> read_path_into_acc_segs(@mutable projection_reader, semantic, @mutable views.acc_segs[..], seg_used),
                 false -> PathSegRead {
                         ok: false,
                         start: seg_used,
@@ -4522,7 +4549,7 @@ machine decode_sparse_access_op(
                     }
             };
             let field_operand: |wire|::ReadU64Result = match access_path.ok && is_field_store {
-                true -> |wire|::read_id(@mutable right_value, semantic),
+                true -> |wire|::read_id(@mutable projection_reader, semantic),
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
             };
             let index_offset: u64 = match access_path.ok && access_path.start <= views.acc_segs.length && access_path.count <= views.acc_segs.length - access_path.start {
@@ -4530,7 +4557,7 @@ machine decode_sparse_access_op(
                 false -> access_path.count
             };
             let element_type: u64 = match access_path.ok && index_offset < access_path.count {
-                true -> resolve_collection_element_from_wire(semantic, rp.value, pcount, path_off, index_offset, tcount, scratch, views),
+                true -> resolve_collection_element_from_wire(semantic, root_place.value, pcount, path_offset, index_offset, tcount, scratch, views),
                 false -> 0u64
             };
             let explicit_field: u64 = match is_field_store && field_operand.status == |codec|::CODEC_OK {
@@ -4767,17 +4794,17 @@ machine check_struct_args_nonempty_loop(
                 true -> |wire|::read_u8(reader, semantic).status,
                 false -> pid.status
             };
-            let scnt: |wire|::ReadU64Result = match ac == |codec|::CODEC_OK {
+            let segment_count: |wire|::ReadU64Result = match ac == |codec|::CODEC_OK {
                 true -> |wire|::read_bounded_count(reader, semantic, 1u64),
                 false -> |wire|::ReadU64Result { status: ac, value: 0u64 }
             };
-            let s1: u8 = match scnt.status == |codec|::CODEC_OK {
-                true -> skip_qual_path_segments_loop(reader, semantic, scnt.value),
-                false -> scnt.status
+            let path_segments_status: u8 = match segment_count.status == |codec|::CODEC_OK {
+                true -> skip_qual_path_segments_loop(reader, semantic, segment_count.value),
+                false -> segment_count.status
             };
-            match s1 != |codec|::CODEC_OK {
-                true -> StructArgsNonemptyCheck { status: s1, has_nonempty: true },
-                false -> check_struct_args_nonempty_loop(reader, semantic, remaining - 1u64, found_nonempty || scnt.value > 0u64)
+            match path_segments_status != |codec|::CODEC_OK {
+                true -> StructArgsNonemptyCheck { status: path_segments_status, has_nonempty: true },
+                false -> check_struct_args_nonempty_loop(reader, semantic, remaining - 1u64, found_nonempty || segment_count.value > 0u64)
             }
         }
     }
@@ -4894,26 +4921,26 @@ machine decode_sparse_successor_edge(
                 @views.blk_param_ids[..],
                 pf_used
             );
-            let s1: u8 = |mbody|::skip_scalar_terms(reader, semantic);
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let scalar_terms_status: u8 = |mbody|::skip_scalar_terms(reader, semantic);
+            let proof_terms_status: u8 = match scalar_terms_status == |codec|::CODEC_OK {
                 true -> |mbody|::skip_proof_terms(reader, semantic),
-                false -> s1
+                false -> scalar_terms_status
             };
-            let sacnt: |wire|::ReadU64Result = match s2 == |codec|::CODEC_OK {
+            let structural_argument_count: |wire|::ReadU64Result = match proof_terms_status == |codec|::CODEC_OK {
                 true -> |wire|::read_bounded_count(reader, semantic, 9u64),
-                false -> |wire|::ReadU64Result { status: s2, value: 0u64 }
+                false -> |wire|::ReadU64Result { status: proof_terms_status, value: 0u64 }
             };
-            let chk: StructArgsNonemptyCheck = match sacnt.status == |codec|::CODEC_OK {
-                true -> check_struct_args_nonempty_loop(reader, semantic, sacnt.value, false),
-                false -> StructArgsNonemptyCheck { status: sacnt.status, has_nonempty: true }
+            let argument_check: StructArgsNonemptyCheck = match structural_argument_count.status == |codec|::CODEC_OK {
+                true -> check_struct_args_nonempty_loop(reader, semantic, structural_argument_count.value, false),
+                false -> StructArgsNonemptyCheck { status: structural_argument_count.status, has_nonempty: true }
             };
-            let s3: u8 = match chk.status == |codec|::CODEC_OK {
+            let cleanup_status: u8 = match argument_check.status == |codec|::CODEC_OK {
                 true -> |mbody|::skip_cleanup_actions_pub(reader, semantic),
-                false -> chk.status
+                false -> argument_check.status
             };
             EdgeSparseOutcome {
-                ok: s3 == |codec|::CODEC_OK,
-                has_nonempty_transfer: chk.has_nonempty,
+                ok: cleanup_status == |codec|::CODEC_OK,
+                has_nonempty_transfer: argument_check.has_nonempty,
                 next_pf: next_pf
             }
         }
@@ -4988,15 +5015,15 @@ machine extract_cycle_sparse_loop(
                                 term_kind == |access_rule|::ACCESS_TERM_JUMP ->
                                     decode_sparse_successor_edge(@mutable rt, semantic, bcount, after_ops.param_fwd_count, scratch, views),
                                 term_kind == |access_rule|::ACCESS_TERM_CONDITIONAL -> {
-                                    let cond: |wire|::ReadU64Result = |wire|::read_id(@mutable rt, semantic);
-                                    match cond.status != |codec|::CODEC_OK {
+                                    let condition_id: |wire|::ReadU64Result = |wire|::read_id(@mutable rt, semantic);
+                                    match condition_id.status != |codec|::CODEC_OK {
                                         true -> EdgeSparseOutcome {
                                                 ok: false,
                                                 has_nonempty_transfer: true,
                                                 next_pf: after_ops.param_fwd_count
                                             },
                                         false -> {
-                                            let e1: EdgeSparseOutcome = decode_sparse_successor_edge(
+                                            let true_successor: EdgeSparseOutcome = decode_sparse_successor_edge(
                                                 @mutable rt,
                                                 semantic,
                                                 bcount,
@@ -5004,21 +5031,21 @@ machine extract_cycle_sparse_loop(
                                                 scratch,
                                                 views
                                             );
-                                            match !e1.ok {
-                                                true -> e1,
+                                            match !true_successor.ok {
+                                                true -> true_successor,
                                                 false -> {
-                                                    let e2: EdgeSparseOutcome = decode_sparse_successor_edge(
+                                                    let false_successor: EdgeSparseOutcome = decode_sparse_successor_edge(
                                                         @mutable rt,
                                                         semantic,
                                                         bcount,
-                                                        e1.next_pf,
+                                                        true_successor.next_pf,
                                                         scratch,
                                                         views
                                                     );
                                                     EdgeSparseOutcome {
-                                                        ok: e2.ok,
-                                                        has_nonempty_transfer: e1.has_nonempty_transfer || e2.has_nonempty_transfer,
-                                                        next_pf: e2.next_pf
+                                                        ok: false_successor.ok,
+                                                        has_nonempty_transfer: true_successor.has_nonempty_transfer || false_successor.has_nonempty_transfer,
+                                                        next_pf: false_successor.next_pf
                                                     }
                                                 }
                                             }

@@ -630,13 +630,13 @@ machine collect_mixed(
     |children|::reset(@mutable buffers.work);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
-    let d1: |requests|::Dependency = dep_at(@buffers.host_bufs, 1);
+    let second_dependency: |requests|::Dependency = dep_at(@buffers.host_bufs, 1);
     |children|::retain_path(
         @buffers.host,
         @buffers.host_bufs,
         1,
         marker_at(@buffers.host_bufs, 1),
-        d1.alias,
+        second_dependency.alias,
         "source/application",
         member,
         |children|::Member::Unavailable,
@@ -668,13 +668,13 @@ public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
     require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
     require_ok(manifest.dependency_count == 2);
     check_unprepared2(@buffers.host_bufs);
-    let m_deps_1: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
-    match m_deps_1.length < 2 {
+    let initial_manifest_dependencies: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
+    match initial_manifest_dependencies.length < 2 {
         true -> {
             crash Trap;
         },
         false -> {
-            let raw: |planner|::ManifestTextSpan = m_deps_1[1].locator;
+            let raw: |planner|::ManifestTextSpan = initial_manifest_dependencies[1].locator;
             require_ok(|views|::view_bytes_equal(
                 |planner|::manifest_text_slice(@buffers.manifest_buffers),
                 |views|::FieldSpan { offset: raw.offset, length: raw.length },
@@ -692,19 +692,19 @@ public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
         @mutable plan,
         @mutable buffers.plan_buffers
     );
-    let p_deps_1: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@buffers.plan_buffers);
-    let p_text_1: @[u8] = |planner|::plan_text_slice(@buffers.plan_buffers);
-    require_ok(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 1 && plan.path_dependency_count == 1 && p_deps_1.length >= 2);
-    match p_deps_1.length < 2 {
+    let planned_dependencies: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@buffers.plan_buffers);
+    let plan_text: @[u8] = |planner|::plan_text_slice(@buffers.plan_buffers);
+    require_ok(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 1 && plan.path_dependency_count == 1 && planned_dependencies.length >= 2);
+    match planned_dependencies.length < 2 {
         true -> {
             crash Trap;
         },
         false -> {
-            require_ok(p_deps_1[0].source_kind == |planner|::DEP_SOURCE_BUNDLED && p_deps_1[1].source_kind == |planner|::DEP_SOURCE_PATH);
-            let path: |planner|::ManifestTextSpan = p_deps_1[1].normalized_locator;
-            let alias: |planner|::ManifestTextSpan = p_deps_1[1].alias;
-            require_ok(|views|::view_bytes_equal(p_text_1, |views|::FieldSpan { offset: path.offset, length: path.length }, member));
-            require_ok(|views|::view_bytes_equal(p_text_1, |views|::FieldSpan { offset: alias.offset, length: alias.length }, "compiler_psi"));
+            require_ok(planned_dependencies[0].source_kind == |planner|::DEP_SOURCE_BUNDLED && planned_dependencies[1].source_kind == |planner|::DEP_SOURCE_PATH);
+            let path: |planner|::ManifestTextSpan = planned_dependencies[1].normalized_locator;
+            let alias: |planner|::ManifestTextSpan = planned_dependencies[1].alias;
+            require_ok(|views|::view_bytes_equal(plan_text, |views|::FieldSpan { offset: path.offset, length: path.length }, member));
+            require_ok(|views|::view_bytes_equal(plan_text, |views|::FieldSpan { offset: alias.offset, length: alias.length }, "compiler_psi"));
         }
     };
 
@@ -713,13 +713,13 @@ public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
     |planner|::manifest_init(@mutable manifest);
     |planner|::clear_dynamic_manifest_buffers(@mutable buffers.manifest_buffers);
     require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
-    let m_deps_2: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
-    match m_deps_2.length < 2 {
+    let updated_manifest_dependencies: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
+    match updated_manifest_dependencies.length < 2 {
         true -> {
             crash Trap;
         },
         false -> {
-            let explicit: |planner|::ManifestTextSpan = m_deps_2[1].alias;
+            let explicit: |planner|::ManifestTextSpan = updated_manifest_dependencies[1].alias;
             require_ok(|views|::view_bytes_equal(
                 |planner|::manifest_text_slice(@buffers.manifest_buffers),
                 |views|::FieldSpan { offset: explicit.offset, length: explicit.length },
@@ -780,13 +780,13 @@ machine external(
     |children|::reset(@mutable buffers.work);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
-    let d1: |requests|::Dependency = dep_at(@buffers.host_bufs, 1);
+    let second_dependency: |requests|::Dependency = dep_at(@buffers.host_bufs, 1);
     |children|::retain_external(
         @buffers.host,
         @buffers.host_bufs,
         1,
         marker_at(@buffers.host_bufs, 1),
-        d1.alias,
+        second_dependency.alias,
         requester,
         member,
         named(|project|::PRODUCT_VARIANT_PACKAGE, 12),
