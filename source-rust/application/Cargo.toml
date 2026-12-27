@@ -557,6 +557,10 @@ name = "backend_spill_and_ffi_stress_fuzzer"
 path = "tests/native/optimizations/backend_spill_and_ffi_stress_fuzzer.rs"
 
 [[test]]
+name = "pruned_boundary_calls"
+path = "tests/native/optimizations/pruned_boundary_calls.rs"
+
+[[test]]
 name = "dynamic_slice_element_store"
 path = "tests/native/optimizations/dynamic_slice_element_store.rs"
 

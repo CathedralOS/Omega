@@ -237,6 +237,14 @@ impl NativeScopeSource {
         Ok(self)
     }
 
+    fn extra_roots(&self) -> &[MachineId] {
+        if self.cohort_extra_roots.is_empty() {
+            self.root.extra_roots()
+        } else {
+            &self.cohort_extra_roots
+        }
+    }
+
     pub const fn root(&self) -> &NativeRoot {
         &self.root
     }
@@ -328,10 +336,8 @@ impl<'a> NativeScopeBinding<'a> {
     pub fn extra_roots(&self) -> &[MachineId] {
         if self.parent.is_some() {
             &[]
-        } else if !self.source.cohort_extra_roots.is_empty() {
-            &self.source.cohort_extra_roots
         } else {
-            self.source.root.extra_roots()
+            self.source.extra_roots()
         }
     }
 
@@ -446,11 +452,11 @@ pub struct NativeExecutionScope {
 }
 
 impl NativeExecutionScope {
-    /// Shared library exports remain externally reachable even if their
+    /// Test entries and library exports remain externally reachable even if their
     /// last internal caller disappears during optimization.
     pub fn additional_exports(&self) -> &[MachineId] {
         if self.program_entry {
-            self.source.root.extra_roots()
+            self.source.extra_roots()
         } else {
             &[]
         }
