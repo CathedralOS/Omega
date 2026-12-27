@@ -2,6 +2,7 @@ use proofs/bounds/arithmetic/branch_bounds.omg;
 use invocations/call_progress.omg;
 use proofs/bounds/arithmetic/integer_bounds.omg;
 use proofs/bounds/ordering/value_origins.omg;
+use proofs/bounds/ordering/parameter_order.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -460,109 +461,76 @@ machine difference_order(
                 !|lpir|::locals_at(program, first - 1).is_param || !|lpir|::locals_at(program, second - 1).is_param -> prior,
                 !a_ok || !b_ok -> prior,
                 _ -> {
-                    transition |lpir|::comparison_index_ready(program) {
-                        true ->
-                            find_chain(
-                                program,
-                                carrier,
-                                left,
-                                left_is_length,
-                                right,
-                                right_is_length,
-                                prior,
-                                |lpir|::first_comparison_for_owner(program, machine_slot - 1),
-                                |lpir|::MAX_PARAMETER_COMPARISONS
-                            ),
-                        false -> find(program, machine_slot - 1, carrier, left, left_is_length, right, right_is_length, prior, program.comparison_count)
+                    // A direct edge is cheap and can also address parameters
+                    // outside the transitive proof's bit set.
+                    let indexed: bool8 = |lpir|::comparison_index_ready(program);
+                    let head: u64 = match indexed {
+                        true -> |lpir|::first_comparison_for_owner(program, machine_slot - 1),
+                        false -> program.comparison_count
+                    };
+                    let direct: |branch_bounds|::Order = direct_order(
+                        program,
+                        machine_slot - 1,
+                        carrier,
+                        right,
+                        right_is_length,
+                        left,
+                        left_is_length,
+                        indexed,
+                        head,
+                        program.comparison_count
+                    );
+                    let bound: |branch_bounds|::Order = match direct.greater && head != 0 && target.param_count >= 3 {
+                        true -> |parameter_order|::typed_entry_order(program, machine_id, carrier, right, right_is_length, left, left_is_length),
+                        false -> direct
+                    };
+                    // The proof orders the subtrahend before the minuend.
+                    // Reverse it to intersect with the operand order.
+                    let equal: bool8 = prior.equal && bound.equal;
+                    let greater: bool8 = prior.greater && bound.less;
+                    transition {
+                        bound.greater -> prior,
+                        equal || greater -> |branch_bounds|::Order { equal: equal, greater: greater, .. },
+                        _ -> |branch_bounds|::Order { equal: bound.equal, greater: bound.less, .. }
                     }
                 }
             }
         }
     }
 
-    machine find_chain(
-        program: @|lpir|::LoweredProgram,
-        carrier: u32,
-        left: u32,
-        left_is_length: bool8,
-        right: u32,
-        right_is_length: bool8,
-        prior: |branch_bounds|::Order,
-        slot_one_based: u64,
-        fuel: u64
-    ) -> |branch_bounds|::Order
-        terminates by fuel {
-        transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
-            true -> prior,
-            false -> {
-                let pair: |lpir|::ParameterComparison = |lpir|::comparisons_at(program, slot_one_based - 1u64);
-                let equal: bool8 = pair.relation in |lpir|::ParameterRelation::Equal;
-                let direct_match: bool8 = pair.left == right && pair.right == left && pair.left_length == right_is_length && pair.right_length == left_is_length;
-                let sym_eq: bool8 = equal && pair.left == left && pair.right == right && pair.left_length == left_is_length && pair.right_length == right_is_length;
-                transition {
-                    pair.carrier == carrier && (direct_match || sym_eq) -> {
-                        let res_eq: bool8 = prior.equal && !(pair.relation in |lpir|::ParameterRelation::Less);
-                        let res_gt: bool8 = prior.greater && !equal;
-                        match res_eq || res_gt {
-                            true -> |branch_bounds|::Order { equal: res_eq, greater: res_gt, .. },
-                            false -> |branch_bounds|::Order {
-                                    equal: !(pair.relation in |lpir|::ParameterRelation::Less),
-                                    greater: !equal,
-                                    ..
-                                }
-                        }
-                    },
-                    _ ->
-                        find_chain(
-                            program,
-                            carrier,
-                            left,
-                            left_is_length,
-                            right,
-                            right_is_length,
-                            prior,
-                            |lpir|::next_comparison_for_owner(program, slot_one_based),
-                            fuel - 1u64
-                        )
-                }
-            }
-        }
-    }
-
-    machine find(
+    machine direct_order(
         program: @|lpir|::LoweredProgram,
         owner: u64,
         carrier: u32,
-        left: u32,
-        left_is_length: bool8,
-        right: u32,
-        right_is_length: bool8,
-        prior: |branch_bounds|::Order,
+        lower: u32,
+        lower_length: bool8,
+        upper: u32,
+        upper_length: bool8,
+        indexed: bool8,
+        slot: u64,
         remaining: u64
     ) -> |branch_bounds|::Order
-        requires remaining <= program.comparisons.length
         terminates by remaining {
-        transition remaining > 0 {
-            false -> prior,
-            true -> {
-                let pair: |lpir|::ParameterComparison = |lpir|::comparisons_at(program, remaining - 1);
+        transition slot == 0 || slot > program.comparison_count || slot > program.comparisons.length || remaining == 0 {
+            true -> |branch_bounds|::Order { less: true, equal: true, greater: true },
+            false -> {
+                let pair: |lpir|::ParameterComparison = |lpir|::comparisons_at(program, slot - 1);
                 let equal: bool8 = pair.relation in |lpir|::ParameterRelation::Equal;
-                let direct_match: bool8 = pair.left == right && pair.right == left && pair.left_length == right_is_length && pair.right_length == left_is_length;
-                let sym_eq: bool8 = equal && pair.left == left && pair.right == right && pair.left_length == left_is_length && pair.right_length == right_is_length;
-                transition {
-                    pair.owner == owner && pair.carrier == carrier && (direct_match || sym_eq) -> {
-                        let res_eq: bool8 = prior.equal && !(pair.relation in |lpir|::ParameterRelation::Less);
-                        let res_gt: bool8 = prior.greater && !equal;
-                        match res_eq || res_gt {
-                            true -> |branch_bounds|::Order { equal: res_eq, greater: res_gt, .. },
-                            false -> |branch_bounds|::Order {
-                                    equal: !(pair.relation in |lpir|::ParameterRelation::Less),
-                                    greater: !equal,
-                                    ..
-                                }
-                        }
-                    },
-                    _ -> find(program, owner, carrier, left, left_is_length, right, right_is_length, prior, remaining - 1)
+                let forward: bool8 = pair.left == lower && pair.right == upper && pair.left_length == lower_length && pair.right_length == upper_length;
+                let reverse: bool8 = equal && pair.left == upper && pair.right == lower && pair.left_length == upper_length && pair.right_length == lower_length;
+                transition pair.owner == owner && pair.carrier == carrier && (forward || reverse) {
+                    true -> |branch_bounds|::Order {
+                            less: !equal,
+                            equal: !(pair.relation in |lpir|::ParameterRelation::Less),
+                            ..
+                        },
+                    false -> {
+                        let next: u64 = match indexed {
+                            true -> |lpir|::next_comparison_for_owner(program, slot),
+                            false -> slot - 1
+                        };
+                        direct_order(program, owner, carrier, lower, lower_length, upper, upper_length, indexed, next, remaining - 1)
+                    }
                 }
             }
         }

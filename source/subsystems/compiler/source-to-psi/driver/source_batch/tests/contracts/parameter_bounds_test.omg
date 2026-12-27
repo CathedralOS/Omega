@@ -2216,6 +2216,70 @@ public machine test_conditional_entry_bounds_require_the_matching_edge()
     };
 }
 
+public machine test_subtraction_follows_ordered_parameter_chains()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move owned;
+            expect(
+                "machine difference(left: u64, middle: u64, right: u64) -> u64 requires left <= middle && middle <= right { right - left }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine difference(left: u32, middle: u32, right: u32) -> u32 requires left <= middle && middle <= right { right - left }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine difference(left: u8, middle: u8, right: u8) -> u8 requires left <= middle && middle <= right { right - left }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine difference(left: u64, middle: u64, right: u64) -> u64 requires right > middle && left <= middle { right - left }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine difference(left: u64, middle: u64, right: u64) -> u64 requires middle == left && middle <= right { right - left }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine difference(left: u64, bytes: @[u8], right: u64) -> u64 requires left <= bytes.length && bytes.length <= right { right - left }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine difference(left: u16, low: u16, high: u16, right: u16) -> u16 requires high <= right requires low <= high requires left <= low { right - left }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine difference(left: u64, middle: u64, right: u64) -> u64 requires left <= middle && middle <= right { left - right }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            expect(
+                "machine difference(left: u64, middle: u64, right: u64) -> u64 requires left <= middle && middle >= right { right - left }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            expect(
+                "machine difference(left: u64, middle: u64, right: u64) -> u64 requires left <= middle { right - left }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
+}
+
 public machine test_guarded_widened_projections()
     satisfies ParameterBoundsTests::run
     crashes? Trap {

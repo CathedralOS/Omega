@@ -187,6 +187,20 @@ machine entry_order(
     right_local: u32,
     right_length: bool8
 ) -> |branches|::Order {
+    typed_entry_order(program, machine_id, |types|::TYPE_U64, left_local, left_length, right_local, right_length)
+}
+
+// Lengths share a comparison graph only with u64 scalars. Preserve the
+// arithmetic carrier through every intermediate parameter.
+machine typed_entry_order(
+    program: @|ir|::LoweredProgram,
+    machine_id: u32,
+    carrier: u32,
+    left_local: u32,
+    left_length: bool8,
+    right_local: u32,
+    right_length: bool8
+) -> |branches|::Order {
     let unknown: |branches|::Order = |branches|::Order { less: true, equal: true, greater: true };
     let id: u64 = machine_id as u64;
     transition id == 0u64 || id > program.machines.length || machine_id > program.machine_count || left_local == |ir|::LOCAL_NONE || right_local == |ir|::LOCAL_NONE {
@@ -197,9 +211,9 @@ machine entry_order(
                 owner: id - 1u64,
                 first: row.param_start as u64,
                 count: row.param_count as u64,
-                carrier: |types|::TYPE_U64,
+                carrier: carrier,
                 equality_only: false,
-                lengths: true
+                lengths: carrier == |types|::TYPE_U64
             };
             let start: u64 = bit(program, query, left_local, left_length);
             let end: u64 = bit(program, query, right_local, right_length);
@@ -214,9 +228,9 @@ machine entry_order(
                                 owner: query.owner,
                                 first: query.first,
                                 count: query.count,
-                                carrier: |types|::TYPE_U64,
+                                carrier: carrier,
                                 equality_only: true,
-                                lengths: true
+                                lengths: carrier == |types|::TYPE_U64
                             };
                             let eq_bounds: Bounds = close(program, eq_query, Bounds { at_most: start,.. });
                             |branches|::Order {
