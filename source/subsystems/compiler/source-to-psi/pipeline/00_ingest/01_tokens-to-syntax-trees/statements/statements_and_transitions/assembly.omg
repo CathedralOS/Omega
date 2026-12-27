@@ -645,7 +645,7 @@ machine descending_view(
     path: |spans|::PageHandleSpan
 ) -> bool8 {
     let last: u64 = (path.start.arena_index as u64) + (path.count as u64);
-    let outcome: bool8 = match path.start.arena_index > 0 && path.count >= 2 && last >= 3 && last - 3 < table.expressions.path_members.length
+    let outcome: bool8 = match path.start.arena_index > 0 && path.count == 2u32 && last >= 3 && last - 3 < table.expressions.path_members.length
             && last - 2 < table.expressions.path_members.length {
         false -> false,
         true -> {

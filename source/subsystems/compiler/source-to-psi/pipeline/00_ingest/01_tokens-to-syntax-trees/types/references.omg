@@ -889,7 +889,7 @@ machine enter_named(
         |names|::NameResult::Parsed { name, rest } -> {
             let next: u8 = |input|::cursor_code(stream, rest);
             match {
-                next != LESS && |keywords|::lexeme_equals(|text|::spelling(source, |input|::current_word_span(stream, cursor)), "bool") ->
+                name.path.count == 1u32 && name.qualifier.kind == |ids|::IDENT_KIND_MISSING && next != LESS && |keywords|::lexeme_equals(|text|::spelling(source, |input|::current_word_span(stream, cursor)), "bool") ->
                     Step::Stop {
                         result: TypeResult::Refused {
                             error: TypeError::Invalid { issue: |expr_state|::TypeIssue::PlainBoolean },
@@ -2146,6 +2146,7 @@ machine simple_referee_fast(
             let elem_cursor: |input|::ParserCursor = fast_type_cursor_advance(stream, cursor);
             let saved_used: u64 = table.used;
             let saved_count: u64 = table.count;
+            let saved_qualified_count: u64 = table.qualified_count;
             let elem: SimpleTypeResult = try_parse_simple_named_type_fast(source, stream, elem_cursor, generation, true, table);
             match elem.ok {
                 false -> simple_type_miss(),
@@ -2154,6 +2155,7 @@ machine simple_referee_fast(
                         false -> {
                             table.used = saved_used;
                             table.count = saved_count;
+                            table.qualified_count = saved_qualified_count;
                             simple_type_miss()
                         },
                         true -> {
@@ -2162,6 +2164,7 @@ machine simple_referee_fast(
                                 true -> {
                                     table.used = saved_used;
                                     table.count = saved_count;
+                                    table.qualified_count = saved_qualified_count;
                                     simple_type_miss()
                                 },
                                 false -> {
@@ -2174,6 +2177,7 @@ machine simple_referee_fast(
                                         true -> {
                                             table.used = saved_used;
                                             table.count = saved_count;
+                                            table.qualified_count = saved_qualified_count;
                                             simple_type_miss()
                                         },
                                         false -> simple_type_ok(slice_handle, after_bracket)
@@ -2295,6 +2299,7 @@ public machine try_parse_simple_type_compact(
                             let target_cursor: |input|::ParserCursor = parsed_access.rest;
                             let saved_used: u64 = table.used;
                             let saved_count: u64 = table.count;
+                            let saved_qualified_count: u64 = table.qualified_count;
                             let referee: SimpleTypeResult = simple_referee_fast(source, stream, target_cursor, generation, allows_domain, table);
                             match referee.ok {
                                 true -> {
@@ -2311,6 +2316,7 @@ public machine try_parse_simple_type_compact(
                                         true -> {
                                             table.used = saved_used;
                                             table.count = saved_count;
+                                            table.qualified_count = saved_qualified_count;
                                             simple_type_miss()
                                         },
                                         false -> simple_type_ok(ref_handle, referee.rest)

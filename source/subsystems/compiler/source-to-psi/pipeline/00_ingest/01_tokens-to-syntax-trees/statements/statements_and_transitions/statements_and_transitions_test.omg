@@ -1197,3 +1197,111 @@ public machine test_copy_target_member_growth_and_rollback()
         }
     };
 }
+
+public machine test_asm_descending_view_requires_two_segments()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+            match |refs|::stack_create() {
+                |refs|::StackCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables);
+                    crash Trap;
+                },
+                |refs|::StackCreateOutcome::Ok { stack as stack_init } -> {
+                    mutable stack: |refs|::Stack = move stack_init;
+                    // Valid two-segment `|nat|::Nat::Descending` parses cleanly.
+                    match |tokens|::compact_token_stream_create() {
+                        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                            |refs|::stack_release(move stack);
+                            |trees|::syntax_tree_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                            mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                            let valid_source: @[u8] = "{asm machine loop terminates by r->|nat|::Nat::Descending{}}";
+                            |tokens|::stream_init(@mutable stream, valid_source.length as u32);
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACE, 0u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 1u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 4u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::compact_encode_keyword(|keywords|::KW_MACHINE), 5u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 12u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 13u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 17u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 18u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 28u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 29u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 31u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 32u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW, 33u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 35u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 36u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 39u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 40u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 42u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 45u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 47u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACE, 57u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 58u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 59u32));
+                            |tokens|::stream_finish(@mutable stream);
+                            |trees|::clear(@mutable tables);
+                            let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+                            assert_true(|asm|::parse_machine_body(valid_source, @stream, cursor, 1u32, @mutable tables, @mutable stack) in |asm|::Result::Parsed);
+                            |tokens|::compact_token_stream_release(move stream);
+                        }
+                    };
+                    // Three-segment `extra::Nat::Descending` is refused with Issue::RankView.
+                    match |tokens|::compact_token_stream_create() {
+                        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                            |refs|::stack_release(move stack);
+                            |trees|::syntax_tree_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                            mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                            let bad_source: @[u8] = "{asm machine loop terminates by r->extra::Nat::Descending{}}";
+                            |tokens|::stream_init(@mutable stream, bad_source.length as u32);
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACE, 0u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 1u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 4u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::compact_encode_keyword(|keywords|::KW_MACHINE), 5u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 12u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 13u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 17u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 18u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 28u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 29u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 31u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 32u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW, 33u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 35u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 40u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 42u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 45u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 47u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACE, 57u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 58u32));
+                            assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 59u32));
+                            |tokens|::stream_finish(@mutable stream);
+                            |trees|::clear(@mutable tables);
+                            let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+                            match |asm|::parse_machine_body(bad_source, @stream, cursor, 1u32, @mutable tables, @mutable stack) {
+                                |asm|::Result::Invalid { issue,.. } -> assert_true(issue in |asm|::Issue::RankView),
+                                _ -> assert_true(false)
+                            };
+                            |tokens|::compact_token_stream_release(move stream);
+                        }
+                    };
+                    |refs|::stack_release(move stack);
+                }
+            };
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+}
