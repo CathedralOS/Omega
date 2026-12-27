@@ -472,6 +472,25 @@ machine remember_projection(
     }
 }
 
+// A non-structural jump block can establish its own affine locals that go
+// out of scope on the jump edge. Settle them in reverse establishment order.
+public machine jump_discards(
+    input: @mutable |codec|::CanonicalPublishInput,
+    flow: @mutable ParameterFlow,
+    first: u64,
+    block_index: u64
+) -> bool8 {
+    let start: u64 = input.cleanup_action_count;
+    let end: u64 = input.op_count;
+    let outcome: bool8 = match {
+        first > end || end > input.ops.length -> false,
+        !collect(input, flow, first, end, 0) -> false,
+        start == input.cleanup_action_count -> true,
+        _ -> write_discards(input, block_index, start, false, true, false)
+    };
+    outcome
+}
+
 // A jump may transfer its last argument to a join. No earlier argument
 // may have consumed the same inherited root.
 public machine carry(
@@ -710,17 +729,12 @@ public machine branch_discards(
             target == 0 || block >= program.blocks.length -> false,
             _ -> {
                 let arm: |ir|::LoweredBlock = |ir|::blocks_at(program, block);
-                // Only a value-producing arm supplies a continuation argument.
-                // A bare jump cannot extend the lifetime of a borrowed resident.
-                let supplies: bool8 = arm.terminator_kind == |ir|::TERM_JUMP && arm.term_val_a != |ir|::VALUE_NONE;
-                (arm.terminator_kind == |ir|::TERM_RETURN || arm.terminator_kind == |ir|::TERM_BRANCH || supplies) && carry_edge(
-                    input,
-                    next,
-                    flow,
-                    target,
-                    $pending,
-                    count
-                )
+                // Both value-producing and unit match arms jump to a shared
+                // continuation. `carry` and `carry_edge` still enforce that
+                // inherited roots remain intact, match every predecessor in
+                // order, and never reopen a settled block on a backedge.
+                (arm.terminator_kind == |ir|::TERM_RETURN || arm.terminator_kind == |ir|::TERM_BRANCH || arm.terminator_kind == |ir|::TERM_JUMP)
+                    && carry_edge(input, next, flow, target, $pending, count)
             }
         };
         outcome

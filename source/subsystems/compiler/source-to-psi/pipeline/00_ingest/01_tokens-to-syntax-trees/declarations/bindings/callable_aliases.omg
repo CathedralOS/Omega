@@ -119,7 +119,7 @@ machine parse_signature_clauses(
                     Result::Refused {
                         error: |expected|::data_error(stream, rest, |expected|::DataError::CallableTerminator)
                     },
-                index == 4294967295u32 || slot >= table.type_references.nodes.length || !|declarations|::machine_page_ensure_len(signatures, (index as u64) + 1u64) ->
+                index == 4294967295u32 || slot >= 4294967294u64 || !|types|::ensure_node_slot(@mutable table.type_references, slot) || !|declarations|::machine_page_ensure_len(signatures, (index as u64) + 1u64) ->
                     Result::Incomplete,
                 _ -> {
                     mutable item: |declarations|::Machine = declaration;

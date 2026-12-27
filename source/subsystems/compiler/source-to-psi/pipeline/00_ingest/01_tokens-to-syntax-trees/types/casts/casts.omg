@@ -153,7 +153,8 @@ public machine publish(
     let slot: u64 = tables.type_references.count;
     let generation: u32 = previous.node.value.generation;
     mutable site: Site = previous;
-    match is_entry && slot < tables.type_references.nodes.length && rest.pos > 0 {
+    let stored_entry: bool8 = is_entry && rest.pos > 0 && |types|::ensure_node_slot(@mutable tables.type_references, slot);
+    match stored_entry {
         true -> {
             // Typing supplies the operand's carrier for a domain-only cast.
             |types|::tref_nodes_set(@mutable tables.type_references, slot, |types|::TypeReferenceNode::Unit);
@@ -167,7 +168,7 @@ public machine publish(
     let next: |suffix|::CastEntryMatch = |suffix|::cast_entry_kind(code);
     let slice: bool8 = is_entry && form.entry.slice_element;
     let outcome: Action = match {
-        is_entry && (slot >= tables.type_references.nodes.length || rest.pos == 0) -> Action::Full,
+        is_entry && !stored_entry -> Action::Full,
         |semantics|::cast_form_is_recast(form) && next.found -> Action::Refused {
                 issue: |expr_state|::ExpressionError::RecastEntries,
                 cursor: rest

@@ -68,8 +68,9 @@ public machine parse_machine_body(
 {
     let first: |ir|::Checkpoint = table.statements.assembly.used;
     let index: u64 = first.graphs as u64;
-    let slot: u64 = table.statements.count as u64;
-    let outcome: Result = match index < table.statements.assembly.graphs.length && slot < table.statements.statements.length {
+    let slot_u32: u32 = table.statements.count;
+    let slot: u64 = slot_u32 as u64;
+    let outcome: Result = match index < table.statements.assembly.graphs.length && |flow|::ensure_statement_slot(@mutable table.statements, slot_u32) {
         false -> Result::Incomplete,
         true -> {
             // Register initializers, facts and instruction operands share
@@ -517,7 +518,7 @@ machine read_operands(
                 |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
                 |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     let slot: u32 = table.statements.target_count;
-                    match (slot as u64) < table.statements.targets.length && slot < 4294967295u32 {
+                    match |flow|::ensure_target_slot(@mutable table.statements, slot) {
                         false -> Result::Incomplete,
                         true -> {
                             |flow|::stmt_targets_set(

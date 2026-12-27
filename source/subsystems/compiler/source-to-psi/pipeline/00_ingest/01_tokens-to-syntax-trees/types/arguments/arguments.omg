@@ -161,7 +161,8 @@ public machine publish_arguments(
 ) -> |spans|::PageHandleSpan {
     let first: u64 = table.argument_count;
     let outcome: |spans|::PageHandleSpan = match {
-        last.arena_index == 0 || preceding.length >= table.arguments.length -> |spans|::PageHandleSpan { .. },
+        last.arena_index == 0 || first >= 4294967294u64 || preceding.length >= 4294967294u64 - first -> |spans|::PageHandleSpan { .. },
+        !|types|::ensure_argument_slot(table, first + preceding.length) -> |spans|::PageHandleSpan { .. },
         first >= table.arguments.length || preceding.length >= table.arguments.length - first -> |spans|::PageHandleSpan { .. },
         _ -> {
             let end: u64 = first + preceding.length;

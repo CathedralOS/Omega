@@ -3,6 +3,7 @@ use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // types/mod.rs. Like other syntax paths, static names retain their
 // source-backed components. A file qualifier is separate from the path.
 use names/identifiers.omg as ids;
+use storage/page_growth.omg;
 use storage/relocation.omg as spans;
 
 public data StaticName [copy] {
@@ -70,13 +71,75 @@ public data TypeReferenceTable [linear]
     qualified_count: u64;
 }
 
+public machine ensure_node_slot(
+    table: @mutable TypeReferenceTable,
+    slot: u64
+) -> bool8
+    ensures table.count == old(table.count), table.used == old(table.used), table.names.length == old(table.names.length)
+    ensures !result || (slot < table.nodes.length && slot < 4294967294u64)
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot < 4294967294u64 {
+        false -> false,
+        true -> |page_growth|::ensure_slot::<TypeReferenceNode>(@mutable table.nodes, slot as u32) && slot < table.nodes.length
+    };
+    outcome
+}
+
+public machine ensure_name_slot(
+    table: @mutable TypeReferenceTable,
+    slot: u64
+) -> bool8
+    ensures table.count == old(table.count), table.used == old(table.used), table.nodes.length == old(table.nodes.length)
+    ensures !result || (slot < table.names.length && slot < 4294967294u64)
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot < 4294967294u64 {
+        false -> false,
+        true -> |page_growth|::ensure_slot::<|ids|::Identifier>(@mutable table.names, slot as u32) && slot < table.names.length
+    };
+    outcome
+}
+
+public machine ensure_argument_slot(
+    table: @mutable TypeReferenceTable,
+    slot: u64
+) -> bool8
+    ensures table.argument_count == old(table.argument_count)
+    ensures !result || (slot < table.arguments.length && slot < 4294967294u64)
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot < 4294967294u64 {
+        false -> false,
+        true -> |page_growth|::ensure_slot::<|spans|::PageHandle>(@mutable table.arguments, slot as u32) && slot < table.arguments.length
+    };
+    outcome
+}
+
+public machine ensure_lifetime_slot(
+    table: @mutable TypeReferenceTable,
+    slot: u64
+) -> bool8
+    ensures table.lifetime_count == old(table.lifetime_count)
+    ensures !result || (slot < table.lifetimes.length && slot < 4294967294u64)
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot < 4294967294u64 {
+        false -> false,
+        true -> |page_growth|::ensure_slot::<|ids|::Identifier>(@mutable table.lifetimes, slot as u32) && slot < table.lifetimes.length
+    };
+    outcome
+}
+
 public machine insert(
     table: @mutable TypeReferenceTable,
     generation: u32,
     node: TypeReferenceNode
-) -> |spans|::PageHandle {
+) -> |spans|::PageHandle
+    reaches |vm|::OsPageMemory
+{
     let slot: u64 = table.count;
-    let outcome: |spans|::PageHandle = match slot < table.nodes.length && slot < 4294967295 {
+    let outcome: |spans|::PageHandle = match ensure_node_slot(table, slot) {
         false -> |spans|::PageHandle { .. },
         true -> {
             tref_nodes_set(table, slot, node);

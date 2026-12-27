@@ -6,6 +6,8 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/types/types.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
@@ -258,4 +260,38 @@ public machine test_integer_and_lifetime_pages_grow_during_parsing(
     let cursor: |input|::ParserCursor = prepare(workspace, source);
     check(|generics|::parse_generic_parameters(source, @workspace.stream, cursor, 1u32, |generics|::Syntax::MachineDeclaration, @mutable workspace.tables) in |generics|::Result::Parsed);
     check(workspace.tables.generics.lifetime_count == 2 && workspace.tables.generics.lifetimes.length >= 2);
+}
+
+public machine test_statement_pages_grow_during_parsing(
+    workspace: @mutable Workspace
+)
+    satisfies ParserTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |dyn|::clear::<|flow|::StatementNode>(@mutable workspace.tables.statements.statements);
+    |dyn|::clear::<|spans|::PageHandle>(@mutable workspace.tables.statements.handles);
+    |dyn|::clear::<|spans|::PageHandle>(@mutable workspace.tables.statements.block_statements);
+    |dyn|::clear::<|flow|::TableLocalData>(@mutable workspace.tables.statements.local_data);
+    check(parse(workspace, "let a: u64 = match flag { true -> 1, false -> { let b: u64 = 1; b } }; }") in |sequence|::Result::Parsed);
+    check(workspace.tables.statements.count >= 2u32 && workspace.tables.statements.statements.length >= 2u64);
+    check(workspace.tables.statements.handle_count >= 1u32 && workspace.tables.statements.handles.length >= 1u64);
+    check(workspace.tables.statements.block_count >= 1u32 && workspace.tables.statements.block_statements.length >= 1u64);
+    check(workspace.tables.statements.local_data_count >= 2u32 && workspace.tables.statements.local_data.length >= 2u64);
+}
+
+public machine test_type_reference_pages_grow_during_parsing(
+    workspace: @mutable Workspace
+)
+    satisfies ParserTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |dyn|::clear::<|types|::TypeReferenceNode>(@mutable workspace.tables.type_references.nodes);
+    |dyn|::clear::<|identifiers|::Identifier>(@mutable workspace.tables.type_references.names);
+    |dyn|::clear::<|spans|::PageHandle>(@mutable workspace.tables.type_references.arguments);
+    check(parse(workspace, "let a: Vec<u64> = x; }") in |sequence|::Result::Parsed);
+    check(workspace.tables.type_references.count >= 2u64 && workspace.tables.type_references.nodes.length >= 2u64);
+    check(workspace.tables.type_references.used >= 2u64 && workspace.tables.type_references.names.length >= 2u64);
+    check(workspace.tables.type_references.argument_count >= 1u64 && workspace.tables.type_references.arguments.length >= 1u64);
 }
