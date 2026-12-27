@@ -12867,3 +12867,277 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
         require_true(!emit_no_trap(@mutable target, code_buf, @func, @bad_dst));
     }
 }
+
+public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
+    satisfies AlphaFrameTests::run
+    crashes? Trap {
+    mutable code_buf: [u8; 4096];
+    check_extensions(@mutable code_buf[..]);
+    check_low_bit_masks(@mutable code_buf[..]);
+    check_sign_bit_branch(@mutable code_buf[..]);
+    check_direct_rejections(@mutable code_buf[..]);
+
+    machine run_direct_unary_case(
+        code_buf: @mutable [u8],
+        opcode: u8,
+        ext_signed: bool8,
+        ext_bits: u8,
+        imm: u64,
+        dst_reg: u8,
+        input_val: u64,
+        expected: u64
+    )
+        requires code_buf.length >= 3u64
+        crashes? Trap {
+        mutable func: |bound|::BoundFunctionEntry;
+        mutable target: |tape|::Tape;
+        target.writing = true;
+        target.const_tracking = true;
+        |tape|::reset_const_cache(@mutable target);
+        let inst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: opcode,
+            destination_preg: dst_reg,
+            source_left_preg: 16u8,
+            source_right_preg: |bound|::PHYS_REG_NONE,
+            immediate_value: imm,
+            word_extension: |arithmetic|::IntegerWordExtension { signed: ext_signed, bits: ext_bits },
+            ..
+        };
+        require_true(emit_no_trap(@mutable target, code_buf, @func, @inst));
+        require_true(target.const_tracking);
+        match dst_reg == 16u8 {
+            true -> require_true(target.length >= 2u64 && code_buf[0u64] == |tape|::IMM && code_buf[1u64] == 3u8),
+            false -> require_true(target.length >= 3u64 && code_buf[0u64] == |tape|::MOV && code_buf[1u64] == dst_reg && code_buf[2u64] == 16u8)
+        };
+        |tape|::byte(@mutable target, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable target, code_buf, dst_reg);
+        transition target.length <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let ran: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], target.length, input_val, 0u64, dst_reg);
+                require_true(ran.ok && ran.value == expected);
+            }
+        }
+    }
+
+    machine check_extensions(
+        code_buf: @mutable [u8]
+    )
+        requires code_buf.length >= 3u64
+        crashes? Trap {
+        let val_ff81: u64 = 18446744073709551489u64; // 0xFFFF_FFFF_FFFF_FF81 (-127)
+        let neg_128: u64 = 18446744073709551488u64;
+        let neg_32768: u64 = 18446744073709518848u64;
+        let neg_2p31: u64 = 18446744071562067968u64;
+
+        // In-place (dst == left == R16): zero R5/R7 bounce moves.
+        run_direct_unary_case(code_buf, |machine_forms|::OP_ZEXT_U8, false, 0u8, 0u64, 16u8, val_ff81, 129u64);
+        run_direct_unary_case(code_buf, |machine_forms|::OP_ZEXT_U16, false, 0u8, 0u64, 16u8, val_ff81, 65409u64);
+        run_direct_unary_case(code_buf, |machine_forms|::OP_ZEXT_U32, false, 0u8, 0u64, 16u8, val_ff81, 4294967169u64);
+        run_direct_unary_case(code_buf, |machine_forms|::OP_SEXT_I8, false, 0u8, 0u64, 16u8, 128u64, neg_128);
+        run_direct_unary_case(code_buf, |machine_forms|::OP_SEXT_I16, false, 0u8, 0u64, 16u8, 32768u64, neg_32768);
+        run_direct_unary_case(code_buf, |machine_forms|::OP_SEXT_I32, false, 0u8, 0u64, 16u8, 2147483648u64, neg_2p31);
+
+        // Distinct destination (R16 -> R18) and explicit OP_EXTEND_INTEGER_WORD.
+        run_direct_unary_case(code_buf, |machine_forms|::OP_ZEXT_U8, false, 0u8, 0u64, 18u8, val_ff81, 129u64);
+        run_direct_unary_case(code_buf, |machine_forms|::OP_SEXT_I8, false, 0u8, 0u64, 18u8, 128u64, neg_128);
+        run_direct_unary_case(code_buf, |machine_forms|::OP_EXTEND_INTEGER_WORD, true, 16u8, 0u64, 16u8, 32768u64, neg_32768);
+        run_direct_unary_case(code_buf, |machine_forms|::OP_EXTEND_INTEGER_WORD, false, 8u8, 0u64, 18u8, val_ff81, 129u64);
+    }
+
+    machine check_low_bit_masks(
+        code_buf: @mutable [u8]
+    )
+        requires code_buf.length >= 3u64
+        crashes? Trap {
+        let val_ff81: u64 = 18446744073709551489u64;
+        let max_i63: u64 = 9223372036854775807u64;
+        run_direct_unary_case(code_buf, |machine_forms|::OP_AND_MASK, false, 0u8, 255u64, 16u8, val_ff81, 129u64);
+        run_direct_unary_case(code_buf, |machine_forms|::OP_AND_MASK, false, 0u8, 65535u64, 16u8, val_ff81, 65409u64);
+        run_direct_unary_case(code_buf, |machine_forms|::OP_AND_RI, false, 0u8, 4294967295u64, 18u8, val_ff81, 4294967169u64);
+        run_direct_unary_case(code_buf, |machine_forms|::OP_AND_MASK, false, 0u8, max_i63, 16u8, 18446744073709551615u64, max_i63);
+    }
+
+    machine has_triple(
+        bytes: @[u8],
+        length: u64,
+        first: u8,
+        second: u8,
+        third: u8,
+        index: u64
+    ) -> bool8
+        requires length <= bytes.length && index <= length
+        terminates by length - index {
+        transition length < 3u64 || index > length - 3u64 {
+            true -> false,
+            false -> {
+                transition bytes[index] == first && bytes[index + 1u64] == second && bytes[index + 2u64] == third {
+                    true -> true,
+                    false -> has_triple(bytes, length, first, second, third, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine encode_bit_branch_case(
+        code_buf: @mutable [u8],
+        val: u64,
+        cond_kind: u64,
+        cond_preg: u8
+    ) -> |encoding|::Outcome {
+        mutable prog: |bound|::BoundFramedMachineProgram;
+        mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+        mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+        mutable bf_blks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+        mutable bf_insts: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+        mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+        mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+        mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
+        prog.admitted = true;
+        prog.target_arch = |bound|::BOUND_ARCH_ALPHA;
+        prog.entry_machine_id = 1u64;
+        prog.function_count = 1u64;
+        prog.block_count = 3u64;
+        prog.instruction_count = 3u64;
+        bf_fns[0u64] = |bound|::BoundFunctionEntry {
+            machine_id: 1u64,
+            blocks_start: 0u64,
+            blocks_len: 3u64,
+            entry_block_id: 1u64,
+            ..
+        };
+        bf_blks[0u64] = |bound|::BoundBlockEntry {
+            block_id: 1u64,
+            instructions_start: 0u64,
+            instructions_len: 1u64,
+            ..
+        };
+        bf_blks[1u64] = |bound|::BoundBlockEntry {
+            block_id: 2u64,
+            instructions_start: 1u64,
+            instructions_len: 1u64,
+            ..
+        };
+        bf_blks[2u64] = |bound|::BoundBlockEntry {
+            block_id: 3u64,
+            instructions_start: 2u64,
+            instructions_len: 1u64,
+            ..
+        };
+        bf_insts[0u64] = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_MOV_IMM64,
+            destination_preg: 16u8,
+            immediate_value: val,
+            ..
+        };
+        bf_insts[1u64] = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_MOV_IMM64,
+            destination_preg: 17u8,
+            immediate_value: 11u64,
+            ..
+        };
+        bf_insts[2u64] = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_MOV_IMM64,
+            destination_preg: 17u8,
+            immediate_value: 22u64,
+            ..
+        };
+        bf_terms[0u64] = |bound|::BoundTerminatorEntry {
+            terminator_kind: |machine_forms|::TERM_TEST_BIT_BRANCH,
+            condition_preg: cond_preg,
+            branch_condition_kind: cond_kind,
+            taken_target_block: 2u64,
+            fallthrough_target_block: 3u64,
+            ..
+        };
+        bf_terms[1u64] = |bound|::BoundTerminatorEntry {
+            terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
+            condition_preg: 17u8,
+            ..
+        };
+        bf_terms[2u64] = |bound|::BoundTerminatorEntry {
+            terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
+            condition_preg: 17u8,
+            ..
+        };
+        test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], code_buf)
+    }
+
+    machine run_bit_branch_ok(
+        code_buf: @mutable [u8],
+        val: u64,
+        cond_kind: u64,
+        expected: u64,
+        expect_direct: bool8
+    )
+        crashes? Trap {
+        let stdin: [u8; 1] = [0u8];
+        match encode_bit_branch_case(code_buf, val, cond_kind, 16u8) {
+            |encoding|::Outcome::Ready { length } -> {
+                transition length <= code_buf.length {
+                    false -> require_true(false),
+                    true -> {
+                        let has_r5_bounce: bool8 = has_triple(@code_buf[..], length, |tape|::MOV, 5u8, 16u8, 0u64);
+                        let has_direct_jlt: bool8 = has_triple(@code_buf[..], length, |tape|::JLT, 16u8, 3u8, 0u64);
+                        match expect_direct {
+                            true -> require_true(!has_r5_bounce && has_direct_jlt),
+                            false -> require_true(has_r5_bounce)
+                        };
+                        let ran: AlphaFullRunOutcome = eval_alpha_full_tape(@code_buf[..], length, @stdin[..0]);
+                        require_true(ran.halted && ran.exit_code == expected);
+                    }
+                }
+            },
+            _ -> require_true(false)
+        }
+    }
+
+    machine check_sign_bit_branch(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap {
+        let neg_val: u64 = 9223372036854775808u64;
+        let pos_val: u64 = 9223372036854775807u64;
+        run_bit_branch_ok(code_buf, neg_val, 127u64, 11u64, true); // TBNZ #63 taken
+        run_bit_branch_ok(code_buf, pos_val, 127u64, 22u64, true); // TBNZ #63 fallthrough
+        run_bit_branch_ok(code_buf, pos_val, 63u64, 11u64, true); // TBZ #63 taken
+        run_bit_branch_ok(code_buf, neg_val, 63u64, 22u64, true); // TBZ #63 fallthrough
+        run_bit_branch_ok(code_buf, 1u64, 64u64, 11u64, false); // TBNZ #0 uses R5 staging
+    }
+
+    machine check_direct_rejections(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap {
+        mutable func: |bound|::BoundFunctionEntry;
+        mutable target: |tape|::Tape;
+        let ext_bits_0: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_EXTEND_INTEGER_WORD,
+            destination_preg: 16u8,
+            source_left_preg: 16u8,
+            source_right_preg: |bound|::PHYS_REG_NONE,
+            word_extension: |arithmetic|::IntegerWordExtension { signed: false, bits: 0u8 },
+            ..
+        };
+        let ext_bits_64: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_EXTEND_INTEGER_WORD,
+            destination_preg: 16u8,
+            source_left_preg: 16u8,
+            source_right_preg: |bound|::PHYS_REG_NONE,
+            word_extension: |arithmetic|::IntegerWordExtension { signed: true, bits: 64u8 },
+            ..
+        };
+        let ext_bad_dst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_ZEXT_U8,
+            destination_preg: 3u8,
+            source_left_preg: 16u8,
+            source_right_preg: |bound|::PHYS_REG_NONE,
+            ..
+        };
+        require_true(!emit_no_trap(@mutable target, code_buf, @func, @ext_bits_0));
+        require_true(!emit_no_trap(@mutable target, code_buf, @func, @ext_bits_64));
+        require_true(!emit_no_trap(@mutable target, code_buf, @func, @ext_bad_dst));
+        require_true((encode_bit_branch_case(code_buf, 0u64, 128u64, 16u8) in |encoding|::Outcome::Unsupported) == true);
+        require_true((encode_bit_branch_case(code_buf, 0u64, 63u64, 3u8) in |encoding|::Outcome::Unsupported) == true);
+    }
+}
