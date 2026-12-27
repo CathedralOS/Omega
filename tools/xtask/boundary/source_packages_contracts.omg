@@ -367,6 +367,18 @@ machine permits_interpreter_owner(
     }
 }
 
+// Only the native packages that own a hosted slab may import its allocator.
+machine uses_page_slab(
+    consumer: @[u8]
+) -> bool8
+    reaches none {
+    |byte_buffers|::slice_equal(consumer, native_path()) || |byte_buffers|::slice_equal(consumer, "psi-to-code/driver/alpha_native_pipeline")
+        || |byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline")
+        || |byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline")
+        || |byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline")
+        || |byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment")
+}
+
 machine permits_non_compiler_provider(
     consumer: @[u8],
     owner: @[u8],
@@ -411,7 +423,9 @@ machine permits_non_compiler_provider(
                                         false -> false
                                     }
                             },
-                        false -> false
+                        false ->
+                            |byte_buffers|::slice_equal(provider, "source/foundation/page-slab") && reads_one(has_imported, imported, "page_slab.omg")
+                                && uses_page_slab(consumer)
                     }
             }
     }
