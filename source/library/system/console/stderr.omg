@@ -551,25 +551,30 @@ machine posix_error_write_stderr_bytes<const Raw: PosixErrorRawOperations>(
         terminates by remaining
         reaches |process|::StandardError
     {
-        let available_bytes: u64 = total_bytes - offset;
-        let requested_bytes: u64 = match remaining <= available_bytes {
-            true -> remaining,
-            false -> available_bytes
-        };
-        let chunk_length: u64 = match requested_bytes <= 2147479552 {
-            true -> requested_bytes,
-            false -> 2147479552
-        };
-        let outcome: |filesystem|::IoResult = match chunk_length == 0 {
+        let outcome: |filesystem|::IoResult = match remaining == 0 || offset >= source.length {
             true -> |filesystem|::IoResult::Ok { count: total_bytes },
             false -> {
-                let byte_count: i64 = write_chunk_with_eintr(source, offset, chunk_length, 1024);
-                match {
-                    byte_count > 0 && (byte_count as u64) <= remaining && (byte_count as u64) <= total_bytes - offset ->
-                        write_loop(source, offset + (byte_count as u64), remaining - (byte_count as u64), total_bytes),
-                    byte_count > 0 -> |filesystem|::IoResult::Ok { count: total_bytes },
-                    byte_count == 0 -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::WriteZero },
-                    _ -> |filesystem|::IoResult::Error { kind: posix_error_kind(byte_count) }
+                let available_bytes: u64 = source.length - offset;
+                let requested_bytes: u64 = match remaining <= available_bytes {
+                    true -> remaining,
+                    false -> available_bytes
+                };
+                let chunk_length: u64 = match requested_bytes <= 2147479552 {
+                    true -> requested_bytes,
+                    false -> 2147479552
+                };
+                match chunk_length > 0 && chunk_length <= source.length - offset {
+                    false -> |filesystem|::IoResult::Ok { count: total_bytes },
+                    true -> {
+                        let byte_count: i64 = write_chunk_with_eintr(source, offset, chunk_length, 1024);
+                        match {
+                            byte_count > 0 && (byte_count as u64) <= remaining && (byte_count as u64) <= total_bytes - offset ->
+                                write_loop(source, offset + (byte_count as u64), remaining - (byte_count as u64), total_bytes),
+                            byte_count > 0 -> |filesystem|::IoResult::Ok { count: total_bytes },
+                            byte_count == 0 -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::WriteZero },
+                            _ -> |filesystem|::IoResult::Error { kind: posix_error_kind(byte_count) }
+                        }
+                    }
                 }
             }
         };
@@ -606,29 +611,34 @@ machine windows_error_write_stderr_bytes<const Raw: WindowsErrorRawOperations>(
         reaches |process|::StandardError
         terminates by remaining
     {
-        let available_bytes: u64 = total_bytes - offset;
-        let requested_bytes: u64 = match remaining <= available_bytes {
-            true -> remaining,
-            false -> available_bytes
-        };
-        let chunk_length: u64 = match requested_bytes <= 2147483647 {
-            true -> requested_bytes,
-            false -> 2147483647
-        };
-        let outcome: |filesystem|::IoResult = match chunk_length == 0 {
+        let outcome: |filesystem|::IoResult = match remaining == 0 || offset >= source.length {
             true -> |filesystem|::IoResult::Ok { count: total_bytes },
             false -> {
-                mutable transferred: u32 = 0;
-                let succeeded: i32 = Raw::write_file(handle, @source[offset..offset + chunk_length], @mutable transferred, 0u64);
-                let written_count: u64 = transferred as u64;
-                match {
-                    succeeded == 0 -> |filesystem|::IoResult::Error {
-                            kind: |win_errors|::windows_filesystem_error(Raw::get_last_error())
-                        },
-                    written_count == 0 -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::WriteZero },
-                    written_count <= remaining && written_count <= total_bytes - offset ->
-                        write_loop(handle, source, offset + written_count, remaining - written_count, total_bytes),
-                    _ -> |filesystem|::IoResult::Ok { count: total_bytes }
+                let available_bytes: u64 = source.length - offset;
+                let requested_bytes: u64 = match remaining <= available_bytes {
+                    true -> remaining,
+                    false -> available_bytes
+                };
+                let chunk_length: u64 = match requested_bytes <= 2147483647 {
+                    true -> requested_bytes,
+                    false -> 2147483647
+                };
+                match chunk_length > 0 && chunk_length <= source.length - offset {
+                    false -> |filesystem|::IoResult::Ok { count: total_bytes },
+                    true -> {
+                        mutable transferred: u32 = 0;
+                        let succeeded: i32 = Raw::write_file(handle, @source[offset..offset + chunk_length], @mutable transferred, 0u64);
+                        let written_count: u64 = transferred as u64;
+                        match {
+                            succeeded == 0 -> |filesystem|::IoResult::Error {
+                                    kind: |win_errors|::windows_filesystem_error(Raw::get_last_error())
+                                },
+                            written_count == 0 -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::WriteZero },
+                            written_count <= remaining && written_count <= total_bytes - offset ->
+                                write_loop(handle, source, offset + written_count, remaining - written_count, total_bytes),
+                            _ -> |filesystem|::IoResult::Ok { count: total_bytes }
+                        }
+                    }
                 }
             }
         };
