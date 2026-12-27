@@ -1627,6 +1627,14 @@ machine clause_message(
             let right: u64 = |src|::append_bytes(out, left, |text|::spelling(source, name));
             |src|::append_bytes(out, right, "`")
         },
+        |clauses|::Issue::DuplicateOutcomeGroup { name } -> {
+            let left: u64 = |src|::append_bytes(out, 0, "duplicate outcome-specific ensures group for `");
+            let right: u64 = |src|::append_bytes(out, left, |text|::spelling(source, name));
+            |src|::append_bytes(out, right, "`")
+        },
+        |clauses|::Issue::OutcomeGroupEmpty -> |src|::append_bytes(out, 0, "an outcome-specific ensures group must contain at least one guarantee"),
+        |clauses|::Issue::OutcomeGroupRowCount -> |src|::append_bytes(out, 0, "each outcome-specific ensures row must contain exactly one guarantee"),
+        |clauses|::Issue::OutcomeGroupSeparator -> |src|::append_bytes(out, 0, "expected `;` or `}` after outcome-specific ensures row"),
         |clauses|::Issue::UnknownCause { name } -> {
             let start: u64 = name.start as u64;
             let end: u64 = name.end as u64;

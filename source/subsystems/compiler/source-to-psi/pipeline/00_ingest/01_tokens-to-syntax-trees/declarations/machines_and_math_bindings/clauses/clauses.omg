@@ -77,6 +77,10 @@ public data Issue [copy] {
     case NamedFactCount;
     case ExpectedFactSeparator;
     case DuplicateSelector(name: |tokens|::TokenSpan);
+    case DuplicateOutcomeGroup(name: |tokens|::TokenSpan);
+    case OutcomeGroupEmpty;
+    case OutcomeGroupRowCount;
+    case OutcomeGroupSeparator;
     case MissingBody(found: u8);
     case InvalidCallbackDelegation;
 }
@@ -407,7 +411,7 @@ machine advance_outcome_taken(
                 |facts|::OutcomeConflict::DuplicateGroup { span, site } ->
                     OutcomeAdvance::Done {
                         result: Result::Invalid {
-                            issue: Issue::DuplicateSelector { name: span },
+                            issue: Issue::DuplicateOutcomeGroup { name: span },
                             site: |input|::expected_one_of_here(stream, site, 0u8).source_span
                         }
                     },
@@ -415,6 +419,27 @@ machine advance_outcome_taken(
                     OutcomeAdvance::Done {
                         result: Result::Invalid {
                             issue: Issue::DuplicateSelector { name: span },
+                            site: |input|::expected_one_of_here(stream, site, 0u8).source_span
+                        }
+                    },
+                |facts|::OutcomeConflict::EmptyGroup { site } ->
+                    OutcomeAdvance::Done {
+                        result: Result::Invalid {
+                            issue: Issue::OutcomeGroupEmpty,
+                            site: |input|::expected_one_of_here(stream, site, 0u8).source_span
+                        }
+                    },
+                |facts|::OutcomeConflict::RowFactCount { site } ->
+                    OutcomeAdvance::Done {
+                        result: Result::Invalid {
+                            issue: Issue::OutcomeGroupRowCount,
+                            site: |input|::expected_one_of_here(stream, site, 0u8).source_span
+                        }
+                    },
+                |facts|::OutcomeConflict::RowSeparator { site } ->
+                    OutcomeAdvance::Done {
+                        result: Result::Invalid {
+                            issue: Issue::OutcomeGroupSeparator,
                             site: |input|::expected_one_of_here(stream, site, 0u8).source_span
                         }
                     },

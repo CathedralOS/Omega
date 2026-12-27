@@ -1005,14 +1005,19 @@ public machine test_outcome_group_duplicates_and_selector_collisions()
         false,
         true
     ));
-    assert_duplicate_selector(parse_clauses_probe(
-        "ensures R::Ok->{a:x} ensures R::Ok->{b:y};",
-        @two_group_kinds[..],
-        @two_group_starts[..],
-        |clauses|::Owner::Signature,
-        false,
-        true
-    ));
+    assert_true(
+        match parse_clauses_probe(
+                "ensures R::Ok->{a:x} ensures R::Ok->{b:y};",
+                @two_group_kinds[..],
+                @two_group_starts[..],
+                |clauses|::Owner::Signature,
+                false,
+                true
+            ) {
+            |clauses|::Result::Invalid { issue,.. } -> issue in |clauses|::Issue::DuplicateOutcomeGroup,
+            _ -> false
+        }
+    );
     assert_true(parse_clauses_probe(
         "ensures R::Ok->{a:x} ensures R::No->{b:y};",
         @two_group_kinds[..],
@@ -1055,14 +1060,94 @@ public machine test_outcome_group_duplicates_and_selector_collisions()
         0u32, 7u32, 8u32, 9u32, 11u32, 13u32, 15u32, 16u32, 17u32, 18u32, 19u32, 20u32, 21u32, 28u32, 29u32, 30u32, 31u32, 33u32, 34u32, 36u32, 38u32, 39u32,
         40u32, 41u32, 42u32, 43u32
     ];
-    assert_duplicate_selector(parse_clauses_probe(
-        "ensures R::Ok->{a:x} ensures R :: Ok->{b:y};",
-        @trivia_group_kinds[..],
-        @trivia_group_starts[..],
-        |clauses|::Owner::Signature,
-        false,
-        true
-    ));
+    assert_true(
+        match parse_clauses_probe(
+                "ensures R::Ok->{a:x} ensures R :: Ok->{b:y};",
+                @trivia_group_kinds[..],
+                @trivia_group_starts[..],
+                |clauses|::Owner::Signature,
+                false,
+                true
+            ) {
+            |clauses|::Result::Invalid { issue,.. } -> issue in |clauses|::Issue::DuplicateOutcomeGroup,
+            _ -> false
+        }
+    );
+
+    // Empty outcome-specific ensures group, multi-fact row, and missing row separator report exact issues.
+    let empty_group_kinds: [u8; 9] = [
+        id_tok,
+        ws_tok,
+        id_tok,
+        cc_tok,
+        id_tok,
+        arrow_tok,
+        lb_tok,
+        rb_tok,
+        semi_tok
+    ];
+    let empty_group_starts: [u32; 9] = [0u32, 7u32, 8u32, 9u32, 11u32, 13u32, 15u32, 16u32, 17u32];
+    assert_true(
+        match parse_clauses_probe("ensures R::Ok->{};", @empty_group_kinds[..], @empty_group_starts[..], |clauses|::Owner::Signature, false, true) {
+            |clauses|::Result::Invalid { issue,.. } -> issue in |clauses|::Issue::OutcomeGroupEmpty,
+            _ -> false
+        }
+    );
+    let amp_tok: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND;
+    let multi_row_kinds: [u8; 18] = [
+        id_tok,
+        ws_tok,
+        id_tok,
+        cc_tok,
+        id_tok,
+        arrow_tok,
+        lb_tok,
+        id_tok,
+        ws_tok,
+        id_tok,
+        ws_tok,
+        id_tok,
+        ws_tok,
+        amp_tok,
+        ws_tok,
+        id_tok,
+        rb_tok,
+        semi_tok
+    ];
+    let multi_row_starts: [u32; 18] = [
+        0u32, 7u32, 8u32, 9u32, 11u32, 13u32, 15u32, 16u32, 17u32, 18u32, 20u32, 21u32, 22u32, 23u32, 24u32, 25u32, 26u32, 27u32
+    ];
+    assert_true(
+        match parse_clauses_probe("ensures R::Ok->{x in A & B};", @multi_row_kinds[..], @multi_row_starts[..], |clauses|::Owner::Signature, false, true) {
+            |clauses|::Result::Invalid { issue,.. } -> issue in |clauses|::Issue::OutcomeGroupRowCount,
+            _ -> false
+        }
+    );
+    let bad_sep_kinds: [u8; 14] = [
+        id_tok,
+        ws_tok,
+        id_tok,
+        cc_tok,
+        id_tok,
+        arrow_tok,
+        lb_tok,
+        id_tok,
+        colon_tok,
+        id_tok,
+        |input|::PUNCT_COMMA,
+        id_tok,
+        rb_tok,
+        semi_tok
+    ];
+    let bad_sep_starts: [u32; 14] = [
+        0u32, 7u32, 8u32, 9u32, 11u32, 13u32, 15u32, 16u32, 17u32, 18u32, 19u32, 20u32, 21u32, 22u32
+    ];
+    assert_true(
+        match parse_clauses_probe("ensures R::Ok->{a:x,b};", @bad_sep_kinds[..], @bad_sep_starts[..], |clauses|::Owner::Signature, false, true) {
+            |clauses|::Result::Invalid { issue,.. } -> issue in |clauses|::Issue::OutcomeGroupSeparator,
+            _ -> false
+        }
+    );
 
     // Callback delegation binder does not collide with outcome selector.
     let delegate_kinds: [u8; 19] = [

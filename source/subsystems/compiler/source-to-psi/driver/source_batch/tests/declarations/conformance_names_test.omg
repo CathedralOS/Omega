@@ -6,6 +6,8 @@ use {symbol_table}/source_selection.omg as sources;
 use {symbol_table}/resolved_syntax_side_table.omg as side;
 use driver/source_batch/stages/parse_source_batch.omg as batch;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use {psi_tokens}/keywords.omg;
 
 public trait ConformanceNamesTests {
     machine run()
@@ -16,7 +18,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -42,7 +45,8 @@ machine selected(
     split: u64
 )
     requires split <= bytes.length
-    crashes? Trap {
+    crashes? Trap
+{
     let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
@@ -148,7 +152,8 @@ machine resolve(
     bytes: @[u8],
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -174,7 +179,8 @@ machine resolve(
 
 public machine test_selected_conformance_names()
     satisfies ConformanceNamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     selected("use a.omg as src; data Owner {} public Owner<T, const N: u64> satisfies |src|::Show<T> {}public trait Show<T> {}", 89);
     resolve("trait Owner<T> {} Owner<T> satisfies Owner<T> {}", |side|::REFUSAL_NONE);
     resolve("trait Show<T> {} Owner<T> satisfies Show<T> {} Owner<V> satisfies Show<V> {}", |side|::REFUSAL_DUPLICATE_DECLARATION);
@@ -186,7 +192,8 @@ public machine test_selected_conformance_names()
 
 public machine test_machine_satisfaction_uses_the_declaring_trait()
     satisfies ConformanceNamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "machine impl_step() satisfies Runner::step {} trait Runner { machine step(); }";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -230,7 +237,8 @@ public machine test_machine_satisfaction_uses_the_declaring_trait()
 
 public machine test_inline_machine_reference_keeps_its_declaring_implementation()
     satisfies ConformanceNamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "machine hold() -> Row { Selected::row } data Row = machine() -> u32 reaches none; trait Show { machine row() -> u32; } Other satisfies Show { machine row() -> u32 { 3 } } Selected satisfies Show { machine row() -> u32 { 7 } }";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -275,7 +283,8 @@ public machine test_inline_machine_reference_keeps_its_declaring_implementation(
 
 public machine test_static_call_uses_the_concrete_implementation()
     satisfies ConformanceNamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     resolve(
         "trait Show { machine row() -> u32; } Selected satisfies Show { machine row() -> u32 { 7 } } machine hold() -> u32 { Selected::row() }",
         |side|::REFUSAL_NONE
@@ -288,7 +297,8 @@ public machine test_static_call_uses_the_concrete_implementation()
 
 public machine test_concrete_provider_needs_a_definition_for_a_requirement()
     satisfies ConformanceNamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     resolve("trait Show { machine row() -> u32 { 7 } } Selected satisfies Show {} machine hold() -> u32 { Selected::row() }", |side|::REFUSAL_NONE);
     resolve("trait Show { machine row() -> u32; } Selected satisfies Show {} machine hold() -> u32 { Selected::row() }", |side|::REFUSAL_UNDECLARED_IDENTIFIER);
     resolve(
@@ -303,7 +313,8 @@ public machine test_concrete_provider_needs_a_definition_for_a_requirement()
 
 public machine test_implementation_reference_requires_one_visible_machine()
     satisfies ConformanceNamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     resolve(
         "trait Show {} Selected satisfies Show {} machine hold() -> Row { Selected } data Row = machine() -> u32 reaches none;",
         |side|::REFUSAL_UNDECLARED_IDENTIFIER
@@ -332,7 +343,8 @@ public machine test_implementation_reference_requires_one_visible_machine()
 
 public machine test_qualified_machine_value_selects_the_full_declaration_name()
     satisfies ConformanceNamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "machine hold() -> Row { N::row } data Row = machine() -> u32 reaches none; machine M::row() -> u32 { 2 } machine N::row() -> u32 { 1 }";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -378,4 +390,56 @@ public machine test_qualified_machine_value_selects_the_full_declaration_name()
             };
         }
     };
+}
+
+public machine test_conformance_parameter_contract_refusals()
+    satisfies ConformanceNamesTests::run
+    crashes? Trap
+{
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
+            mutable page: |syntax|::ParsedText = move page_init;
+            check(|syntax|::parse_text("Owner<T> satisfies Show<T> {}", @mutable page) in |syntax|::ParseResult::Complete);
+            expect_parse_refusal(
+                @mutable page,
+                "Owner<T> satisfies Show<T> requires machine T::step() {}",
+                45,
+                47,
+                "one-off `requires machine T::member(...)` requirements are unsupported; declare a trait and bind an explicit conformance"
+            );
+            expect_parse_refusal(
+                @mutable page,
+                "Owner<T> satisfies Show<T> requires machine cb satisfies Show {}",
+                27,
+                35,
+                "`requires machine cb satisfies ...` has been removed; declare it in the parameter list as `const cb: Trait::requirement`"
+            );
+            |syntax|::parsed_text_release(move page);
+        }
+    };
+
+    machine expect_parse_refusal(
+        page: @mutable |syntax|::ParsedText,
+        source: @[u8],
+        start: u64,
+        end: u64,
+        message: @[u8]
+    )
+        crashes? Trap
+    {
+        match |syntax|::parse_text(source, page) {
+            |syntax|::ParseResult::Parse { error } -> {
+                check(error.start == start && error.end == end);
+                mutable bytes: [u8; 256];
+                let size: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
+                check(size <= bytes.length && |keywords|::lexeme_equals(@bytes[..size], message));
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
 }

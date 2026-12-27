@@ -47,6 +47,9 @@ public data OutcomeConflict [copy] {
     case None;
     case DuplicateGroup(span: |tokens|::TokenSpan, site: |input|::ParserCursor);
     case DuplicateSelector(span: |tokens|::TokenSpan, site: |input|::ParserCursor);
+    case EmptyGroup(site: |input|::ParserCursor);
+    case RowFactCount(site: |input|::ParserCursor);
+    case RowSeparator(site: |input|::ParserCursor);
     case Incomplete;
 }
 
@@ -1036,7 +1039,10 @@ machine parse_outcome_group_rows_checked(
         code == |input|::PUNCT_RIGHT_BRACE -> {
             match has_rows {
                 true -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
-                false -> Result::MissingTerminator
+                false -> {
+                    $conflict = OutcomeConflict::EmptyGroup { site: cursor };
+                    Result::MissingTerminator
+                }
             }
         },
         remaining == 0 -> Result::Incomplete,
@@ -1056,9 +1062,15 @@ machine parse_outcome_group_rows_checked(
                     let after_code: u8 = |input|::cursor_code(stream, rest);
                     match {
                         row_end <= row_index -> Result::Incomplete,
-                        row_end - row_index != 1u32 -> Result::ExpectedSeparator { site: row_start },
+                        row_end - row_index != 1u32 -> {
+                            $conflict = OutcomeConflict::RowFactCount { site: cursor };
+                            Result::ExpectedSeparator { site: cursor }
+                        },
                         !record_spans(page, location, row_index as u64, row_end as u64) -> Result::Incomplete,
-                        after_code != |input|::PUNCT_SEMICOLON && after_code != |input|::PUNCT_RIGHT_BRACE -> Result::ExpectedSeparator { site: rest },
+                        after_code != |input|::PUNCT_SEMICOLON && after_code != |input|::PUNCT_RIGHT_BRACE -> {
+                            $conflict = OutcomeConflict::RowSeparator { site: rest };
+                            Result::ExpectedSeparator { site: rest }
+                        },
                         _ -> {
                             let status: u8 = record_outcome_selector_checked(
                                 source,
