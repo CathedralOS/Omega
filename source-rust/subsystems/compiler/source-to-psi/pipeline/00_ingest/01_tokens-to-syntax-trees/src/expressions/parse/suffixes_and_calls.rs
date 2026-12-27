@@ -375,18 +375,20 @@ impl Machine {
                 machine_arguments,
             } => {
                 let call = syntax_trees.expressions.insert_spanned(
-                    ExpressionNode::Call(std::sync::Arc::new(TableCallExpression {
-                        callee: ExpressionHandle::invalid(),
-                        receiver,
-                        target,
-                        target_is_static: true,
-                        is_runtime_invoke: false,
-                        lifetime_arguments: machine_arguments.lifetimes,
-                        machine_arguments: machine_arguments.arguments,
-                        arguments,
-                        evidence_arguments,
-                        operational_acknowledgement: Default::default(),
-                    })),
+                    ExpressionNode::Call(syntax_trees::expression::CallRow::new(
+                        TableCallExpression {
+                            callee: ExpressionHandle::invalid(),
+                            receiver,
+                            target,
+                            target_is_static: true,
+                            is_runtime_invoke: false,
+                            lifetime_arguments: machine_arguments.lifetimes,
+                            machine_arguments: machine_arguments.arguments,
+                            arguments,
+                            evidence_arguments,
+                            operational_acknowledgement: Default::default(),
+                        },
+                    )),
                     source,
                 );
                 Ok(Step::Value(call, input))

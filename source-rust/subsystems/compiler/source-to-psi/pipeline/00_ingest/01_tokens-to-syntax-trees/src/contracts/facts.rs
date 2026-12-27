@@ -232,22 +232,23 @@ fn parse_fact_list<'tokens, 'source>(
                 } else {
                     let (predicate, rest) = input.take_identifier()?;
                     input = rest;
-                    syntax_trees
-                        .expressions
-                        .insert(ExpressionNode::Call(std::sync::Arc::new(
+                    syntax_trees.expressions.insert_spanned(
+                        ExpressionNode::Call(syntax_trees::expression::CallRow::new(
                             TableCallExpression {
                                 callee: ExpressionHandle::invalid(),
                                 target_is_static: false,
                                 is_runtime_invoke: false,
                                 receiver: value,
                                 target: predicate,
-                                lifetime_arguments: std::sync::Arc::from([]),
-                                machine_arguments: std::sync::Arc::from([]),
+                                lifetime_arguments: Default::default(),
+                                machine_arguments: Default::default(),
                                 arguments: HandleSpan::empty(),
                                 evidence_arguments: Default::default(),
                                 operational_acknowledgement: Default::default(),
                             },
-                        )))
+                        )),
+                        Default::default(),
+                    )
                 }
             } else {
                 value

@@ -6,8 +6,9 @@
 // `DenseSyntaxIndex` and a `ResolvedSideTable`. Every expression, type
 // reference, item, and local-binding statement gets a flat `u32` slot in
 // `DenseSentinelTable` where `0` (`SymbolId::NONE`) means unbound and nonzero
-// values are 1-based `SymbolId`s. Sparse facts that only apply to a subset of
-// nodes (`call_routes`, `constraint_domains`, `static_descriptors`,
+// values are 1-based `SymbolId`s. Call routes use a dense position column.
+// Sparse facts that only apply to a subset of
+// nodes (`constraint_domains`, `static_descriptors`,
 // `conformance_members`, `file_aliases`, `machine_overloads`) live in flat
 // `Vec`s paired with `#[record(skip)]` open-addressed `SparseKeyIndex` bucket
 // tables (power-of-two capacity, 0.7 load factor, linear probing). If a caller
@@ -33,6 +34,88 @@ use syntax_trees::item::{ItemHandle, StateSignatureHandle};
 use syntax_trees::statement::StatementHandle;
 use syntax_trees::types::TypeReferenceHandle;
 use syntax_trees::{DenseSentinelTable, DenseSyntaxIndex, SyntaxTableCounts, SyntaxTrees};
+
+/// One-based positions keyed by dense syntax slot. Keep insertion order for
+/// lowering and update the index and rows together, including after decoding.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CallRoutes {
+    positions: Vec<u32>,
+    rows: Vec<CallRouteEntry>,
+}
+impl CallRoutes {
+    fn lookup(&self, slot: u32) -> Option<&CallRouteEntry> {
+        let position = self.positions.get(slot as usize)?.checked_sub(1)?;
+        Some(&self.rows[position as usize])
+    }
+
+    fn record(&mut self, entry: CallRouteEntry) {
+        let slot = entry.expression_slot as usize;
+        if slot >= self.positions.len() {
+            self.positions
+                .resize(slot.checked_add(1).expect("expression slot fits usize"), 0);
+        }
+        let position = &mut self.positions[slot];
+        if *position == 0 {
+            *position = u32::try_from(self.rows.len() + 1).expect("expression row count fits u32");
+            self.rows.push(entry);
+        } else {
+            self.rows[(*position - 1) as usize] = entry;
+        }
+    }
+}
+impl std::ops::Deref for CallRoutes {
+    type Target = [CallRouteEntry];
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+impl<'rows> IntoIterator for &'rows CallRoutes {
+    type Item = &'rows CallRouteEntry;
+    type IntoIter = std::slice::Iter<'rows, CallRouteEntry>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.rows.iter()
+    }
+}
+
+impl IntoIterator for CallRoutes {
+    type Item = CallRouteEntry;
+    type IntoIter = std::vec::IntoIter<CallRouteEntry>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.rows.into_iter()
+    }
+}
+
+impl record_storage::Record for CallRoutes {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        self.rows.write(output)
+    }
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let rows = Vec::<CallRouteEntry>::read(input)?;
+        let count = rows
+            .iter()
+            .map(|row| u64::from(row.expression_slot) + 1)
+            .max()
+            .unwrap_or(0);
+        let bytes = usize::try_from(count * 4)
+            .map_err(|_| input.error("call route positions exceed address space"))?;
+        input.allocate(bytes)?;
+        let mut positions = vec![0; bytes / 4];
+        for (index, row) in rows.iter().enumerate() {
+            let position = &mut positions[row.expression_slot as usize];
+            if *position != 0 {
+                return Err(input.error("duplicate call route slot"));
+            }
+            *position =
+                u32::try_from(index + 1).map_err(|_| input.error("too many call routes"))?;
+        }
+        Ok(Self { positions, rows })
+    }
+}
 
 #[cfg(test)]
 mod tests;
@@ -811,7 +894,7 @@ pub struct ResolvedSideTable {
     // --- Sparse resolution tables and admission metadata (serialized) ---
     /// Case declarations in increasing symbol order, paired with their data declaration.
     variant_owners: Vec<(SymbolId, SymbolId, u32)>, // Sorted by variant `SymbolId` for binary search.
-    pub call_routes: Vec<CallRouteEntry>,
+    pub call_routes: CallRoutes,
     constraint_domains: Vec<ConstraintDomain>,
     static_descriptors: Vec<(SourceSpan, StaticDescriptor)>,
     /// Embedded machines have no item handle. Preserve their declaration symbols
@@ -906,8 +989,6 @@ pub struct ResolvedSideTable {
     pub file_alias_spellings: Vec<(SourceId, Box<str>, SourceId)>,
 
     // --- Derived lookup indices (omitted from wire encoding and `PartialEq`) ---
-    #[record(skip)]
-    call_route_index: SparseKeyIndex,
     #[record(skip)]
     constraint_domain_index: SparseKeyIndex,
     #[record(skip)]
@@ -1005,7 +1086,7 @@ impl ResolvedSideTable {
             type_syms: DenseSentinelTable::new(counts.type_reference_count),
             item_syms: DenseSentinelTable::new(counts.item_count),
             local_syms: DenseSentinelTable::new(counts.statement_count),
-            call_routes: Vec::new(),
+            call_routes: CallRoutes::default(),
             constraint_domains: Vec::new(),
             static_descriptors: Vec::new(),
             conformance_members: Vec::new(),
@@ -1062,7 +1143,6 @@ impl ResolvedSideTable {
             deferred_body_symbols: Vec::new(),
             registered_test_machines: Vec::new(),
             file_alias_spellings: Vec::new(),
-            call_route_index: SparseKeyIndex::default(),
             constraint_domain_index: SparseKeyIndex::default(),
             static_descriptor_index: SparseKeyIndex::default(),
             conformance_member_index: SparseKeyIndex::default(),
@@ -1219,12 +1299,7 @@ impl ResolvedSideTable {
                     CallRouteKind::ParameterMember(remap_id(symbol))
                 }
             };
-            self.call_route_index.upsert(
-                &mut self.call_routes,
-                entry,
-                |row| row.expression_slot,
-                hash_u32_key,
-            );
+            self.call_routes.record(entry);
         }
 
         for mut entry in chunk.constraint_domains {
@@ -1840,12 +1915,7 @@ impl ResolvedSideTable {
             expression_slot,
             route,
         };
-        self.call_route_index.upsert(
-            &mut self.call_routes,
-            entry,
-            |row| row.expression_slot,
-            hash_u32_key,
-        );
+        self.call_routes.record(entry);
         true
     }
 
@@ -1884,13 +1954,7 @@ impl ResolvedSideTable {
     }
 
     pub fn call_route_for_slot(&self, expression_slot: u32) -> Option<CallRoute> {
-        let position = self.call_route_index.find(
-            &self.call_routes,
-            expression_slot,
-            |row| row.expression_slot,
-            hash_u32_key,
-        )?;
-        Some(self.call_routes[position].route)
+        Some(self.call_routes.lookup(expression_slot)?.route)
     }
 
     /// Records or updates a file-import alias entry keyed by `(importer_source, alias_name)`

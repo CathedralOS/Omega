@@ -7,7 +7,7 @@
 // How the data flows:
 // - Compile-time constants live in `const_values` (inline `Copy` scalars) plus
 //   the deduplicated `evaluated_constants` pool for rich payloads, indexed by
-//   1-based `ConstValueId`. Sparse per-symbol and per-expression mappings use
+//   1-based `ConstValueId`. Expression constants use direct positions. Sparse symbol mappings use
 //   flat open-addressed `SparseEntryIndex` tables (`0 = empty`, `1..=N = slot`)
 //   for O(1) lookup/update without `HashMap`/`BTreeMap` or `Vec::insert` shifts.
 // - Generic and monomorphic specializations live in `specs`, keyed by
@@ -34,6 +34,48 @@
 use core::ops::Range;
 
 use numeric_literals::EvaluatedConstant;
+
+/// One-based positions keyed by dense syntax slot. Keep insertion order for
+/// lowering and update the index and rows together, including after decoding.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExpressionConstants {
+    positions: Vec<u32>,
+    rows: Vec<ExpressionConstEntry>,
+}
+impl ExpressionConstants {
+    fn lookup(&self, slot: u32) -> Option<&ExpressionConstEntry> {
+        let position = self.positions.get(slot as usize)?.checked_sub(1)?;
+        Some(&self.rows[position as usize])
+    }
+
+    fn record(&mut self, entry: ExpressionConstEntry) {
+        let slot = entry.expression_slot as usize;
+        if slot >= self.positions.len() {
+            self.positions
+                .resize(slot.checked_add(1).expect("expression slot fits usize"), 0);
+        }
+        let position = &mut self.positions[slot];
+        if *position == 0 {
+            *position = u32::try_from(self.rows.len() + 1).expect("expression row count fits u32");
+            self.rows.push(entry);
+        } else {
+            self.rows[(*position - 1) as usize] = entry;
+        }
+    }
+}
+impl std::ops::Deref for ExpressionConstants {
+    type Target = [ExpressionConstEntry];
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+impl<'rows> IntoIterator for &'rows ExpressionConstants {
+    type Item = &'rows ExpressionConstEntry;
+    type IntoIter = std::slice::Iter<'rows, ExpressionConstEntry>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.rows.iter()
+    }
+}
 
 #[cfg(test)]
 mod tests;
@@ -781,11 +823,9 @@ pub struct PreparedSideTable {
     /// Open-addressed hash index over [`Self::symbol_consts`] for O(1) lookup and update.
     symbol_consts_index: SparseEntryIndex,
     /// Sparse monomorphic expression constant values keyed by `expression_slot`.
-    pub expression_consts: Vec<ExpressionConstEntry>,
+    pub expression_consts: ExpressionConstants,
     /// Array extent expression slots whose call chain lacks a unique provider.
     pub unbound_extent_slots: Vec<u32>,
-    /// Open-addressed hash index over [`Self::expression_consts`] for O(1) lookup and update.
-    expression_consts_index: SparseEntryIndex,
     /// Sparse constant evaluation cycle states keyed by `symbol_id`.
     pub const_eval_states: Vec<SymbolConstEvalStateEntry>,
     /// Open-addressed hash index over [`Self::const_eval_states`] for O(1) lookup and update.
@@ -1156,7 +1196,7 @@ impl PreparedSideTable {
     }
 
     /// Records or updates the evaluated constant bound to declaration `symbol_id` in O(1)
-    /// amortized time using the flat open-addressed index.
+    /// amortized time using the dense position column.
     /// Returns `false` if `symbol_id == NONE_SENTINEL`.
     pub fn record_symbol_const(&mut self, symbol_id: u32, value_id: ConstValueId) -> bool {
         if symbol_id == NONE_SENTINEL {
@@ -1197,29 +1237,18 @@ impl PreparedSideTable {
     }
 
     /// Records or updates the evaluated constant bound to monomorphic `expression_slot` in O(1)
-    /// amortized time using the flat open-addressed index.
+    /// amortized time using the dense position column.
     pub fn record_expression_const(&mut self, expression_slot: u32, value_id: ConstValueId) {
-        self.expression_consts_index.record(
-            &mut self.expression_consts,
-            ExpressionConstEntry {
-                expression_slot,
-                value_id,
-            },
-            |existing| existing.expression_slot,
-            hash_u32_key,
-        );
+        self.expression_consts.record(ExpressionConstEntry {
+            expression_slot,
+            value_id,
+        });
     }
 
     /// Looks up the [`ConstValueId`] for monomorphic `expression_slot` in O(1).
     #[inline]
     pub fn expression_const_id(&self, expression_slot: u32) -> Option<ConstValueId> {
-        let position = self.expression_consts_index.find(
-            &self.expression_consts,
-            expression_slot,
-            |entry| entry.expression_slot,
-            hash_u32_key,
-        )?;
-        Some(self.expression_consts[position].value_id)
+        Some(self.expression_consts.lookup(expression_slot)?.value_id)
     }
 
     /// Looks up the [`PreparedConstValue`] for monomorphic `expression_slot` in O(1).
@@ -2239,10 +2268,7 @@ mod spec_lookup_index_tests {
             symbol_id: 88_888,
             value_id: replacement_id,
         });
-        table.expression_consts.push(ExpressionConstEntry {
-            expression_slot: 77_777,
-            value_id: replacement_id,
-        });
+        table.record_expression_const(77_777, replacement_id);
         table.const_eval_states.push(SymbolConstEvalStateEntry {
             symbol_id: 88_888,
             state: ConstEvalState::InProgress,

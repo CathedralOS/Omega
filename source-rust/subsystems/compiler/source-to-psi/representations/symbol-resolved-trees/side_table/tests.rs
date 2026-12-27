@@ -393,3 +393,19 @@ fn sparse_resolved_indices_rehash_overwrite_and_fallback_on_external_mutation() 
     assert_eq!(table.file_alias(SourceId(99_999), 7), Some(manual_alias));
     assert_eq!(table.file_alias(SourceId(99_999), 8), Some(next_alias));
 }
+
+#[test]
+fn decoded_call_routes_rebuild_positions_and_refuse_duplicate_slots() {
+    use super::{CallRouteEntry, CallRoutes};
+    use record_storage::{decode, encode};
+    let entry = CallRouteEntry {
+        expression_slot: 17,
+        route: CallRoute::default(),
+    };
+    let bytes = encode(&vec![entry], Default::default()).unwrap();
+    let routes: CallRoutes = decode(&bytes, Default::default()).unwrap();
+    assert_eq!(routes.lookup(17), Some(&entry));
+    assert_eq!(routes.lookup(0), None);
+    let bytes = encode(&vec![entry, entry], Default::default()).unwrap();
+    assert!(decode::<CallRoutes>(&bytes, Default::default()).is_err());
+}

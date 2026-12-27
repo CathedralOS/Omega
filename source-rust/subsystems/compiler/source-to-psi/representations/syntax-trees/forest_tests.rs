@@ -86,7 +86,9 @@ fn expression_copy_preserves_shared_subject_and_isolates_transactions() {
     };
     let observation = source.expressions.membership(*observation_handle);
     let independent = source.expressions.expression(observation.value).clone();
-    let independent = source.expressions.insert(independent);
+    let independent = source
+        .expressions
+        .insert_spanned(independent, Default::default());
     let independent_payload = source.expressions.insert_member_expression(
         TableMemberExpression {
             access_source_span: SourceSpan::new(SourceId(7), Span::new(11, 15)),

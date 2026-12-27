@@ -431,10 +431,7 @@ impl SideTableTyper<'_> {
         let Some(parameter) = self.generic_params.by_param_symbol_raw(row.data_first) else {
             return;
         };
-        for (handle, node) in self.ast.expressions.iter_expressions() {
-            let super::ExpressionNode::Call(call) = node else {
-                continue;
-            };
+        for (handle, call) in self.ast.expressions.calls() {
             if !call.callee.is_valid()
                 || self
                     .resolved

@@ -1291,7 +1291,7 @@ impl SyntaxCopy<'_> {
                 ExpressionNode::Cast(self.expressions.insert_cast(copied))
             }
             ExpressionNode::Call(call) => {
-                ExpressionNode::Call(std::sync::Arc::new(TableCallExpression {
+                ExpressionNode::Call(crate::expression::CallRow::new(TableCallExpression {
                     callee: self.copy_expression_handle(other, call.callee),
                     target_is_static: call.target_is_static,
                     is_runtime_invoke: call.is_runtime_invoke,
@@ -1410,8 +1410,7 @@ impl SyntaxCopy<'_> {
         };
 
         let source_span = other.expressions.source_span(handle);
-        let copied = self.expressions.insert(expression);
-        self.expressions.set_source_span(copied, source_span);
+        let copied = self.expressions.insert_spanned(expression, source_span);
         if self.expression_copies.len() <= source_position {
             self.expression_copies.resize(
                 source_position + 1,
