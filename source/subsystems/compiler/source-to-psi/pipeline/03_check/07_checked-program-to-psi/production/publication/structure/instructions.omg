@@ -1398,7 +1398,7 @@ machine emit_machine_call(
                 |dyn|::as_slice::<u64>(@arenas.val_remap),
                 |dyn|::as_slice::<u16>(@arenas.val_types),
                 |dyn|::as_slice::<|projection|::Place>(@arenas.value_places),
-                @arenas.storage_types,
+                @mutable arenas.storage_types,
                 @verdict.moved_into_argument,
                 @mutable workspace.boundaries,
                 @mutable arenas.pending,

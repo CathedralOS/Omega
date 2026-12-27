@@ -637,6 +637,62 @@ machine framed_requirements(
     list.status == |decl_err|::CODEC_OK && list.end == bytes.length
 }
 
+// One clause with a single literal predicate. This is the complete
+// structural requirement of a declaration checked to require false.
+machine empty_domain(
+) -> [u8; 9] {
+    [
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        |prop_table|::FALSEHOOD
+    ]
+}
+
+public machine push_empty_domain(
+    input: @mutable CanonicalPublishInput,
+    owner: u64
+) -> bool8 {
+    let clause: [u8; 9] = empty_domain();
+    push_structural_requirements(input, owner, @clause[..])
+}
+
+public machine has_empty_domain(
+    input: @CanonicalPublishInput,
+    owner: u64
+) -> bool8 {
+    owner != 0 && input.requirement_list_count <= input.requirement_lists.length && find(input, owner, 0, 0)
+
+    machine find(
+        input: @CanonicalPublishInput,
+        owner: u64,
+        index: u64,
+        start: u64
+    ) -> bool8
+        requires index <= input.requirement_list_count && input.requirement_list_count <= input.requirement_lists.length
+        terminates by input.requirement_list_count - index {
+        transition {
+            index == input.requirement_list_count -> false,
+            _ -> {
+                let list: StructuralRequirementList = input.requirement_lists[index];
+                transition {
+                    list.end < start || list.end > input.requirement_bytes.length || list.owner > owner -> false,
+                    list.owner < owner -> find(input, owner, index + 1, list.end),
+                    _ -> {
+                        let clause: [u8; 9] = empty_domain();
+                        requirement_bytes_compare(@input.requirement_bytes[start..list.end], @clause[..], 0) == 0i8
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine push_structural_requirements(
     input: @mutable CanonicalPublishInput,
     owner: u64,
@@ -726,7 +782,7 @@ data SumReqSpan [copy] {
     rows: u64;
 }
 
-machine sum_req_compare_bytes(
+machine requirement_bytes_compare(
     left: @[u8],
     right: @[u8],
     offset: u64
@@ -739,7 +795,7 @@ machine sum_req_compare_bytes(
         offset >= right.length -> 1i8,
         left[offset] < right[offset] -> -1i8,
         left[offset] > right[offset] -> 1i8,
-        _ -> sum_req_compare_bytes(left, right, offset + 1u64)
+        _ -> requirement_bytes_compare(left, right, offset + 1u64)
     }
 }
 
@@ -752,7 +808,7 @@ machine sum_req_compare_spans(
         left.rows < right.rows -> -1i8,
         left.rows > right.rows -> 1i8,
         left.start <= left.end && left.end <= bytes.length && right.start <= right.end && right.end <= bytes.length ->
-            sum_req_compare_bytes(@bytes[left.start..left.end], @bytes[right.start..right.end], 0u64),
+            requirement_bytes_compare(@bytes[left.start..left.end], @bytes[right.start..right.end], 0u64),
         _ -> 0i8
     }
 }

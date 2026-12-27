@@ -1533,9 +1533,15 @@ machine aggregate(
                         application.owner != 0 && !application.witnessed && application.nested_application -> Declaration::Unsupported,
                         _ -> {
                             spec.has_erased_lifetimes = application.owner != 0 && !application.witnessed;
-                            let req_status: Declaration = match row.shape_tag == |type_wire|::TAG_SUM {
-                                true -> publish_sum_requirements(program, owner, cases, input, @spec, resolved.symbol_count as u64, @mutable map.bounds),
-                                false -> result
+                            let req_status: Declaration = match {
+                                |lowered_ir|::is_empty_record(program, index) ->
+                                    match |canonical_publish|::push_empty_domain(input, spec.id) {
+                                        true -> result,
+                                        false -> Declaration::Full
+                                    },
+                                row.shape_tag == |type_wire|::TAG_SUM ->
+                                    publish_sum_requirements(program, owner, cases, input, @spec, resolved.symbol_count as u64, @mutable map.bounds),
+                                _ -> result
                             };
                             transition !(req_status in Declaration::Ready) {
                                 true -> req_status,

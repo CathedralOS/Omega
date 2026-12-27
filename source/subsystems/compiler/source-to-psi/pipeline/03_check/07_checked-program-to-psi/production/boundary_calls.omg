@@ -588,7 +588,7 @@ public machine emit(
     values: @[u64],
     carriers: @[u16],
     places: @[|projection|::Place],
-    map: @|storage|::TypeMap,
+    map: @mutable |storage|::TypeMap,
     moves: @|checked_verdict|::SparseU32MoveTable,
     catalog: @mutable Catalog,
     pending: @mutable |roots|::PendingTables,
@@ -670,20 +670,35 @@ public machine emit(
             };
             let order: u64 = input.boundary_param_order_count;
             let scalars: u64 = input.boundary_scalar_param_count;
+            // The declaration keeps the empty result's proof even though
+            // the call has no continuation and allocates no result place.
+            let empty: bool8 = |storage|::is_uninhabited(typed, program, sig_ret);
+            let declared_result: u64 = match empty {
+                false -> shape.storage,
+                true ->
+                    match |storage|::declare(resolved, typed, program, sig_ret, false, map, input) {
+                        |storage|::Declaration::Ready { id } -> id,
+                        _ -> 0
+                    }
+            };
             let outcome: |calling|::BoundaryCallResultWire = match {
-                shape.storage != 0 ->
+                declared_result != 0 && declared_result <= input.structural_type_count && declared_result <= input.structural_types.length ->
                     |calling|::BoundaryCallResultWire {
                         tag: |tags|::CALL_RESULT_STRUCTURAL,
-                        structural_type: shape.storage,
-                        multiplicity: shape.multiplicity,
+                        structural_type: declared_result,
+                        multiplicity: match empty {
+                            true -> input.structural_types[declared_result - 1].multiplicity,
+                            false -> shape.multiplicity
+                        },
                         ..
                     },
-                (inst.type_id as u32) == |types|::TYPE_UNIT || |storage|::is_uninhabited(typed, program, inst.type_id as u32) || |types|::is_erased_data_type(typed, inst.type_id as u32) ->
+                (inst.type_id as u32) == |types|::TYPE_UNIT || |types|::is_erased_data_type(typed, inst.type_id as u32) ->
                     |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
                 _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };
             let core_borrow: bool8 = core_memory_returns_reference(lookup_core_memory_execution(@resolved.primitives, row.symbol));
             transition {
+                (empty || shape.storage != 0) && outcome.tag != |tags|::CALL_RESULT_STRUCTURAL -> |args|::Emitted { .. },
                 row.description_protocol != 0 && (binding || selecting || grouping || recording || !(request in |requests|::Request::ProductQuery)) ->
                     |args|::Emitted { .. },
                 selected && !binding && !selecting && !grouping && !recording && (request in |requests|::Request::Unsupported) -> |args|::Emitted { .. },

@@ -1,3 +1,4 @@
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_publication_records}/machine_provenance.omg as provenance;
 use publication/identities/provider_identities.omg;
 use publication/sections/tables/service_sections.omg;
@@ -623,6 +624,19 @@ public machine test_process_exit_links_to_its_checked_requirement(
     let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "ProcessExit::exit_process");
     let primitive: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "ProcessExitPrimitive");
     let output: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Never");
+    let slot: u64 = bufs.input.structural_type_count;
+    check(slot < bufs.input.structural_types.length);
+    bufs.input.structural_types[slot] = |canon|::PublishedStructuralTypeSpec {
+        id: slot + 1,
+        name_start: output.start,
+        name_len: output.len,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        ..
+    };
+    bufs.input.structural_type_count = slot + 1;
     let argument: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "i32");
     bufs.input.services[0] = |canon|::PublishedServiceSpec { id: 1, name_start: owner.start, name_len: owner.len, .. };
     bufs.input.service_count = 1;
@@ -656,7 +670,12 @@ public machine test_process_exit_links_to_its_checked_requirement(
             result: output,
             ..
         },
-        result: |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
+        result: |calling|::BoundaryCallResultWire {
+            tag: |tags|::CALL_RESULT_STRUCTURAL,
+            structural_type: slot + 1,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE,
+            ..
+        },
         ..
     };
     bufs.input.boundary_machines[0] = row;
@@ -673,6 +692,12 @@ public machine test_process_exit_links_to_its_checked_requirement(
     row.source.requirement = member;
     bufs.input.boundary_machines[1] = row;
     bufs.input.boundary_machine_count = 2;
+    check(!publish(bufs));
+    check(|canon|::push_empty_domain(@mutable bufs.input, slot + 1));
+    check(publish(bufs));
+    bufs.input.boundary_machines[1].result.tag = |tags|::CALL_RESULT_UNIT;
+    check(!publish(bufs));
+    bufs.input.boundary_machines[1].result.tag = |tags|::CALL_RESULT_STRUCTURAL;
     check(publish(bufs));
     check(bufs.scratch.boundary_sources[0].execution.id == 5);
     bufs.input.boundary_machines[0].source.execution.id = 2;
