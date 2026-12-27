@@ -3,7 +3,7 @@ use semantic_vocabulary::{MachineId, Proposition};
 use crate::CodecError;
 use crate::semantic_module::{Reader, Writer, decode_proposition, encode_proposition};
 use crate::wire_fields::Field;
-use crate::wire_fields::wire::{bounded_count, decode_canonical};
+use crate::wire_fields::wire::bounded_count;
 
 use super::{
     DOMAIN, EncodedOperationEvidence, EvidenceSealList, EvidenceSealValidationError,
@@ -11,7 +11,7 @@ use super::{
 };
 
 const OPERATION_EVIDENCE_MAGIC: &[u8; 8] = b"PSIOEVD\0";
-const OPERATION_EVIDENCE_FORMAT_MARKER: u16 = 1;
+const OPERATION_EVIDENCE_FORMAT_MARKER: u16 = 2;
 
 pub(super) fn write_operation_evidence_seal_parts(
     writer: &mut Writer,
@@ -33,9 +33,7 @@ pub(super) fn write_operation_evidence_seal_parts(
 /// The fingerprints bind recorded parts; they grant no truth or execution
 /// authority. This record does not change the semantic module's bytes.
 pub fn encode_operation_evidence(evidence: &EvidenceSeals) -> Result<Vec<u8>, CodecError> {
-    let header_bytes = OPERATION_EVIDENCE_MAGIC.len() + 2 + 2 + 32 + 4;
-    let estimated_bytes = header_bytes.saturating_add(evidence.seals.len().saturating_mul(128));
-    let mut writer = Writer::with_capacity(estimated_bytes);
+    let mut writer = Writer::default();
     encode_operation_evidence_into(evidence, &mut writer)?;
     Ok(writer.finish())
 }
@@ -71,10 +69,11 @@ fn encode_operation_evidence_into(
     writer.u16(evidence.module.vocabulary_marker.get());
     writer.bytes(evidence.module.program_fingerprint.as_bytes());
     writer.len("operation evidence seals", evidence.seals.len())?;
+    let mut rows = Writer::default();
     for seal in evidence.seals.as_slice() {
-        encode_and_verify_seal(writer, seal)?;
+        encode_and_verify_seal(&mut rows, seal)?;
     }
-    Ok(())
+    crate::packed::write(writer, rows.as_bytes())
 }
 
 /// Decodes canonical companion data and checks its recorded fingerprints.
@@ -83,47 +82,64 @@ fn encode_operation_evidence_into(
 /// The receiving owner must separately authorize that artifact and validate
 /// the seals against its exact module, execution sites and goals.
 pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecError> {
-    decode_canonical(
-        bytes,
-        |reader| {
-            if reader.take(OPERATION_EVIDENCE_MAGIC.len())? != OPERATION_EVIDENCE_MAGIC {
-                return Err(CodecError::InvalidMagic);
-            }
-            let marker = reader.u16()?;
-            if marker != OPERATION_EVIDENCE_FORMAT_MARKER {
-                return Err(CodecError::UnsupportedFormatMarker(marker));
-            }
-            let marker = reader.u16()?;
-            let vocabulary_marker = terminal_psi::VocabularyMarker::new(marker)
-                .ok_or(CodecError::UnsupportedVocabularyMarker(marker))?;
-            let module = crate::TerminalPsiIdentity {
-                vocabulary_marker,
-                program_fingerprint: crate::SemanticFingerprint::from_bytes(reader.array()?),
-            };
-            // Each row has two u64 identities and a 32-byte fingerprint, before
-            // any goal, hypotheses or proof evidence bytes. Bound allocation by
-            // that minimum, just as the shared term-table decoder does.
-            let count = bounded_count(reader, 8 + 8 + 32)?;
-            let mut seals = Vec::with_capacity(count);
-            for _ in 0..count {
-                seals.push(ObligationEvidenceSeal {
-                    machine: reader.id("operation evidence machine")?,
-                    obligation: reader.id("operation evidence obligation")?,
-                    goal: decode_proposition(reader)?,
-                    assumptions: read_operation_evidence_hypotheses(reader)?,
-                    axioms: read_operation_evidence_hypotheses(reader)?,
-                    proof_evidence: ProofEvidence::read(reader)?,
-                    fingerprint: reader.array()?,
-                });
-            }
-            let evidence = EvidenceSeals {
-                module,
-                seals: EvidenceSealList::new(seals),
-            };
-            Ok(evidence)
-        },
-        encode_operation_evidence,
-    )
+    let reader = &mut Reader::new(bytes);
+    if reader.take(OPERATION_EVIDENCE_MAGIC.len())? != OPERATION_EVIDENCE_MAGIC {
+        return Err(CodecError::InvalidMagic);
+    }
+    let marker = reader.u16()?;
+    if marker != OPERATION_EVIDENCE_FORMAT_MARKER {
+        return Err(CodecError::UnsupportedFormatMarker(marker));
+    }
+    let marker = reader.u16()?;
+    let vocabulary_marker = terminal_psi::VocabularyMarker::new(marker)
+        .ok_or(CodecError::UnsupportedVocabularyMarker(marker))?;
+    let module = crate::TerminalPsiIdentity {
+        vocabulary_marker,
+        program_fingerprint: crate::SemanticFingerprint::from_bytes(reader.array()?),
+    };
+    let count = reader.count()? as usize;
+    let mut account = crate::LoadAccount::open(Default::default(), bytes.len())?;
+    let rows = crate::packed::read(reader, &mut account)?;
+    if reader.remaining() != 0 {
+        return Err(CodecError::TrailingBytes(reader.remaining()));
+    }
+    let reader = &mut Reader::new(&rows);
+    // Each row has two u64 identities and a 32-byte fingerprint, before
+    // any goal, hypotheses or proof evidence bytes. Bound allocation by
+    // that minimum, just as the shared term-table decoder does.
+    if count > reader.remaining() / (8 + 8 + 32) {
+        return Err(CodecError::UnexpectedEnd);
+    }
+    let mut seals = Vec::new();
+    let mut canonical = Writer::default();
+    for _ in 0..count {
+        let start = rows.len() - reader.remaining();
+        let seal = ObligationEvidenceSeal {
+            machine: reader.id("operation evidence machine")?,
+            obligation: reader.id("operation evidence obligation")?,
+            goal: decode_proposition(reader)?,
+            assumptions: read_operation_evidence_hypotheses(reader)?,
+            axioms: read_operation_evidence_hypotheses(reader)?,
+            proof_evidence: ProofEvidence::read(reader)?,
+            fingerprint: reader.array()?,
+        };
+        // The page spelling has already been checked. Verify the logical
+        // row and its fingerprint without packing the entire table again.
+        canonical.clear();
+        encode_and_verify_seal(&mut canonical, &seal)?;
+        if canonical.as_bytes() != &rows[start..rows.len() - reader.remaining()] {
+            return Err(CodecError::NonCanonicalEncoding);
+        }
+        seals.push(seal);
+    }
+    if reader.remaining() != 0 {
+        return Err(CodecError::TrailingBytes(reader.remaining()));
+    }
+    let evidence = EvidenceSeals {
+        module,
+        seals: EvidenceSealList::new(seals),
+    };
+    Ok(evidence)
 }
 
 fn read_operation_evidence_hypotheses(

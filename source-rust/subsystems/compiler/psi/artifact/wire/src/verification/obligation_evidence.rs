@@ -8,7 +8,7 @@
 // over their canonical wire encoding. `EvidenceSeals` binds a copy-on-write
 // `EvidenceSealList` (`Arc<Vec<_>>`) to a `TerminalPsiIdentity` so seals from one
 // build can never be reattached to a different module. Companion wire records use
-// the separate `PSIOEVD\0` magic (`OPERATION_EVIDENCE_FORMAT_MARKER = 1`) and
+// the separate `PSIOEVD\0` magic (`OPERATION_EVIDENCE_FORMAT_MARKER = 2`) and
 // encode/verify in weighted parallel chunks (`weighted_seal_ranges`) when worker
 // threads are available.
 //

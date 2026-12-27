@@ -107,7 +107,8 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // Marker 329 adds optional `operational_dependencies` on `CheckedBoundaryCallable`
 // and `forwarded_boundary_calls` on `ClosedReachApplication` for explicit
 // boundary static-callback delegation.
-pub(crate) const FORMAT_MARKER: u16 = 329;
+// Marker 330 separates flat machine, block and operation tables.
+pub(crate) const FORMAT_MARKER: u16 = 330;
 
 pub(crate) const FINGERPRINT_DOMAIN: &[u8] = b"psi-terminal-semantic-fingerprint\0";
 
@@ -180,11 +181,10 @@ pub fn decode_closed_parts_within(
     if format_marker != FORMAT_MARKER {
         return Err(CodecError::UnsupportedFormatMarker(format_marker));
     }
-    let mut module = decode_module_body(&mut reader)?;
+    let (mut module, mut types) = decode_module_body(&mut reader, account)?;
     if reader.remaining() != 0 {
         return Err(CodecError::TrailingBytes(reader.remaining()));
     }
-    let mut types = crate::ClosedTypeCatalog::from_encoded_integers(reader.finish_integer_types());
     account.charge(
         "validate semantic structure",
         crate::loading::module_positions(&module),

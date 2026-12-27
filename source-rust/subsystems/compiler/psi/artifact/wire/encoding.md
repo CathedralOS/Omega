@@ -31,7 +31,7 @@ catalog, scalar-block-invariant, and machine rows.
 
 ## Canonical form
 
-Semantic bytes begin with `PSITERM\0`. They use fixed-width little-endian counts,
+Semantic bytes begin with `PSITERM\0`. Inside each table, rows use fixed-width little-endian counts,
 stable nonzero identities, full-width integer payloads, and explicit closed-sum
 tags. Unordered sets are strictly sorted by stable identity or canonical bytes
 and reject duplicates; symmetric terms use the same ordering. Parameters,
@@ -40,14 +40,73 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
-The semantic header places the little-endian format and vocabulary markers
-after the eight magic bytes. The next field is the optional entry. Tag 0
-omits it. Tag 1 precedes a callable tag (1 for machine or 2 for boundary)
-and its nonzero little-endian `u64` identity. The interned identity table
-follows. Its `u32` entry count includes the required empty string at index
-zero. Each following string has a `u32` byte length, holds at most 1 MiB
-of UTF-8, and is nonempty and bytewise unique. Indices preserve wire order.
-The theorem parameter table begins immediately after the last identity string.
+### Flat tables in format 330
+
+Repeated structural rows and proof terms occupy most of a large artifact.
+Format 330 stores six independent tables after the magic and little-endian
+`u16` format and vocabulary markers. It shares repeated byte sequences
+within each page, including repeated parts of otherwise distinct records.
+Marker 329 and older payloads must be regenerated.
+
+1. Identities start with a `u32` count including the required empty string
+   at index zero. Each string has a `u32` byte length and at most 1 MiB of
+   UTF-8. Subsequent strings are nonempty and unique. Indices preserve order.
+2. Declarations start with the optional entry. Tag 0 omits it. Tag 1 precedes
+   callable tag 1 (machine) or 2 (boundary) and a nonzero little-endian
+   `u64` identity.
+3. Proofs start with the theorem parameters. The
+   [field list](src/codecs/module_wire/module_wire.rs) assigns the remaining
+   fields to declarations and proofs. Read each table in that list's order.
+4. Machines start with a `u32` count. Each machine carries a `u32` block count
+   where its nested list used to be.
+5. Blocks follow machine order. Each block carries its `u32` operation count.
+6. Operations follow block order. Neither child table repeats its parent
+   keys or counts. Every table must be consumed exactly.
+
+### Canonical table packing
+
+Unsigned varints use shortest-form little-endian base 128. Bit 7 continues
+the number. Reject overflow, truncation and redundant high zero groups.
+Each table starts with its unpacked byte length as a varint. Lengths through
+128 are followed directly by those bytes. Longer tables split into consecutive
+1 MiB pages with only the final page allowed to be shorter. Each page has
+a varint packed length and exactly that many bytes. Dictionary and interval
+state reset at each page. Scheduling cannot change page order.
+
+A token's high nibble counts literal bytes and the low nibble counts copy
+bytes beyond four. A nibble of 15 adds a varint excess immediately before
+that run. Literal bytes come first. When they finish the page the low nibble
+is zero and no copy follows. Otherwise the copy length is followed by a
+varint distance code. Codes 0–3 select the four most recent distances,
+initially 1, 2, 3, 4. For larger codes, subtract three to obtain the distance. Move the chosen distance to the front.
+Copies can overlap, must start in this page's preceding output, and cannot
+exceed 256 bytes or cross the page end.
+
+The [dictionary encoder](src/packed.rs) fixes the unique parse. It considers
+recent distances followed by the four newest positions in each of the
+four- and eight-byte prefix buckets. It prefers a recent distance to a
+dictionary hit only one byte longer. For matches shorter than 32 bytes a
+dictionary match at the next position longer by at least two bytes defers
+the copy. The last seven positions cannot start a copy. The reader checks
+the exact canonical parse and interval endpoint by repacking each page.
+
+The [interval coder](src/packed/interval.rs) codes bytes most significant
+bit first in an inclusive 32-bit interval initially spanning all values.
+Each byte context has a binary prefix tree with initial zero probability
+2048/4096. Split at low plus the floor of the interval difference times
+that probability. Zero takes the lower part including the split. One takes
+the upper part. Move the numerator toward the observed outcome by one
+thirty-second of the distance rounded down. Emit matching high bytes,
+shifting zeros into low and ones into high. Finish with low in big-endian order.
+
+Literal context is the preceding unpacked byte (initially zero). Token
+context is 256 plus the previous low nibble (initially zero). Use equal
+probabilities for the token when the unpacked position divided by 128,
+rounded down, exceeds the bytes already emitted. This bounds expansion
+for long runs. A page must have at least one packed byte per 256 unpacked
+bytes, rounded up. Literal and copy excess contexts start at 272 and 275.
+Distance contexts start at 278 plus three times the low nibble capped at
+seven. Each subsequent varint byte advances the context by one.
 
 ### Term tables
 
@@ -1217,19 +1276,19 @@ authenticated derivations, and update producer and receiving verifier together.
 
 A block row is a block id, counted parameter value declarations, counted erased
 scalar formal declarations, counted erased proof formals, counted structural
-parameters, counted operation rows, one terminator row, and an optional
+parameters, an operation count, one terminator row, and an optional
 assembly exit constraint.
 
-An operation row stores these fields in order. Each optional field begins
-with a Boolean byte. Zero omits the payload and one includes it.
+An operation row contains the following fields in order.
 
-1. Operation id.
-2. Optional static-reach argument binding (`u32`). Zero is a valid binding.
-3. Optional required contract id. A present id must be nonzero.
-4. Result tag (`u8`). Tag 0 means unit, 1 adds a value declaration and 2
-   adds a structural operation result.
+1. Nonzero operation id as an unsigned varint.
+2. One flags byte. Bits 0–1 select unit (0), scalar (1) or structural (2).
+   Bits 2, 3 and 4 indicate a binding, required contract and suspension
+   crossing respectively. Result 3 and nonzero bits 5–7 reject.
+3. Present fields in flag order as unsigned varints. Binding is a `u32`
+   and can be zero. Contract and crossing ids are nonzero `u64` values.
+4. The result payload selected by the low two bits.
 5. Operation tag (`u8`) and the fields listed below for that tag.
-6. Optional crossing id binding the call-side suspension demand.
 
 For goal-free scalar leaves, each operand value ID must resolve to a unique
 scalar declaration in the machine. The operand and result types must satisfy
@@ -1607,7 +1666,7 @@ position + target requirement proposition id + target evidence term id +
 source evidence term id + instantiated proposition id + target parameter
 place id + caller result place id).
 
-The result byte in the operation row header and the operand bytes nested in
+The result bits in the operation flags and the operand bytes nested in
 tag-68, tag-83 and tag-41 rows each use the corresponding table below.
 
 <!-- operation-result-tags -->
@@ -2368,8 +2427,8 @@ This physical class adds no portable semantic operation or proof rule.
 The archived native derivation format stored optional operation evidence separately
 from the immutable Psi bytes. Native record `OMGNTI39` appended an optional counted
 byte string after its retained native bindings. The string is an operation-evidence
-companion with magic `PSIOEVD\0`, `u16` format marker 1, `u16` vocabulary marker,
-32-byte module semantic fingerprint and a counted seal roster. Each seal carries
+companion with magic `PSIOEVD\0`, `u16` format marker 2, `u16` vocabulary marker,
+32-byte module semantic fingerprint and a `u32` seal count followed by one packed table of seal rows. Each seal carries
 its owning machine and obligation ids, canonical goal proposition, counted
 ordered assumptions and axioms, complete ordinary proof evidence, and original
 32-byte seal fingerprint. Seal order and all hypothesis orders are preserved.
@@ -3936,9 +3995,9 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 329 | yes |
+| semantic module | `PSITERM\0` | 330 | yes |
 | canonical artifact | `PSIART\0\0` | 4 | no |
-| operation evidence | `PSIOEVD\0` | 1 | yes |
+| operation evidence | `PSIOEVD\0` | 2 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |
 | interface summary | `PSISUM\0\0` | 1 | yes |
 | aligned machine summary view | `PSIALN\0\0` | 1 | yes |

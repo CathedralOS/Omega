@@ -1,7 +1,8 @@
 // Regression tests ensuring every unlisted operation tag and unknown CPU-feature tag rejects on decode.
 
 use super::super::super::entry_tests::unit_machine;
-use super::{Writer, encode_operation};
+use super::Writer;
+use crate::columns::{OPERATIONS, replace_table, unpack};
 use crate::{CodecError, decode_module, encode_module};
 use semantic_vocabulary::{MachineId, OperationId, ScalarQualificationSetId, ScalarType, ValueId};
 use terminal_psi::{Operation, OperationKind, OperationResult, TerminalModule, ValueDeclaration};
@@ -26,15 +27,9 @@ fn module_with_one_operation() -> (TerminalModule, Vec<u8>, usize) {
     module.machines.push(machine);
     let bytes = encode_module(&module).unwrap();
 
-    let mut writer = Writer::default();
-    encode_operation(&mut writer, &operation).unwrap();
-    let row = writer.finish();
-    let start = bytes
-        .windows(row.len())
-        .position(|window| window == row.as_slice())
-        .expect("the encoded module contains the operation row");
-    let tag_offset = start + row.len() - 3;
-    assert_eq!(bytes[tag_offset], 2);
+    let rows = unpack(&bytes, OPERATIONS);
+    let tag_offset = rows.len() - 2;
+    assert_eq!(rows[tag_offset], 2);
     (module, bytes, tag_offset)
 }
 
@@ -44,8 +39,7 @@ fn an_operation_tag_without_a_table_row_rejects_the_module() {
     assert_eq!(decode_module(&bytes).unwrap(), module);
     let listed = crate::spec_tag_tables::listed_tags("operation-tags");
     for tag in (0..=u8::MAX).filter(|tag| !listed.contains(tag)) {
-        let mut changed = bytes.clone();
-        changed[tag_offset] = tag;
+        let changed = replace_table(&bytes, OPERATIONS, |rows| rows[tag_offset] = tag);
         assert!(
             matches!(
                 decode_module(&changed),
@@ -60,8 +54,7 @@ fn an_operation_tag_without_a_table_row_rejects_the_module() {
 fn unassigned_operation_tags_71_and_72_reject() {
     let (_, bytes, tag_offset) = module_with_one_operation();
     for tag in [71, 72] {
-        let mut changed = bytes.clone();
-        changed[tag_offset] = tag;
+        let changed = replace_table(&bytes, OPERATIONS, |rows| rows[tag_offset] = tag);
         assert!(matches!(
             decode_module(&changed),
             Err(CodecError::InvalidTag("OperationKind", rejected)) if rejected == tag
@@ -137,4 +130,16 @@ fn cpu_feature_query_rejects_unknown_isa_and_feature_tags() {
         decode_proposition(&mut Reader::new(&[1, 0, 0, 0, 30, 0])),
         Err(CodecError::UnexpectedEnd)
     ));
+}
+
+#[test]
+fn invalid_result_and_reserved_flag_bits_reject_before_payload() {
+    let (_, bytes, _) = module_with_one_operation();
+    for flags in (0..=u8::MAX).filter(|flags| *flags >= 32 || flags & 3 == 3) {
+        let changed = replace_table(&bytes, OPERATIONS, |rows| rows[1] = flags);
+        assert_eq!(
+            decode_module(&changed),
+            Err(CodecError::InvalidTag("OperationFlags", flags))
+        );
+    }
 }
