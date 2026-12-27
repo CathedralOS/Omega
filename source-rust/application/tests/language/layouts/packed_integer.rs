@@ -10409,7 +10409,14 @@ public machine main()
         "    builder.x86_deployment_features = X86DeploymentFeatures::Baseline;\n    Build::bind(",
         1,
     );
-    fs::write(&build_path, &build).unwrap();
+    // Inspect each loop as its own function. The caller also initializes the
+    // input array on the stack. Keep the original policy for the comparison.
+    let standalone_loop_build = build.replacen(
+        "    Build::bind(",
+        "    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n    Build::bind(",
+        1,
+    );
+    fs::write(&build_path, standalone_loop_build).unwrap();
     let (output, report) = observations::run(
         &scratch,
         &["build", "--every-validator", "--target", "linux_x86_64"],
