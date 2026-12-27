@@ -811,17 +811,12 @@ public machine test_sync_vreg_origins_and_entry_fixed_view_reanchor(
     // v1: InstructionResult originally anchored at inst 5, now defined by inst 20 -> updated to 20
     // v2: AbiTransport entry_fixed_view originally anchored at folded inst 7 -> re-anchored to entry inst 1
     // v3: AbiTransport entry_fixed_view anchored at surviving inst 9 -> stays 9
-    bufs.vregs[0u64] = |pa|::VregMeta {
-        id: 0u32,
-        origin_kind: |pa|::VO_PARAM,
-        origin_inst: 0u32,
-        entry_fixed_view: false
-    };
+    bufs.vregs[0u64] = |pa|::VregMeta { origin_kind: |pa|::VO_PARAM, .. };
     bufs.vregs[1u64] = |pa|::VregMeta {
         id: 1u32,
         origin_kind: |pa|::VO_INST_RESULT,
         origin_inst: 5u32,
-        entry_fixed_view: false
+        ..
     };
     bufs.vregs[2u64] = |pa|::VregMeta {
         id: 2u32,
@@ -860,17 +855,11 @@ public machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects
         id: 10u32,
         producer_kind: |vis|::PROD_SHL_IMM,
         separator_kind: |vis|::SEP_OTHER,
-        use0: 0u32,
         use1: |vis|::NONE_VREG,
         use2: |vis|::NONE_VREG,
         has_dst: true,
         dst: 2u32,
-        has_implicit_uses: false,
-        has_implicit_defs: false,
-        has_provenance_edges: false,
-        has_operand_constraints: false,
-        has_protected_foreign_op: false,
-        clobber_mask: 0u64
+        ..
     };
     let sep_load: |vis|::VisibilityInst = |vis|::VisibilityInst {
         id: 11u32,
@@ -881,12 +870,7 @@ public machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects
         use2: |vis|::NONE_VREG,
         has_dst: true,
         dst: 3u32,
-        has_implicit_uses: false,
-        has_implicit_defs: false,
-        has_provenance_edges: false,
-        has_operand_constraints: false,
-        has_protected_foreign_op: false,
-        clobber_mask: 0u64
+        ..
     };
     let cons_add: |vis|::VisibilityInst = |vis|::VisibilityInst {
         id: 12u32,
@@ -897,12 +881,7 @@ public machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects
         use2: |vis|::NONE_VREG,
         has_dst: true,
         dst: 4u32,
-        has_implicit_uses: false,
-        has_implicit_defs: false,
-        has_provenance_edges: false,
-        has_operand_constraints: false,
-        has_protected_foreign_op: false,
-        clobber_mask: 0u64
+        ..
     };
     let block: [|vis|::VisibilityInst; 3] = [prod, sep_load, cons_add];
     let consumers: [|vis|::VisibilityInst; 1] = [cons_add];
@@ -971,12 +950,7 @@ public machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects
         use2: |vis|::NONE_VREG,
         has_dst: true,
         dst: 3u32,
-        has_implicit_uses: false,
-        has_implicit_defs: false,
-        has_provenance_edges: false,
-        has_operand_constraints: false,
-        has_protected_foreign_op: false,
-        clobber_mask: 0u64
+        ..
     };
     let block_haz: [|vis|::VisibilityInst; 3] = [prod, sep_uses_res, cons_add];
     let miss_haz: |vis|::FoldableTailResult = |vis|::foldable_tail(
@@ -999,17 +973,11 @@ public machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects
         id: 99u32,
         producer_kind: |vis|::PROD_SHL_IMM,
         separator_kind: |vis|::SEP_OTHER,
-        use0: 0u32,
         use1: |vis|::NONE_VREG,
         use2: |vis|::NONE_VREG,
         has_dst: true,
         dst: 2u32,
-        has_implicit_uses: false,
-        has_implicit_defs: false,
-        has_provenance_edges: false,
-        has_operand_constraints: false,
-        has_protected_foreign_op: false,
-        clobber_mask: 0u64
+        ..
     };
     let bad_prefix: [|vis|::VisibilityInst; 2] = [stale_prod, sep_load];
     let miss_prefix: |vis|::FoldableTailResult = |vis|::foldable_tail(
@@ -1035,47 +1003,33 @@ public machine test_collect_region_live_units_and_clobber_check(
     bufs.insts[0u64] = |rp|::BridgeInst {
         id: 1u32,
         kind: |rp|::BK_PURE,
-        op0: 0u32,
-        op1: 0u32,
-        op2: 0u32,
         dst: 1u32,
         use_count: 1u8,
         has_dst: true,
-        cmp_imm: 0u64,
-        implicit_use_mask: 0u64,
-        implicit_def_mask: 0u64,
-        clobber_mask: 0u64,
-        is_eligible_pure: true
+        is_eligible_pure: true,
+        ..
     };
     bufs.insts[1u64] = |rp|::BridgeInst {
         id: 2u32,
         kind: |rp|::BK_SELECT,
         op0: 1u32,
-        op1: 0u32,
-        op2: 0u32,
         dst: 2u32,
         use_count: 1u8,
         has_dst: true,
-        cmp_imm: 0u64,
         implicit_use_mask: 4u64,
-        implicit_def_mask: 0u64,
-        clobber_mask: 0u64,
-        is_eligible_pure: true
+        is_eligible_pure: true,
+        ..
     };
     bufs.insts[2u64] = |rp|::BridgeInst {
         id: 3u32,
         kind: |rp|::BK_PURE,
         op0: 2u32,
-        op1: 0u32,
-        op2: 0u32,
         dst: 3u32,
         use_count: 1u8,
         has_dst: true,
-        cmp_imm: 0u64,
-        implicit_use_mask: 0u64,
         implicit_def_mask: 1u64,
-        clobber_mask: 0u64,
-        is_eligible_pure: true
+        is_eligible_pure: true,
+        ..
     };
     bufs.live_after[0u64] = 0u64;
     bufs.live_after[1u64] = 0u64;
@@ -1128,19 +1082,14 @@ public machine test_vreg_range_csr_worklist_propagation(
             op_kind: |vis|::RANGE_OP_COPY,
             dst_vreg: 2u64,
             src_vreg: 1u64,
-            param_u8: 0u8
+            ..
         },
-        |vis|::RangePropagatorSpec {
-            op_kind: |vis|::RANGE_OP_ZEXT_U8,
-            dst_vreg: 1u64,
-            src_vreg: 0u64,
-            param_u8: 0u8
-        },
+        |vis|::RangePropagatorSpec { op_kind: |vis|::RANGE_OP_ZEXT_U8, dst_vreg: 1u64, .. },
         |vis|::RangePropagatorSpec {
             op_kind: |vis|::RANGE_OP_COPY,
             dst_vreg: 6u64,
             src_vreg: 5u64,
-            param_u8: 0u8
+            ..
         }
     ];
     let empty: |vis|::VregRangeInterval = |vis|::VregRangeInterval { has_range: false, min_val: 0u64, max_val: 0u64 };
@@ -1182,17 +1131,7 @@ machine mk_ext_node(
     vreg: u32,
     is_vec: bool8
 ) -> |pl|::PlacementNode {
-    |pl|::PlacementNode {
-        is_external: true,
-        is_vector: is_vec,
-        external_vreg: vreg,
-        has_price: false,
-        byte_price: 0u32,
-        child_count: 0u8,
-        child0: 0u32,
-        child1: 0u32,
-        child2: 0u32
-    }
+    |pl|::PlacementNode { is_external: true, is_vector: is_vec, external_vreg: vreg, .. }
 }
 
 machine mk_op_node(
@@ -1203,15 +1142,12 @@ machine mk_op_node(
     child1: u32
 ) -> |pl|::PlacementNode {
     |pl|::PlacementNode {
-        is_external: false,
-        is_vector: false,
-        external_vreg: 0u32,
         has_price: has_price,
         byte_price: byte_price,
         child_count: child_count,
         child0: child0,
         child1: child1,
-        child2: 0u32
+        ..
     }
 }
 
@@ -1227,12 +1163,7 @@ public machine test_placement_reorders_and_breaks_overwrite_cycles(
         mk_ext_node(0u32, false)
     ];
     let classes1: [|pl|::PlacementClassSpan; 2] = [
-        |pl|::PlacementClassSpan {
-            nodes_start: 0u32,
-            nodes_len: 1u32,
-            has_best_node: true,
-            best_node: 0u32
-        },
+        |pl|::PlacementClassSpan { nodes_len: 1u32, has_best_node: true, .. },
         |pl|::PlacementClassSpan {
             nodes_start: 1u32,
             nodes_len: 1u32,
@@ -1300,12 +1231,7 @@ public machine test_placement_reorders_and_breaks_overwrite_cycles(
         mk_ext_node(2u32, false)
     ];
     let classes2: [|pl|::PlacementClassSpan; 3] = [
-        |pl|::PlacementClassSpan {
-            nodes_start: 0u32,
-            nodes_len: 1u32,
-            has_best_node: true,
-            best_node: 0u32
-        },
+        |pl|::PlacementClassSpan { nodes_len: 1u32, has_best_node: true, .. },
         |pl|::PlacementClassSpan {
             nodes_start: 1u32,
             nodes_len: 1u32,
@@ -1326,27 +1252,9 @@ public machine test_placement_reorders_and_breaks_overwrite_cycles(
         |pl|::PlacementOutput { destination_vreg: 5u32, position: 2u64 }
     ];
     let inputs2: [|pl|::PlacementInputRecord; 3] = [
-        |pl|::PlacementInputRecord {
-            class_index: 0u32,
-            source_vreg: 0u32,
-            last_use: 0u64,
-            has_literal: false,
-            literal: 0u64
-        },
-        |pl|::PlacementInputRecord {
-            class_index: 1u32,
-            source_vreg: 1u32,
-            last_use: 0u64,
-            has_literal: false,
-            literal: 0u64
-        },
-        |pl|::PlacementInputRecord {
-            class_index: 2u32,
-            source_vreg: 2u32,
-            last_use: 1u64,
-            has_literal: false,
-            literal: 0u64
-        }
+        |pl|::PlacementInputRecord { .. },
+        |pl|::PlacementInputRecord { class_index: 1u32, source_vreg: 1u32, .. },
+        |pl|::PlacementInputRecord { class_index: 2u32, source_vreg: 2u32, last_use: 1u64, .. }
     ];
     let res2_x64: |pl|::PlacementResult = |pl|::schedule_placement(
         |selections|::opt_selections_empty(),
@@ -1402,12 +1310,7 @@ public machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
         mk_op_node(false, 0u32, 2u8, 0u32, 1u32)
     ];
     let classes1: [|pl|::PlacementClassSpan; 3] = [
-        |pl|::PlacementClassSpan {
-            nodes_start: 0u32,
-            nodes_len: 1u32,
-            has_best_node: true,
-            best_node: 0u32
-        },
+        |pl|::PlacementClassSpan { nodes_len: 1u32, has_best_node: true, .. },
         |pl|::PlacementClassSpan {
             nodes_start: 1u32,
             nodes_len: 1u32,
@@ -1428,20 +1331,8 @@ public machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
         |pl|::PlacementOutput { destination_vreg: 3u32, position: 1u64 }
     ];
     let inputs1: [|pl|::PlacementInputRecord; 2] = [
-        |pl|::PlacementInputRecord {
-            class_index: 0u32,
-            source_vreg: 0u32,
-            last_use: 0u64,
-            has_literal: true,
-            literal: 1u64
-        },
-        |pl|::PlacementInputRecord {
-            class_index: 1u32,
-            source_vreg: 1u32,
-            last_use: 0u64,
-            has_literal: false,
-            literal: 0u64
-        }
+        |pl|::PlacementInputRecord { has_literal: true, literal: 1u64, .. },
+        |pl|::PlacementInputRecord { class_index: 1u32, source_vreg: 1u32, .. }
     ];
     let res1: |pl|::PlacementResult = |pl|::schedule_placement(
         |selections|::opt_selections_empty(),
@@ -1469,12 +1360,7 @@ public machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
     // X86_64 defers scalar (3 bytes) instead of vector (4 bytes).
     let nodes2: [|pl|::PlacementNode; 2] = [mk_ext_node(0u32, false), mk_ext_node(1u32, true)];
     let classes2: [|pl|::PlacementClassSpan; 2] = [
-        |pl|::PlacementClassSpan {
-            nodes_start: 0u32,
-            nodes_len: 1u32,
-            has_best_node: true,
-            best_node: 0u32
-        },
+        |pl|::PlacementClassSpan { nodes_len: 1u32, has_best_node: true, .. },
         |pl|::PlacementClassSpan {
             nodes_start: 1u32,
             nodes_len: 1u32,
@@ -1488,20 +1374,8 @@ public machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
         |pl|::PlacementOutput { destination_vreg: 3u32, position: 1u64 }
     ];
     let inputs2: [|pl|::PlacementInputRecord; 2] = [
-        |pl|::PlacementInputRecord {
-            class_index: 0u32,
-            source_vreg: 0u32,
-            last_use: 0u64,
-            has_literal: false,
-            literal: 0u64
-        },
-        |pl|::PlacementInputRecord {
-            class_index: 1u32,
-            source_vreg: 1u32,
-            last_use: 0u64,
-            has_literal: false,
-            literal: 0u64
-        }
+        |pl|::PlacementInputRecord { .. },
+        |pl|::PlacementInputRecord { class_index: 1u32, source_vreg: 1u32, .. }
     ];
     let res2: |pl|::PlacementResult = |pl|::schedule_placement(
         |selections|::opt_selections_empty(),
@@ -1530,12 +1404,7 @@ public machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
         mk_ext_node(1u32, false)
     ];
     let classes3: [|pl|::PlacementClassSpan; 2] = [
-        |pl|::PlacementClassSpan {
-            nodes_start: 0u32,
-            nodes_len: 2u32,
-            has_best_node: true,
-            best_node: 0u32
-        },
+        |pl|::PlacementClassSpan { nodes_len: 2u32, has_best_node: true, .. },
         |pl|::PlacementClassSpan {
             nodes_start: 2u32,
             nodes_len: 1u32,
@@ -1544,27 +1413,15 @@ public machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
         }
     ];
     let inputs3: [|pl|::PlacementInputRecord; 3] = [
+        |pl|::PlacementInputRecord { has_literal: true, literal: 7u64, .. },
         |pl|::PlacementInputRecord {
-            class_index: 0u32,
-            source_vreg: 0u32,
-            last_use: 0u64,
-            has_literal: true,
-            literal: 7u64
-        },
-        |pl|::PlacementInputRecord {
-            class_index: 0u32,
             source_vreg: 2u32,
             last_use: 2u64,
             has_literal: true,
-            literal: 7u64
+            literal: 7u64,
+            ..
         },
-        |pl|::PlacementInputRecord {
-            class_index: 1u32,
-            source_vreg: 1u32,
-            last_use: 0u64,
-            has_literal: false,
-            literal: 0u64
-        }
+        |pl|::PlacementInputRecord { class_index: 1u32, source_vreg: 1u32, .. }
     ];
     let res3: |pl|::PlacementResult = |pl|::schedule_placement(
         |selections|::opt_selections_empty(),
@@ -1601,12 +1458,7 @@ public machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
         mk_op_node(true, 4u32, 1u8, 0u32, 0u32)
     ];
     let classes4: [|pl|::PlacementClassSpan; 4] = [
-        |pl|::PlacementClassSpan {
-            nodes_start: 0u32,
-            nodes_len: 1u32,
-            has_best_node: true,
-            best_node: 0u32
-        },
+        |pl|::PlacementClassSpan { nodes_len: 1u32, has_best_node: true, .. },
         |pl|::PlacementClassSpan {
             nodes_start: 1u32,
             nodes_len: 2u32,
@@ -1690,16 +1542,14 @@ public machine test_flow_dominates_and_branch_bounds(
     let cmp_x86: |fd|::FlowTest = |fd|::flow_classify_comparison(|fd|::FlowComparisonInput {
         compare_read_count: 1u8,
         compare_source: 7u64,
-        compare_write_count: 0u8,
-        branch_read_count: 0u8,
-        branch_write_count: 0u8,
         defined_flags: |fd|::FLOW_FLAGS_X86,
         used_flags: |fd|::FLOW_FLAGS_X86,
         used_pc: |fd|::FLOW_PC_X86,
         counter_pc: |fd|::FLOW_PC_X86,
         branch_kind: |fd|::FLOW_BRANCH_I64_LT,
         compare_kind: |fd|::FLOW_CMP_ZERO,
-        compare_imm: 99u16
+        compare_imm: 99u16,
+        ..
     });
     require_true(cmp_x86.valid && cmp_x86.source == 7u64 && cmp_x86.limit == 0u16 && cmp_x86.flags == |fd|::FLOW_FLAGS_X86 && cmp_x86.taken_less
         && !cmp_x86.unsigned);
@@ -1707,16 +1557,14 @@ public machine test_flow_dominates_and_branch_bounds(
     let cmp_arm: |fd|::FlowTest = |fd|::flow_classify_comparison(|fd|::FlowComparisonInput {
         compare_read_count: 1u8,
         compare_source: 9u64,
-        compare_write_count: 0u8,
-        branch_read_count: 0u8,
-        branch_write_count: 0u8,
         defined_flags: |fd|::FLOW_FLAGS_ARM64,
         used_flags: |fd|::FLOW_FLAGS_ARM64,
         used_pc: |fd|::FLOW_PC_ARM64,
         counter_pc: |fd|::FLOW_PC_ARM64,
         branch_kind: |fd|::FLOW_BRANCH_U64_GE,
         compare_kind: |fd|::FLOW_CMP_IMM_U16,
-        compare_imm: 10u16
+        compare_imm: 10u16,
+        ..
     });
     require_true(cmp_arm.valid && cmp_arm.source == 9u64 && cmp_arm.limit == 10u16 && cmp_arm.flags == |fd|::FLOW_FLAGS_ARM64 && !cmp_arm.taken_less
         && cmp_arm.unsigned);
@@ -1724,32 +1572,26 @@ public machine test_flow_dominates_and_branch_bounds(
     let cmp_bad_flags: |fd|::FlowTest = |fd|::flow_classify_comparison(|fd|::FlowComparisonInput {
         compare_read_count: 1u8,
         compare_source: 7u64,
-        compare_write_count: 0u8,
-        branch_read_count: 0u8,
-        branch_write_count: 0u8,
         defined_flags: |fd|::FLOW_FLAGS_X86,
         used_flags: |fd|::FLOW_FLAGS_ARM64,
         used_pc: |fd|::FLOW_PC_X86,
         counter_pc: |fd|::FLOW_PC_X86,
         branch_kind: |fd|::FLOW_BRANCH_I64_LT,
         compare_kind: |fd|::FLOW_CMP_ZERO,
-        compare_imm: 0u16
+        ..
     });
     require_true(!cmp_bad_flags.valid);
 
     let cmp_bad_arity: |fd|::FlowTest = |fd|::flow_classify_comparison(|fd|::FlowComparisonInput {
         compare_read_count: 2u8,
         compare_source: 7u64,
-        compare_write_count: 0u8,
-        branch_read_count: 0u8,
-        branch_write_count: 0u8,
         defined_flags: |fd|::FLOW_FLAGS_X86,
         used_flags: |fd|::FLOW_FLAGS_X86,
         used_pc: |fd|::FLOW_PC_X86,
         counter_pc: |fd|::FLOW_PC_X86,
         branch_kind: |fd|::FLOW_BRANCH_I64_LT,
         compare_kind: |fd|::FLOW_CMP_ZERO,
-        compare_imm: 0u16
+        ..
     });
     require_true(!cmp_bad_arity.valid);
 
@@ -1939,26 +1781,8 @@ public machine test_shift_catalog_and_dominating_call_literal(
     //    class 0: input~0 (reg 0), class 1: input~0 (reg 1),
     //    class 2: ShlImm(_, 8)~1@7(child=1) + MulImm(_, 256)~3@7(child=1)
     let u_actions: [|sc|::ShiftGraphAction; 4] = [
-        |sc|::ShiftGraphAction {
-            action_kind: |sc|::SHIFT_ACTION_INPUT,
-            param_value: 0u64,
-            cost_tag: 0u8,
-            has_bytes: true,
-            encoded_bytes: 0u32,
-            child_count: 0u8,
-            child0: 0u64,
-            child1: 0u64
-        },
-        |sc|::ShiftGraphAction {
-            action_kind: |sc|::SHIFT_ACTION_INPUT,
-            param_value: 0u64,
-            cost_tag: 0u8,
-            has_bytes: true,
-            encoded_bytes: 0u32,
-            child_count: 0u8,
-            child0: 0u64,
-            child1: 0u64
-        },
+        |sc|::ShiftGraphAction { action_kind: |sc|::SHIFT_ACTION_INPUT, has_bytes: true, .. },
+        |sc|::ShiftGraphAction { action_kind: |sc|::SHIFT_ACTION_INPUT, has_bytes: true, .. },
         |sc|::ShiftGraphAction {
             action_kind: |sc|::SHIFT_ACTION_MUL_IMM,
             param_value: 256u64,
@@ -1967,7 +1791,7 @@ public machine test_shift_catalog_and_dominating_call_literal(
             encoded_bytes: 7u32,
             child_count: 1u8,
             child0: 1u64,
-            child1: 0u64
+            ..
         },
         |sc|::ShiftGraphAction {
             action_kind: |sc|::SHIFT_ACTION_SHL_IMM,
@@ -1977,7 +1801,7 @@ public machine test_shift_catalog_and_dominating_call_literal(
             encoded_bytes: 7u32,
             child_count: 1u8,
             child0: 1u64,
-            child1: 0u64
+            ..
         }
     ];
     let u_classes: [|sc|::ShiftGraphClassSpan; 3] = [
@@ -2031,16 +1855,7 @@ public machine test_shift_catalog_and_dominating_call_literal(
 
     // Boundary check: shift=1 (shift_bytes=6, factor=2, product_bytes=4).
     let b_actions: [|sc|::ShiftGraphAction; 3] = [
-        |sc|::ShiftGraphAction {
-            action_kind: |sc|::SHIFT_ACTION_INPUT,
-            param_value: 0u64,
-            cost_tag: 0u8,
-            has_bytes: true,
-            encoded_bytes: 0u32,
-            child_count: 0u8,
-            child0: 0u64,
-            child1: 0u64
-        },
+        |sc|::ShiftGraphAction { action_kind: |sc|::SHIFT_ACTION_INPUT, has_bytes: true, .. },
         |sc|::ShiftGraphAction {
             action_kind: |sc|::SHIFT_ACTION_SHL_IMM,
             param_value: 1u64,
@@ -2048,8 +1863,7 @@ public machine test_shift_catalog_and_dominating_call_literal(
             has_bytes: true,
             encoded_bytes: 6u32,
             child_count: 1u8,
-            child0: 0u64,
-            child1: 0u64
+            ..
         },
         |sc|::ShiftGraphAction {
             action_kind: |sc|::SHIFT_ACTION_MUL_IMM,
@@ -2058,8 +1872,7 @@ public machine test_shift_catalog_and_dominating_call_literal(
             has_bytes: true,
             encoded_bytes: 4u32,
             child_count: 1u8,
-            child0: 0u64,
-            child1: 0u64
+            ..
         }
     ];
     let b_classes: [|sc|::ShiftGraphClassSpan; 2] = [
@@ -2095,46 +1908,31 @@ public machine test_shift_catalog_and_dominating_call_literal(
     //    rows: [BitwiseAndI64Mask{width:5} r0->r1, ShiftLeftI64Immediate{shift:16} r1->r2]
     //    graph: class 0 = MulImm(_,65536)~3@7(1) + ShlImm(_,16)~1@7(1), class 1 = AndMask(_,5)~1@5(2), class 2 = input~0
     let m_regs: [|sc|::ShiftRegisterInfo; 3] = [
+        |sc|::ShiftRegisterInfo { is_integer: true, definition_count: 1u32, use_count: 1u32, .. },
         |sc|::ShiftRegisterInfo {
             is_integer: true,
-            reg_class: 0u16,
             definition_count: 1u32,
             use_count: 1u32,
-            has_literal: false,
-            literal_value: 0u64,
-            has_producer: false,
-            producer_row: 0u64
+            has_producer: true,
+            ..
         },
         |sc|::ShiftRegisterInfo {
             is_integer: true,
-            reg_class: 0u16,
             definition_count: 1u32,
             use_count: 1u32,
-            has_literal: false,
-            literal_value: 0u64,
             has_producer: true,
-            producer_row: 0u64
-        },
-        |sc|::ShiftRegisterInfo {
-            is_integer: true,
-            reg_class: 0u16,
-            definition_count: 1u32,
-            use_count: 1u32,
-            has_literal: false,
-            literal_value: 0u64,
-            has_producer: true,
-            producer_row: 1u64
+            producer_row: 1u64,
+            ..
         }
     ];
     let m_rows: [|sc|::ShiftRegionRow; 2] = [
         |sc|::ShiftRegionRow {
             row_kind: |sc|::SHIFT_ROW_AND_MASK,
             read_count: 1u8,
-            read0: 0u64,
             write_count: 1u8,
             write0: 1u64,
             shift_or_width: 5u32,
-            has_op_ref: false
+            ..
         },
         |sc|::ShiftRegionRow {
             row_kind: |sc|::SHIFT_ROW_SHL_IMM,
@@ -2143,7 +1941,7 @@ public machine test_shift_catalog_and_dominating_call_literal(
             write_count: 1u8,
             write0: 2u64,
             shift_or_width: 16u32,
-            has_op_ref: false
+            ..
         }
     ];
     let msrc: |sc|::MaskedSourceResult = |sc|::shift_resolve_masked_source(@m_regs[..], @m_rows[..]);
@@ -2158,7 +1956,7 @@ public machine test_shift_catalog_and_dominating_call_literal(
             encoded_bytes: 7u32,
             child_count: 1u8,
             child0: 1u64,
-            child1: 0u64
+            ..
         },
         |sc|::ShiftGraphAction {
             action_kind: |sc|::SHIFT_ACTION_SHL_IMM,
@@ -2168,7 +1966,7 @@ public machine test_shift_catalog_and_dominating_call_literal(
             encoded_bytes: 7u32,
             child_count: 1u8,
             child0: 1u64,
-            child1: 0u64
+            ..
         },
         |sc|::ShiftGraphAction {
             action_kind: |sc|::SHIFT_ACTION_AND_MASK,
@@ -2178,18 +1976,9 @@ public machine test_shift_catalog_and_dominating_call_literal(
             encoded_bytes: 5u32,
             child_count: 1u8,
             child0: 2u64,
-            child1: 0u64
+            ..
         },
-        |sc|::ShiftGraphAction {
-            action_kind: |sc|::SHIFT_ACTION_INPUT,
-            param_value: 0u64,
-            cost_tag: 0u8,
-            has_bytes: true,
-            encoded_bytes: 0u32,
-            child_count: 0u8,
-            child0: 0u64,
-            child1: 0u64
-        }
+        |sc|::ShiftGraphAction { action_kind: |sc|::SHIFT_ACTION_INPUT, has_bytes: true, .. }
     ];
     let m_classes: [|sc|::ShiftGraphClassSpan; 3] = [
         |sc|::ShiftGraphClassSpan { actions_start: 0u32, actions_len: 2u32 },
@@ -2250,80 +2039,49 @@ public machine test_shift_catalog_and_dominating_call_literal(
     let c_regs: [|sc|::ShiftRegisterInfo; 2] = [
         |sc|::ShiftRegisterInfo {
             is_integer: true,
-            reg_class: 0u16,
             definition_count: 1u32,
             use_count: 1u32,
             has_literal: true,
             literal_value: 42u64,
             has_producer: true,
-            producer_row: 0u64
+            ..
         },
         |sc|::ShiftRegisterInfo {
             is_integer: true,
-            reg_class: 0u16,
             definition_count: 1u32,
             use_count: 1u32,
-            has_literal: false,
-            literal_value: 0u64,
             has_producer: true,
-            producer_row: 2u64
+            producer_row: 2u64,
+            ..
         }
     ];
     let c_rows: [|sc|::ShiftRegionRow; 6] = [
         |sc|::ShiftRegionRow {
             row_kind: |sc|::SHIFT_ROW_MATERIALIZE_LITERAL,
-            read_count: 0u8,
-            read0: 0u64,
             write_count: 1u8,
-            write0: 0u64,
-            shift_or_width: 0u32,
-            has_op_ref: false
+            ..
         },
-        |sc|::ShiftRegionRow {
-            row_kind: |sc|::SHIFT_ROW_OTHER,
-            read_count: 0u8,
-            read0: 0u64,
-            write_count: 0u8,
-            write0: 0u64,
-            shift_or_width: 0u32,
-            has_op_ref: false
-        },
+        |sc|::ShiftRegionRow { row_kind: |sc|::SHIFT_ROW_OTHER, .. },
         |sc|::ShiftRegionRow {
             row_kind: |sc|::SHIFT_ROW_COPY_I64,
             read_count: 1u8,
-            read0: 0u64,
             write_count: 1u8,
             write0: 1u64,
-            shift_or_width: 0u32,
-            has_op_ref: false
+            ..
         },
         |sc|::ShiftRegionRow {
             row_kind: |sc|::SHIFT_ROW_OTHER,
             read_count: 1u8,
             read0: 1u64,
-            write_count: 0u8,
-            write0: 0u64,
-            shift_or_width: 0u32,
-            has_op_ref: false
+            ..
         },
         |sc|::ShiftRegionRow {
             row_kind: |sc|::SHIFT_ROW_OTHER,
             read_count: 1u8,
             read0: 1u64,
-            write_count: 0u8,
-            write0: 0u64,
-            shift_or_width: 0u32,
-            has_op_ref: false
+            ..
         },
-        |sc|::ShiftRegionRow {
-            row_kind: |sc|::SHIFT_ROW_OTHER,
-            read_count: 0u8,
-            read0: 0u64,
-            write_count: 0u8,
-            write0: 0u64,
-            shift_or_width: 0u32,
-            has_op_ref: false
-        }
+        |sc|::ShiftRegionRow { row_kind: |sc|::SHIFT_ROW_OTHER, .. }
     ];
     let cl_dom: |sc|::CallLiteralResult = |sc|::call_resolve_dominating_literal(
         0u64,
@@ -2395,13 +2153,13 @@ machine mk_contract_row(
         traversal_position: traversal_position,
         root_site_kind: |ra|::SITE_KIND_OPERATION,
         root_owner_id: root_owner_id,
-        root_extra: 0u32,
         path_start: path_start,
         path_len: path_len,
         target_kind: |ra|::TARGET_KIND_MACHINE,
         target_id: target_id,
         payload_hash_lo: payload_lo,
-        payload_hash_hi: 0x9e3779b97f4a7c15u64
+        payload_hash_hi: 0x9e3779b97f4a7c15u64,
+        ..
     }
 }
 
@@ -2412,45 +2170,25 @@ public machine test_replay_outputs_and_origins_audit(
     // 1. `outputs.rs::different_architectures_can_finish_in_reverse_order` + latest prior visit selection.
     //    Target 1 owns (0 -> 5, visit at 2 for machine 7); Target 0 owns (1 -> 4, visit at 3 for machine 9).
     let plans_rev: [|ra|::StagePlanRecord; 4] = [
-        |ra|::StagePlanRecord {
-            serial: 0u64,
-            owner: 0u64,
-            target_index: 1u64,
-            function_count: 1u64
-        },
-        |ra|::StagePlanRecord {
-            serial: 5u64,
-            owner: 0u64,
-            target_index: 1u64,
-            function_count: 1u64
-        },
-        |ra|::StagePlanRecord {
-            serial: 1u64,
-            owner: 1u64,
-            target_index: 0u64,
-            function_count: 1u64
-        },
-        |ra|::StagePlanRecord {
-            serial: 4u64,
-            owner: 1u64,
-            target_index: 0u64,
-            function_count: 1u64
-        }
+        |ra|::StagePlanRecord { target_index: 1u64, function_count: 1u64, .. },
+        |ra|::StagePlanRecord { serial: 5u64, target_index: 1u64, function_count: 1u64, .. },
+        |ra|::StagePlanRecord { serial: 1u64, owner: 1u64, function_count: 1u64, .. },
+        |ra|::StagePlanRecord { serial: 4u64, owner: 1u64, function_count: 1u64, .. }
     ];
     let visits_rev: [|ra|::FunctionObservationRecord; 2] = [
         |ra|::FunctionObservationRecord {
             serial: 2u64,
             machine_id: 7u64,
             target_index: 1u64,
-            values_start: 0u64,
-            values_len: 1u64
+            values_len: 1u64,
+            ..
         },
         |ra|::FunctionObservationRecord {
             serial: 3u64,
             machine_id: 9u64,
-            target_index: 0u64,
             values_start: 1u64,
-            values_len: 1u64
+            values_len: 1u64,
+            ..
         }
     ];
     let visit_vals_rev: [|ra|::ScalarObservation; 2] = [
@@ -2458,7 +2196,7 @@ public machine test_replay_outputs_and_origins_audit(
             origin_kind: |ra|::SCALAR_ORIGIN_MATCHING,
             has_literal: true,
             literal_word: 3u64,
-            crossed_block: false
+            ..
         },
         |ra|::ScalarObservation {
             origin_kind: |ra|::SCALAR_ORIGIN_MATCHING,
@@ -2472,15 +2210,15 @@ public machine test_replay_outputs_and_origins_audit(
             serial: 5u64,
             machine_id: 7u64,
             target_index: 1u64,
-            values_start: 0u64,
-            values_len: 1u64
+            values_len: 1u64,
+            ..
         },
         |ra|::FunctionObservationRecord {
             serial: 4u64,
             machine_id: 9u64,
-            target_index: 0u64,
             values_start: 1u64,
-            values_len: 1u64
+            values_len: 1u64,
+            ..
         }
     ];
     let output_vals_rev: [|ra|::ScalarObservation; 2] = [
@@ -2514,18 +2252,8 @@ public machine test_replay_outputs_and_origins_audit(
     //    Missing literal increments `missing`; changed word fails with `AUDIT_STATUS_LITERAL_WORD_MISMATCH`;
     //    Scratch origin increments `changed` & `scratch` even when literal word matches.
     let plans_one: [|ra|::StagePlanRecord; 2] = [
-        |ra|::StagePlanRecord {
-            serial: 0u64,
-            owner: 0u64,
-            target_index: 1u64,
-            function_count: 1u64
-        },
-        |ra|::StagePlanRecord {
-            serial: 2u64,
-            owner: 0u64,
-            target_index: 1u64,
-            function_count: 1u64
-        }
+        |ra|::StagePlanRecord { target_index: 1u64, function_count: 1u64, .. },
+        |ra|::StagePlanRecord { serial: 2u64, target_index: 1u64, function_count: 1u64, .. }
     ];
     let visits_one: [|ra|::FunctionObservationRecord; 1] = [|ra|::FunctionObservationRecord { serial: 1u64, machine_id: 7u64, target_index: 1u64, values_start: 0u64, values_len: 1u64 }];
     let visit_val_3: [|ra|::ScalarObservation; 1] = [|ra|::ScalarObservation { origin_kind: |ra|::SCALAR_ORIGIN_MATCHING, has_literal: true, literal_word: 3u64, crossed_block: false }];
@@ -3176,14 +2904,7 @@ machine mk_mix_row(
     clobber_unit: u32
 ) -> |pir|::MixedInstRow {
     |pir|::MixedInstRow {
-        proof: |pir|::MixedProof {
-            present: false,
-            obligation_id: 0u32,
-            digest0: 0u64,
-            digest1: 0u64,
-            digest2: 0u64,
-            digest3: 0u64
-        },
+        proof: |pir|::MixedProof { .. },
         result_class: result_class,
         instruction_id: instruction_id,
         op_kind: op_kind,
@@ -3218,17 +2939,15 @@ machine mk_mix_form(
     child1: u32
 ) -> |pir|::MixedGraphForm {
     |pir|::MixedGraphForm {
-        input_register: 0u32,
         op_kind: op_kind,
         imm_bits: imm_bits,
-        imm_is_signed: false,
         has_bytes: true,
         encoded_bytes: encoded_bytes,
         latency: latency,
         child_count: child_count,
         child0: child0,
         child1: child1,
-        child2: 0u32
+        ..
     }
 }
 
@@ -4512,7 +4231,7 @@ machine mk_preg_row(
         imm_u16: imm_u16,
         has_bytes: true,
         encoded_bytes: encoded_bytes,
-        has_effects: false
+        ..
     }
 }
 
@@ -4936,16 +4655,7 @@ machine check_bound_operation(
     };
     let incoming: [|cc|::ExactFact; 1] = [fact];
     mutable bindings: [|cc|::ExactBinding; 1] = [|cc|::ExactBinding { proof: |pir|::MixedProof { present: true, obligation_id: 3u32, digest0: 1u64, digest1: 2u64, digest2: 3u64, digest3: 4u64 }, op_kind: operation, instruction_index: 2u64, left: 0u32, right: 1u32, immediate_bits: 0u64, destination: 2u32 }];
-    let input: |sc|::ShiftRegisterInfo = |sc|::ShiftRegisterInfo {
-        is_integer: true,
-        reg_class: 0u16,
-        definition_count: 1u32,
-        use_count: 1u32,
-        has_literal: false,
-        literal_value: 0u64,
-        has_producer: false,
-        producer_row: 0u64
-    };
+    let input: |sc|::ShiftRegisterInfo = |sc|::ShiftRegisterInfo { is_integer: true, definition_count: 1u32, use_count: 1u32, .. };
     mutable registers: [|sc|::ShiftRegisterInfo; 3] = [input, input, input];
     registers[2u64].has_producer = true;
     registers[2u64].producer_row = 2u64;
@@ -5080,13 +4790,10 @@ machine test_indexed_masked_arithmetic_inner(
     ];
     let scalar: |sc|::ShiftRegisterInfo = |sc|::ShiftRegisterInfo {
         is_integer: true,
-        reg_class: 0u16,
         definition_count: 1u32,
         use_count: 1u32,
-        has_literal: false,
-        literal_value: 0u64,
         has_producer: true,
-        producer_row: 0u64
+        ..
     };
     mutable registers: [|sc|::ShiftRegisterInfo; 3] = [scalar, scalar, scalar];
     registers[1u64].producer_row = 1u64;
@@ -5289,24 +4996,8 @@ machine test_correspondence_binary_facts_and_single_packed_inner(
             child0: 1u32,
             child1: 2u32
         },
-        |cc|::BinaryGraphAction {
-            op_kind: |cc|::BIN_OP_INPUT,
-            latency: 0u32,
-            has_bytes: true,
-            encoded_bytes: 0u32,
-            child_count: 0u8,
-            child0: 0u32,
-            child1: 0u32
-        },
-        |cc|::BinaryGraphAction {
-            op_kind: |cc|::BIN_OP_INPUT,
-            latency: 0u32,
-            has_bytes: true,
-            encoded_bytes: 0u32,
-            child_count: 0u8,
-            child0: 0u32,
-            child1: 0u32
-        }
+        |cc|::BinaryGraphAction { op_kind: |cc|::BIN_OP_INPUT, has_bytes: true, .. },
+        |cc|::BinaryGraphAction { op_kind: |cc|::BIN_OP_INPUT, has_bytes: true, .. }
     ];
     let bin_roots: [u32; 1] = [0u32];
     let bin_leaves: [u32; 2] = [10u32, 11u32];
@@ -5483,7 +5174,7 @@ machine test_correspondence_binary_facts_and_single_packed_inner(
         uses: 1u32,
         has_bytes: true,
         encoded_bytes: 4u32,
-        has_effects: false
+        ..
     };
     let p_leaves: [u32; 2] = [89u32, 90u32];
     let p_cutoffs: [u64; 2] = [0u64, 0u64];
@@ -5499,24 +5190,8 @@ machine test_correspondence_binary_facts_and_single_packed_inner(
             child0: 1u32,
             child1: 2u32
         },
-        |cc|::SinglePackedForm {
-            op_kind: |cc|::SPACK_VECTOR,
-            latency: 0u32,
-            has_bytes: true,
-            encoded_bytes: 0u32,
-            child_count: 0u8,
-            child0: 0u32,
-            child1: 0u32
-        },
-        |cc|::SinglePackedForm {
-            op_kind: |cc|::SPACK_VECTOR,
-            latency: 0u32,
-            has_bytes: true,
-            encoded_bytes: 0u32,
-            child_count: 0u8,
-            child0: 0u32,
-            child1: 0u32
-        }
+        |cc|::SinglePackedForm { op_kind: |cc|::SPACK_VECTOR, has_bytes: true, .. },
+        |cc|::SinglePackedForm { op_kind: |cc|::SPACK_VECTOR, has_bytes: true, .. }
     ];
     require_true(|cc|::verify_single_packed_instruction(
         0u16,
@@ -5559,19 +5234,17 @@ machine test_correspondence_binary_facts_and_single_packed_inner(
         uses: 1u32,
         has_bytes: true,
         encoded_bytes: 4u32,
-        has_effects: false
+        ..
     };
     let copy_self: |cc|::SinglePackedRow = |cc|::SinglePackedRow {
         instruction_id: 90u32,
         op_kind: |cc|::SPACK_COPY_128,
         read_count: 1u8,
         read0: 5u32,
-        read1: 0u32,
         destination: 6u32,
-        uses: 0u32,
         has_bytes: true,
         encoded_bytes: 4u32,
-        has_effects: false
+        ..
     };
     let one_leaf: [u32; 1] = [5u32];
     let one_cutoff: [u64; 1] = [0u64];
@@ -5640,11 +5313,10 @@ machine mk_kb_class(
         nodes_start: nodes_start,
         nodes_len: nodes_len,
         has_value_range: has_value_range,
-        range_min_negative: false,
-        range_max_negative: false,
         range_min: range_min,
         range_max: range_max,
-        has_const_val: has_const_val
+        has_const_val: has_const_val,
+        ..
     }
 }
 
@@ -6117,22 +5789,19 @@ public machine test_known_bits_and_entry_ranges(
     let reg_i16_param: |kb|::EntryVirtualRegister = |kb|::EntryVirtualRegister {
         register_id: 1u32,
         origin_kind: |kb|::ENTRY_ORIGIN_PARAMETER,
-        origin_instruction: 0u32,
         origin_source_value: 10u32,
         scalar_kind: |kb|::ENTRY_SCALAR_INTEGER,
         integer_signed: true,
         integer_bits: 16u16,
-        register_class: 0u8
+        ..
     };
     let reg_u64_param: |kb|::EntryVirtualRegister = |kb|::EntryVirtualRegister {
         register_id: 2u32,
         origin_kind: |kb|::ENTRY_ORIGIN_PARAMETER,
-        origin_instruction: 0u32,
         origin_source_value: 11u32,
         scalar_kind: |kb|::ENTRY_SCALAR_INTEGER,
-        integer_signed: false,
         integer_bits: 64u16,
-        register_class: 0u8
+        ..
     };
     let reg_i16_ext: |kb|::EntryVirtualRegister = |kb|::EntryVirtualRegister {
         register_id: 3u32,
@@ -6142,7 +5811,7 @@ public machine test_known_bits_and_entry_ranges(
         scalar_kind: |kb|::ENTRY_SCALAR_INTEGER,
         integer_signed: true,
         integer_bits: 16u16,
-        register_class: 0u8
+        ..
     };
     let reg_i16_copy: |kb|::EntryVirtualRegister = |kb|::EntryVirtualRegister {
         register_id: 4u32,
@@ -6152,7 +5821,7 @@ public machine test_known_bits_and_entry_ranges(
         scalar_kind: |kb|::ENTRY_SCALAR_INTEGER,
         integer_signed: true,
         integer_bits: 16u16,
-        register_class: 0u8
+        ..
     };
     let reg_i16_word_ext: |kb|::EntryVirtualRegister = |kb|::EntryVirtualRegister {
         register_id: 5u32,
@@ -6162,7 +5831,7 @@ public machine test_known_bits_and_entry_ranges(
         scalar_kind: |kb|::ENTRY_SCALAR_INTEGER,
         integer_signed: true,
         integer_bits: 16u16,
-        register_class: 0u8
+        ..
     };
 
     // Direct entry (normalize = false): narrow parameter range IS available immediately.
@@ -6189,29 +5858,23 @@ public machine test_known_bits_and_entry_ranges(
         |kb|::EntryInstruction {
             instruction_id: 100u32,
             kind: |kb|::ENTRY_INST_SIGN_EXTEND_I16,
-            ext_signed: false,
-            ext_bits: 0u8,
             operand_count: 2u8,
             read_register: 1u32,
             read_reads: true,
-            read_writes: false,
             write_register: 3u32,
-            write_reads: false,
-            write_writes: true
+            write_writes: true,
+            ..
         },
         // 101: Other/Copy(r1 -> r4) -> rejected!
         |kb|::EntryInstruction {
             instruction_id: 101u32,
             kind: |kb|::ENTRY_INST_OTHER,
-            ext_signed: false,
-            ext_bits: 0u8,
             operand_count: 2u8,
             read_register: 1u32,
             read_reads: true,
-            read_writes: false,
             write_register: 4u32,
-            write_reads: false,
-            write_writes: true
+            write_writes: true,
+            ..
         },
         // 102: ExtendIntegerWord(signed, 16)(r1 -> r5) -> binds!
         |kb|::EntryInstruction {
@@ -6222,24 +5885,20 @@ public machine test_known_bits_and_entry_ranges(
             operand_count: 2u8,
             read_register: 1u32,
             read_reads: true,
-            read_writes: false,
             write_register: 5u32,
-            write_reads: false,
-            write_writes: true
+            write_writes: true,
+            ..
         },
         // 102 wrong sign: ZeroExtendU16(r1 -> r3) -> rejected!
         |kb|::EntryInstruction {
             instruction_id: 100u32,
             kind: |kb|::ENTRY_INST_ZERO_EXTEND_U16,
-            ext_signed: false,
-            ext_bits: 0u8,
             operand_count: 2u8,
             read_register: 1u32,
             read_reads: true,
-            read_writes: false,
             write_register: 3u32,
-            write_reads: false,
-            write_writes: true
+            write_writes: true,
+            ..
         }
     ];
     mutable bindings: [|kb|::NormalizedEntryBinding; 4];
@@ -6266,14 +5925,14 @@ machine mk_bind_site(
         instruction_id: instruction_id,
         kind: kind,
         shift_amount: shift_amount,
-        compare_imm: 0i64,
         read_count: read_count,
         read0: read0,
         read1: read1,
         write_count: write_count,
         write0: write0,
         operation_start: operation_start,
-        operation_len: operation_len
+        operation_len: operation_len,
+        ..
     }
 }
 
@@ -6293,7 +5952,6 @@ machine mk_bind_reg(
 ) -> |ba|::BindingRegister {
     |ba|::BindingRegister {
         class_id: class_id,
-        is_unsigned_vector: false,
         definition_count: defs,
         use_count: 1u32,
         has_literal: has_lit,
@@ -6305,7 +5963,8 @@ machine mk_bind_reg(
         producer_index: prod_idx,
         has_entry_range: has_entry,
         entry_min: emin,
-        entry_max: emax
+        entry_max: emax,
+        ..
     }
 }
 
@@ -6326,15 +5985,14 @@ public machine test_bindings_and_arguments_audit(
             instruction_id: 6u32,
             is_copy: true,
             destination_register: 4u32,
-            operation_start: 0u32,
-            operation_len: 0u32
+            ..
         },
         |ba|::RetainedPlacementRow {
             instruction_id: 1u32,
             is_copy: true,
             destination_register: 1u32,
-            operation_start: 0u32,
-            operation_len: 3u32
+            operation_len: 3u32,
+            ..
         },
         |ba|::RetainedPlacementRow {
             instruction_id: 2u32,
@@ -6451,26 +6109,20 @@ public machine test_bindings_and_arguments_audit(
     ];
     let arg_row_ops: [u64; 7] = [0u64, 0u64, 0u64, 6u64, 6u64, 21u64, 21u64];
     let arg_blocks: [|ba|::ArgumentBlockMeta; 3] = [
-        |ba|::ArgumentBlockMeta {
-            start_row: 0u32,
-            end_row: 3u32,
-            is_stop: false,
-            has_single_terminator_op: false,
-            terminator_op: 0u64
-        },
+        |ba|::ArgumentBlockMeta { end_row: 3u32, .. },
         |ba|::ArgumentBlockMeta {
             start_row: 3u32,
             end_row: 5u32,
-            is_stop: false,
             has_single_terminator_op: true,
-            terminator_op: 6u64
+            terminator_op: 6u64,
+            ..
         },
         |ba|::ArgumentBlockMeta {
             start_row: 5u32,
             end_row: 7u32,
-            is_stop: false,
             has_single_terminator_op: true,
-            terminator_op: 21u64
+            terminator_op: 21u64,
+            ..
         }
     ];
     let arg_regs: [|ba|::BindingRegister; 6] = [
@@ -6483,84 +6135,64 @@ public machine test_bindings_and_arguments_audit(
     ];
     let arg_origins: [|ba|::RegisterOriginMeta; 6] = [
         |ba|::RegisterOriginMeta {
-            class_id: 0u16,
             scalar_type_tag: 16u32,
             origin_kind: |ba|::ARG_ORIGIN_ENTRY_PARAMETER,
-            origin_instruction: 0u32,
             origin_value: 3u64,
             origin_parameter_index: 2u32,
             has_def_param_slot: true,
             def_param_slot: 2u32,
-            has_source_value_op: false,
-            source_value_op: 0u64
+            ..
         },
         |ba|::RegisterOriginMeta {
-            class_id: 0u16,
             scalar_type_tag: 16u32,
             origin_kind: |ba|::ARG_ORIGIN_ENTRY_PARAMETER,
-            origin_instruction: 0u32,
             origin_value: 4u64,
             origin_parameter_index: 3u32,
             has_def_param_slot: true,
             def_param_slot: 3u32,
-            has_source_value_op: false,
-            source_value_op: 0u64
+            ..
         },
         |ba|::RegisterOriginMeta {
-            class_id: 0u16,
             scalar_type_tag: 16u32,
             origin_kind: |ba|::ARG_ORIGIN_INSTRUCTION_RESULT,
-            origin_instruction: 0u32,
             origin_value: 3u64,
-            origin_parameter_index: 0u32,
             has_def_param_slot: true,
             def_param_slot: 2u32,
             has_source_value_op: true,
-            source_value_op: 3u64
+            source_value_op: 3u64,
+            ..
         },
         |ba|::RegisterOriginMeta {
-            class_id: 0u16,
             scalar_type_tag: 16u32,
             origin_kind: |ba|::ARG_ORIGIN_INSTRUCTION_RESULT,
             origin_instruction: 1u32,
             origin_value: 4u64,
-            origin_parameter_index: 0u32,
             has_def_param_slot: true,
             def_param_slot: 3u32,
             has_source_value_op: true,
-            source_value_op: 4u64
+            source_value_op: 4u64,
+            ..
         },
         |ba|::RegisterOriginMeta {
-            class_id: 0u16,
             scalar_type_tag: 16u32,
             origin_kind: |ba|::ARG_ORIGIN_INSTRUCTION_RESULT,
             origin_instruction: 3u32,
             origin_value: 2u64,
-            origin_parameter_index: 0u32,
             has_def_param_slot: true,
             def_param_slot: 1u32,
-            has_source_value_op: false,
-            source_value_op: 0u64
+            ..
         },
         |ba|::RegisterOriginMeta {
-            class_id: 0u16,
             scalar_type_tag: 16u32,
             origin_kind: |ba|::ARG_ORIGIN_INSTRUCTION_RESULT,
             origin_instruction: 5u32,
             origin_value: 2u64,
-            origin_parameter_index: 0u32,
             has_def_param_slot: true,
             def_param_slot: 1u32,
-            has_source_value_op: false,
-            source_value_op: 0u64
+            ..
         }
     ];
-    let leaf_anchor: |ba|::ArgumentAnchor = |ba|::ArgumentAnchor {
-        kind: |ba|::ANCHOR_LEAF,
-        copy_count: 0u32,
-        ordinal: 0u32,
-        compare_imm: 0i64
-    };
+    let leaf_anchor: |ba|::ArgumentAnchor = |ba|::ArgumentAnchor { kind: |ba|::ANCHOR_LEAF, .. };
     mutable slots_ok: [|ba|::ForwardedArgumentSlot; 2] = [
         |ba|::ForwardedArgumentSlot {
             caller_id: 13404u64,
@@ -6572,7 +6204,7 @@ public machine test_bindings_and_arguments_audit(
             actual_value: 3u64,
             anchor: leaf_anchor,
             scalar_type_tag: 16u32,
-            observations: 0u32
+            ..
         },
         |ba|::ForwardedArgumentSlot {
             caller_id: 13404u64,
@@ -6584,7 +6216,7 @@ public machine test_bindings_and_arguments_audit(
             actual_value: 4u64,
             anchor: leaf_anchor,
             scalar_type_tag: 16u32,
-            observations: 0u32
+            ..
         }
     ];
     let summary_ok: |ba|::ArgumentAuditSummary = |ba|::observe_forwarded_arguments(
@@ -6613,7 +6245,7 @@ public machine test_bindings_and_arguments_audit(
             actual_value: 3u64,
             anchor: leaf_anchor,
             scalar_type_tag: 16u32,
-            observations: 0u32
+            ..
         },
         |ba|::ForwardedArgumentSlot {
             caller_id: 13404u64,
@@ -6625,7 +6257,7 @@ public machine test_bindings_and_arguments_audit(
             actual_value: 4u64,
             anchor: leaf_anchor,
             scalar_type_tag: 16u32,
-            observations: 0u32
+            ..
         }
     ];
     let summary_bad: |ba|::ArgumentAuditSummary = |ba|::observe_forwarded_arguments(
@@ -6641,12 +6273,7 @@ public machine test_bindings_and_arguments_audit(
     require_true(summary_bad.disagreements == 1u64 && summary_bad.checked_slots == 1u64);
 
     // Nested anchor classifies copy as unresolved + unresolved_disagreement instead of hard disagreement.
-    let nested_anchor: |ba|::ArgumentAnchor = |ba|::ArgumentAnchor {
-        kind: |ba|::ANCHOR_NESTED,
-        copy_count: 0u32,
-        ordinal: 0u32,
-        compare_imm: 0i64
-    };
+    let nested_anchor: |ba|::ArgumentAnchor = |ba|::ArgumentAnchor { kind: |ba|::ANCHOR_NESTED, .. };
     mutable slots_nested: [|ba|::ForwardedArgumentSlot; 2] = [
         |ba|::ForwardedArgumentSlot {
             caller_id: 13404u64,
@@ -6658,7 +6285,7 @@ public machine test_bindings_and_arguments_audit(
             actual_value: 3u64,
             anchor: nested_anchor,
             scalar_type_tag: 16u32,
-            observations: 0u32
+            ..
         },
         |ba|::ForwardedArgumentSlot {
             caller_id: 13404u64,
@@ -6670,7 +6297,7 @@ public machine test_bindings_and_arguments_audit(
             actual_value: 4u64,
             anchor: leaf_anchor,
             scalar_type_tag: 16u32,
-            observations: 0u32
+            ..
         }
     ];
     let summary_nested: |ba|::ArgumentAuditSummary = |ba|::observe_forwarded_arguments(
@@ -6696,7 +6323,7 @@ public machine test_bindings_and_arguments_audit(
         kind: |ba|::ANCHOR_COMPARE_ZERO,
         copy_count: 2u32,
         ordinal: 1u32,
-        compare_imm: 0i64
+        ..
     };
     require_true(|ba|::anchor_identifies(cmp_anchor, 0u64, 3u64, 1u64, 5u32, @cmp_rows[..], @cmp_ops[..]));
     require_true(!|ba|::anchor_identifies(cmp_anchor, 0u64, 3u64, 1u64, 4u32, @cmp_rows[..], @cmp_ops[..]));
@@ -6714,20 +6341,17 @@ public machine test_visits_and_arm_inputs_audit(
     //    X8 / X19 -> rejected (`UNKNOWN_ARM_REG`); wrong view / scalar type / value ID -> rejected.
     let v_regs: [|va|::VisitRegisterMeta; 2] = [
         |va|::VisitRegisterMeta {
-            register_id: 0u32,
-            class_id: 0u32,
             scalar_tag: 32u32,
             origin_kind: |va|::VISIT_ORIGIN_INSTRUCTION_RESULT,
             origin_instruction: 47u32,
-            origin_source_value: 8u64
+            origin_source_value: 8u64,
+            ..
         },
         |va|::VisitRegisterMeta {
             register_id: 1u32,
-            class_id: 0u32,
             scalar_tag: 32u32,
             origin_kind: |va|::VISIT_ORIGIN_OTHER,
-            origin_instruction: 0u32,
-            origin_source_value: 0u64
+            ..
         }
     ];
     let x0_input: [|va|::VisitInputView; 1] = [|va|::VisitInputView { register_id: 0u32, has_fixed: true, fixed_class: 0u32, fixed_view: 0u32 }];
@@ -6735,18 +6359,15 @@ public machine test_visits_and_arm_inputs_audit(
         |va|::ArmArgumentLocation {
             location_kind: |va|::ARM_LOC_REGISTER,
             bank_kind: |va|::ARM_BANK_X,
-            register_number: 0u32,
             has_scalar_source: true,
             source_value: 8u64,
-            source_scalar_tag: 32u32
+            source_scalar_tag: 32u32,
+            ..
         },
         |va|::ArmArgumentLocation {
             location_kind: |va|::ARM_LOC_STACK,
             bank_kind: |va|::ARM_BANK_OTHER,
-            register_number: 0u32,
-            has_scalar_source: false,
-            source_value: 0u64,
-            source_scalar_tag: 0u32
+            ..
         }
     ];
     let v_calls: [|va|::VisitCall; 1] = [|va|::VisitCall { is_terminator: false, block_id: 12u32, instruction_id: 88u32, op_count: 1u8, op0: 7u64, opcode_tag: 1u8, target_kind: |va|::TARGET_KIND_MACHINE, target_id: 2u64, reads_hash: 10u64, writes_hash: 0u64, references_hash: 83u64, declarations_hash: 42u64, inputs_start: 0u32, inputs_len: 1u32 }];
@@ -6758,12 +6379,7 @@ public machine test_visits_and_arm_inputs_audit(
     require_true(|va|::seal_visit(@v_calls[..], @no_contracts[..], 1u64, 0u64) == |va|::VISIT_STATUS_UNPAIRED_CALL);
 
     let v_sites: [|va|::VisitSiteRow; 3] = [
-        |va|::VisitSiteRow {
-            site_kind: |va|::SITE_KIND_PURE,
-            instruction_id: 47u32,
-            op_count: 0u8,
-            op0: 0u64
-        },
+        |va|::VisitSiteRow { site_kind: |va|::SITE_KIND_PURE, instruction_id: 47u32, .. },
         |va|::VisitSiteRow {
             site_kind: |va|::SITE_KIND_BARRIER,
             instruction_id: 88u32,
@@ -6773,41 +6389,22 @@ public machine test_visits_and_arm_inputs_audit(
         |va|::VisitSiteRow {
             site_kind: |va|::SITE_KIND_TERMINATOR,
             instruction_id: 92u32,
-            op_count: 0u8,
-            op0: 0u64
+            ..
         }
     ];
     let v_ops: [|va|::VisitOperandRow; 3] = [
-        |va|::VisitOperandRow {
-            is_call_opcode: false,
-            opcode_tag: 0u8,
-            target_kind: 0u8,
-            target_id: 0u64,
-            reads_hash: 0u64,
-            writes_hash: 0u64,
-            references_hash: 0u64,
-            declarations_hash: 0u64
-        },
+        |va|::VisitOperandRow { .. },
         |va|::VisitOperandRow {
             is_call_opcode: true,
             opcode_tag: 1u8,
             target_kind: |va|::TARGET_KIND_MACHINE,
             target_id: 2u64,
             reads_hash: 10u64,
-            writes_hash: 0u64,
             references_hash: 83u64,
-            declarations_hash: 42u64
+            declarations_hash: 42u64,
+            ..
         },
-        |va|::VisitOperandRow {
-            is_call_opcode: false,
-            opcode_tag: 0u8,
-            target_kind: 0u8,
-            target_id: 0u64,
-            reads_hash: 0u64,
-            writes_hash: 0u64,
-            references_hash: 0u64,
-            declarations_hash: 0u64
-        }
+        |va|::VisitOperandRow { .. }
     ];
     let res_ok: |va|::VisitBindResult = run_bind_visit(
         true,
@@ -6847,44 +6444,20 @@ public machine test_visits_and_arm_inputs_audit(
             location_kind: |va|::ARM_LOC_REGISTER,
             bank_kind: |va|::ARM_BANK_V,
             register_number: 1u32,
-            has_scalar_source: false,
-            source_value: 0u64,
-            source_scalar_tag: 0u32
+            ..
         },
         |va|::ArmArgumentLocation {
             location_kind: |va|::ARM_LOC_REGISTER,
             bank_kind: |va|::ARM_BANK_X,
             register_number: 1u32,
-            has_scalar_source: false,
-            source_value: 0u64,
-            source_scalar_tag: 0u32
+            ..
         }
     ];
     let mix_inputs: [|va|::VisitInputView; 4] = [
-        |va|::VisitInputView {
-            register_id: 0u32,
-            has_fixed: true,
-            fixed_class: 0u32,
-            fixed_view: 2u32
-        },
-        |va|::VisitInputView {
-            register_id: 0u32,
-            has_fixed: true,
-            fixed_class: 3u32,
-            fixed_view: 70u32
-        },
-        |va|::VisitInputView {
-            register_id: 0u32,
-            has_fixed: true,
-            fixed_class: 0u32,
-            fixed_view: 16u32
-        },
-        |va|::VisitInputView {
-            register_id: 0u32,
-            has_fixed: true,
-            fixed_class: 0u32,
-            fixed_view: 38u32
-        }
+        |va|::VisitInputView { has_fixed: true, fixed_view: 2u32, .. },
+        |va|::VisitInputView { has_fixed: true, fixed_class: 3u32, fixed_view: 70u32, .. },
+        |va|::VisitInputView { has_fixed: true, fixed_view: 16u32, .. },
+        |va|::VisitInputView { has_fixed: true, fixed_view: 38u32, .. }
     ];
     let mix_res: |va|::ArmInputsSummary = run_check_arm64_direct_inputs(
         false,
@@ -6950,8 +6523,7 @@ public machine test_visits_and_arm_inputs_audit(
         |va|::VisitSiteRow {
             site_kind: |va|::SITE_KIND_TERMINATOR,
             instruction_id: 92u32,
-            op_count: 0u8,
-            op0: 0u64
+            ..
         }
     ];
     let no_ops: [|va|::VisitOperandRow; 0] = [];
@@ -6980,14 +6552,12 @@ public machine test_visits_and_arm_inputs_audit(
         |va|::VisitSiteRow {
             site_kind: |va|::SITE_KIND_BYPASS_N,
             instruction_id: 90u32,
-            op_count: 0u8,
-            op0: 0u64
+            ..
         },
         |va|::VisitSiteRow {
             site_kind: |va|::SITE_KIND_TERMINATOR,
             instruction_id: 92u32,
-            op_count: 0u8,
-            op0: 0u64
+            ..
         }
     ];
     require_true(run_bind_visit(
@@ -7109,21 +6679,16 @@ public machine test_sealed_invocations_audit(
         site_id: 3u64,
         has_operation: true,
         operation_id: 3u64,
-        has_boundary: false,
-        boundary_id: 0u64,
         invocation_target_kind: 1u8,
         invocation_target_id: 2u64,
         reached_target_kind: 1u8,
         reached_target_id: 2u64,
-        has_successor: false,
-        successor_id: 0u64,
         position_block_id: 1u64,
         position_offset: 4u64,
-        scalar_args_start: 0u64,
         scalar_args_count: 3u64,
-        selected_start: 0u64,
         selected_count: 1u64,
-        targets_are_resolved: true
+        targets_are_resolved: true,
+        ..
     };
     let main_invocations: [|sa|::SealedInvocationRow; 1] = [main_call];
     let other_roots: [u64; 1] = [2u64];
@@ -7132,16 +6697,7 @@ public machine test_sealed_invocations_audit(
     let empty_u64s: [u64; 0] = [];
     let independent_entries: [u64; 1] = [2u64];
 
-    mutable retained: |sa|::RetainedCall = |sa|::RetainedCall {
-        caller: 1u64,
-        site_kind: 1u8,
-        site: 3u64,
-        target: 2u64,
-        boundary: 0u64,
-        provider_boundary: 0u64,
-        provider_candidate: 0u64,
-        foreign_boundary: 0u64
-    };
+    mutable retained: |sa|::RetainedCall = |sa|::RetainedCall { caller: 1u64, site_kind: 1u8, site: 3u64, target: 2u64, .. };
     let exchanged: [u64; 3] = [7u64, 5u64, 5u64];
     require_true(|sa|::check_retained_call(main_call, @main_scalar_args[..], @main_selected[..], retained, @main_scalar_args[..]));
     require_true(!|sa|::check_retained_call(main_call, @main_scalar_args[..], @main_selected[..], retained, @exchanged[..]));
@@ -7635,40 +7191,28 @@ public machine test_byte_capture_and_dag_profile(
     let canon_map: [u32; 4] = [0u32, 1u32, 2u32, 2u32];
     let nodes: [|bcp|::CaptureNode; 4] = [
         |bcp|::CaptureNode {
-            class_id: 0u32,
             node_id: 10u32,
             is_external: true,
             external_vreg: 5u32,
             emittable: true,
             shape_sort_key: 1u64,
-            latency: 0u32,
             has_byte_cost: true,
-            byte_cost: 0u32,
-            child_count: 0u8,
-            child0: 0u32,
-            child1: 0u32,
-            child2: 0u32
+            ..
         },
         |bcp|::CaptureNode {
             class_id: 1u32,
             node_id: 11u32,
-            is_external: false,
-            external_vreg: 0u32,
             emittable: true,
             shape_sort_key: 50u64,
             latency: 2u32,
             has_byte_cost: true,
             byte_cost: 4u32,
             child_count: 1u8,
-            child0: 0u32,
-            child1: 0u32,
-            child2: 0u32
+            ..
         },
         |bcp|::CaptureNode {
             class_id: 2u32,
             node_id: 12u32,
-            is_external: false,
-            external_vreg: 0u32,
             emittable: true,
             shape_sort_key: 200u64,
             latency: 3u32,
@@ -7677,13 +7221,11 @@ public machine test_byte_capture_and_dag_profile(
             child_count: 2u8,
             child0: 1u32,
             child1: 1u32,
-            child2: 0u32
+            ..
         },
         |bcp|::CaptureNode {
             class_id: 3u32,
             node_id: 13u32,
-            is_external: false,
-            external_vreg: 0u32,
             emittable: true,
             shape_sort_key: 100u64,
             latency: 4u32,
@@ -7691,8 +7233,7 @@ public machine test_byte_capture_and_dag_profile(
             byte_cost: 8u32,
             child_count: 2u8,
             child0: 1u32,
-            child1: 0u32,
-            child2: 0u32
+            ..
         }
     ];
     let roots: [u32; 2] = [3u32, 0u32];
@@ -7818,134 +7359,49 @@ public machine test_byte_capture_and_dag_profile(
     let b_insts: [|bcp|::ProfileBlockInst; 10] = [
         |bcp|::ProfileBlockInst {
             inst_id: 1u32,
-            is_select: false,
-            is_call: false,
-            has_implicit: false,
-            has_constrained: false,
             has_def: true,
             def_vreg: 10u32,
             read_count: 1u8,
             read0: 1u32,
-            read1: 0u32,
-            read2: 0u32
+            ..
         },
         |bcp|::ProfileBlockInst {
             inst_id: 2u32,
-            is_select: false,
-            is_call: false,
-            has_implicit: false,
-            has_constrained: false,
             has_def: true,
             def_vreg: 11u32,
             read_count: 2u8,
             read0: 10u32,
             read1: 10u32,
-            read2: 0u32
+            ..
         },
         |bcp|::ProfileBlockInst {
             inst_id: 3u32,
-            is_select: false,
-            is_call: false,
-            has_implicit: false,
-            has_constrained: false,
             has_def: true,
             def_vreg: 12u32,
             read_count: 1u8,
             read0: 10u32,
-            read1: 0u32,
-            read2: 0u32
+            ..
         },
         |bcp|::ProfileBlockInst {
             inst_id: 4u32,
-            is_select: false,
             is_call: true,
-            has_implicit: false,
-            has_constrained: false,
-            has_def: false,
-            def_vreg: 0u32,
             read_count: 1u8,
             read0: 11u32,
-            read1: 0u32,
-            read2: 0u32
+            ..
         },
         |bcp|::ProfileBlockInst {
             inst_id: 5u32,
-            is_select: false,
-            is_call: false,
-            has_implicit: false,
-            has_constrained: false,
             has_def: true,
             def_vreg: 13u32,
             read_count: 1u8,
             read0: 12u32,
-            read1: 0u32,
-            read2: 0u32
+            ..
         },
-        |bcp|::ProfileBlockInst {
-            inst_id: 6u32,
-            is_select: false,
-            is_call: false,
-            has_implicit: false,
-            has_constrained: false,
-            has_def: false,
-            def_vreg: 0u32,
-            read_count: 0u8,
-            read0: 0u32,
-            read1: 0u32,
-            read2: 0u32
-        },
-        |bcp|::ProfileBlockInst {
-            inst_id: 7u32,
-            is_select: false,
-            is_call: false,
-            has_implicit: false,
-            has_constrained: false,
-            has_def: true,
-            def_vreg: 20u32,
-            read_count: 0u8,
-            read0: 0u32,
-            read1: 0u32,
-            read2: 0u32
-        },
-        |bcp|::ProfileBlockInst {
-            inst_id: 8u32,
-            is_select: false,
-            is_call: false,
-            has_implicit: true,
-            has_constrained: false,
-            has_def: false,
-            def_vreg: 0u32,
-            read_count: 0u8,
-            read0: 0u32,
-            read1: 0u32,
-            read2: 0u32
-        },
-        |bcp|::ProfileBlockInst {
-            inst_id: 9u32,
-            is_select: false,
-            is_call: false,
-            has_implicit: false,
-            has_constrained: true,
-            has_def: false,
-            def_vreg: 0u32,
-            read_count: 0u8,
-            read0: 0u32,
-            read1: 0u32,
-            read2: 0u32
-        },
-        |bcp|::ProfileBlockInst {
-            inst_id: 10u32,
-            is_select: false,
-            is_call: false,
-            has_implicit: false,
-            has_constrained: false,
-            has_def: false,
-            def_vreg: 0u32,
-            read_count: 0u8,
-            read0: 0u32,
-            read1: 0u32,
-            read2: 0u32
-        }
+        |bcp|::ProfileBlockInst { inst_id: 6u32, .. },
+        |bcp|::ProfileBlockInst { inst_id: 7u32, has_def: true, def_vreg: 20u32, .. },
+        |bcp|::ProfileBlockInst { inst_id: 8u32, has_implicit: true, .. },
+        |bcp|::ProfileBlockInst { inst_id: 9u32, has_constrained: true, .. },
+        |bcp|::ProfileBlockInst { inst_id: 10u32, .. }
     ];
     let b_regions: [|bcp|::ProfileRegionSpan; 3] = [
         |bcp|::ProfileRegionSpan { start_pos: 0u64, end_pos: 2u64 },
@@ -8031,73 +7487,54 @@ public machine test_byte_sites_and_invocations(
     let roster_insts: [|bsi|::SiteInstructionInput; 7] = [
         |bsi|::SiteInstructionInput {
             instruction_id: 10u32,
-            block_index: 0u32,
             opcode_class: |bsi|::OPCODE_OTHER,
-            is_terminator: false,
             admitted: true,
-            is_select_i64: false,
             clobbers_empty: true,
-            operation_provenance_count: 1u8
+            operation_provenance_count: 1u8,
+            ..
         },
         |bsi|::SiteInstructionInput {
             instruction_id: 11u32,
-            block_index: 0u32,
             opcode_class: |bsi|::OPCODE_OTHER,
-            is_terminator: false,
             admitted: true,
-            is_select_i64: false,
-            clobbers_empty: false,
-            operation_provenance_count: 0u8
+            ..
         },
         |bsi|::SiteInstructionInput {
             instruction_id: 12u32,
-            block_index: 0u32,
             opcode_class: |bsi|::OPCODE_OTHER,
-            is_terminator: false,
             admitted: true,
             is_select_i64: true,
             clobbers_empty: true,
-            operation_provenance_count: 0u8
+            ..
         },
         |bsi|::SiteInstructionInput {
             instruction_id: 13u32,
-            block_index: 0u32,
             opcode_class: |bsi|::OPCODE_OTHER,
-            is_terminator: false,
             admitted: true,
             is_select_i64: true,
-            clobbers_empty: false,
-            operation_provenance_count: 0u8
+            ..
         },
         |bsi|::SiteInstructionInput {
             instruction_id: 14u32,
-            block_index: 0u32,
             opcode_class: |bsi|::OPCODE_CALL,
-            is_terminator: false,
-            admitted: false,
-            is_select_i64: false,
-            clobbers_empty: false,
-            operation_provenance_count: 2u8
+            operation_provenance_count: 2u8,
+            ..
         },
         |bsi|::SiteInstructionInput {
             instruction_id: 15u32,
             block_index: 1u32,
             opcode_class: |bsi|::OPCODE_COPY_I64,
-            is_terminator: false,
             admitted: true,
-            is_select_i64: false,
             clobbers_empty: true,
-            operation_provenance_count: 0u8
+            ..
         },
         |bsi|::SiteInstructionInput {
             instruction_id: 16u32,
             block_index: 1u32,
             opcode_class: |bsi|::OPCODE_BRANCH_U64_LT,
             is_terminator: true,
-            admitted: false,
-            is_select_i64: false,
             clobbers_empty: true,
-            operation_provenance_count: 0u8
+            ..
         }
     ];
     let settled_blocks: [u32; 1] = [1u32];
@@ -8134,9 +7571,9 @@ public machine test_byte_sites_and_invocations(
             used_vreg: 1u32,
             has_used_vreg: true,
             defined_vreg_count: 1u8,
-            operation_provenance_count: 0u8,
             value_provenance_count: 1u8,
-            single_value_id: 200u64
+            single_value_id: 200u64,
+            ..
         },
         |bsi|::EntryInstructionRecord {
             opcode_class: |bsi|::OPCODE_COPY_I64,
@@ -8144,19 +7581,15 @@ public machine test_byte_sites_and_invocations(
             used_vreg: 2u32,
             has_used_vreg: true,
             defined_vreg_count: 1u8,
-            operation_provenance_count: 0u8,
             value_provenance_count: 1u8,
-            single_value_id: 201u64
+            single_value_id: 201u64,
+            ..
         },
         |bsi|::EntryInstructionRecord {
             opcode_class: |bsi|::OPCODE_COMPARE_I64_IMMEDIATE,
-            defined_vreg: 0u32,
             used_vreg: 12u32,
             has_used_vreg: true,
-            defined_vreg_count: 0u8,
-            operation_provenance_count: 0u8,
-            value_provenance_count: 0u8,
-            single_value_id: 0u64
+            ..
         },
         // Callee 30 entry: CopyI64 followed by non-compare -> falls back to nested
         |bsi|::EntryInstructionRecord {
@@ -8165,9 +7598,9 @@ public machine test_byte_sites_and_invocations(
             used_vreg: 3u32,
             has_used_vreg: true,
             defined_vreg_count: 1u8,
-            operation_provenance_count: 0u8,
             value_provenance_count: 1u8,
-            single_value_id: 300u64
+            single_value_id: 300u64,
+            ..
         },
         |bsi|::EntryInstructionRecord {
             opcode_class: |bsi|::OPCODE_OTHER,
@@ -8175,9 +7608,7 @@ public machine test_byte_sites_and_invocations(
             used_vreg: 15u32,
             has_used_vreg: true,
             defined_vreg_count: 1u8,
-            operation_provenance_count: 0u8,
-            value_provenance_count: 0u8,
-            single_value_id: 0u64
+            ..
         }
     ];
     let entry_hit: |bsi|::EntryUseAnchor = |bsi|::match_entry_use_prefix_slice(@entry_rows[..], 0u64, 3u64, 201u64);
@@ -8216,14 +7647,12 @@ public machine test_byte_sites_and_invocations(
             target_machine_id: 20u64,
             selected_machine_count: 1u64,
             first_selected_machine_id: 20u64,
-            scalar_arguments_start: 0u64,
             scalar_arguments_len: 2u64,
-            caller_params_start: 0u64,
             caller_params_len: 2u64,
             callee_params_start: 2u64,
             callee_params_len: 2u64,
-            callee_entry_start: 0u64,
-            callee_entry_len: 3u64
+            callee_entry_len: 3u64,
+            ..
         },
         |bsi|::CallableInvocationInput {
             caller_machine_id: 10u64,
@@ -8236,12 +7665,12 @@ public machine test_byte_sites_and_invocations(
             first_selected_machine_id: 30u64,
             scalar_arguments_start: 2u64,
             scalar_arguments_len: 1u64,
-            caller_params_start: 0u64,
             caller_params_len: 2u64,
             callee_params_start: 4u64,
             callee_params_len: 1u64,
             callee_entry_start: 3u64,
-            callee_entry_len: 2u64
+            callee_entry_len: 2u64,
+            ..
         },
         |bsi|::CallableInvocationInput {
             caller_machine_id: 10u64,
@@ -8254,12 +7683,10 @@ public machine test_byte_sites_and_invocations(
             first_selected_machine_id: 40u64,
             scalar_arguments_start: 3u64,
             scalar_arguments_len: 1u64,
-            caller_params_start: 0u64,
             caller_params_len: 2u64,
             callee_params_start: 5u64,
             callee_params_len: 1u64,
-            callee_entry_start: 0u64,
-            callee_entry_len: 0u64
+            ..
         },
         |bsi|::CallableInvocationInput {
             caller_machine_id: 10u64,
@@ -8272,12 +7699,10 @@ public machine test_byte_sites_and_invocations(
             first_selected_machine_id: 50u64,
             scalar_arguments_start: 4u64,
             scalar_arguments_len: 1u64,
-            caller_params_start: 0u64,
             caller_params_len: 2u64,
             callee_params_start: 6u64,
             callee_params_len: 1u64,
-            callee_entry_start: 0u64,
-            callee_entry_len: 0u64
+            ..
         }
     ];
     let arg_summary: |bsi|::ArgumentInventorySummary = |bsi|::collect_forwarded_arguments(
@@ -8306,14 +7731,11 @@ public machine test_byte_sites_and_invocations(
             target_machine_id: 50u64,
             selected_machine_count: 1u64,
             first_selected_machine_id: 50u64,
-            scalar_arguments_start: 0u64,
             scalar_arguments_len: 18446744073709551615u64,
-            caller_params_start: 0u64,
             caller_params_len: 2u64,
             callee_params_start: 6u64,
             callee_params_len: 1u64,
-            callee_entry_start: 0u64,
-            callee_entry_len: 0u64
+            ..
         }
     ];
     let oob_summary: |bsi|::ArgumentInventorySummary = |bsi|::collect_forwarded_arguments(
@@ -8361,8 +7783,8 @@ public machine test_byte_sites_and_invocations(
         |bsi|::CallInstructionRecord {
             instruction_id: 1u32,
             is_call: true,
-            is_terminator: false,
-            terminator_kind: |bsi|::TERM_RETURN_OR_STOP
+            terminator_kind: |bsi|::TERM_RETURN_OR_STOP,
+            ..
         },
         |bsi|::CallInstructionRecord {
             instruction_id: 2u32,
@@ -8393,8 +7815,7 @@ public machine test_byte_sites_and_invocations(
         |bsi|::CallContractRecord {
             instruction_id: 1u32,
             origin_kind: |bsi|::CALL_ORIGIN_AUTHORED,
-            boundary_id: 0u64,
-            entry_id: 0u64
+            ..
         },
         |bsi|::CallContractRecord {
             instruction_id: 1u32,
@@ -8406,7 +7827,7 @@ public machine test_byte_sites_and_invocations(
             instruction_id: 99u32,
             origin_kind: |bsi|::CALL_ORIGIN_INSTALLED_PROVIDER,
             boundary_id: 8u64,
-            entry_id: 0u64
+            ..
         }
     ];
     let call_summary: |bsi|::CallInventorySummary = |bsi|::summarize_call_inventory(@call_insts[..], @call_contracts[..]);
@@ -8466,101 +7887,60 @@ public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
         |ba|::BindingSite {
             instruction_id: 1u32,
             kind: |ba|::BIND_SITE_NORMALIZED_FOREIGN_CALL,
-            shift_amount: 0u8,
-            compare_imm: 0i64,
-            read_count: 0u8,
-            read0: 0u32,
-            read1: 0u32,
             write_count: 1u8,
-            write0: 0u32,
-            operation_start: 0u32,
-            operation_len: 1u32
+            operation_len: 1u32,
+            ..
         },
         |ba|::BindingSite {
             instruction_id: 2u32,
             kind: |ba|::BIND_SITE_COPY_I64,
-            shift_amount: 0u8,
-            compare_imm: 0i64,
             read_count: 1u8,
-            read0: 0u32,
-            read1: 0u32,
             write_count: 1u8,
             write0: 1u32,
-            operation_start: 0u32,
-            operation_len: 0u32
+            ..
         },
         |ba|::BindingSite {
             instruction_id: 3u32,
             kind: |ba|::BIND_SITE_RETURN,
-            shift_amount: 0u8,
-            compare_imm: 0i64,
             read_count: 1u8,
             read0: 1u32,
-            read1: 0u32,
-            write_count: 0u8,
-            write0: 0u32,
-            operation_start: 0u32,
-            operation_len: 0u32
+            ..
         }
     ];
     let regs_ok: [|ba|::BindingRegister; 2] = [
         |ba|::BindingRegister {
-            class_id: 0u16,
-            is_unsigned_vector: false,
             definition_count: 1u32,
             use_count: 1u32,
-            has_literal: false,
-            literal_bits: 0u64,
-            has_copy: false,
-            copy_source: 0u32,
-            unsigned_width: 0u8,
             has_producer: true,
-            producer_index: 0u32,
-            has_entry_range: false,
             entry_min: zero_s128,
-            entry_max: zero_s128
+            entry_max: zero_s128,
+            ..
         },
         |ba|::BindingRegister {
-            class_id: 0u16,
-            is_unsigned_vector: false,
             definition_count: 1u32,
             use_count: 1u32,
-            has_literal: false,
-            literal_bits: 0u64,
             has_copy: true,
-            copy_source: 0u32,
-            unsigned_width: 0u8,
             has_producer: true,
             producer_index: 1u32,
-            has_entry_range: false,
             entry_min: zero_s128,
-            entry_max: zero_s128
+            entry_max: zero_s128,
+            ..
         }
     ];
     let origins_ok: [|ba|::RegisterOriginMeta; 2] = [
         |ba|::RegisterOriginMeta {
-            class_id: 0u16,
             scalar_type_tag: 64u32,
             origin_kind: |ba|::ARG_ORIGIN_INSTRUCTION_RESULT,
             origin_instruction: 1u32,
             origin_value: 8u64,
-            origin_parameter_index: 0u32,
-            has_def_param_slot: false,
-            def_param_slot: 0u32,
-            has_source_value_op: false,
-            source_value_op: 0u64
+            ..
         },
         |ba|::RegisterOriginMeta {
-            class_id: 0u16,
             scalar_type_tag: 64u32,
             origin_kind: |ba|::ARG_ORIGIN_INSTRUCTION_RESULT,
             origin_instruction: 2u32,
             origin_value: 8u64,
-            origin_parameter_index: 0u32,
-            has_def_param_slot: false,
-            def_param_slot: 0u32,
-            has_source_value_op: false,
-            source_value_op: 0u64
+            ..
         }
     ];
     let operations: [u64; 2] = [1u64, 9u64];
@@ -8572,9 +7952,8 @@ public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
         scalar_value_id: 8u64,
         scalar_type: 64u8,
         return_kind: |evidence|::SCALAR,
-        cleanup_count: 0u64,
-        successor_count: 0u64,
-        returned_value: 8u64
+        returned_value: 8u64,
+        ..
     };
     let ok: |ba|::ForeignResultCheck = |ba|::verify_foreign_result_chain(
         expected_return,
@@ -8717,9 +8096,6 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
     // 1. Two-register unsigned CompareI64 literal classification (`flow.rs::comparison` #17834).
     let cmp_in: |fd|::FlowTwoRegCompareInput = |fd|::FlowTwoRegCompareInput {
         compare_read_count: 2u8,
-        compare_write_count: 0u8,
-        branch_read_count: 0u8,
-        branch_write_count: 0u8,
         defined_flags: |fd|::FLOW_FLAGS_ARM64,
         used_flags: |fd|::FLOW_FLAGS_ARM64,
         used_pc: |fd|::FLOW_PC_ARM64,
@@ -8727,13 +8103,11 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
         branch_kind: |fd|::FLOW_BRANCH_U64_LT,
         compare_is_compare_i64: true,
         literal_unsigned_word: true,
-        literal_class: 0u16,
         literal_definitions: 1u32,
         literal_writer_found: true,
-        literal_writer_read_count: 0u8,
         literal_has_bits: true,
         literal_bits: 65535u64,
-        source: 0u64
+        ..
     };
     let guard_ok: |fd|::FlowUnsignedGuard = |fd|::flow_classify_unsigned_compare_two_reg(cmp_in);
     require_true(guard_ok.valid && guard_ok.source == 0u64 && guard_ok.upper_inclusive == 65535u64 && !guard_ok.taken_less && guard_ok.unsigned);
@@ -8748,25 +8122,8 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
 
     // 2. Mirrors `sums.rs::erased_increment_requires_the_preserved_subtraction_and_enough_room`:
     // Block 0: row 0 Load64 -> r0; row 1 ExactSubImm(r0, 2) -> r1; row 2 ExactAddImm(r1, amount) -> r2; row 3 ReturnScalar.
-    let blank_block: |fd|::FlowBlockSpec = |fd|::FlowBlockSpec {
-        succ_count: 0u8,
-        succ0: 0u64,
-        succ1: 0u64,
-        has_test: false,
-        test_source: 0u64,
-        test_limit: 0u16,
-        test_flags: 0u32,
-        test_taken_less: false,
-        test_unsigned: false
-    };
-    let blank_guard: |fd|::FlowUnsignedGuard = |fd|::FlowUnsignedGuard {
-        valid: false,
-        source: 0u64,
-        upper_inclusive: 0u64,
-        flags: 0u32,
-        taken_less: false,
-        unsigned: false
-    };
+    let blank_block: |fd|::FlowBlockSpec = |fd|::FlowBlockSpec { .. };
+    let blank_guard: |fd|::FlowUnsignedGuard = |fd|::FlowUnsignedGuard { .. };
     let inc_blocks: [|fd|::FlowBlockSpec; 1] = [blank_block];
     let inc_guards: [|fd|::FlowUnsignedGuard; 1] = [blank_guard];
     let inc_starts: [u64; 2] = [0u64, 4u64];
@@ -8776,81 +8133,54 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
-            class_id: 0u16,
             definitions: 1u32,
             has_producer: true,
-            producer: 0u64,
-            has_literal: false,
-            literal: 0u64
+            ..
         },
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
-            class_id: 0u16,
             definitions: 1u32,
             has_producer: true,
             producer: 1u64,
-            has_literal: false,
-            literal: 0u64
+            ..
         },
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
-            class_id: 0u16,
             definitions: 1u32,
             has_producer: true,
             producer: 2u64,
-            has_literal: false,
-            literal: 0u64
+            ..
         },
-        |fd|::SumRegInfo {
-            integer: true,
-            unsigned_word: true,
-            class_id: 0u16,
-            definitions: 1u32,
-            has_producer: false,
-            producer: 0u64,
-            has_literal: false,
-            literal: 0u64
-        }
+        |fd|::SumRegInfo { integer: true, unsigned_word: true, definitions: 1u32, .. }
     ];
     let inc_rows: [|fd|::SumRowInfo; 4] = [
         |fd|::SumRowInfo {
             op_kind: |fd|::SUM_OP_OTHER,
             read_count: 1u8,
             read0: 3u64,
-            read1: 0u64,
             write_count: 1u8,
-            write0: 0u64,
-            imm_u64: 0u64
+            ..
         },
         |fd|::SumRowInfo {
             op_kind: |fd|::SUM_OP_EXACT_SUB_IMM,
             read_count: 1u8,
-            read0: 0u64,
-            read1: 0u64,
             write_count: 1u8,
             write0: 1u64,
-            imm_u64: 2u64
+            imm_u64: 2u64,
+            ..
         },
         |fd|::SumRowInfo {
             op_kind: |fd|::SUM_OP_EXACT_ADD_IMM,
             read_count: 1u8,
             read0: 1u64,
-            read1: 0u64,
             write_count: 1u8,
             write0: 2u64,
-            imm_u64: 2u64
+            imm_u64: 2u64,
+            ..
         },
-        |fd|::SumRowInfo {
-            op_kind: |fd|::SUM_OP_OTHER,
-            read_count: 0u8,
-            read0: 0u64,
-            read1: 0u64,
-            write_count: 0u8,
-            write0: 0u64,
-            imm_u64: 0u64
-        }
+        |fd|::SumRowInfo { op_kind: |fd|::SUM_OP_OTHER, .. }
     ];
     let dec_amount: u64 = |fd|::flow_check_kept_decrement(
         0u64,
@@ -8938,11 +8268,10 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
             succ0: 2u64,
             succ1: 1u64,
             has_test: true,
-            test_source: 0u64,
             test_limit: 65535u16,
             test_flags: |fd|::FLOW_FLAGS_ARM64,
-            test_taken_less: false,
-            test_unsigned: true
+            test_unsigned: true,
+            ..
         },
         blank_block,
         blank_block
@@ -8955,119 +8284,70 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
-            class_id: 0u16,
             definitions: 1u32,
             has_producer: true,
-            producer: 0u64,
-            has_literal: false,
-            literal: 0u64
+            ..
         },
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
-            class_id: 0u16,
             definitions: 1u32,
             has_producer: true,
             producer: 1u64,
             has_literal: true,
-            literal: 65535u64
+            literal: 65535u64,
+            ..
         },
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
-            class_id: 0u16,
             definitions: 1u32,
             has_producer: true,
             producer: 4u64,
-            has_literal: false,
-            literal: 0u64
+            ..
         },
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
-            class_id: 0u16,
             definitions: 1u32,
             has_producer: true,
             producer: 5u64,
-            has_literal: false,
-            literal: 0u64
+            ..
         },
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
-            class_id: 0u16,
             definitions: 1u32,
             has_producer: true,
             producer: 6u64,
-            has_literal: false,
-            literal: 0u64
+            ..
         },
-        |fd|::SumRegInfo {
-            integer: true,
-            unsigned_word: true,
-            class_id: 0u16,
-            definitions: 1u32,
-            has_producer: false,
-            producer: 0u64,
-            has_literal: false,
-            literal: 0u64
-        },
-        |fd|::SumRegInfo {
-            integer: true,
-            unsigned_word: true,
-            class_id: 0u16,
-            definitions: 1u32,
-            has_producer: false,
-            producer: 0u64,
-            has_literal: false,
-            literal: 0u64
-        }
+        |fd|::SumRegInfo { integer: true, unsigned_word: true, definitions: 1u32, .. },
+        |fd|::SumRegInfo { integer: true, unsigned_word: true, definitions: 1u32, .. }
     ];
     let dbl_rows: [|fd|::SumRowInfo; 9] = [
         |fd|::SumRowInfo {
             op_kind: |fd|::SUM_OP_OTHER,
             read_count: 1u8,
             read0: 6u64,
-            read1: 0u64,
             write_count: 1u8,
-            write0: 0u64,
-            imm_u64: 0u64
+            ..
         },
         |fd|::SumRowInfo {
             op_kind: |fd|::SUM_OP_OTHER,
-            read_count: 0u8,
-            read0: 0u64,
-            read1: 0u64,
             write_count: 1u8,
             write0: 1u64,
-            imm_u64: 65535u64
+            imm_u64: 65535u64,
+            ..
         },
-        |fd|::SumRowInfo {
-            op_kind: |fd|::SUM_OP_OTHER,
-            read_count: 2u8,
-            read0: 1u64,
-            read1: 0u64,
-            write_count: 0u8,
-            write0: 0u64,
-            imm_u64: 0u64
-        },
-        |fd|::SumRowInfo {
-            op_kind: |fd|::SUM_OP_OTHER,
-            read_count: 0u8,
-            read0: 0u64,
-            read1: 0u64,
-            write_count: 0u8,
-            write0: 0u64,
-            imm_u64: 0u64
-        },
+        |fd|::SumRowInfo { op_kind: |fd|::SUM_OP_OTHER, read_count: 2u8, read0: 1u64, .. },
+        |fd|::SumRowInfo { op_kind: |fd|::SUM_OP_OTHER, .. },
         |fd|::SumRowInfo {
             op_kind: |fd|::SUM_OP_COPY_I64,
             read_count: 1u8,
-            read0: 0u64,
-            read1: 0u64,
             write_count: 1u8,
             write0: 2u64,
-            imm_u64: 0u64
+            ..
         },
         |fd|::SumRowInfo {
             op_kind: |fd|::SUM_OP_EXACT_MUL_I64,
@@ -9076,7 +8356,7 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
             read1: 2u64,
             write_count: 1u8,
             write0: 3u64,
-            imm_u64: 0u64
+            ..
         },
         |fd|::SumRowInfo {
             op_kind: |fd|::SUM_OP_EXACT_ADD_I64,
@@ -9085,26 +8365,10 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
             read1: 3u64,
             write_count: 1u8,
             write0: 4u64,
-            imm_u64: 0u64
+            ..
         },
-        |fd|::SumRowInfo {
-            op_kind: |fd|::SUM_OP_OTHER,
-            read_count: 0u8,
-            read0: 0u64,
-            read1: 0u64,
-            write_count: 0u8,
-            write0: 0u64,
-            imm_u64: 0u64
-        },
-        |fd|::SumRowInfo {
-            op_kind: |fd|::SUM_OP_OTHER,
-            read_count: 0u8,
-            read0: 0u64,
-            read1: 0u64,
-            write_count: 0u8,
-            write0: 0u64,
-            imm_u64: 0u64
-        }
+        |fd|::SumRowInfo { op_kind: |fd|::SUM_OP_OTHER, .. },
+        |fd|::SumRowInfo { op_kind: |fd|::SUM_OP_OTHER, .. }
     ];
 
     // Positive: 65535 * 65535 = 4294836225; doubled = 8589672450 <= u64::MAX -> discharged.
@@ -9270,7 +8534,6 @@ public machine test_foreign_pointer_exports_and_masked_array_direct_stores(
         architecture: |ba|::FOREIGN_ARCH_X86_64,
         has_valid_parameter_order: true,
         boundary_slot: 2u64,
-        actual_path_empty: false,
         actual_access: |ba|::FOREIGN_ACCESS_SHARED_BORROW,
         formal_access: |ba|::FOREIGN_ACCESS_SHARED_BORROW,
         actual_place: 11u64,
@@ -9284,7 +8547,8 @@ public machine test_foreign_pointer_exports_and_masked_array_direct_stores(
         scalar_param_count: 1u64,
         all_scalars_single_register_int: true,
         all_prior_structurals_borrowed_scalar: true,
-        descriptor_placement_matches: true
+        descriptor_placement_matches: true,
+        ..
     });
     require_true(proj_bad.status == |ba|::BIND_STATUS_FOREIGN_EXPORT_INVALID_BORROW);
 
@@ -9332,37 +8596,32 @@ public machine test_foreign_pointer_exports_and_masked_array_direct_stores(
             is_write_access: true,
             displacement: 64i64,
             write_width_bytes: 8u64,
-            is_indexed_scale_8: false
+            ..
         },
         |ba|::DirectMemoryWriteRow {
             position: 11u64,
             reachable: true,
-            is_local_rsp_spill: false,
-            spill_slot_index: 0u64,
             is_write_access: true,
             displacement: 56i64,
             write_width_bytes: 8u64,
-            is_indexed_scale_8: false
+            ..
         },
         |ba|::DirectMemoryWriteRow {
             position: 12u64,
             reachable: true,
-            is_local_rsp_spill: false,
-            spill_slot_index: 0u64,
             is_write_access: true,
             displacement: 64i64,
             write_width_bytes: 8u64,
-            is_indexed_scale_8: true
+            is_indexed_scale_8: true,
+            ..
         },
         |ba|::DirectMemoryWriteRow {
             position: 13u64,
             reachable: true,
-            is_local_rsp_spill: false,
-            spill_slot_index: 0u64,
             is_write_access: true,
             displacement: 192i64,
             write_width_bytes: 8u64,
-            is_indexed_scale_8: false
+            ..
         }
     ];
     require_true(|ba|::check_masked_array_direct_stores(@writes[..], 4u64, 64u64, 192u64, 12u64) == |ba|::BIND_STATUS_OK);
@@ -9567,20 +8826,7 @@ public machine test_aegraph_schedule_audit_and_replay(
     require_true(third_value.high == 0u64 && third_value.low == 0u64 && v42.high == 0u64 && v42.low == 42u64);
 
     // 4. analysis/flow_dominance
-    let empty_flow_cmp: |fd|::FlowComparisonInput = |fd|::FlowComparisonInput {
-        compare_read_count: 0u8,
-        compare_source: 0u64,
-        compare_write_count: 0u8,
-        branch_read_count: 0u8,
-        branch_write_count: 0u8,
-        defined_flags: 0u32,
-        used_flags: 0u32,
-        used_pc: 0u32,
-        counter_pc: 0u32,
-        branch_kind: 0u8,
-        compare_kind: 0u8,
-        compare_imm: 0u16
-    };
+    let empty_flow_cmp: |fd|::FlowComparisonInput = |fd|::FlowComparisonInput { .. };
     require_true(!|fd|::flow_classify_comparison(empty_flow_cmp).valid);
 
     // 5. analysis/known_bits_and_entry_ranges
@@ -9650,30 +8896,20 @@ public machine test_aegraph_schedule_audit_and_replay(
     let xfer_ok: |ctr|::TransferInstRow = |ctr|::TransferInstRow {
         instruction_id: 1u32,
         inst_kind: |ctr|::XINST_MATERIALIZE_U64,
-        read_count: 0u8,
-        read0: 0u32,
-        read1: 0u32,
         destination: 1u32,
         uses: 1u32,
-        imm_value: 0u64,
-        mask_width: 0u8,
         has_bytes: true,
         encoded_bytes: 5u32,
-        clobbers_flags: false
+        ..
     };
     let xfer_bad: |ctr|::TransferInstRow = |ctr|::TransferInstRow {
         instruction_id: 1u32,
         inst_kind: |ctr|::XINST_MATERIALIZE_U64,
-        read_count: 0u8,
-        read0: 0u32,
-        read1: 0u32,
         destination: 1u32,
         uses: 1u32,
-        imm_value: 0u64,
-        mask_width: 0u8,
         has_bytes: true,
         encoded_bytes: 9u32,
-        clobbers_flags: false
+        ..
     };
     let xp_ok: |ctr|::TransferPriceResult = |ctr|::transfer_price_row(xfer_ok, true);
     let xp_bad: |ctr|::TransferPriceResult = |ctr|::transfer_price_row(xfer_bad, true);
@@ -9753,14 +8989,7 @@ machine init_flow_80_blocks_loop(
                 false -> 2u64 * index + 2u64
             };
             block_starts[index] = start;
-            guards[index] = |fd|::FlowUnsignedGuard {
-                valid: false,
-                source: 0u64,
-                upper_inclusive: 0u64,
-                flags: 0u32,
-                taken_less: false,
-                unsigned: false
-            };
+            guards[index] = |fd|::FlowUnsignedGuard { .. };
             let succ_count: u8 = match index < 78u64 {
                 true -> 1u8,
                 false -> 0u8
@@ -9769,17 +8998,7 @@ machine init_flow_80_blocks_loop(
                 true -> index + 1u64,
                 false -> 0u64
             };
-            blocks[index] = |fd|::FlowBlockSpec {
-                succ_count: succ_count,
-                succ0: succ0,
-                succ1: 0u64,
-                has_test: false,
-                test_source: 0u64,
-                test_limit: 0u16,
-                test_flags: 0u32,
-                test_taken_less: false,
-                test_unsigned: false
-            };
+            blocks[index] = |fd|::FlowBlockSpec { succ_count: succ_count, succ0: succ0, .. };
             init_flow_80_blocks_loop(blocks, guards, block_starts, index + 1u64)
         }
     }
@@ -9795,15 +9014,7 @@ machine init_flow_162_rows_loop(
     transition index < 162u64 {
         false -> {},
         true -> {
-            rows[index] = |fd|::SumRowInfo {
-                op_kind: |fd|::SUM_OP_OTHER,
-                read_count: 0u8,
-                read0: 0u64,
-                read1: 0u64,
-                write_count: 0u8,
-                write0: 0u64,
-                imm_u64: 0u64
-            };
+            rows[index] = |fd|::SumRowInfo { op_kind: |fd|::SUM_OP_OTHER, .. };
             init_flow_162_rows_loop(rows, index + 1u64)
         }
     }
@@ -9827,32 +9038,21 @@ public machine test_flow_dominance_across_eighty_blocks(
         succ0: 1u64,
         succ1: 79u64,
         has_test: true,
-        test_source: 0u64,
         test_limit: 100u16,
         test_flags: |fd|::FLOW_FLAGS_X86,
         test_taken_less: true,
-        test_unsigned: false
+        ..
     };
     guards[0u64] = |fd|::FlowUnsignedGuard {
         valid: true,
-        source: 0u64,
         upper_inclusive: 500u64,
         flags: |fd|::FLOW_FLAGS_X86,
         taken_less: true,
-        unsigned: true
+        unsigned: true,
+        ..
     };
     // Block 1: unsigned guard `v1 <= 300` on taken edge 1 -> 2, bypass 1 -> 79.
-    blocks[1u64] = |fd|::FlowBlockSpec {
-        succ_count: 2u8,
-        succ0: 2u64,
-        succ1: 79u64,
-        has_test: false,
-        test_source: 0u64,
-        test_limit: 0u16,
-        test_flags: 0u32,
-        test_taken_less: false,
-        test_unsigned: false
-    };
+    blocks[1u64] = |fd|::FlowBlockSpec { succ_count: 2u8, succ0: 2u64, succ1: 79u64, .. };
     guards[1u64] = |fd|::FlowUnsignedGuard {
         valid: true,
         source: 1u64,
@@ -9867,11 +9067,10 @@ public machine test_flow_dominance_across_eighty_blocks(
         succ0: 79u64,
         succ1: 78u64,
         has_test: true,
-        test_source: 0u64,
         test_limit: 10u16,
         test_flags: |fd|::FLOW_FLAGS_X86,
         test_taken_less: true,
-        test_unsigned: false
+        ..
     };
 
     mutable preds: [|fd|::Predecessor; 80];
@@ -9921,52 +9120,42 @@ public machine test_flow_dominance_across_eighty_blocks(
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
-            class_id: 0u16,
             definitions: 1u32,
             has_producer: true,
-            producer: 0u64,
-            has_literal: false,
-            literal: 0u64
+            ..
         },
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
-            class_id: 0u16,
             definitions: 1u32,
             has_producer: true,
             producer: 1u64,
-            has_literal: false,
-            literal: 0u64
+            ..
         },
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
-            class_id: 0u16,
             definitions: 1u32,
             has_producer: true,
             producer: 158u64,
-            has_literal: false,
-            literal: 0u64
+            ..
         },
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
-            class_id: 0u16,
             definitions: 1u32,
             has_producer: true,
             producer: 158u64,
-            has_literal: false,
-            literal: 0u64
+            ..
         }
     ];
     rows[158u64] = |fd|::SumRowInfo {
         op_kind: |fd|::SUM_OP_EXACT_SUB_IMM,
         read_count: 1u8,
-        read0: 0u64,
-        read1: 0u64,
         write_count: 1u8,
         write0: 2u64,
-        imm_u64: 7u64
+        imm_u64: 7u64,
+        ..
     };
     let dec80: u64 = |fd|::flow_check_kept_decrement(
         0u64,
@@ -9986,11 +9175,10 @@ public machine test_flow_dominance_across_eighty_blocks(
     let add_site: |fd|::SumRowInfo = |fd|::SumRowInfo {
         op_kind: |fd|::SUM_OP_EXACT_ADD_I64,
         read_count: 2u8,
-        read0: 0u64,
         read1: 1u64,
         write_count: 1u8,
         write0: 3u64,
-        imm_u64: 0u64
+        ..
     };
     let empty_kept: [|fd|::KeptDecrementEntry; 0] = [];
     let sum80: |fd|::SumBoundResult = |fd|::flow_prove_erased_unsigned_add(
@@ -10121,19 +9309,11 @@ public machine test_byte_capture_and_packed_zero_heapsorts(
             true -> {
                 let rank: u64 = ((47u64 - index) * 7u64 + 13u64) % 48u64;
                 nodes[index] = |bcp|::CaptureNode {
-                    class_id: 0u32,
                     node_id: (100u64 + rank) as u32,
-                    is_external: false,
-                    external_vreg: 0u32,
                     emittable: true,
                     shape_sort_key: rank / 4u64,
                     latency: ((rank % 4u64) / 2u64) as u32,
-                    has_byte_cost: false,
-                    byte_cost: 0u32,
-                    child_count: 0u8,
-                    child0: 0u32,
-                    child1: 0u32,
-                    child2: 0u32
+                    ..
                 };
                 alt_indices[index] = index;
                 fill_48_capture_nodes(nodes, alt_indices, index + 1u64)
@@ -10214,87 +9394,27 @@ public machine test_known_bits_postorder_and_capacity(
     mutable nodes: [|kb|::KnownBitsNode; 308];
     mutable canon: [u32; 80];
 
-    nodes[0u64] = |kb|::KnownBitsNode {
-        op_kind: |kb|::KB_OP_CONST,
-        child_count: 0u8,
-        child0: 0u32,
-        child1: 0u32,
-        const_value: 0x0Fu64,
-        imm_u32: 0u32,
-        shift_amount: 0u8,
-        bit_width: 0u8
-    };
-    nodes[1u64] = |kb|::KnownBitsNode {
-        op_kind: |kb|::KB_OP_OTHER_GPR,
-        child_count: 0u8,
-        child0: 0u32,
-        child1: 0u32,
-        const_value: 0u64,
-        imm_u32: 0u32,
-        shift_amount: 0u8,
-        bit_width: 0u8
-    };
+    nodes[0u64] = |kb|::KnownBitsNode { op_kind: |kb|::KB_OP_CONST, const_value: 0x0Fu64, .. };
+    nodes[1u64] = |kb|::KnownBitsNode { op_kind: |kb|::KB_OP_OTHER_GPR, .. };
     nodes[2u64] = |kb|::KnownBitsNode {
         op_kind: |kb|::KB_OP_SHL_IMM,
         child_count: 1u8,
         child0: 1u32,
-        child1: 0u32,
-        const_value: 0u64,
-        imm_u32: 0u32,
         shift_amount: 4u8,
-        bit_width: 0u8
+        ..
     };
-    nodes[3u64] = |kb|::KnownBitsNode {
-        op_kind: |kb|::KB_OP_CONST,
-        child_count: 0u8,
-        child0: 0u32,
-        child1: 0u32,
-        const_value: 0xFFu64,
-        imm_u32: 0u32,
-        shift_amount: 0u8,
-        bit_width: 0u8
-    };
+    nodes[3u64] = |kb|::KnownBitsNode { op_kind: |kb|::KB_OP_CONST, const_value: 0xFFu64, .. };
 
-    classes[0u64] = |kb|::KnownBitsClassInfo {
-        nodes_start: 0u32,
-        nodes_len: 1u32,
-        has_value_range: false,
-        range_min_negative: false,
-        range_max_negative: false,
-        range_min: 0u64,
-        range_max: 0u64,
-        has_const_val: true
-    };
+    classes[0u64] = |kb|::KnownBitsClassInfo { nodes_len: 1u32, has_const_val: true, .. };
     classes[1u64] = |kb|::KnownBitsClassInfo {
         nodes_start: 1u32,
         nodes_len: 1u32,
         has_value_range: true,
-        range_min_negative: false,
-        range_max_negative: false,
-        range_min: 0u64,
         range_max: 255u64,
-        has_const_val: false
+        ..
     };
-    classes[2u64] = |kb|::KnownBitsClassInfo {
-        nodes_start: 2u32,
-        nodes_len: 1u32,
-        has_value_range: false,
-        range_min_negative: false,
-        range_max_negative: false,
-        range_min: 0u64,
-        range_max: 0u64,
-        has_const_val: false
-    };
-    classes[3u64] = |kb|::KnownBitsClassInfo {
-        nodes_start: 3u32,
-        nodes_len: 1u32,
-        has_value_range: false,
-        range_min_negative: false,
-        range_max_negative: false,
-        range_min: 0u64,
-        range_max: 0u64,
-        has_const_val: true
-    };
+    classes[2u64] = |kb|::KnownBitsClassInfo { nodes_start: 2u32, nodes_len: 1u32, .. };
+    classes[3u64] = |kb|::KnownBitsClassInfo { nodes_start: 3u32, nodes_len: 1u32, has_const_val: true, .. };
     canon[0u64] = 0u32;
     canon[1u64] = 1u32;
     canon[2u64] = 2u32;
@@ -10419,56 +9539,23 @@ public machine test_known_bits_postorder_and_capacity(
             false -> {},
             true -> {
                 let base: u64 = 4u64 + (count - 4u64) * 4u64;
-                out_nodes[base] = |kb|::KnownBitsNode {
-                    op_kind: |kb|::KB_OP_ADD,
-                    child_count: 2u8,
-                    child0: 0u32,
-                    child1: 2u32,
-                    const_value: 0u64,
-                    imm_u32: 0u32,
-                    shift_amount: 0u8,
-                    bit_width: 0u8
-                };
-                out_nodes[base + 1u64] = |kb|::KnownBitsNode {
-                    op_kind: |kb|::KB_OP_XOR,
-                    child_count: 2u8,
-                    child0: 0u32,
-                    child1: 2u32,
-                    const_value: 0u64,
-                    imm_u32: 0u32,
-                    shift_amount: 0u8,
-                    bit_width: 0u8
-                };
+                out_nodes[base] = |kb|::KnownBitsNode { op_kind: |kb|::KB_OP_ADD, child_count: 2u8, child1: 2u32, .. };
+                out_nodes[base + 1u64] = |kb|::KnownBitsNode { op_kind: |kb|::KB_OP_XOR, child_count: 2u8, child1: 2u32, .. };
                 out_nodes[base + 2u64] = |kb|::KnownBitsNode {
                     op_kind: |kb|::KB_OP_AND,
                     child_count: 2u8,
                     child0: 1u32,
                     child1: 3u32,
-                    const_value: 0u64,
-                    imm_u32: 0u32,
-                    shift_amount: 0u8,
-                    bit_width: 0u8
+                    ..
                 };
                 out_nodes[base + 3u64] = |kb|::KnownBitsNode {
                     op_kind: |kb|::KB_OP_ZEXT,
                     child_count: 1u8,
                     child0: 1u32,
-                    child1: 0u32,
-                    const_value: 0u64,
-                    imm_u32: 0u32,
-                    shift_amount: 0u8,
-                    bit_width: 8u8
+                    bit_width: 8u8,
+                    ..
                 };
-                out_classes[count] = |kb|::KnownBitsClassInfo {
-                    nodes_start: base as u32,
-                    nodes_len: 4u32,
-                    has_value_range: false,
-                    range_min_negative: false,
-                    range_max_negative: false,
-                    range_min: 0u64,
-                    range_max: 0u64,
-                    has_const_val: false
-                };
+                out_classes[count] = |kb|::KnownBitsClassInfo { nodes_start: base as u32, nodes_len: 4u32, .. };
                 out_canon[count] = count as u32;
                 fill_76_classes(out_classes, out_nodes, out_canon, count + 1u64)
             }
@@ -10995,18 +10082,8 @@ public machine test_replay_audit_unbounded_slices(
 
     // Part 2: 70 reverse-ordered passes, 70 inputs, 70 1-hop visits, 70 outputs (> 64).
     let pair_plans: [|ra|::StagePlanRecord; 2] = [
-        |ra|::StagePlanRecord {
-            serial: 1u64,
-            owner: 1u64,
-            target_index: 0u64,
-            function_count: 70u64
-        },
-        |ra|::StagePlanRecord {
-            serial: 200u64,
-            owner: 1u64,
-            target_index: 0u64,
-            function_count: 70u64
-        }
+        |ra|::StagePlanRecord { serial: 1u64, owner: 1u64, function_count: 70u64, .. },
+        |ra|::StagePlanRecord { serial: 200u64, owner: 1u64, function_count: 70u64, .. }
     ];
     mutable passes: [|ra|::VisitPassRecord; 70];
     mutable c_inputs: [|ra|::ContractRecord; 70];
@@ -11127,37 +10204,32 @@ public machine test_replay_audit_unbounded_slices(
                 let owner_ser: u64 = rev * 10u64 + 1u64;
                 let visit_ser: u64 = owner_ser + 2u64;
                 let out_ser: u64 = owner_ser + 5u64;
-                out_plans[index] = |ra|::StagePlanRecord {
-                    serial: out_ser,
-                    owner: owner_ser,
-                    target_index: 0u64,
-                    function_count: 1u64
-                };
+                out_plans[index] = |ra|::StagePlanRecord { serial: out_ser, owner: owner_ser, function_count: 1u64, .. };
                 out_visits[index] = |ra|::FunctionObservationRecord {
                     serial: visit_ser,
                     machine_id: 100u64 + rev,
-                    target_index: 0u64,
                     values_start: index,
-                    values_len: 1u64
+                    values_len: 1u64,
+                    ..
                 };
                 out_outputs[index] = |ra|::FunctionObservationRecord {
                     serial: out_ser,
                     machine_id: 100u64 + rev,
-                    target_index: 0u64,
                     values_start: index,
-                    values_len: 1u64
+                    values_len: 1u64,
+                    ..
                 };
                 out_vvals[index] = |ra|::ScalarObservation {
                     origin_kind: |ra|::SCALAR_ORIGIN_MATCHING,
                     has_literal: true,
                     literal_word: 7000u64 + rev,
-                    crossed_block: false
+                    ..
                 };
                 out_ovals[index] = |ra|::ScalarObservation {
                     origin_kind: |ra|::SCALAR_ORIGIN_MATCHING,
                     has_literal: true,
                     literal_word: 7000u64 + rev,
-                    crossed_block: false
+                    ..
                 };
                 fill_output_audit_70(out_plans, out_visits, out_outputs, out_vvals, out_ovals, index + 1u64)
             }
@@ -11198,13 +10270,11 @@ public machine test_replay_audit_unbounded_slices(
                     traversal_position: rev,
                     root_site_kind: |ra|::SITE_KIND_OPERATION,
                     root_owner_id: rev,
-                    root_extra: 0u32,
-                    path_start: 0u64,
-                    path_len: 0u64,
                     target_kind: |ra|::TARGET_KIND_MACHINE,
                     target_id: callee,
                     payload_hash_lo: 1000u64 + rev,
-                    payload_hash_hi: 2000u64 + rev
+                    payload_hash_hi: 2000u64 + rev,
+                    ..
                 };
                 out_vhops[index] = |ra|::InlineHop { callee_machine: callee, operation_id: next_rev };
                 out_ohops[index] = |ra|::InlineHop { callee_machine: callee, operation_id: next_rev };
@@ -11216,13 +10286,13 @@ public machine test_replay_audit_unbounded_slices(
                     traversal_position: rev,
                     root_site_kind: |ra|::SITE_KIND_OPERATION,
                     root_owner_id: rev,
-                    root_extra: 0u32,
                     path_start: index,
                     path_len: 1u64,
                     target_kind: |ra|::TARGET_KIND_MACHINE,
                     target_id: callee,
                     payload_hash_lo: 1000u64 + next_rev,
-                    payload_hash_hi: 2000u64 + next_rev
+                    payload_hash_hi: 2000u64 + next_rev,
+                    ..
                 };
                 out_outputs[index] = |ra|::ContractRecord {
                     serial: 200u64,
@@ -11232,13 +10302,13 @@ public machine test_replay_audit_unbounded_slices(
                     traversal_position: rev,
                     root_site_kind: |ra|::SITE_KIND_OPERATION,
                     root_owner_id: rev,
-                    root_extra: 0u32,
                     path_start: index,
                     path_len: 1u64,
                     target_kind: |ra|::TARGET_KIND_MACHINE,
                     target_id: callee,
                     payload_hash_lo: 1000u64 + next_rev,
-                    payload_hash_hi: 2000u64 + next_rev
+                    payload_hash_hi: 2000u64 + next_rev,
+                    ..
                 };
                 fill_origin_audit_70(out_passes, out_inputs, out_visits, out_vhops, out_outputs, out_ohops, index + 1u64)
             }
@@ -11259,16 +10329,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
     //     so DFS walks all 72 classes (71 -> 70 -> ... -> 2 -> 1 -> 0)!
     mutable classes: [|sc|::ShiftGraphClassSpan; 72];
     mutable actions: [|sc|::ShiftGraphAction; 73];
-    actions[0u64] = |sc|::ShiftGraphAction {
-        action_kind: |sc|::SHIFT_ACTION_INPUT,
-        param_value: 0u64,
-        cost_tag: 0u8,
-        has_bytes: false,
-        encoded_bytes: 0u32,
-        child_count: 0u8,
-        child0: 0u64,
-        child1: 0u64
-    };
+    actions[0u64] = |sc|::ShiftGraphAction { action_kind: |sc|::SHIFT_ACTION_INPUT, .. };
     classes[0u64] = |sc|::ShiftGraphClassSpan { actions_start: 0u32, actions_len: 1u32 };
     actions[1u64] = |sc|::ShiftGraphAction {
         action_kind: |sc|::SHIFT_ACTION_AND_MASK,
@@ -11277,8 +10338,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
         has_bytes: true,
         encoded_bytes: 5u32,
         child_count: 1u8,
-        child0: 0u64,
-        child1: 0u64
+        ..
     };
     classes[1u64] = |sc|::ShiftGraphClassSpan { actions_start: 1u32, actions_len: 1u32 };
     actions[2u64] = |sc|::ShiftGraphAction {
@@ -11289,7 +10349,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
         encoded_bytes: 7u32,
         child_count: 1u8,
         child0: 1u64,
-        child1: 0u64
+        ..
     };
     actions[3u64] = |sc|::ShiftGraphAction {
         action_kind: |sc|::SHIFT_ACTION_MUL_IMM,
@@ -11299,7 +10359,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
         encoded_bytes: 4u32,
         child_count: 1u8,
         child0: 1u64,
-        child1: 0u64
+        ..
     };
     classes[2u64] = |sc|::ShiftGraphClassSpan { actions_start: 2u32, actions_len: 2u32 };
     fill_shift_chain_72(@mutable classes[..], @mutable actions[..], 3u64);
@@ -11434,13 +10494,9 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
                 let apos: u64 = cls + 1u64;
                 out_actions[apos] = |sc|::ShiftGraphAction {
                     action_kind: |sc|::SHIFT_ACTION_OTHER,
-                    param_value: 0u64,
-                    cost_tag: 0u8,
-                    has_bytes: false,
-                    encoded_bytes: 0u32,
                     child_count: 1u8,
                     child0: cls - 1u64,
-                    child1: 0u64
+                    ..
                 };
                 out_classes[cls] = |sc|::ShiftGraphClassSpan { actions_start: apos as u32, actions_len: 1u32 };
                 fill_shift_chain_72(out_classes, out_actions, cls + 1u64)
@@ -11468,17 +10524,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
                     true -> 1u8,
                     false -> 0u8
                 };
-                out_blocks[block] = |fd|::FlowBlockSpec {
-                    succ_count: succ_cnt,
-                    succ0: next_blk,
-                    succ1: 0u64,
-                    has_test: false,
-                    test_source: 0u64,
-                    test_limit: 0u16,
-                    test_flags: 0u32,
-                    test_taken_less: false,
-                    test_unsigned: false
-                };
+                out_blocks[block] = |fd|::FlowBlockSpec { succ_count: succ_cnt, succ0: next_blk, .. };
                 let row0: u64 = block * 2u64;
                 let row1: u64 = row0 + 1u64;
                 out_starts[block] = row0;
@@ -11486,22 +10532,18 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
                     true -> {
                         out_rows[row0] = |sc|::ShiftRegionRow {
                             row_kind: |sc|::SHIFT_ROW_MATERIALIZE_LITERAL,
-                            read_count: 0u8,
-                            read0: 0u64,
                             write_count: 1u8,
-                            write0: 0u64,
-                            shift_or_width: 0u32,
-                            has_op_ref: false
+                            ..
                         };
                         out_regs[0u64] = |sc|::ShiftRegisterInfo {
                             is_integer: true,
-                            reg_class: 0u16,
                             definition_count: 1u32,
                             use_count: 1u32,
                             has_literal: true,
                             literal_value: 0xBEEFu64,
                             has_producer: true,
-                            producer_row: row0
+                            producer_row: row0,
+                            ..
                         };
                     },
                     false -> {
@@ -11511,30 +10553,19 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
                             read0: block - 1u64,
                             write_count: 1u8,
                             write0: block,
-                            shift_or_width: 0u32,
-                            has_op_ref: false
+                            ..
                         };
                         out_regs[block] = |sc|::ShiftRegisterInfo {
                             is_integer: true,
-                            reg_class: 0u16,
                             definition_count: 1u32,
                             use_count: 1u32,
-                            has_literal: false,
-                            literal_value: 0u64,
                             has_producer: true,
-                            producer_row: row0
+                            producer_row: row0,
+                            ..
                         };
                     }
                 };
-                out_rows[row1] = |sc|::ShiftRegionRow {
-                    row_kind: |sc|::SHIFT_ROW_OTHER,
-                    read_count: 0u8,
-                    read0: 0u64,
-                    write_count: 0u8,
-                    write0: 0u64,
-                    shift_or_width: 0u32,
-                    has_op_ref: false
-                };
+                out_rows[row1] = |sc|::ShiftRegionRow { row_kind: |sc|::SHIFT_ROW_OTHER, .. };
                 fill_call_literal_chain_70(out_blocks, out_starts, out_regs, out_rows, block + 1u64)
             }
         }
@@ -11710,11 +10741,9 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
                 out_sites[s1] = |va|::VisitSiteRow {
                     site_kind: |va|::SITE_KIND_TERMINATOR,
                     instruction_id: term_inst_id,
-                    op_count: 0u8,
-                    op0: 0u64
+                    ..
                 };
                 out_calls[index] = |va|::VisitCall {
-                    is_terminator: false,
                     block_id: blk_id,
                     instruction_id: call_inst_id,
                     op_count: 1u8,
@@ -11727,7 +10756,8 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
                     references_hash: 33u64,
                     declarations_hash: 44u64,
                     inputs_start: index as u32,
-                    inputs_len: 1u32
+                    inputs_len: 1u32,
+                    ..
                 };
                 out_contracts[index] = |va|::VisitContract {
                     instruction_id: call_inst_id,
@@ -11736,19 +10766,14 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
                     locs_start: index as u32,
                     locs_len: 1u32
                 };
-                out_inputs[index] = |va|::VisitInputView {
-                    register_id: index as u32,
-                    has_fixed: true,
-                    fixed_class: 0u32,
-                    fixed_view: 0u32
-                };
+                out_inputs[index] = |va|::VisitInputView { register_id: index as u32, has_fixed: true, .. };
                 out_locs[index] = |va|::ArmArgumentLocation {
                     location_kind: |va|::ARM_LOC_REGISTER,
                     bank_kind: |va|::ARM_BANK_X,
-                    register_number: 0u32,
                     has_scalar_source: true,
                     source_value: 900u64 + index,
-                    source_scalar_tag: 5u32
+                    source_scalar_tag: 5u32,
+                    ..
                 };
                 out_oprows[s0] = |va|::VisitOperandRow {
                     is_call_opcode: true,
@@ -11760,23 +10785,14 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
                     references_hash: 33u64,
                     declarations_hash: 44u64
                 };
-                out_oprows[s1] = |va|::VisitOperandRow {
-                    is_call_opcode: false,
-                    opcode_tag: 0u8,
-                    target_kind: 0u8,
-                    target_id: 0u64,
-                    reads_hash: 0u64,
-                    writes_hash: 0u64,
-                    references_hash: 0u64,
-                    declarations_hash: 0u64
-                };
+                out_oprows[s1] = |va|::VisitOperandRow { .. };
                 out_regs[index] = |va|::VisitRegisterMeta {
                     register_id: index as u32,
-                    class_id: 0u32,
                     scalar_tag: 5u32,
                     origin_kind: |va|::VISIT_ORIGIN_INSTRUCTION_RESULT,
                     origin_instruction: (1000u64 + index) as u32,
-                    origin_source_value: 900u64 + index
+                    origin_source_value: 900u64 + index,
+                    ..
                 };
                 fill_visit_blocks_70(out_sites, out_calls, out_contracts, out_inputs, out_locs, out_oprows, out_regs, index + 1u64)
             }
@@ -11927,25 +10943,15 @@ public machine test_bindings_and_arguments_unbounded_slices(
                 out_region[index] = |ba|::BindingSite {
                     instruction_id: (100u64 + index) as u32,
                     kind: |ba|::BIND_SITE_OTHER,
-                    shift_amount: 0u8,
-                    compare_imm: 0i64,
-                    read_count: 0u8,
-                    read0: 0u32,
-                    read1: 0u32,
                     write_count: 1u8,
                     write0: index as u32,
                     operation_start: index as u32,
-                    operation_len: 1u32
+                    operation_len: 1u32,
+                    ..
                 };
                 match index == 0u64 {
                     true -> {
-                        out_ret[0u64] = |ba|::RetainedPlacementRow {
-                            instruction_id: 100u32,
-                            is_copy: false,
-                            destination_register: 0u32,
-                            operation_start: 0u32,
-                            operation_len: 70u32
-                        };
+                        out_ret[0u64] = |ba|::RetainedPlacementRow { instruction_id: 100u32, operation_len: 70u32, .. };
                     },
                     false ->
                         match index < 35u64 {
@@ -11954,10 +10960,10 @@ public machine test_bindings_and_arguments_unbounded_slices(
                                 out_ret_ops[own_pos] = op_val;
                                 out_ret[index] = |ba|::RetainedPlacementRow {
                                     instruction_id: (100u64 + index) as u32,
-                                    is_copy: false,
                                     destination_register: index as u32,
                                     operation_start: own_pos as u32,
-                                    operation_len: 1u32
+                                    operation_len: 1u32,
+                                    ..
                                 };
                             },
                             false -> {
@@ -11965,8 +10971,7 @@ public machine test_bindings_and_arguments_unbounded_slices(
                                     instruction_id: (300u64 + index) as u32,
                                     is_copy: true,
                                     destination_register: (200u64 + index) as u32,
-                                    operation_start: 0u32,
-                                    operation_len: 0u32
+                                    ..
                                 };
                             }
                         }
@@ -12005,33 +11010,20 @@ public machine test_bindings_and_arguments_unbounded_slices(
                 match index == 0u64 {
                     true -> {
                         out_regs[0u64] = |ba|::BindingRegister {
-                            class_id: 0u16,
-                            is_unsigned_vector: false,
                             definition_count: 1u32,
                             use_count: 1u32,
                             has_literal: true,
                             literal_bits: 0x1234u64,
-                            has_copy: false,
-                            copy_source: 0u32,
-                            unsigned_width: 0u8,
                             has_producer: true,
-                            producer_index: 0u32,
-                            has_entry_range: false,
                             entry_min: |av|::s128_zero(),
-                            entry_max: |av|::s128_zero()
+                            entry_max: |av|::s128_zero(),
+                            ..
                         };
                         out_rows[0u64] = |ba|::BindingSite {
                             instruction_id: 1u32,
                             kind: |ba|::BIND_SITE_OTHER,
-                            shift_amount: 0u8,
-                            compare_imm: 0i64,
-                            read_count: 0u8,
-                            read0: 0u32,
-                            read1: 0u32,
                             write_count: 1u8,
-                            write0: 0u32,
-                            operation_start: 0u32,
-                            operation_len: 0u32
+                            ..
                         };
                     },
                     false -> {
@@ -12045,33 +11037,25 @@ public machine test_bindings_and_arguments_unbounded_slices(
                             false -> |ba|::BIND_SITE_COPY_I64
                         };
                         out_regs[index] = |ba|::BindingRegister {
-                            class_id: 0u16,
-                            is_unsigned_vector: false,
                             definition_count: 1u32,
                             use_count: 1u32,
-                            has_literal: false,
-                            literal_bits: 0u64,
                             has_copy: !is_mask,
                             copy_source: (index - 1u64) as u32,
                             unsigned_width: uwidth,
                             has_producer: true,
                             producer_index: index as u32,
-                            has_entry_range: false,
                             entry_min: |av|::s128_zero(),
-                            entry_max: |av|::s128_zero()
+                            entry_max: |av|::s128_zero(),
+                            ..
                         };
                         out_rows[index] = |ba|::BindingSite {
                             instruction_id: (index + 1u64) as u32,
                             kind: skind,
-                            shift_amount: 0u8,
-                            compare_imm: 0i64,
                             read_count: 1u8,
                             read0: (index - 1u64) as u32,
-                            read1: 0u32,
                             write_count: 1u8,
                             write0: index as u32,
-                            operation_start: 0u32,
-                            operation_len: 0u32
+                            ..
                         };
                     }
                 };
@@ -12407,13 +11391,8 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
                             external_vreg: index as u32,
                             emittable: true,
                             shape_sort_key: index,
-                            latency: 0u32,
                             has_byte_cost: true,
-                            byte_cost: 0u32,
-                            child_count: 0u8,
-                            child0: 0u32,
-                            child1: 0u32,
-                            child2: 0u32
+                            ..
                         };
                     },
                     false ->
@@ -12426,8 +11405,6 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
                                 out_nodes[index] = |bcp|::CaptureNode {
                                     class_id: index as u32,
                                     node_id: index as u32,
-                                    is_external: false,
-                                    external_vreg: 0u32,
                                     emittable: true,
                                     shape_sort_key: index,
                                     latency: 1u32,
@@ -12436,7 +11413,7 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
                                     child_count: c_count,
                                     child0: (index - 40u64) as u32,
                                     child1: 40u32,
-                                    child2: 0u32
+                                    ..
                                 };
                             },
                             false -> {
@@ -12448,8 +11425,6 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
                                 out_nodes[index] = |bcp|::CaptureNode {
                                     class_id: 69u32,
                                     node_id: (100u64 + alt_i) as u32,
-                                    is_external: false,
-                                    external_vreg: 0u32,
                                     emittable: true,
                                     shape_sort_key: 1000u64 - alt_i,
                                     latency: lat,
@@ -12458,7 +11433,7 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
                                     child_count: 2u8,
                                     child0: 29u32,
                                     child1: 40u32,
-                                    child2: 0u32
+                                    ..
                                 };
                             }
                         }
@@ -12485,16 +11460,11 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
                     true -> {
                         out_insts[index] = |bcp|::ProfileBlockInst {
                             inst_id: 69u32,
-                            is_select: false,
                             is_call: true,
-                            has_implicit: false,
-                            has_constrained: false,
-                            has_def: false,
-                            def_vreg: 0u32,
                             read_count: 2u8,
                             read0: 34u32,
                             read1: 68u32,
-                            read2: 0u32
+                            ..
                         };
                     },
                     false -> {
@@ -12508,16 +11478,11 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
                         };
                         out_insts[index] = |bcp|::ProfileBlockInst {
                             inst_id: index as u32,
-                            is_select: false,
-                            is_call: false,
-                            has_implicit: false,
-                            has_constrained: false,
                             has_def: true,
                             def_vreg: index as u32,
                             read_count: rcnt,
                             read0: first_value,
-                            read1: 0u32,
-                            read2: 0u32
+                            ..
                         };
                     }
                 };
