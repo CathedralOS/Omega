@@ -255,8 +255,8 @@ fn make_structural_call(
         result: None,
         kind: Kind::Call(LegalizedScalarCall {
             suspension_crossing: None,
-            descriptor_origins,
-            access_bindings: Vec::new(),
+            descriptor_origins: descriptor_origins.into(),
+            access_bindings: std::sync::Arc::from([]),
             source: NativeCallOrigin::Authored,
             target: NativeCallTarget::Machine(id::<MachineId>(99)),
             call_plan,
@@ -282,13 +282,14 @@ fn make_structural_call(
                     source,
                     destination: dest,
                 },
-                indices: Vec::new(),
-            }],
+                indices: std::sync::Arc::from([]),
+            }]
+            .into(),
             result_placement: None,
             structural_result: None,
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            claim_transfers: std::sync::Arc::from([]),
+            requirement_obligations: std::sync::Arc::from([]),
+            crash_continuations: std::sync::Arc::from([]),
         }),
         work: Vec::new().into(),
         effect: effect(),
@@ -2152,8 +2153,8 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
     .unwrap();
     let make_call = |callee_val, arg_val| LegalizedScalarCall {
         suspension_crossing: None,
-        descriptor_origins: Vec::new(),
-        access_bindings: Vec::new(),
+        descriptor_origins: std::sync::Arc::from([]),
+        access_bindings: std::sync::Arc::from([]),
         source: NativeCallOrigin::Authored,
         target: NativeCallTarget::Callable {
             callee: callee_val,
@@ -2166,12 +2167,13 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
                 scalar_type: u64_ty().as_checking(),
             },
             placement: call_plan.parameters[0].clone(),
-        }],
+        }]
+        .into(),
         result_placement: None,
         structural_result: None,
-        claim_transfers: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
+        claim_transfers: std::sync::Arc::from([]),
+        requirement_obligations: std::sync::Arc::from([]),
+        crash_continuations: std::sync::Arc::from([]),
     };
 
     let mut resolved = DenseIdMap::new();

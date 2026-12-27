@@ -205,7 +205,7 @@ pub(crate) fn uniform_block_parameter_scalar_codec(
             }
             legalized_operations::LegalizedScalarTerminator::StructuralCase { cases, .. } => {
                 for case in cases.iter() {
-                    for binding in &case.structural_bindings {
+                    for binding in case.structural_bindings.iter() {
                         if !inspect_binding(binding) {
                             return None;
                         }

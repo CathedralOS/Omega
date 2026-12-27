@@ -32,9 +32,9 @@ pub struct LegalizedStructuralCaseSuccessor {
     pub target: BlockId,
     pub case: StructuralCaseId,
     pub case_tag: u64, // Discriminant value matched to select this arm.
-    pub payloads: Vec<LegalizedStructuralCasePayload>,
-    pub structural_bindings: Vec<LegalizedStructuralBinding>,
-    pub cleanup_actions: Vec<terminal_psi::TerminalAffineCleanupAction>,
-    pub cleanup_calls: Vec<(target_vocabulary::CallSiteOwner, LegalizedScalarCall)>,
-    pub work: Vec<WorkSettlement>,
+    pub payloads: std::sync::Arc<[LegalizedStructuralCasePayload]>,
+    pub structural_bindings: std::sync::Arc<[LegalizedStructuralBinding]>,
+    pub cleanup_actions: std::sync::Arc<[terminal_psi::TerminalAffineCleanupAction]>,
+    pub cleanup_calls: std::sync::Arc<[(target_vocabulary::CallSiteOwner, LegalizedScalarCall)]>,
+    pub work: std::sync::Arc<[WorkSettlement]>,
 }

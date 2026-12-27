@@ -1154,7 +1154,7 @@ pub(crate) fn visit_call_values(
     if let Some(selector) = call.target.selector() {
         visit(selector);
     }
-    for argument in &call.arguments {
+    for argument in call.arguments.iter() {
         if let Some(value) = argument.scalar_source() {
             visit(value);
         }
@@ -1236,7 +1236,7 @@ pub(crate) fn visit_terminator_values(
                 visit(index.operand.value);
             }
             for case in cases.iter() {
-                for binding in &case.structural_bindings {
+                for binding in case.structural_bindings.iter() {
                     visit_path_runtime_indices(&binding.semantic.argument.path, &mut visit);
                     for index in binding.indices.iter() {
                         visit(index.operand.value);

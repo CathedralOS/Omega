@@ -101,9 +101,9 @@ fn fixture(bits: u16) -> LegalizedScalarFunction {
                 requirement_identity: "Origin::cell".into(),
             },
         },
-        scalar_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        structural_indices: Vec::new(),
+        scalar_arguments: std::sync::Arc::from([]),
+        structural_arguments: std::sync::Arc::from([]),
+        structural_indices: std::sync::Arc::from([]),
         result: TargetBoundaryResult::ScalarReference {
             home: TargetStructuralHomeRequirement {
                 origin: TargetStructuralHomeOrigin::OperationResult {
@@ -117,7 +117,7 @@ fn fixture(bits: u16) -> LegalizedScalarFunction {
                 .encode()
                 .unwrap(),
         },
-        callbacks: Vec::new(),
+        callbacks: std::sync::Arc::from([]),
         descriptor_input: None,
     };
     LegalizedScalarFunction {

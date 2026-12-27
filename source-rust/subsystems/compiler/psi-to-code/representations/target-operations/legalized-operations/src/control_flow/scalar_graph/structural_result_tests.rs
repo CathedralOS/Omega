@@ -57,8 +57,8 @@ fn structural_call_result_lookup_preserves_absence_and_presence() {
     let expected = result();
     let mut call = LegalizedScalarCall {
         suspension_crossing: None,
-        descriptor_origins: Vec::new(),
-        access_bindings: Vec::new(),
+        descriptor_origins: std::sync::Arc::from([]),
+        access_bindings: std::sync::Arc::from([]),
         source: target_vocabulary::NativeCallOrigin::Authored,
         target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(1).unwrap()),
         call_plan: evaluate_call_plan(
@@ -69,12 +69,12 @@ fn structural_call_result_lookup_preserves_absence_and_presence() {
             },
         )
         .unwrap(),
-        arguments: vec![],
+        arguments: vec![].into(),
         result_placement: None,
         structural_result: None,
-        claim_transfers: vec![],
-        requirement_obligations: vec![],
-        crash_continuations: vec![],
+        claim_transfers: vec![].into(),
+        requirement_obligations: vec![].into(),
+        crash_continuations: vec![].into(),
     };
     assert!(
         LegalizedScalarInstructionKind::Call(call.clone())

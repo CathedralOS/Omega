@@ -200,7 +200,7 @@ impl<'a> Selector<'a> {
             }
             if let Terminator::StructuralCase { cases, .. } = &block.terminator {
                 for case in cases.iter() {
-                    for payload in &case.payloads {
+                    for payload in case.payloads.iter() {
                         value_types.push((payload.parameter.value, payload.parameter.scalar_type));
                     }
                 }

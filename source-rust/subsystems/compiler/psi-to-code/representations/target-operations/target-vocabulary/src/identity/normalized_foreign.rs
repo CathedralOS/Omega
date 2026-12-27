@@ -20,17 +20,17 @@ pub fn encode(bytes: &mut Vec<u8>, call: &LegalizedNormalizedForeignCall) {
     encode_external_execution(bytes, call.provider_execution);
     encode_call_binding(bytes, &call.binding);
     encode_len(bytes, call.scalar_arguments.len());
-    for argument in &call.scalar_arguments {
+    for argument in call.scalar_arguments.iter() {
         crate::codec_bytes::push_encoded(bytes, argument.parameter_index.to_le_bytes());
         encode_scalar_source(bytes, argument.source);
         encode_placement(bytes, &argument.placement);
     }
     encode_len(bytes, call.structural_arguments.len());
-    for argument in &call.structural_arguments {
+    for argument in call.structural_arguments.iter() {
         encode_target_structural_argument(bytes, argument);
     }
     encode_len(bytes, call.structural_indices.len());
-    for indices in &call.structural_indices {
+    for indices in call.structural_indices.iter() {
         super::encode_runtime_indices(bytes, indices);
     }
     match &call.result {
@@ -74,7 +74,7 @@ pub fn encode(bytes: &mut Vec<u8>, call: &LegalizedNormalizedForeignCall) {
         }
     }
     encode_len(bytes, call.callbacks.len());
-    for callback in &call.callbacks {
+    for callback in call.callbacks.iter() {
         encode_native_callback_argument(bytes, callback);
     }
     encode_option(bytes, call.descriptor_input, |bytes, guard| {

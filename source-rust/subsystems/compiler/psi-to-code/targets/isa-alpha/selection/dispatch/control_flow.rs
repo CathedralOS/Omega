@@ -489,7 +489,7 @@ impl Selector<'_> {
         }
         let call_result = alpha_result_passing(call.result_placement.as_ref())?;
         let mut max_stack_end = 0u64;
-        for operand in &call.arguments {
+        for operand in call.arguments.iter() {
             let home = match operand {
                 Argument::Scalar { source, placement } => {
                     if self.is_wide_value(source.value) {
@@ -586,7 +586,7 @@ impl Selector<'_> {
             }
             Ok(())
         };
-        for operand in &call.arguments {
+        for operand in call.arguments.iter() {
             match operand {
                 Argument::Scalar { source, placement } => {
                     if self.is_wide_value(source.value) {

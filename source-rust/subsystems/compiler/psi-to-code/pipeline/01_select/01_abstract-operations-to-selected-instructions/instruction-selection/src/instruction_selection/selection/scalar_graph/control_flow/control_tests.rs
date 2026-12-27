@@ -1573,8 +1573,8 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
         },
         LegalizedScalarCall {
             suspension_crossing: None,
-            descriptor_origins: Vec::new(),
-            access_bindings: Vec::new(),
+            descriptor_origins: std::sync::Arc::from([]),
+            access_bindings: std::sync::Arc::from([]),
             source: target_vocabulary::NativeCallOrigin::Authored,
             target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
             call_plan: call_plan.clone(),
@@ -1584,12 +1584,13 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
                     scalar_type: ScalarType::Boolean,
                 },
                 placement: call_plan.parameters[0].clone(),
-            }],
+            }]
+            .into(),
             result_placement: None,
             structural_result: None,
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            claim_transfers: std::sync::Arc::from([]),
+            requirement_obligations: std::sync::Arc::from([]),
+            crash_continuations: std::sync::Arc::from([]),
         },
     );
     let make_func = |cleanup_calls| LegalizedScalarFunction {

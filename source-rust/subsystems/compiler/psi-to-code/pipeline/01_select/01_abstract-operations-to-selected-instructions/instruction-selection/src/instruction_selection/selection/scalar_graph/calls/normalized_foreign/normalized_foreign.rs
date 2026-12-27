@@ -142,7 +142,7 @@ pub(crate) fn emit_invocation(
         Some(operation) => descriptor_input::emit(call, operation.operation, builder)?,
         None => None,
     };
-    for callback in &call.callbacks {
+    for callback in call.callbacks.iter() {
         if matches!(
             callback.destination,
             calling_conventions::NativePlace::Parameter(_)
@@ -178,7 +178,7 @@ pub(crate) fn emit_invocation(
     use selected_instructions::calls::normalized_foreign::ScalarArgumentTransport;
     let mut scalar_arguments = Vec::with_capacity(call.scalar_arguments.len());
     let mut operands = Vec::new();
-    for argument in &call.scalar_arguments {
+    for argument in call.scalar_arguments.iter() {
         let value = argument.source.source_value();
         let start = builder.instructions.len();
         if super::super::scalar_stack::invocation_argument(
@@ -235,8 +235,8 @@ pub(crate) fn emit_invocation(
         crate::instruction_selection::selection::scalar_call_abi::normalized_foreign::structural_parameter_positions(
             call,
         )
-        .zip(&call.structural_arguments)
-        .zip(&call.structural_indices)
+        .zip(call.structural_arguments.iter())
+        .zip(call.structural_indices.iter())
     {
         let semantic = terminal_psi::StructuralArgument {
             place: argument.place,

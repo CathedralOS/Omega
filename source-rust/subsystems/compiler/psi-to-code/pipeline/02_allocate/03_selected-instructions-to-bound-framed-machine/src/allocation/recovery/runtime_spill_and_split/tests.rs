@@ -11356,12 +11356,12 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
                 requirement_identity: "Foreign::take_pair".into(),
             },
         },
-        scalar_arguments: arguments,
-        structural_arguments: Vec::new(),
-        structural_indices: Vec::new(),
+        scalar_arguments: arguments.into(),
+        structural_arguments: std::sync::Arc::from([]),
+        structural_indices: std::sync::Arc::from([]),
         descriptor_input: None,
         result: TargetBoundaryResult::Unit,
-        callbacks: Vec::new(),
+        callbacks: std::sync::Arc::from([]),
     };
     let constraint = keys
         .call_normalized_foreign

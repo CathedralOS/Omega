@@ -64,7 +64,7 @@ impl InvocationArgumentSource for LegalizedScalarInstruction {
             }
             legalized_operations::LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
                 let mut arguments = crate::instruction_selection::selection::scalar_call_abi::normalized_foreign::structural_parameter_positions(call)
-                    .zip(&call.structural_arguments).filter(|(ordinal,_)| *ordinal == position);
+                    .zip(call.structural_arguments.iter()).filter(|(ordinal,_)| *ordinal == position);
                 let (_, argument) = arguments.next()?;
                 arguments.next().is_none().then_some(argument.place)
             }

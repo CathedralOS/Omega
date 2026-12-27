@@ -105,7 +105,8 @@ fn structural_arguments<'facts>(
                     machine,
                     PsiProvenance::Edge(edge),
                     &target.indices,
-                )?,
+                )?
+                .into(),
             })
         })
         .collect()
@@ -289,17 +290,17 @@ pub(crate) fn project<'facts>(
             actuals.extend(structural_arguments(machine, *psi_edge, arguments, facts)?);
             let call = LegalizedScalarCall {
                 suspension_crossing: None,
-                descriptor_origins: Vec::new(),
-                access_bindings: access_bindings.to_vec(),
+                descriptor_origins: std::sync::Arc::from([]),
+                access_bindings: std::sync::Arc::clone(access_bindings),
                 source: target_operations::NativeCallOrigin::Authored,
                 target: target_operations::NativeCallTarget::Machine(*callee),
                 call_plan: call_plan.clone(),
-                arguments: actuals,
+                arguments: actuals.into(),
                 result_placement: call_plan.result.clone(),
                 structural_result: None,
-                claim_transfers: claim_transfers.to_vec(),
-                requirement_obligations: requirement_obligations.to_vec(),
-                crash_continuations: crash_continuations.to_vec(),
+                claim_transfers: std::sync::Arc::clone(claim_transfers),
+                requirement_obligations: std::sync::Arc::clone(requirement_obligations),
+                crash_continuations: std::sync::Arc::clone(crash_continuations),
             };
             call.validate_no_normal_shape()
                 .map_err(|cause| LegalizationError::custody_with_cause(cause))?;
@@ -404,17 +405,19 @@ pub(crate) fn project<'facts>(
                                     },
                                 })
                             })
-                            .collect::<Result<Vec<_>, LegalizationError>>()?,
+                            .collect::<Result<Vec<_>, LegalizationError>>()?
+                            .into(),
                         structural_bindings: bindings(
                             machine,
                             case.psi_edge,
                             &case.structural_bindings,
                             &case.structural_indices,
                             facts,
-                        )?,
-                        cleanup_actions: case.cleanup_actions.to_vec(),
-                        cleanup_calls: Vec::new(),
-                        work: case.work.to_vec(),
+                        )?
+                        .into(),
+                        cleanup_actions: std::sync::Arc::clone(&case.cleanup_actions),
+                        cleanup_calls: std::sync::Arc::from([]),
+                        work: std::sync::Arc::clone(&case.work),
                     })
                 })
                 .collect::<Result<Vec<_>, LegalizationError>>()?;
@@ -462,17 +465,17 @@ pub(crate) fn project<'facts>(
             *owner,
             LegalizedScalarCall {
                 suspension_crossing: None,
-                descriptor_origins: Vec::new(),
-                access_bindings: Vec::new(),
+                descriptor_origins: std::sync::Arc::from([]),
+                access_bindings: std::sync::Arc::from([]),
                 source: target_operations::NativeCallOrigin::Authored,
                 target: target_operations::NativeCallTarget::Machine(*callee),
                 call_plan: call_plan.clone(),
-                arguments: structural_arguments(machine, edge, arguments, facts)?,
+                arguments: structural_arguments(machine, edge, arguments, facts)?.into(),
                 result_placement: None,
                 structural_result: None,
-                claim_transfers: claim_transfers.to_vec(),
-                requirement_obligations: requirement_obligations.to_vec(),
-                crash_continuations: Vec::new(),
+                claim_transfers: std::sync::Arc::clone(claim_transfers),
+                requirement_obligations: std::sync::Arc::clone(requirement_obligations),
+                crash_continuations: std::sync::Arc::from([]),
             },
         ));
     }
@@ -523,13 +526,18 @@ pub(crate) fn project<'facts>(
         LegalizedScalarTerminator::StructuralCase { cases, .. } => {
             let cases = std::sync::Arc::get_mut(cases)
                 .expect("freshly legalized StructuralCase cases are uniquely owned");
+            let mut per_case: Vec<Vec<_>> = vec![Vec::new(); cases.len()];
             for (owner, call) in calls {
-                let destination = &mut cases
-                    .iter_mut()
-                    .find(|case| owner.edge() == Some(case.edge))
-                    .ok_or(LegalizationError::custody())?
-                    .cleanup_calls;
-                destination.push((owner, call));
+                let index = cases
+                    .iter()
+                    .position(|case| owner.edge() == Some(case.edge))
+                    .ok_or(LegalizationError::custody())?;
+                per_case[index].push((owner, call));
+            }
+            for (case, case_calls) in cases.iter_mut().zip(per_case) {
+                if !case_calls.is_empty() {
+                    case.cleanup_calls = case_calls.into();
+                }
             }
         }
         LegalizedScalarTerminator::EliminateEmpty { .. }

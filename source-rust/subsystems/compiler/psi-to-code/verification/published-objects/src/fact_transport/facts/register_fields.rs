@@ -1252,8 +1252,8 @@ mod tests {
         let make_cleanup_call = |target_place: PlaceId, access: StructuralAccess| {
             legalized_operations::LegalizedScalarCall {
                 suspension_crossing: None,
-                descriptor_origins: Vec::new(),
-                access_bindings: Vec::new(),
+                descriptor_origins: std::sync::Arc::from([]),
+                access_bindings: std::sync::Arc::from([]),
                 source: legalized_operations::NativeCallOrigin::Authored,
                 target: target_operations::NativeCallTarget::Machine(MachineId::new(9).unwrap()),
                 call_plan: calling_conventions::evaluate_call_plan(
@@ -1288,13 +1288,14 @@ mod tests {
                         ),
                         destination: placement.clone(),
                     },
-                    indices: Vec::new(),
-                }],
+                    indices: std::sync::Arc::from([]),
+                }]
+                .into(),
                 result_placement: None,
                 structural_result: None,
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                claim_transfers: std::sync::Arc::from([]),
+                requirement_obligations: std::sync::Arc::from([]),
+                crash_continuations: std::sync::Arc::from([]),
             }
         };
         let cleanup_owner = target_operations::CallSiteOwner::CleanupAction {

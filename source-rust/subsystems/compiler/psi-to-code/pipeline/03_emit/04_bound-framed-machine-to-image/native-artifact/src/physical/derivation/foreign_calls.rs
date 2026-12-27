@@ -160,7 +160,7 @@ pub(super) fn derive_normalized_foreign_child(
         for (((source, parameter), placed), position) in structural_arguments
             .iter()
             .zip(&declaration.structural_parameters)
-            .zip(physical)
+            .zip(physical.iter())
             .zip(declaration.parameter_positions(terminal_psi::BoundaryParameterKind::Structural))
         {
             if source.place != placed.place

@@ -38,12 +38,12 @@ pub(super) fn for_each_call_place(
     call: &legalized_operations::LegalizedScalarCall,
     mut visit: impl FnMut(PlaceId),
 ) {
-    for arg in &call.arguments {
+    for arg in call.arguments.iter() {
         if let legalized_operations::LegalizedScalarArgument::Structural { semantic, .. } = arg {
             visit(semantic.place);
         }
     }
-    for origin in &call.descriptor_origins {
+    for origin in call.descriptor_origins.iter() {
         match origin {
             target_vocabulary::LegalizedDescriptorOrigin::Argument { source, .. } => {
                 visit(source.place);
@@ -226,7 +226,7 @@ pub(super) fn for_each_instruction_place(
             for_each_call_place(call, visit);
         }
         Kind::NormalizedForeignCall(call) => {
-            for arg in &call.structural_arguments {
+            for arg in call.structural_arguments.iter() {
                 visit(arg.place);
             }
             if let Some(home) = call.result.structural_home() {
@@ -476,10 +476,10 @@ pub(super) fn for_each_terminator_place(
             };
             visit(subject_place);
             for case in cases.iter() {
-                for binding in &case.structural_bindings {
+                for binding in case.structural_bindings.iter() {
                     visit(binding.semantic.argument.place);
                 }
-                for (_, call) in &case.cleanup_calls {
+                for (_, call) in case.cleanup_calls.iter() {
                     for_each_call_place(call, &mut visit);
                 }
             }

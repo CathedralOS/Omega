@@ -269,8 +269,8 @@ pub(crate) fn validate(
     }
     let mut structural_shapes = Vec::new();
     for ((index, argument), indices) in structural_parameter_positions(call)
-        .zip(&call.structural_arguments)
-        .zip(&call.structural_indices)
+        .zip(call.structural_arguments.iter())
+        .zip(call.structural_indices.iter())
     {
         if argument.opened_referent.is_some() {
             return Err(invalid!());
@@ -581,7 +581,7 @@ pub(crate) fn validate(
             || argument
                 .indices
                 .iter()
-                .zip(indices)
+                .zip(indices.iter())
                 .any(|(target, selected)| !selected.matches_target(target))
             || argument.source != expected_source
             || operands.get(index) != Some(&argument.destination)
@@ -648,7 +648,7 @@ pub(crate) fn validate(
     };
     let mut parameters =
         vec![ValueShape::integer(u32::from(pointer_size), pointer_alignment); operands.len()];
-    for argument in &call.scalar_arguments {
+    for argument in call.scalar_arguments.iter() {
         *parameters
             .get_mut(argument.parameter_index as usize)
             .ok_or_else(|| invalid!())? =

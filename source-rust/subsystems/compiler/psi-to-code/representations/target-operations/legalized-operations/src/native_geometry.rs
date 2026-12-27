@@ -557,7 +557,7 @@ impl<'a> NativeFunction<'a> {
                         }
                     }
                     crate::LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
-                        for argument in &call.arguments {
+                        for argument in call.arguments.iter() {
                             push_arg(&mut out, argument);
                         }
                     }
@@ -595,12 +595,12 @@ impl<'a> NativeFunction<'a> {
                     )]
                     match &row.kind {
                         crate::LegalizedScalarInstructionKind::Call(call) => {
-                            for argument in &call.arguments {
+                            for argument in call.arguments.iter() {
                                 push_arg(&mut out, argument);
                             }
                         }
                         crate::LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
-                            for argument in &call.structural_arguments {
+                            for argument in call.structural_arguments.iter() {
                                 out.insert(argument.place.get(), ());
                             }
                         }

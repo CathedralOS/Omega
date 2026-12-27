@@ -44,7 +44,7 @@ pub(crate) fn validate_borrowed_argument(
         || target
             .indices
             .iter()
-            .zip(indices)
+            .zip(indices.iter())
             .any(|(target, index)| !index.matches_target(target))
         || call
             .claim_transfers

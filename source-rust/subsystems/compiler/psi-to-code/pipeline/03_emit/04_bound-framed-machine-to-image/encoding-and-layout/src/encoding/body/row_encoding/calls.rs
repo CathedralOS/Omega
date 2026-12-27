@@ -403,7 +403,7 @@ fn x86_64_callback_destinations(
         return Ok(Vec::new());
     }
     let mut destinations = Vec::with_capacity(record.call.callbacks.len());
-    for callback in &record.call.callbacks {
+    for callback in record.call.callbacks.iter() {
         match (
             &callback.destination,
             callback.application.placement.locations.as_slice(),
@@ -448,7 +448,7 @@ fn aarch64_callback_destinations(
         return Ok(Vec::new());
     }
     let mut destinations = Vec::with_capacity(record.call.callbacks.len());
-    for callback in &record.call.callbacks {
+    for callback in record.call.callbacks.iter() {
         match (
             &callback.destination,
             callback.application.placement.locations.as_slice(),

@@ -499,7 +499,7 @@ pub(crate) fn emit_wide_call(
     }
 
     let mut provenance_values = Vec::with_capacity(call.arguments.len() + 2);
-    for argument in &call.arguments {
+    for argument in call.arguments.iter() {
         if let Some(source) = argument.scalar_source() {
             provenance_values.push(source);
         }
@@ -524,7 +524,7 @@ pub(crate) fn emit_wide_call(
             selected_instructions::SelectedInstructionProvenanceData {
                 operations: vec![operation.operation],
                 values: provenance_values,
-                obligations: call.requirement_obligations.clone(),
+                obligations: call.requirement_obligations.to_vec(),
                 work: operation.work.to_vec(),
                 ..Default::default()
             },

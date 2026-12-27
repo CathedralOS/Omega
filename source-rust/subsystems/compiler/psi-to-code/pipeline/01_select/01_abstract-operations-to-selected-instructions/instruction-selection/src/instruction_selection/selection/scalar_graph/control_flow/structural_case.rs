@@ -428,7 +428,7 @@ fn successor(
     case: &LegalizedStructuralCaseSuccessor,
 ) -> Result<SelectedSuccessor, SelectedInstructionError> {
     let mut payloads = Vec::with_capacity(case.payloads.len());
-    for payload in &case.payloads {
+    for payload in case.payloads.iter() {
         let transport = if let Some((_, integer)) = builder.resolve_wide(payload.parameter.value) {
             if integer.bits() != 128 {
                 return Err(invalid());
@@ -464,9 +464,9 @@ fn successor(
             edge: case.edge,
             target: case.target,
             bindings: Vec::new(),
-            structural_bindings: case.structural_bindings.clone(),
-            work: case.work.clone().into(),
-            cleanup_calls: case.cleanup_calls.clone().into(),
+            structural_bindings: case.structural_bindings.to_vec(),
+            work: std::sync::Arc::clone(&case.work),
+            cleanup_calls: std::sync::Arc::clone(&case.cleanup_calls),
         },
     )?;
     successor.structural_case = Some(SelectedStructuralCaseEdge {
@@ -474,7 +474,7 @@ fn successor(
         case: case.case,
         case_tag: case.case_tag,
         payloads,
-        cleanup_actions: case.cleanup_actions.clone(),
+        cleanup_actions: case.cleanup_actions.to_vec(),
     });
     Ok(successor)
 }

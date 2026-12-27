@@ -39,7 +39,7 @@ pub(crate) fn collect_foreign_call_operations(
         if let Some(op) = record.invocation_site.operation() {
             ops.push(op);
         }
-        for arg in &record.call.scalar_arguments {
+        for arg in record.call.scalar_arguments.iter() {
             let op = match arg.source {
                 Src::Home(home) => Some(home.defining_operation),
                 Src::IntegerImmediate {
@@ -83,7 +83,7 @@ fn fill_sorted_foreign_call_operations(
         if let Some(op) = record.invocation_site.operation() {
             ops.push(op);
         }
-        for arg in &record.call.scalar_arguments {
+        for arg in record.call.scalar_arguments.iter() {
             let op = match arg.source {
                 Src::Home(home) => Some(home.defining_operation),
                 Src::IntegerImmediate {

@@ -177,7 +177,7 @@ pub(crate) fn collect_protected_foreign_ops_into(
         if let Some(operation) = record.invocation_site.operation() {
             ops.push(operation);
         }
-        for arg in &record.call.scalar_arguments {
+        for arg in record.call.scalar_arguments.iter() {
             let defining_operation = match arg.source {
                 Src::Home(home) => Some(home.defining_operation),
                 Src::IntegerImmediate {

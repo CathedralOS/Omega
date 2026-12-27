@@ -4111,8 +4111,8 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                 psi_edge: EdgeId::new(1).unwrap(),
                 call: legalized_operations::LegalizedScalarCall {
                     suspension_crossing: None,
-                    descriptor_origins: Vec::new(),
-                    access_bindings: Vec::new(),
+                    descriptor_origins: std::sync::Arc::from([]),
+                    access_bindings: std::sync::Arc::from([]),
                     source: target_vocabulary::NativeCallOrigin::Authored,
                     target: target_vocabulary::NativeCallTarget::Callable {
                         callee: v_sel,
@@ -4125,12 +4125,13 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                             scalar_type: u64_type().as_checking(),
                         },
                         placement: call_plan.parameters[0].clone(),
-                    }],
+                    }]
+                    .into(),
                     result_placement: None,
                     structural_result: None,
-                    claim_transfers: Vec::new(),
-                    requirement_obligations: Vec::new(),
-                    crash_continuations: Vec::new(),
+                    claim_transfers: std::sync::Arc::from([]),
+                    requirement_obligations: std::sync::Arc::from([]),
+                    crash_continuations: std::sync::Arc::from([]),
                 },
                 declared_result: operation_operands::values::AbstractFunctionResult::Unit,
                 work: Vec::new().into(),

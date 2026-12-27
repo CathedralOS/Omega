@@ -199,7 +199,7 @@ pub fn encode_call(bytes: &mut Vec<u8>, call: &LegalizedScalarCall) {
         super::structural::encode_operation_result(bytes, result)
     });
     encode_len(bytes, call.descriptor_origins.len());
-    for origin in &call.descriptor_origins {
+    for origin in call.descriptor_origins.iter() {
         match origin {
             crate::LegalizedDescriptorOrigin::Opaque => bytes.push(3),
             crate::LegalizedDescriptorOrigin::Empty => bytes.push(2),
@@ -224,7 +224,7 @@ pub fn encode_call(bytes: &mut Vec<u8>, call: &LegalizedScalarCall) {
     bytes.extend_from_slice(&call.target.canonical_bytes());
     encode_call_plan(bytes, &call.call_plan);
     encode_len(bytes, call.arguments.len());
-    for argument in &call.arguments {
+    for argument in call.arguments.iter() {
         match argument {
             LegalizedScalarArgument::Scalar { source, placement } => {
                 bytes.push(0);

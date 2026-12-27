@@ -78,7 +78,7 @@ pub(crate) fn emit(
                     let mut values = Vec::with_capacity(
                         call.arguments.len() + 1 + usize::from(call.target.selector().is_some()),
                     );
-                    for argument in &call.arguments {
+                    for argument in call.arguments.iter() {
                         if let Some(value) = argument.scalar_source() {
                             values.push(value);
                         }
@@ -89,7 +89,7 @@ pub(crate) fn emit(
                     values.push(result.value);
                     values
                 },
-                obligations: call.requirement_obligations.clone(),
+                obligations: call.requirement_obligations.to_vec(),
                 work: operation.work.to_vec(),
                 ..Default::default()
             },

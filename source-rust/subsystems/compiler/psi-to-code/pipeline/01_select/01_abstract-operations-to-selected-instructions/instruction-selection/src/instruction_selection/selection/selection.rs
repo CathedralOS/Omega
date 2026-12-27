@@ -77,7 +77,7 @@ pub(in crate::instruction_selection::selection) fn structural_successors(
         .chain(
             cases
                 .iter()
-                .map(|arm| (arm.target, arm.structural_bindings.as_slice())),
+                .map(|arm| (arm.target, arm.structural_bindings.as_ref())),
         )
 }
 

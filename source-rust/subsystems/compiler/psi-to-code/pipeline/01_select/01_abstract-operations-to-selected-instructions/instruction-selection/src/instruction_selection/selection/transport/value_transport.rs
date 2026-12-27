@@ -285,7 +285,7 @@ pub(crate) fn required_values(
             if let Some(selector) = call.target.selector() {
                 roots.enqueue(selector);
             }
-            for argument in &call.arguments {
+            for argument in call.arguments.iter() {
                 if let Some(value) = argument.scalar_source() {
                     roots.enqueue(value);
                 }
@@ -342,7 +342,7 @@ pub(crate) fn required_values(
                 roots.extend(
                     cases
                         .iter()
-                        .flat_map(|case| &case.structural_bindings)
+                        .flat_map(|case| case.structural_bindings.iter())
                         .flat_map(|binding| {
                             binding.indices.iter().map(|index| index.operand.value)
                         }),
@@ -459,8 +459,8 @@ mod tests {
         let placement = call_plan.parameters.first().cloned();
         LegalizedScalarCall {
             suspension_crossing: None,
-            descriptor_origins: Vec::new(),
-            access_bindings: Vec::new(),
+            descriptor_origins: std::sync::Arc::from([]),
+            access_bindings: std::sync::Arc::from([]),
             source: NativeCallOrigin::Authored,
             target,
             call_plan,
@@ -476,9 +476,9 @@ mod tests {
                 .collect(),
             result_placement: None,
             structural_result: None,
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            claim_transfers: std::sync::Arc::from([]),
+            requirement_obligations: std::sync::Arc::from([]),
+            crash_continuations: std::sync::Arc::from([]),
         }
     }
 

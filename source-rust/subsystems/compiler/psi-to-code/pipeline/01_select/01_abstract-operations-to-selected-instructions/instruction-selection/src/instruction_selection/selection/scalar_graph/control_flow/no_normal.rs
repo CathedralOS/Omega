@@ -175,7 +175,7 @@ pub(crate) fn build(
                     .iter()
                     .filter_map(|argument| argument.scalar_source())
                     .collect(),
-                obligations: call.requirement_obligations.clone(),
+                obligations: call.requirement_obligations.to_vec(),
                 work: work.to_vec(),
                 ..Default::default()
             },

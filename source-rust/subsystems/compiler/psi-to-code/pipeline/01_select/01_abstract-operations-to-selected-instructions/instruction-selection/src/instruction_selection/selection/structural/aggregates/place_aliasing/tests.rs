@@ -545,7 +545,7 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
                 access: StructuralAccess::SharedBorrow,
                 path: Vec::new(),
             },
-            indices: Vec::new(),
+            indices: std::sync::Arc::from([]),
             target: target_vocabulary::TargetStructuralArgument {
                 derivation: target_vocabulary::StructuralArgumentDerivation::WholeBorrow,
                 opened_referent: None,
@@ -564,17 +564,18 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
                 },
                 destination: borrow_call_plan.parameters[0].clone(),
             },
-        }],
+        }]
+        .into(),
         call_plan: borrow_call_plan,
         source: target_vocabulary::NativeCallOrigin::Authored,
         target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
         result_placement: None,
         structural_result: None,
-        claim_transfers: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
-        descriptor_origins: Vec::new(),
-        access_bindings: Vec::new(),
+        claim_transfers: std::sync::Arc::from([]),
+        requirement_obligations: std::sync::Arc::from([]),
+        crash_continuations: std::sync::Arc::from([]),
+        descriptor_origins: std::sync::Arc::from([]),
+        access_bindings: std::sync::Arc::from([]),
     };
     let function = LegalizedScalarFunction {
         machine: MachineId::new(1).unwrap(),
@@ -746,7 +747,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
                 access: StructuralAccess::SharedBorrow,
                 path: Vec::new(),
             },
-            indices: Vec::new(),
+            indices: std::sync::Arc::from([]),
             target: target_vocabulary::TargetStructuralArgument {
                 derivation: target_vocabulary::StructuralArgumentDerivation::WholeBorrow,
                 opened_referent: None,
@@ -765,17 +766,18 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
                 },
                 destination: borrow_call_plan.parameters[0].clone(),
             },
-        }],
+        }]
+        .into(),
         call_plan: borrow_call_plan,
         source: target_vocabulary::NativeCallOrigin::Authored,
         target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
         result_placement: None,
         structural_result: None,
-        claim_transfers: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
-        descriptor_origins: Vec::new(),
-        access_bindings: Vec::new(),
+        claim_transfers: std::sync::Arc::from([]),
+        requirement_obligations: std::sync::Arc::from([]),
+        crash_continuations: std::sync::Arc::from([]),
+        descriptor_origins: std::sync::Arc::from([]),
+        access_bindings: std::sync::Arc::from([]),
     };
     let src_call_plan = evaluate_call_plan(
         CallingPolicy::native_for_target(NativeTarget::host()),
@@ -787,7 +789,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
     .unwrap();
     let src_call = legalized_operations::LegalizedScalarCall {
         suspension_crossing: None,
-        arguments: Vec::new(),
+        arguments: std::sync::Arc::from([]),
         result_placement: src_call_plan.result.clone(),
         call_plan: src_call_plan,
         source: target_vocabulary::NativeCallOrigin::Authored,
@@ -797,11 +799,11 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
             rec_ty,
             StructuralMultiplicity::Unrestricted,
         )),
-        claim_transfers: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
-        descriptor_origins: Vec::new(),
-        access_bindings: Vec::new(),
+        claim_transfers: std::sync::Arc::from([]),
+        requirement_obligations: std::sync::Arc::from([]),
+        crash_continuations: std::sync::Arc::from([]),
+        descriptor_origins: std::sync::Arc::from([]),
+        access_bindings: std::sync::Arc::from([]),
     };
     let full_store = |op: u64, producer: u64, dest: PlaceId| {
         test_instruction(
@@ -1591,7 +1593,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
                     access,
                     path: Vec::new(),
                 },
-                indices: Vec::new(),
+                indices: std::sync::Arc::from([]),
                 target: target_vocabulary::TargetStructuralArgument {
                     derivation: target_vocabulary::StructuralArgumentDerivation::whole(access),
                     opened_referent: None,
@@ -1610,17 +1612,18 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
                     },
                     destination: callee_plan.parameters[0].clone(),
                 },
-            }],
+            }]
+            .into(),
             call_plan: callee_plan,
             source: target_vocabulary::NativeCallOrigin::Authored,
             target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
             result_placement: None,
             structural_result: None,
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
-            descriptor_origins: Vec::new(),
-            access_bindings: Vec::new(),
+            claim_transfers: std::sync::Arc::from([]),
+            requirement_obligations: std::sync::Arc::from([]),
+            crash_continuations: std::sync::Arc::from([]),
+            descriptor_origins: std::sync::Arc::from([]),
+            access_bindings: std::sync::Arc::from([]),
         }
     };
 

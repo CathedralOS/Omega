@@ -24,14 +24,14 @@ fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
         source: NativeCallOrigin::Authored,
         target: NativeCallTarget::Machine(MachineId::new(2).unwrap()),
         call_plan: call_plan.clone(),
-        arguments: Vec::new(),
+        arguments: std::sync::Arc::from([]),
         result_placement: None,
         structural_result: None,
-        descriptor_origins: Vec::new(),
-        access_bindings: Vec::new(),
-        claim_transfers: Vec::new(),
-        requirement_obligations: vec![ObligationId::new(requirement).unwrap()],
-        crash_continuations: Vec::new(),
+        descriptor_origins: std::sync::Arc::from([]),
+        access_bindings: std::sync::Arc::from([]),
+        claim_transfers: std::sync::Arc::from([]),
+        requirement_obligations: vec![ObligationId::new(requirement).unwrap()].into(),
+        crash_continuations: std::sync::Arc::from([]),
     };
     let mut function = LegalizedScalarFunction {
         machine: MachineId::new(1).unwrap(),
@@ -100,14 +100,16 @@ fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
                 let actual = cleanup_call(&source, site).unwrap();
                 assert_eq!(
                     actual.requirement_obligations,
-                    [ObligationId::new(index * 2 + u64::from(action_ordinal)).unwrap()]
+                    [ObligationId::new(index * 2 + u64::from(action_ordinal)).unwrap()].into()
                 );
                 assert_eq!(
                     use_cut(&source, site),
                     Some((BlockId::new(index).unwrap(), 0))
                 );
                 let mut changed = actual.clone();
-                changed.requirement_obligations[0] = ObligationId::new(99).unwrap();
+                let mut obligations = changed.requirement_obligations.to_vec();
+                obligations[0] = ObligationId::new(99).unwrap();
+                changed.requirement_obligations = obligations.into();
                 assert_ne!(cleanup_call(&source, site), Some(&changed));
             }
         }

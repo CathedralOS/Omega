@@ -44,7 +44,7 @@ pub fn durable_home_offsets(
                 home.shape.byte_size,
             ));
         }
-        for argument in &record.call.scalar_arguments {
+        for argument in record.call.scalar_arguments.iter() {
             if let target_vocabulary::TargetUnitScalarArgumentSource::Home(requirement) =
                 argument.source
             {

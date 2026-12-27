@@ -905,10 +905,10 @@ impl Selector<'_> {
                     }
                 }
             }
-            for (_, call) in &case.cleanup_calls {
+            for (_, call) in case.cleanup_calls.iter() {
                 self.call(call, None)?;
             }
-            for payload in &case.payloads {
+            for payload in case.payloads.iter() {
                 self.unary(Operation::LoadLocal(base_slot), SECOND, NONE);
                 self.load_scalar_from_addr(
                     Parameter(payload.parameter.value),

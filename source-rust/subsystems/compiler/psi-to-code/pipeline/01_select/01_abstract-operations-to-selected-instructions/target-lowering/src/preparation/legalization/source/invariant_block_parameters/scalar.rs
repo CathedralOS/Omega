@@ -30,7 +30,7 @@ pub(super) fn eliminate_scalar(
                 if let Some(target_idx) = function.block_index(case.target) {
                     has_case_predecessor[target_idx] = true;
                 }
-                for payload in &case.payloads {
+                for payload in case.payloads.iter() {
                     case_payload_params.insert(payload.parameter.value);
                 }
             }
@@ -358,7 +358,7 @@ fn audit_call_unsupported_scalars(
     resolved: &DenseIdMap<ValueId, ValueId>,
     rejected: &mut DenseIdSet<ValueId>,
 ) {
-    for arg in &call.arguments {
+    for arg in call.arguments.iter() {
         if let LegalizedScalarArgument::Structural {
             semantic,
             target,
@@ -407,15 +407,15 @@ pub(super) fn audit_unsupported_scalar_uses(
     match &instr.kind {
         Kind::Call(call) => audit_call_unsupported_scalars(call, resolved, rejected),
         Kind::NormalizedForeignCall(call) => {
-            for arg in &call.scalar_arguments {
+            for arg in call.scalar_arguments.iter() {
                 reject(arg.source.source_value(), rejected);
             }
-            for idxs in &call.structural_indices {
-                for runtime_index in idxs {
+            for idxs in call.structural_indices.iter() {
+                for runtime_index in idxs.iter() {
                     reject(runtime_index.operand.value, rejected);
                 }
             }
-            for arg in &call.structural_arguments {
+            for arg in call.structural_arguments.iter() {
                 reject_path(&arg.path, rejected);
             }
         }
@@ -455,7 +455,7 @@ pub(super) fn audit_unsupported_scalar_uses(
                 if let Some(sel) = call.target.selector() {
                     reject(sel, rejected);
                 }
-                for arg in &call.arguments {
+                for arg in call.arguments.iter() {
                     if let LegalizedScalarArgument::Scalar { source, .. } = arg {
                         reject(source.value, rejected);
                     }
@@ -733,7 +733,7 @@ pub(super) fn audit_terminator_scalar_uses(
             if let Some(sel) = call.target.selector() {
                 check_dom(sel, rejected);
             }
-            for arg in &call.arguments {
+            for arg in call.arguments.iter() {
                 if let LegalizedScalarArgument::Scalar { source, .. } = arg {
                     check_dom(source.value, rejected);
                 }
@@ -781,7 +781,7 @@ pub(super) fn audit_terminator_scalar_uses(
                 if let Some(sel) = call.target.selector() {
                     check_dom(sel, rejected);
                 }
-                for arg in &call.arguments {
+                for arg in call.arguments.iter() {
                     if let LegalizedScalarArgument::Scalar { source, .. } = arg {
                         check_dom(source.value, rejected);
                     }
@@ -793,7 +793,7 @@ pub(super) fn audit_terminator_scalar_uses(
             if let Some(sel) = call.target.selector() {
                 check_dom(sel, rejected);
             }
-            for arg in &call.arguments {
+            for arg in call.arguments.iter() {
                 if let LegalizedScalarArgument::Scalar { source, .. } = arg {
                     check_dom(source.value, rejected);
                 }
@@ -837,18 +837,18 @@ pub(super) fn audit_terminator_scalar_uses(
                 reject(runtime_index.operand.value, rejected);
             }
             for case in cases.iter() {
-                for (_, call) in &case.cleanup_calls {
+                for (_, call) in case.cleanup_calls.iter() {
                     audit_call_unsupported_scalars(call, resolved, rejected);
                     if let Some(sel) = call.target.selector() {
                         check_dom(sel, rejected);
                     }
-                    for arg in &call.arguments {
+                    for arg in call.arguments.iter() {
                         if let LegalizedScalarArgument::Scalar { source, .. } = arg {
                             check_dom(source.value, rejected);
                         }
                     }
                 }
-                for sb in &case.structural_bindings {
+                for sb in case.structural_bindings.iter() {
                     for seg in &sb.semantic.argument.path {
                         if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
                             reject(*index, rejected);
@@ -937,11 +937,13 @@ fn remap_call_scalars(call: &mut LegalizedScalarCall, map: &DenseIdMap<ValueId, 
     if let target_vocabulary::NativeCallTarget::Callable { callee, .. } = &mut call.target {
         remap_val(callee, map);
     }
-    for arg in &mut call.arguments {
-        if let LegalizedScalarArgument::Scalar { source, .. } = arg {
-            remap_val(&mut source.value, map);
+    mutate_arc_slice(&mut call.arguments, |arguments| {
+        for arg in arguments {
+            if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+                remap_val(&mut source.value, map);
+            }
         }
-    }
+    });
 }
 
 fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<ValueId, ValueId>) {
@@ -1363,9 +1365,11 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
         Terminator::StructuralCase { cases, .. } => {
             mutate_arc_slice(cases, |cases| {
                 for case in cases {
-                    for (_, call) in &mut case.cleanup_calls {
-                        remap_call_scalars(call, map);
-                    }
+                    mutate_arc_slice(&mut case.cleanup_calls, |cleanup_calls| {
+                        for (_, call) in cleanup_calls {
+                            remap_call_scalars(call, map);
+                        }
+                    });
                 }
             });
         }

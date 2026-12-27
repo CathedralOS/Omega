@@ -104,7 +104,7 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
     };
     let transport = |id, access, offset, source, destination| LegalizedScalarArgument::Structural {
         semantic: argument(id, access),
-        indices: vec![],
+        indices: std::sync::Arc::from([]),
         target: TargetStructuralArgument {
             derivation: target_vocabulary::StructuralArgumentDerivation::whole(access),
             opened_referent: None,
@@ -132,11 +132,11 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
         target: NativeCallTarget::Machine(machine()),
         result_placement: None,
         structural_result: None,
-        claim_transfers: vec![],
-        requirement_obligations: vec![],
-        crash_continuations: vec![],
-        descriptor_origins: vec![],
-        access_bindings: vec![],
+        claim_transfers: std::sync::Arc::from([]),
+        requirement_obligations: std::sync::Arc::from([]),
+        crash_continuations: std::sync::Arc::from([]),
+        descriptor_origins: std::sync::Arc::from([]),
+        access_bindings: std::sync::Arc::from([]),
     };
     let effect = EffectLink {
         input: 0,
@@ -180,10 +180,13 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
     instructions.push(membership(5100, vec![].into()));
     instructions.push(instruction(
         100,
-        LegalizedScalarInstructionKind::Call(call(vec![
-            call_argument(61, SharedBorrow, 0),
-            call_argument(55, Owned, 1),
-        ])),
+        LegalizedScalarInstructionKind::Call(call(
+            vec![
+                call_argument(61, SharedBorrow, 0),
+                call_argument(55, Owned, 1),
+            ]
+            .into(),
+        )),
     ));
     let geometry = NativeGeometry::new(&types, HOST()).unwrap();
     let dispatch = LegalizedScalarTerminator::StructuralCase {
@@ -220,14 +223,17 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
                     edge: edge(1),
                     action_ordinal: 0,
                 },
-                call(vec![
-                    call_argument(81, Owned, 0),
-                    call_argument(76, Owned, 1),
-                    transport(73, Owned, 1, stack, placement.clone()),
-                    transport(74, Owned, 0, placement.clone(), indirect.clone()),
-                    transport(75, Owned, 1, placement.clone(), indirect),
-                    call_argument(77, SharedBorrow, 0),
-                ]),
+                call(
+                    vec![
+                        call_argument(81, Owned, 0),
+                        call_argument(76, Owned, 1),
+                        transport(73, Owned, 1, stack, placement.clone()),
+                        transport(74, Owned, 0, placement.clone(), indirect.clone()),
+                        transport(75, Owned, 1, placement.clone(), indirect),
+                        call_argument(77, SharedBorrow, 0),
+                    ]
+                    .into(),
+                ),
             )]
             .into(),
         },
@@ -236,7 +242,7 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
     };
     let terminal_call = LegalizedScalarTerminator::InvokeNoNormal {
         psi_edge: edge(3),
-        call: call(vec![call_argument(88, SharedBorrow, 0)]),
+        call: call(vec![call_argument(88, SharedBorrow, 0)].into()),
         declared_result: operation_operands::values::AbstractFunctionResult::Unit,
         work: vec![].into(),
         effect,

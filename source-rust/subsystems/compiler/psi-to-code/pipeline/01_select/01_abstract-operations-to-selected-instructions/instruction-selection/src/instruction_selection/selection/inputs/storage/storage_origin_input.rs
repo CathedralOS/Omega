@@ -733,7 +733,7 @@ fn collect_calls(
                         } else {
                             calls.push((producer, place));
                             if !coordinate.path.is_empty() {
-                                for origin in &call.descriptor_origins {
+                                for origin in call.descriptor_origins.iter() {
                                     if let legalized_operations::LegalizedDescriptorOrigin::Argument {
                                         source,
                                         ..
