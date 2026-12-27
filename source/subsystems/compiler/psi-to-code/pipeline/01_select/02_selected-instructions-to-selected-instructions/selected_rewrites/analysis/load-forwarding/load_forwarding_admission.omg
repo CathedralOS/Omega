@@ -2828,9 +2828,9 @@ machine check_between_ranges_loop(
                 false -> {
                     let bs: u64 = blocks[br.block].insts_start as u64;
                     let bl: u64 = blocks[br.block].insts_len as u64;
-                    match br.start > br.end || br.end > bl || bs > insts.length || br.end > insts.length - bs {
-                        true -> LF_ERR_SOURCE_MISMATCH,
-                        false -> {
+                    match bs <= insts.length && br.start <= br.end && br.end <= bl && br.end <= insts.length - bs && bs <= 18446744073709551615u64 - br.start && bs <= 18446744073709551615u64 - br.end {
+                        false -> LF_ERR_SOURCE_MISMATCH,
+                        true -> {
                             let r_s: u64 = bs + br.start;
                             let r_e: u64 = bs + br.end;
                             match r_s > r_e || r_e > insts.length {

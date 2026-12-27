@@ -215,6 +215,17 @@ machine pure_x86_insn(
     }
 }
 
+machine sign_extend_u32_i64(
+    raw: u32
+) -> i64
+    reaches none
+{
+    transition raw >= 2147483648u32 {
+        false -> raw as i64,
+        true -> (raw as i64) - 4294967296i64
+    }
+}
+
 machine read_i32_le_i64(
     bytes: @[u8]
 ) -> i64
@@ -226,10 +237,7 @@ machine read_i32_le_i64(
     let b2: u32 = (bytes[2u64] as u32) << 16u32;
     let b3: u32 = (bytes[3u64] as u32) << 24u32;
     let raw: u32 = b0 | b1 | b2 | b3;
-    transition raw >= 2147483648u32 {
-        false -> raw as i64,
-        true -> (raw as i64) - 4294967296i64
-    }
+    sign_extend_u32_i64(raw)
 }
 
 machine read_i8_i64(
