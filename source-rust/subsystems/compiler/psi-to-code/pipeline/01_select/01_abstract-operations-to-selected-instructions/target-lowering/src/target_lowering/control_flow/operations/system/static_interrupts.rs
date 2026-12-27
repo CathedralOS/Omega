@@ -118,7 +118,7 @@ pub(crate) fn lower<'a>(
         boundary: *boundary,
         operation,
         token: token.clone(),
-        indices,
+        indices: indices.into(),
         result_home,
     });
     provenance.operations.push(*psi_operation);

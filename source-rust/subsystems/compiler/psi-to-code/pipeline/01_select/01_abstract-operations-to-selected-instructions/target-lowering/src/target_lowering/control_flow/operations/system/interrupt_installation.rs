@@ -74,19 +74,22 @@ pub(crate) fn lower(
     let result_home = super::primitive_storage::retain_result(*psi_operation, *result, site.live)?;
     let mut indices = Vec::with_capacity(scope.arguments().len());
     for argument in scope.arguments() {
-        indices.push(super::scalar_sources::projection_indices(
-            site.function,
-            site.types,
-            site.live,
-            argument,
-        )?);
+        indices.push(
+            super::scalar_sources::projection_indices(
+                site.function,
+                site.types,
+                site.live,
+                argument,
+            )?
+            .into(),
+        );
     }
     site.operations
         .push(TargetUnitOperation::InstallStaticInterrupt {
             psi_operation: *psi_operation,
             boundary: *boundary,
-            arguments: scope.arguments().to_vec(),
-            indices,
+            arguments: std::sync::Arc::from(scope.arguments()),
+            indices: indices.into(),
             calls,
             result_home,
         });

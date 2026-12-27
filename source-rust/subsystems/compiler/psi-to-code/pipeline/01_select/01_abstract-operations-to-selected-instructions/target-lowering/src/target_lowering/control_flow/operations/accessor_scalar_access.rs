@@ -167,7 +167,7 @@ pub(crate) fn lower<'a>(
         psi_operation: *psi_operation,
         boundary: *boundary,
         realization,
-        indices,
+        indices: indices.into(),
         location: argument.clone(),
         transfer,
         result_home,

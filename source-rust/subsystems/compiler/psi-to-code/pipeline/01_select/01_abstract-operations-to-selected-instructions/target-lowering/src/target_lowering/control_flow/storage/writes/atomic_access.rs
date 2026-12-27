@@ -219,11 +219,11 @@ pub(crate) fn lower<'a>(
             access: root_access,
             path: location.path.clone(),
         },
-        indices,
+        indices: indices.into(),
         scalar_type: integer,
         field_byte_offset,
         event: access,
-        operands,
+        operands: operands.into(),
         result_home,
         outcome_home,
     });

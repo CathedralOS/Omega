@@ -112,7 +112,7 @@ pub(crate) fn project<'a>(
                 ));
             }
             let mut indices = Vec::with_capacity(selectors.len());
-            for selector in selectors {
+            for selector in selectors.iter() {
                 indices.push(retained_operands(facts, machine, operation, selector)?.into());
             }
             let call = |position: usize| {
@@ -177,7 +177,7 @@ pub(crate) fn project<'a>(
             let calls = std::sync::Arc::new([call(0)?, call(1)?]);
             Kind::InstallStaticInterrupt {
                 boundary: *boundary,
-                arguments: std::sync::Arc::from(arguments.as_slice()),
+                arguments: std::sync::Arc::clone(arguments),
                 indices: indices.into(),
                 calls,
             }
@@ -339,7 +339,7 @@ pub(crate) fn project<'a>(
         },
         Operation::ReleaseReference { source, path, .. } => Kind::ReleaseReference {
             source: *source,
-            path: std::sync::Arc::from(path.as_slice()),
+            path: std::sync::Arc::clone(path),
         },
         Operation::EstablishZeroedStructural { result_home, .. } => {
             Kind::EstablishZeroedStructural {
@@ -429,7 +429,7 @@ pub(crate) fn project<'a>(
             ..
         } => Kind::EstablishStructuralArray {
             result: result(result_home)?,
-            elements: std::sync::Arc::from(elements.as_slice()),
+            elements: std::sync::Arc::clone(elements),
             shape: result_home.layout.shape(),
         },
         Operation::EstablishActivationClaim {
@@ -547,7 +547,7 @@ pub(crate) fn project<'a>(
             ..
         } => Kind::EstablishRecord {
             result: result(result_home)?,
-            fields: std::sync::Arc::from(fields.as_slice()),
+            fields: std::sync::Arc::clone(fields),
             instantiated: instantiated.clone(),
             shape: result_home.layout.shape(),
         },
@@ -558,7 +558,7 @@ pub(crate) fn project<'a>(
             ..
         } => Kind::EstablishScalarArray {
             result: result(result_home)?,
-            elements: std::sync::Arc::from(elements.as_slice()),
+            elements: std::sync::Arc::clone(elements),
             storage: *storage,
         },
         Operation::EstablishCase {
@@ -569,7 +569,7 @@ pub(crate) fn project<'a>(
         } => Kind::EstablishCase {
             result: result(result_home)?,
             result_case: *result_case,
-            fields: std::sync::Arc::from(fields.as_slice()),
+            fields: std::sync::Arc::clone(fields),
             layout: sum(result_home)?,
         },
         Operation::EstablishPrimitiveLocal {
@@ -682,7 +682,7 @@ pub(crate) fn project<'a>(
         } => Kind::ObserveStorageLocation {
             query: *query,
             source: *source,
-            path: std::sync::Arc::from(path.as_slice()),
+            path: std::sync::Arc::clone(path),
             indices: indices(selectors)?,
         },
         Operation::IeeeFloatClassify {
@@ -724,7 +724,7 @@ pub(crate) fn project<'a>(
             ..
         } => match realization {
             target_operations::BoundaryRealization::HostedWriteByteI32(_) => {
-                let [argument] = runtime_scalar_arguments.as_slice() else {
+                let [argument] = runtime_scalar_arguments.as_ref() else {
                     return Err(Error::custody());
                 };
                 Kind::HostedWriteByteI32 {
@@ -743,7 +743,7 @@ pub(crate) fn project<'a>(
                 }
             }
             target_operations::BoundaryRealization::AlphaConsoleWriteByte => {
-                let [argument] = runtime_scalar_arguments.as_slice() else {
+                let [argument] = runtime_scalar_arguments.as_ref() else {
                     return Err(Error::custody());
                 };
                 Kind::AlphaConsoleWriteByte {
@@ -777,7 +777,7 @@ pub(crate) fn project<'a>(
         } => Kind::EstablishByteSequenceLiteral {
             destination: *place,
             structural_type: structural_type.clone(),
-            bytes: std::sync::Arc::from(bytes.as_slice()),
+            bytes: std::sync::Arc::clone(bytes),
         },
         Operation::StructuralByteSequenceFieldByteStore {
             destination,
@@ -847,7 +847,7 @@ pub(crate) fn project<'a>(
             obligation,
             ..
         } => Kind::ElementViewWrite {
-            path: std::sync::Arc::from(path.as_slice()),
+            path: std::sync::Arc::clone(path),
             destination: destination.clone(),
             indices: indices(selectors)?,
             index: index.source_value(),
@@ -887,7 +887,7 @@ fn argument_indices<'facts, const COUNT: usize>(
     machine: MachineId,
     facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     operation: OperationId,
-    selectors: &[Vec<target_operations::TargetStructuralRuntimeIndex>; COUNT],
+    selectors: &[std::sync::Arc<[target_operations::TargetStructuralRuntimeIndex]>; COUNT],
 ) -> Result<[std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]>; COUNT], Error> {
     let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let mut indices = std::array::from_fn(|_| std::sync::Arc::from([]));
@@ -1293,7 +1293,7 @@ mod tests {
             kind: Operation::AtomicAccess {
                 psi_operation: operation,
                 location: location.clone(),
-                indices: Vec::new(),
+                indices: Vec::new().into(),
                 scalar_type: storage,
                 field_byte_offset: 0,
                 event,
@@ -1304,7 +1304,8 @@ mod tests {
                         source_value: ValueId::new(1).unwrap(),
                         value: true,
                     },
-                ],
+                ]
+                .into(),
                 result_home: None,
                 outcome_home: None,
             },
@@ -1505,7 +1506,7 @@ mod tests {
                         )
                     })
                     .collect(),
-                indices: vec![Vec::new(); arg_count as usize],
+                indices: vec![std::sync::Arc::from([]); arg_count as usize].into(),
                 calls: [
                     TargetInstallationCall {
                         role: InstallationCallRole::Validate,

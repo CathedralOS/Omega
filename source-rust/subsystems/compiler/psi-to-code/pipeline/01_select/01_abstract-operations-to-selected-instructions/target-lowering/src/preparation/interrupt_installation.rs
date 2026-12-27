@@ -37,7 +37,7 @@ pub(crate) fn validate_target(
                     psi_operation: operation, boundary: declared, arguments: scalars,
                     structural_arguments, ..
                 } if operation == psi_operation && declared == boundary && scalars.is_empty()
-                    && structural_arguments.as_slice() == arguments)
+                    && structural_arguments.as_slice() == arguments.as_ref())
             })
         {
             return Err(fail(

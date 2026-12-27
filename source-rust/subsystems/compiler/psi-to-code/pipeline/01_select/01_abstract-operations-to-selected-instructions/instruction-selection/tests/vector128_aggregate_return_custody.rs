@@ -189,7 +189,7 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
                 psi_operation: op(1),
                 result_home: result_home.clone(),
                 instantiated: Default::default(),
-                fields: field_inits,
+                fields: field_inits.into(),
             }],
             TargetControlTerminator::ReturnStructural {
                 psi_edge: edge(1),

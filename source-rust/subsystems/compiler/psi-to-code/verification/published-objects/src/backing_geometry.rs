@@ -1565,7 +1565,7 @@ pub(crate) fn record_selected_formation_calls(
                 .parameters
                 .iter()
                 .zip(scalars)
-                .zip(targeted_scalars)
+                .zip(targeted_scalars.iter())
             {
                 if targeted.source_value() != *actual
                     || targeted.scalar_type() != formal.scalar_type

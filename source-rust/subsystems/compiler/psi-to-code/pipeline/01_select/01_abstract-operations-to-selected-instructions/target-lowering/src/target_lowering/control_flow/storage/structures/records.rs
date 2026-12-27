@@ -409,7 +409,7 @@ pub(crate) fn establish<'a>(
         TargetUnitOperation::EstablishStructuralArray {
             psi_operation: *psi_operation,
             result_home,
-            elements: elements.clone(),
+            elements: std::sync::Arc::from(elements.as_slice()),
         }
     } else {
         match result_case {
@@ -417,13 +417,13 @@ pub(crate) fn establish<'a>(
                 psi_operation: *psi_operation,
                 result_home,
                 result_case,
-                fields: fields.to_vec(),
+                fields: std::sync::Arc::from(fields),
             },
             None => TargetUnitOperation::EstablishRecord {
                 psi_operation: *psi_operation,
                 result_home,
                 instantiated: instantiated.cloned().unwrap_or_default(),
-                fields: fields.to_vec(),
+                fields: std::sync::Arc::from(fields),
             },
         }
     });

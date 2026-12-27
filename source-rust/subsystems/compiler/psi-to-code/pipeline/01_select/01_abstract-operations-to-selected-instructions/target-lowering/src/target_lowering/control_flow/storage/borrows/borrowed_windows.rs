@@ -280,12 +280,12 @@ pub(crate) fn store_field(
         streaming: *streaming,
         psi_operation: *psi_operation,
         destination: destination.clone(),
-        path: path.clone(),
+        path: std::sync::Arc::from(path.as_slice()),
         field: *field,
         value: value.place,
         value_type,
         byte_offset,
-        indices,
+        indices: indices.into(),
     });
     provenance.operations.push(*psi_operation);
     Ok(())

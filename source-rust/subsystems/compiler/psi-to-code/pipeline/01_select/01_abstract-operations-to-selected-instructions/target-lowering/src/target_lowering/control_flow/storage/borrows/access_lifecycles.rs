@@ -111,7 +111,7 @@ pub(crate) fn lower<'a>(
     operations.push(TargetUnitOperation::AccessLifecycle {
         psi_operation: *psi_operation,
         boundary: *boundary,
-        indices,
+        indices: indices.into(),
         operands,
         result_home,
     });

@@ -111,7 +111,7 @@ impl<'a> TargetInterruptAuthorization<'a> {
                     ));
                 };
                 if scope.boundary() != *boundary
-                    || scope.arguments() != arguments.as_slice()
+                    || scope.arguments() != arguments.as_ref()
                     || calls[0].role != InstallationCallRole::Validate
                     || calls[0].callee != scope.validator()
                     || calls[1].role != InstallationCallRole::Work

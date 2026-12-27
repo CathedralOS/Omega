@@ -409,14 +409,14 @@ fn membership_behind_pointer(scalar_type: ScalarType) -> String {
         psi_operation: op(1),
         result,
         source: place(1),
-        path: vec![StructuralPathSegment::Referent],
+        path: vec![StructuralPathSegment::Referent].into(),
         tag_byte_offset: 0,
         tag_byte_size: 4,
         discriminant: calling_conventions::SumDiscriminantEncoding::Tagged,
         case: case_id(1),
         case_tag: 0,
-        indices: Vec::new(),
-        pointer_slots: carried_slots(&geometry),
+        indices: Vec::new().into(),
+        pointer_slots: carried_slots(&geometry).into(),
     };
     let target = target_plan(&plan, vec![block(1, vec![membership], return_unit(1))]);
     select("membership-behind-pointer", &plan, target)
@@ -525,7 +525,7 @@ fn establish(names: TerminalIdentityTableBuilder, sum: StructuralTypeDeclaration
         psi_operation: operation,
         result_home: result_home.clone(),
         result_case: case_id(1),
-        fields,
+        fields: fields.into(),
     });
     let terminator = TargetControlTerminator::StructuralCase {
         psi_block: block_id(1),

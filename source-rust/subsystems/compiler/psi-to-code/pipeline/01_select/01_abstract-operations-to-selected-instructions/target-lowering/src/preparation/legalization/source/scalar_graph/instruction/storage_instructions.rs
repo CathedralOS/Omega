@@ -43,7 +43,7 @@ pub(crate) fn project_structural_case_membership<'facts>(
     }
     Ok(LegalizedScalarInstructionKind::StructuralCaseMembership {
         source: *source,
-        path: std::sync::Arc::from(path.as_slice()),
+        path: std::sync::Arc::clone(path),
         case: *case,
         case_tag: *case_tag,
         tag_byte_offset: *tag_byte_offset,
@@ -56,7 +56,7 @@ pub(crate) fn project_structural_case_membership<'facts>(
             indices,
         )?
         .into(),
-        pointer_slots: std::sync::Arc::from(pointer_slots.as_slice()),
+        pointer_slots: std::sync::Arc::clone(pointer_slots),
     })
 }
 
@@ -129,7 +129,7 @@ pub(crate) fn project_structural_field_store<'facts>(
     Ok(LegalizedScalarInstructionKind::StoreStructuralField {
         streaming: *streaming,
         destination: destination.clone(),
-        path: std::sync::Arc::from(path.as_slice()),
+        path: std::sync::Arc::clone(path),
         field: *field,
         value: *value,
         byte_offset: *byte_offset,
@@ -293,7 +293,7 @@ pub(crate) fn project_primitive_scalar_read<'facts>(
     Ok(LegalizedScalarInstructionKind::PrimitiveScalarRead {
         storage_scalar: *storage_scalar,
         source: *source,
-        path: std::sync::Arc::from(path.as_slice()),
+        path: std::sync::Arc::clone(path),
         indices: crate::preparation::legalization::runtime_indices::retained_operands(
             facts,
             machine,
@@ -325,7 +325,7 @@ pub(crate) fn project_write_only_primitive_store<'facts>(
     };
     Ok(LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore {
         destination: destination.clone(),
-        path: std::sync::Arc::from(path.as_slice()),
+        path: std::sync::Arc::clone(path),
         value: abstract_operations::AbstractResult {
             value: source.source_value(),
             scalar_type: source.scalar_type(),
@@ -365,7 +365,7 @@ pub(crate) fn project_structural_scalar_field_store<'facts>(
     };
     Ok(LegalizedScalarInstructionKind::StructuralScalarFieldStore {
         destination: destination.clone(),
-        path: std::sync::Arc::from(path.as_slice()),
+        path: std::sync::Arc::clone(path),
         field: *field,
         storage_scalar: *storage_scalar,
         value: abstract_operations::AbstractResult {

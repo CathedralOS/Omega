@@ -35,7 +35,7 @@ pub(crate) fn project_call<'facts>(
         .iter()
         .map(LegalizedScalarArgument::from)
         .collect::<Vec<_>>();
-    for argument in arguments {
+    for argument in arguments.iter() {
         lowered.push(LegalizedScalarArgument::Structural {
             indices: crate::preparation::legalization::runtime_indices::retained_operands(
                 facts,
@@ -90,16 +90,16 @@ pub(crate) fn project_call<'facts>(
     Ok(LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
         suspension_crossing: *suspension_crossing,
         descriptor_origins,
-        access_bindings: access_bindings.clone(),
+        access_bindings: access_bindings.to_vec(),
         target: *target,
         arguments: lowered,
         structural_result,
         result_placement: call_plan.result.clone(),
         call_plan: call_plan.clone(),
         source: origin.clone(),
-        claim_transfers: claim_transfers.clone(),
-        requirement_obligations: requirement_obligations.clone(),
-        crash_continuations: crash_continuations.clone(),
+        claim_transfers: claim_transfers.to_vec(),
+        requirement_obligations: requirement_obligations.to_vec(),
+        crash_continuations: crash_continuations.to_vec(),
     }))
 }
 
@@ -138,7 +138,7 @@ pub(crate) fn project_normalized_foreign_call<'facts>(
             boundary: *boundary,
             provider_execution: *provider_execution,
             binding: binding.clone(),
-            scalar_arguments: scalar_arguments.clone(),
+            scalar_arguments: scalar_arguments.to_vec(),
             structural_indices: structural_arguments
                 .iter()
                 .map(|argument| {
@@ -150,7 +150,7 @@ pub(crate) fn project_normalized_foreign_call<'facts>(
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?,
-            structural_arguments: structural_arguments.clone(),
+            structural_arguments: structural_arguments.to_vec(),
             result: result.clone(),
             callbacks,
             descriptor_input: *descriptor_input,

@@ -171,8 +171,8 @@ pub(crate) fn lower_boundary_call(
                     boundary: *boundary,
                     provider_execution,
                     binding: foreign.clone(),
-                    scalar_arguments,
-                    structural_arguments,
+                    scalar_arguments: scalar_arguments.into(),
+                    structural_arguments: structural_arguments.into(),
                     result: target_result,
                     descriptor_input,
                 });
@@ -537,12 +537,12 @@ pub(crate) fn lower_boundary_call(
                 result: target_result,
                 execution: binding.execution,
                 realization,
-                scalar_arguments,
-                runtime_scalar_arguments,
-                arguments: structural_arguments.clone(),
-                byte_sequence_arguments,
-                completion_claim_sources: completion_claim_sources.clone(),
-                completion_receipts: completion_receipts.clone(),
+                scalar_arguments: scalar_arguments.into(),
+                runtime_scalar_arguments: runtime_scalar_arguments.into(),
+                arguments: std::sync::Arc::from(structural_arguments.as_slice()),
+                byte_sequence_arguments: byte_sequence_arguments.into(),
+                completion_claim_sources: std::sync::Arc::from(completion_claim_sources.as_slice()),
+                completion_receipts: std::sync::Arc::from(completion_receipts.as_slice()),
             });
             provenance.operations.push(*psi_operation);
         }
