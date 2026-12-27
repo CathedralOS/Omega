@@ -374,6 +374,114 @@ impl Clone for BlockEntry {
     }
 }
 
+struct LookupScratch {
+    fixed_definition_bits: BitSetBuilder,
+    implicit_use_mask: RegisterMask,
+    upward_unit_uses_mask: RegisterMask,
+    unit_kills_mask: RegisterMask,
+    fixed_views_mask: RegisterMask,
+    implicit_use_units: Vec<RegisterUnitId>,
+    upward_unit_uses: Vec<RegisterUnitId>,
+    unit_kills: Vec<RegisterUnitId>,
+    fixed_views: Vec<register_model::RegisterViewId>,
+    referenced_register_bits: BitSetBuilder,
+    upward_virtual_uses_bits: BitSetBuilder,
+    virtual_kills_bits: BitSetBuilder,
+    has_constraint_operands: bool,
+}
+
+impl LookupScratch {
+    fn new() -> Self {
+        Self {
+            fixed_definition_bits: BitSetBuilder::default(),
+            implicit_use_mask: RegisterMask::EMPTY,
+            upward_unit_uses_mask: RegisterMask::EMPTY,
+            unit_kills_mask: RegisterMask::EMPTY,
+            fixed_views_mask: RegisterMask::EMPTY,
+            implicit_use_units: Vec::new(),
+            upward_unit_uses: Vec::new(),
+            unit_kills: Vec::new(),
+            fixed_views: Vec::new(),
+            referenced_register_bits: BitSetBuilder::default(),
+            upward_virtual_uses_bits: BitSetBuilder::default(),
+            virtual_kills_bits: BitSetBuilder::default(),
+            has_constraint_operands: false,
+        }
+    }
+
+    fn record(&mut self, instruction: &SelectedInstruction) {
+        for &unit in &instruction.implicit_uses {
+            if (unit.0 as usize) < RegisterMask::CAPACITY {
+                let index = usize::from(unit.0);
+                self.implicit_use_mask.set(index);
+                if !self.unit_kills_mask.contains(index) {
+                    self.upward_unit_uses_mask.set(index);
+                }
+            } else {
+                self.implicit_use_units.push(unit);
+                if !self.unit_kills.contains(&unit) && !self.upward_unit_uses.contains(&unit) {
+                    self.upward_unit_uses.push(unit);
+                }
+            }
+        }
+        for &unit in instruction
+            .implicit_defs
+            .iter()
+            .chain(&instruction.clobbers)
+        {
+            if (unit.0 as usize) < RegisterMask::CAPACITY {
+                self.unit_kills_mask.set(usize::from(unit.0));
+            } else if !self.unit_kills.contains(&unit) {
+                self.unit_kills.push(unit);
+            }
+        }
+        for operand in &instruction.operands {
+            if matches!(operand.access, Use | UseDef)
+                && !self
+                    .virtual_kills_bits
+                    .test_register(operand.virtual_register)
+            {
+                self.upward_virtual_uses_bits
+                    .set_register(operand.virtual_register);
+            }
+            if operand.access == UseDef || operand.early_clobber || operand.tied_to.is_some() {
+                self.has_constraint_operands = true;
+            }
+            self.referenced_register_bits
+                .set_register(operand.virtual_register);
+            if let Some(view) = operand.fixed_view {
+                if (view.0 as usize) < RegisterMask::CAPACITY {
+                    self.fixed_views_mask.set(usize::from(view.0));
+                } else {
+                    self.fixed_views.push(view);
+                }
+                if operand.access != Use {
+                    self.fixed_definition_bits
+                        .set_register(operand.virtual_register);
+                }
+            }
+        }
+        for operand in &instruction.operands {
+            if matches!(
+                operand.access,
+                register_model::RegisterOperandAccess::Def | UseDef
+            ) {
+                self.virtual_kills_bits
+                    .set_register(operand.virtual_register);
+            }
+        }
+    }
+}
+
+fn dedup_sorted_after_prefix<T: Ord>(items: &mut Vec<T>, prefix_len: usize) {
+    if items.len() > prefix_len && !items.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !items.is_sorted() {
+            items.sort_unstable();
+        }
+        items.dedup();
+    }
+}
+
 impl BlockEntry {
     fn new(block: SelectedBlock) -> Arc<Self> {
         Arc::new(Self {
@@ -385,23 +493,11 @@ impl BlockEntry {
 
     fn lookup(&self) -> &BlockLookup {
         self.lookup.get_or_init(|| {
-            let mut fixed_definition_bits = BitSetBuilder::default();
+            let mut scratch = LookupScratch::new();
             let mut materialize_definition_bits = BitSetBuilder::default();
-            let mut implicit_use_mask = RegisterMask::EMPTY;
-            let mut upward_unit_uses_mask = RegisterMask::EMPTY;
-            let mut unit_kills_mask = RegisterMask::EMPTY;
-            let mut fixed_views_mask = RegisterMask::EMPTY;
-            let mut implicit_use_units = Vec::new();
-            let mut upward_unit_uses = Vec::new();
-            let mut unit_kills = Vec::new();
             let mut unit_writer_indices = Vec::new();
-            let mut fixed_views = Vec::new();
             let mut instruction_bits = BitSetBuilder::default();
             let mut instruction_ids = Vec::with_capacity(self.block.instructions.len());
-            let mut referenced_register_bits = BitSetBuilder::default();
-            let mut upward_virtual_uses_bits = BitSetBuilder::default();
-            let mut virtual_kills_bits = BitSetBuilder::default();
-            let mut has_constraint_operands = false;
             let mut copy_affinities = Vec::new();
             let mut has_malformed_copy = false;
             let terminator = crate::terminator_instruction(&self.block.terminator);
@@ -413,35 +509,20 @@ impl BlockEntry {
                     operand_count.and_then(|total| total.checked_add(instruction.operands.len()));
                 instruction_bits.set(instruction.id.0);
                 instruction_ids.push(instruction.id.0);
-                for &unit in &instruction.implicit_uses {
-                    if (unit.0 as usize) < RegisterMask::CAPACITY {
-                        let index = usize::from(unit.0);
-                        implicit_use_mask.set(index);
-                        if !unit_kills_mask.contains(index) {
-                            upward_unit_uses_mask.set(index);
-                        }
-                    } else {
-                        implicit_use_units.push(unit);
-                        if !unit_kills.contains(&unit) && !upward_unit_uses.contains(&unit) {
-                            upward_unit_uses.push(unit);
-                        }
-                    }
-                }
-                for &unit in instruction
-                    .implicit_defs
-                    .iter()
-                    .chain(&instruction.clobbers)
-                {
-                    if (unit.0 as usize) < RegisterMask::CAPACITY {
-                        unit_kills_mask.set(usize::from(unit.0));
-                    } else if !unit_kills.contains(&unit) {
-                        unit_kills.push(unit);
-                    }
-                }
                 if !instruction.clobbers.is_empty() || !instruction.implicit_defs.is_empty() {
                     unit_writer_indices.push(index);
                 }
                 // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for copy-affinity forms.
+                let mut push_affinity = |source: VirtualRegisterId, dest: VirtualRegisterId| {
+                    if source != dest {
+                        copy_affinities.push(CopyAffinity {
+                            block: self.block.id,
+                            instruction: instruction.id,
+                            source,
+                            destination: dest,
+                        });
+                    }
+                };
                 #[allow(clippy::wildcard_enum_match_arm)]
                 match instruction.kind {
                     crate::SelectedInstructionKind::CopyI64
@@ -452,14 +533,7 @@ impl BlockEntry {
                     | crate::SelectedInstructionKind::PackedCopy512Reg
                     | crate::SelectedInstructionKind::PackedCopy256Reg => {
                         if let [source, destination] = instruction.operands.as_slice() {
-                            if source.virtual_register != destination.virtual_register {
-                                copy_affinities.push(CopyAffinity {
-                                    block: self.block.id,
-                                    instruction: instruction.id,
-                                    source: source.virtual_register,
-                                    destination: destination.virtual_register,
-                                });
-                            }
+                            push_affinity(source.virtual_register, destination.virtual_register);
                         } else {
                             has_malformed_copy = true;
                         }
@@ -486,29 +560,15 @@ impl BlockEntry {
                     | crate::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
                     | crate::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
                     | crate::SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg => {
-                        if let [_, _, source, destination] = instruction.operands.as_slice()
-                            && source.virtual_register != destination.virtual_register
-                        {
-                            copy_affinities.push(CopyAffinity {
-                                block: self.block.id,
-                                instruction: instruction.id,
-                                source: source.virtual_register,
-                                destination: destination.virtual_register,
-                            });
+                        if let [_, _, source, destination] = instruction.operands.as_slice() {
+                            push_affinity(source.virtual_register, destination.virtual_register);
                         }
                     }
                     crate::SelectedInstructionKind::PackedFmaF32x8Reg
                     | crate::SelectedInstructionKind::PackedBitSelectF32x4Reg
                     | crate::SelectedInstructionKind::PackedBitSelectI16x8Reg => {
-                        if let [source, _, _, destination] = instruction.operands.as_slice()
-                            && source.virtual_register != destination.virtual_register
-                        {
-                            copy_affinities.push(CopyAffinity {
-                                block: self.block.id,
-                                instruction: instruction.id,
-                                source: source.virtual_register,
-                                destination: destination.virtual_register,
-                            });
+                        if let [source, _, _, destination] = instruction.operands.as_slice() {
+                            push_affinity(source.virtual_register, destination.virtual_register);
                         }
                     }
                     _ => {}
@@ -519,89 +579,9 @@ impl BlockEntry {
                 {
                     materialize_definition_bits.set_register(operand.virtual_register);
                 }
-                for operand in &instruction.operands {
-                    if matches!(operand.access, Use | UseDef)
-                        && !virtual_kills_bits.test_register(operand.virtual_register)
-                    {
-                        upward_virtual_uses_bits.set_register(operand.virtual_register);
-                    }
-                    if operand.access == UseDef
-                        || operand.early_clobber
-                        || operand.tied_to.is_some()
-                    {
-                        has_constraint_operands = true;
-                    }
-                    referenced_register_bits.set_register(operand.virtual_register);
-                    if let Some(view) = operand.fixed_view {
-                        if (view.0 as usize) < RegisterMask::CAPACITY {
-                            fixed_views_mask.set(usize::from(view.0));
-                        } else {
-                            fixed_views.push(view);
-                        }
-                        if operand.access != Use {
-                            fixed_definition_bits.set_register(operand.virtual_register);
-                        }
-                    }
-                }
-                for operand in &instruction.operands {
-                    if matches!(
-                        operand.access,
-                        register_model::RegisterOperandAccess::Def | UseDef
-                    ) {
-                        virtual_kills_bits.set_register(operand.virtual_register);
-                    }
-                }
+                scratch.record(instruction);
             }
-            for &unit in &terminator.implicit_uses {
-                if (unit.0 as usize) < RegisterMask::CAPACITY {
-                    let index = usize::from(unit.0);
-                    implicit_use_mask.set(index);
-                    if !unit_kills_mask.contains(index) {
-                        upward_unit_uses_mask.set(index);
-                    }
-                } else {
-                    implicit_use_units.push(unit);
-                    if !unit_kills.contains(&unit) && !upward_unit_uses.contains(&unit) {
-                        upward_unit_uses.push(unit);
-                    }
-                }
-            }
-            for &unit in terminator.implicit_defs.iter().chain(&terminator.clobbers) {
-                if (unit.0 as usize) < RegisterMask::CAPACITY {
-                    unit_kills_mask.set(usize::from(unit.0));
-                } else if !unit_kills.contains(&unit) {
-                    unit_kills.push(unit);
-                }
-            }
-            for operand in &terminator.operands {
-                if matches!(operand.access, Use | UseDef)
-                    && !virtual_kills_bits.test_register(operand.virtual_register)
-                {
-                    upward_virtual_uses_bits.set_register(operand.virtual_register);
-                }
-                if operand.access == UseDef || operand.early_clobber || operand.tied_to.is_some() {
-                    has_constraint_operands = true;
-                }
-                referenced_register_bits.set_register(operand.virtual_register);
-                if let Some(view) = operand.fixed_view {
-                    if (view.0 as usize) < RegisterMask::CAPACITY {
-                        fixed_views_mask.set(usize::from(view.0));
-                    } else {
-                        fixed_views.push(view);
-                    }
-                    if operand.access != Use {
-                        fixed_definition_bits.set_register(operand.virtual_register);
-                    }
-                }
-            }
-            for operand in &terminator.operands {
-                if matches!(
-                    operand.access,
-                    register_model::RegisterOperandAccess::Def | UseDef
-                ) {
-                    virtual_kills_bits.set_register(operand.virtual_register);
-                }
-            }
+            scratch.record(terminator);
             let mut transport_count = Some(0usize);
             for successor in crate::terminator_successors(&self.block.terminator) {
                 let edge_transports = successor
@@ -619,112 +599,66 @@ impl BlockEntry {
                 transport_count = transport_count
                     .zip(edge_transports)
                     .and_then(|(total, edge)| total.checked_add(edge));
-                for binding in &successor.bindings {
-                    if let crate::SelectedValueTransport::Registers {
-                        argument,
-                        parameter,
-                    } = binding.transport
-                    {
-                        referenced_register_bits.set_register(argument);
-                        referenced_register_bits.set_register(parameter);
-                    }
-                }
-                for binding in &successor.structural_bindings {
-                    match binding.transport {
-                        crate::SelectedStructuralTransport::WholeValue { argument, .. } => {
-                            referenced_register_bits.set_register(argument);
-                        }
-                        ScalarReference {
-                            base: crate::SelectedAddressBase::Register(argument),
-                            ..
-                        }
-                        | crate::SelectedStructuralTransport::Address {
-                            base: crate::SelectedAddressBase::Register(argument),
-                            ..
-                        } => {
-                            referenced_register_bits.set_register(argument);
-                        }
-                        crate::SelectedStructuralTransport::Unused
-                        | crate::SelectedStructuralTransport::ScalarReference { .. }
-                        | crate::SelectedStructuralTransport::Address { .. } => {}
-                    }
-                }
-                if let Some(case) = &successor.structural_case {
-                    if let crate::SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source
-                    {
-                        referenced_register_bits.set_register(pointer);
-                    }
-                    for payload in &case.payloads {
-                        match payload.transport {
-                            crate::SelectedCasePayloadTransport::Registers {
-                                argument,
-                                parameter,
-                            } => {
-                                referenced_register_bits.set_register(argument);
-                                referenced_register_bits.set_register(parameter);
-                            }
-                            crate::SelectedCasePayloadTransport::Unmaterialized { parameter } => {
-                                referenced_register_bits.set_register(parameter);
-                            }
-                            crate::SelectedCasePayloadTransport::Unused => {}
-                        }
-                    }
-                }
+                crate::analysis::compaction::successor_registers(successor, |_, register| {
+                    scratch.referenced_register_bits.set_register(register);
+                });
             }
-            let has_high_units = !implicit_use_units.is_empty()
-                || !upward_unit_uses.is_empty()
-                || !unit_kills.is_empty();
-            let has_high_views = !fixed_views.is_empty();
+            let has_high_units = !scratch.implicit_use_units.is_empty()
+                || !scratch.upward_unit_uses.is_empty()
+                || !scratch.unit_kills.is_empty();
+            let has_high_views = !scratch.fixed_views.is_empty();
             if copy_affinities.len() > 1 && !copy_affinities.is_sorted() {
                 copy_affinities.sort_unstable();
             }
-            implicit_use_units.extend(implicit_use_mask.iter_ones().map(RegisterUnitId));
-            if implicit_use_units.len() > implicit_use_mask.count_ones() as usize
-                && !implicit_use_units.windows(2).all(|pair| pair[0] < pair[1])
-            {
-                if !implicit_use_units.is_sorted() {
-                    implicit_use_units.sort_unstable();
-                }
-                implicit_use_units.dedup();
-            }
-            upward_unit_uses.extend(upward_unit_uses_mask.iter_ones().map(RegisterUnitId));
-            unit_kills.extend(unit_kills_mask.iter_ones().map(RegisterUnitId));
-            fixed_views.extend(
-                fixed_views_mask
+            scratch
+                .implicit_use_units
+                .extend(scratch.implicit_use_mask.iter_ones().map(RegisterUnitId));
+            dedup_sorted_after_prefix(
+                &mut scratch.implicit_use_units,
+                scratch.implicit_use_mask.count_ones() as usize,
+            );
+            scratch.upward_unit_uses.extend(
+                scratch
+                    .upward_unit_uses_mask
+                    .iter_ones()
+                    .map(RegisterUnitId),
+            );
+            scratch
+                .unit_kills
+                .extend(scratch.unit_kills_mask.iter_ones().map(RegisterUnitId));
+            scratch.fixed_views.extend(
+                scratch
+                    .fixed_views_mask
                     .iter_ones()
                     .map(register_model::RegisterViewId),
             );
-            if fixed_views.len() > fixed_views_mask.count_ones() as usize
-                && !fixed_views.windows(2).all(|pair| pair[0] < pair[1])
-            {
-                if !fixed_views.is_sorted() {
-                    fixed_views.sort_unstable();
-                }
-                fixed_views.dedup();
-            }
+            dedup_sorted_after_prefix(
+                &mut scratch.fixed_views,
+                scratch.fixed_views_mask.count_ones() as usize,
+            );
             BlockLookup {
-                fixed_definition_bits: fixed_definition_bits.finish(),
+                fixed_definition_bits: scratch.fixed_definition_bits.finish(),
                 materialize_definition_bits: materialize_definition_bits.finish(),
                 maximum_instruction: maximum,
                 operand_count,
                 transport_count,
-                implicit_use_mask,
-                upward_unit_uses_mask,
-                unit_kills_mask,
-                fixed_views_mask,
+                implicit_use_mask: scratch.implicit_use_mask,
+                upward_unit_uses_mask: scratch.upward_unit_uses_mask,
+                unit_kills_mask: scratch.unit_kills_mask,
+                fixed_views_mask: scratch.fixed_views_mask,
                 has_high_units,
                 has_high_views,
-                implicit_use_units,
-                upward_unit_uses,
-                unit_kills,
+                implicit_use_units: scratch.implicit_use_units,
+                upward_unit_uses: scratch.upward_unit_uses,
+                unit_kills: scratch.unit_kills,
                 unit_writer_indices,
-                fixed_views,
+                fixed_views: scratch.fixed_views,
                 instruction_bits: instruction_bits.finish(),
                 instruction_ids,
-                referenced_register_bits: referenced_register_bits.finish(),
-                upward_virtual_uses_bits: upward_virtual_uses_bits.finish(),
-                virtual_kills_bits: virtual_kills_bits.finish(),
-                has_constraint_operands,
+                referenced_register_bits: scratch.referenced_register_bits.finish(),
+                upward_virtual_uses_bits: scratch.upward_virtual_uses_bits.finish(),
+                virtual_kills_bits: scratch.virtual_kills_bits.finish(),
+                has_constraint_operands: scratch.has_constraint_operands,
                 register_instruction_spans: OnceLock::new(),
                 copy_affinities,
                 has_malformed_copy,
@@ -737,6 +671,11 @@ impl BlockEntry {
             let mut slot_summary = BlockSlotSummary::default();
             let mut non_load_register_bits = BitSetBuilder::default();
             let mut loads_register_bits = BitSetBuilder::default();
+            let mark_all = |bits: &mut BitSetBuilder, operands: &[crate::SelectedOperand]| {
+                for operand in operands {
+                    bits.set_register(operand.virtual_register);
+                }
+            };
             for (index, instruction) in self.block.instructions.iter().enumerate() {
                 match instruction.kind.slot_ref() {
                     Some(crate::InstructionSlotRef::Frame(crate::FrameSlotAccess {
@@ -744,65 +683,42 @@ impl BlockEntry {
                         byte_offset,
                         access,
                     })) => match access {
-                        crate::FrameSlotAccessKind::Store { byte_width: 8 } => {
-                            if byte_offset != 0 {
-                                slot_summary.invalidate(target);
-                            } else {
-                                slot_summary.events.push(BlockSlotEvent::Store {
-                                    slot: target,
-                                    index,
-                                });
-                            }
-                            for operand in &instruction.operands {
-                                non_load_register_bits.set_register(operand.virtual_register);
-                            }
+                        crate::FrameSlotAccessKind::Store { byte_width: 8 } if byte_offset == 0 => {
+                            slot_summary.events.push(BlockSlotEvent::Store {
+                                slot: target,
+                                index,
+                            });
+                            mark_all(&mut non_load_register_bits, &instruction.operands);
                         }
-                        crate::FrameSlotAccessKind::Address => {
-                            if byte_offset != 0 {
-                                slot_summary.invalidate(target);
-                                for operand in &instruction.operands {
+                        crate::FrameSlotAccessKind::Load { byte_width: 8 } if byte_offset == 0 => {
+                            slot_summary.events.push(BlockSlotEvent::Load {
+                                slot: target,
+                                index,
+                            });
+                            mark_all(&mut non_load_register_bits, &instruction.operands);
+                        }
+                        crate::FrameSlotAccessKind::Address if byte_offset == 0 => {
+                            for operand in &instruction.operands {
+                                if operand.access != Use {
+                                    slot_summary.events.push(BlockSlotEvent::FrameAddress {
+                                        slot: target,
+                                        register: operand.virtual_register,
+                                    });
+                                } else {
                                     non_load_register_bits.set_register(operand.virtual_register);
                                 }
-                            } else {
-                                for operand in &instruction.operands {
-                                    if operand.access != Use {
-                                        slot_summary.events.push(BlockSlotEvent::FrameAddress {
-                                            slot: target,
-                                            register: operand.virtual_register,
-                                        });
-                                    } else {
-                                        non_load_register_bits
-                                            .set_register(operand.virtual_register);
-                                    }
-                                }
                             }
                         }
-                        crate::FrameSlotAccessKind::Load { byte_width: 8 } => {
-                            if byte_offset != 0 {
-                                slot_summary.invalidate(target);
-                            } else {
-                                slot_summary.events.push(BlockSlotEvent::Load {
-                                    slot: target,
-                                    index,
-                                });
-                            }
-                            for operand in &instruction.operands {
-                                non_load_register_bits.set_register(operand.virtual_register);
-                            }
-                        }
-                        crate::FrameSlotAccessKind::Load { .. }
-                        | crate::FrameSlotAccessKind::Store { .. } => {
+                        crate::FrameSlotAccessKind::Store { .. }
+                        | crate::FrameSlotAccessKind::Load { .. }
+                        | crate::FrameSlotAccessKind::Address => {
                             slot_summary.invalidate(target);
-                            for operand in &instruction.operands {
-                                non_load_register_bits.set_register(operand.virtual_register);
-                            }
+                            mark_all(&mut non_load_register_bits, &instruction.operands);
                         }
                     },
                     Some(crate::InstructionSlotRef::DedicatedLocal { slot: target, .. }) => {
                         slot_summary.invalidate(target);
-                        for operand in &instruction.operands {
-                            non_load_register_bits.set_register(operand.virtual_register);
-                        }
+                        mark_all(&mut non_load_register_bits, &instruction.operands);
                     }
                     Some(crate::InstructionSlotRef::Frame(_)) | None => {
                         if matches!(instruction.kind, Load64 { byte_offset: 0 }) {
@@ -815,9 +731,7 @@ impl BlockEntry {
                                 }
                             }
                         } else {
-                            for operand in &instruction.operands {
-                                non_load_register_bits.set_register(operand.virtual_register);
-                            }
+                            mark_all(&mut non_load_register_bits, &instruction.operands);
                         }
                     }
                 }
@@ -1329,52 +1243,86 @@ mod span_tests {
     use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
     use semantic_vocabulary::{BlockId, EdgeId};
 
+    fn mk_op(
+        operand: u16,
+        reg: u32,
+        access: RegisterOperandAccess,
+        fixed_view: Option<register_model::RegisterViewId>,
+    ) -> SelectedOperand {
+        SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class: RegisterClassId(0),
+            fixed_view,
+            tied_to: None,
+            early_clobber: false,
+        }
+    }
+
+    fn mk_inst(
+        id: u32,
+        kind: SelectedInstructionKind,
+        operands: Vec<SelectedOperand>,
+    ) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: operands.into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    fn mk_single_block(
+        instructions: Vec<SelectedInstruction>,
+        terminator: SelectedTerminator,
+    ) -> SelectedBlocks {
+        vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions,
+            terminator,
+        }]
+        .into()
+    }
+
+    fn mk_return_unit(id: u32) -> SelectedTerminator {
+        SelectedTerminator::Return {
+            instruction: mk_inst(id, SelectedInstructionKind::ReturnUnit, vec![]),
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        }
+    }
+
+    fn has_word_bit(words: &[(u32, u64)], reg: VirtualRegisterId) -> bool {
+        words.iter().any(|&(word, mask)| {
+            word as usize == (reg.0 as usize) / 64 && (mask & (1u64 << (reg.0 % 64))) != 0
+        })
+    }
+
     #[test]
     fn spans_count_distinct_instructions_and_follow_block_edits() {
         let register = VirtualRegisterId(u32::MAX);
         let mut instructions: Vec<_> = (0..64)
-            .map(|id| SelectedInstruction {
-                id: SelectedInstructionId(id),
-                kind: SelectedInstructionKind::CopyI64,
-                constraint: RegisterConstraintKey::instruction(1),
-                operands: ([RegisterOperandAccess::Use, RegisterOperandAccess::Def]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, access)| SelectedOperand {
-                        operand: i as u16,
-                        virtual_register: VirtualRegisterId(0),
-                        access,
-                        class: RegisterClassId(0),
-                        fixed_view: None,
-                        tied_to: None,
-                        early_clobber: false,
-                    })
-                    .collect::<Vec<_>>())
-                .into(),
-                implicit_uses: Default::default(),
-                implicit_defs: Default::default(),
-                clobbers: Default::default(),
-                provenance: SelectedInstructionProvenance::default(),
+            .map(|id| {
+                mk_inst(
+                    id,
+                    SelectedInstructionKind::CopyI64,
+                    vec![
+                        mk_op(0, 0, RegisterOperandAccess::Use, None),
+                        mk_op(1, 0, RegisterOperandAccess::Def, None),
+                    ],
+                )
             })
             .collect();
         for operand in &mut instructions[2].operands {
             operand.virtual_register = register;
         }
         instructions[63].operands[0].virtual_register = register;
-        let mut ret = instructions[0].clone();
-        ret.id = SelectedInstructionId(64);
-        ret.kind = SelectedInstructionKind::ReturnUnit;
-        ret.operands.clear();
-        let blocks: SelectedBlocks = vec![SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-            instructions,
-            terminator: SelectedTerminator::Return {
-                instruction: ret,
-                psi_return_edge: EdgeId::new(1).unwrap(),
-            },
-        }]
-        .into();
+        let blocks = mk_single_block(instructions, mk_return_unit(64));
 
         let lookup = blocks.0[0].lookup();
         assert!(lookup.register_instruction_spans.get().is_none());
@@ -1478,53 +1426,26 @@ mod span_tests {
         }
         let offset_dense = offset_builder.finish();
         assert!(!offset_dense.test(639));
-        assert!(offset_dense.test(640));
-        assert!(offset_dense.test(704));
-        assert!(offset_dense.test(768));
+        assert!(offset_dense.test(640) && offset_dense.test(704) && offset_dense.test(768));
         assert_eq!(offset_dense.max_word_count(), 13);
     }
 
     #[test]
     fn scan_span_avoids_materializing_table_and_take_block_contents_preserves_shared_siblings() {
         let target = VirtualRegisterId(7);
-        let mk_inst = |id: u32, reg: VirtualRegisterId| SelectedInstruction {
-            id: SelectedInstructionId(id),
-            kind: SelectedInstructionKind::CopyI64,
-            constraint: RegisterConstraintKey::instruction(1),
-            operands: (vec![SelectedOperand {
-                operand: 0,
-                virtual_register: reg,
-                access: RegisterOperandAccess::Use,
-                class: RegisterClassId(0),
-                fixed_view: None,
-                tied_to: None,
-                early_clobber: false,
-            }])
-            .into(),
-            implicit_uses: Default::default(),
-            implicit_defs: Default::default(),
-            clobbers: Default::default(),
-            provenance: SelectedInstructionProvenance::default(),
-        };
-        let mut ret = mk_inst(64, VirtualRegisterId(0));
-        ret.kind = SelectedInstructionKind::ReturnUnit;
-        ret.operands.clear();
         let mut instructions: Vec<_> = (0..64)
-            .map(|id| mk_inst(id, VirtualRegisterId(1)))
+            .map(|id| {
+                mk_inst(
+                    id,
+                    SelectedInstructionKind::CopyI64,
+                    vec![mk_op(0, 1, RegisterOperandAccess::Use, None)],
+                )
+            })
             .collect();
-        instructions[2].operands[0].virtual_register = target;
-        instructions[30].operands[0].virtual_register = target;
-        instructions[61].operands[0].virtual_register = target;
-        let original: SelectedBlocks = vec![SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-            instructions,
-            terminator: SelectedTerminator::Return {
-                instruction: ret,
-                psi_return_edge: EdgeId::new(1).unwrap(),
-            },
-        }]
-        .into();
+        for position in [2, 30, 61] {
+            instructions[position].operands[0].virtual_register = target;
+        }
+        let original = mk_single_block(instructions, mk_return_unit(64));
 
         // Direct scan does not initialize BlockLookup or RegisterSpans on a cold block.
         assert_eq!(
@@ -1570,100 +1491,41 @@ mod span_tests {
 
     #[test]
     fn block_copy_affinities_cover_packed_copies_fma_and_bit_select() {
-        let op = |index: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
-            operand: index,
-            virtual_register: VirtualRegisterId(reg),
-            access,
-            class: RegisterClassId(0),
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        };
-        let inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
-            SelectedInstruction {
-                id: SelectedInstructionId(id),
+        let op = |index: u16, reg: u32, access| mk_op(index, reg, access, None);
+        let unary_pair = |id, kind, src, dst| {
+            mk_inst(
+                id,
                 kind,
-                constraint: RegisterConstraintKey::instruction(1),
-                operands: operands.into(),
-                implicit_uses: Default::default(),
-                implicit_defs: Default::default(),
-                clobbers: Default::default(),
-                provenance: SelectedInstructionProvenance::default(),
-            }
+                vec![
+                    op(0, src, RegisterOperandAccess::Use),
+                    op(1, dst, RegisterOperandAccess::Def),
+                ],
+            )
         };
-        let blocks: SelectedBlocks = vec![SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-            instructions: vec![
-                inst(
-                    0,
-                    SelectedInstructionKind::PackedCopy128Reg,
-                    vec![
-                        op(0, 1, RegisterOperandAccess::Use),
-                        op(1, 2, RegisterOperandAccess::Def),
-                    ],
-                ),
-                inst(
-                    1,
-                    SelectedInstructionKind::PackedCopy256Reg,
-                    vec![
-                        op(0, 3, RegisterOperandAccess::Use),
-                        op(1, 4, RegisterOperandAccess::Def),
-                    ],
-                ),
-                inst(
-                    2,
-                    SelectedInstructionKind::PackedFmaF32x4Reg,
-                    vec![
-                        op(0, 10, RegisterOperandAccess::Use),
-                        op(1, 11, RegisterOperandAccess::Use),
-                        op(2, 12, RegisterOperandAccess::Use),
-                        op(3, 13, RegisterOperandAccess::Def),
-                    ],
-                ),
-                inst(
-                    3,
-                    SelectedInstructionKind::PackedFmaF32x8Reg,
-                    vec![
-                        op(0, 20, RegisterOperandAccess::Use),
-                        op(1, 21, RegisterOperandAccess::Use),
-                        op(2, 22, RegisterOperandAccess::Use),
-                        op(3, 23, RegisterOperandAccess::Def),
-                    ],
-                ),
-                inst(
-                    4,
-                    SelectedInstructionKind::PackedBitSelectF32x4Reg,
-                    vec![
-                        op(0, 30, RegisterOperandAccess::Use),
-                        op(1, 31, RegisterOperandAccess::Use),
-                        op(2, 32, RegisterOperandAccess::Use),
-                        op(3, 33, RegisterOperandAccess::Def),
-                    ],
-                ),
-                inst(
-                    5,
-                    SelectedInstructionKind::Float64ToVector128,
-                    vec![
-                        op(0, 40, RegisterOperandAccess::Use),
-                        op(1, 41, RegisterOperandAccess::Def),
-                    ],
-                ),
-                inst(
-                    6,
-                    SelectedInstructionKind::Vector128ToFloat64,
-                    vec![
-                        op(0, 42, RegisterOperandAccess::Use),
-                        op(1, 43, RegisterOperandAccess::Def),
-                    ],
-                ),
+        let quad = |id, kind, base| {
+            mk_inst(
+                id,
+                kind,
+                vec![
+                    op(0, base, RegisterOperandAccess::Use),
+                    op(1, base + 1, RegisterOperandAccess::Use),
+                    op(2, base + 2, RegisterOperandAccess::Use),
+                    op(3, base + 3, RegisterOperandAccess::Def),
+                ],
+            )
+        };
+        let blocks = mk_single_block(
+            vec![
+                unary_pair(0, SelectedInstructionKind::PackedCopy128Reg, 1, 2),
+                unary_pair(1, SelectedInstructionKind::PackedCopy256Reg, 3, 4),
+                quad(2, SelectedInstructionKind::PackedFmaF32x4Reg, 10),
+                quad(3, SelectedInstructionKind::PackedFmaF32x8Reg, 20),
+                quad(4, SelectedInstructionKind::PackedBitSelectF32x4Reg, 30),
+                unary_pair(5, SelectedInstructionKind::Float64ToVector128, 40, 41),
+                unary_pair(6, SelectedInstructionKind::Vector128ToFloat64, 42, 43),
             ],
-            terminator: SelectedTerminator::Return {
-                instruction: inst(7, SelectedInstructionKind::ReturnUnit, vec![]),
-                psi_return_edge: EdgeId::new(1).unwrap(),
-            },
-        }]
-        .into();
+            mk_return_unit(7),
+        );
 
         let (affinities, malformed) = blocks.block_copy_affinities(0).unwrap();
         assert!(!malformed);
@@ -1688,47 +1550,20 @@ mod span_tests {
     #[test]
     fn slot_summary_tracks_borrowed_case_pointer_and_lookup_tracks_usedef_and_terminator_fixed_defs()
      {
-        let op =
-            |index: u16,
-             reg: u32,
-             access: RegisterOperandAccess,
-             fixed_view: Option<register_model::RegisterViewId>| SelectedOperand {
-                operand: index,
-                virtual_register: VirtualRegisterId(reg),
-                access,
-                class: RegisterClassId(0),
-                fixed_view,
-                tied_to: None,
-                early_clobber: false,
-            };
-        let inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
-            SelectedInstruction {
-                id: SelectedInstructionId(id),
-                kind,
-                constraint: RegisterConstraintKey::instruction(1),
-                operands: operands.into(),
-                implicit_uses: Default::default(),
-                implicit_defs: Default::default(),
-                clobbers: Default::default(),
-                provenance: SelectedInstructionProvenance::default(),
-            }
-        };
         let borrowed_ptr = VirtualRegisterId(5);
         let usedef_reg = VirtualRegisterId(9);
         let term_fixed_def = VirtualRegisterId(12);
-        let blocks: SelectedBlocks = vec![SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-            instructions: vec![inst(
+        let blocks = mk_single_block(
+            vec![mk_inst(
                 0,
                 SelectedInstructionKind::CopyI64,
-                vec![op(0, usedef_reg.0, RegisterOperandAccess::UseDef, None)],
+                vec![mk_op(0, usedef_reg.0, RegisterOperandAccess::UseDef, None)],
             )],
-            terminator: SelectedTerminator::Jump {
-                instruction: inst(
+            SelectedTerminator::Jump {
+                instruction: mk_inst(
                     1,
                     SelectedInstructionKind::Jump,
-                    vec![op(
+                    vec![mk_op(
                         0,
                         term_fixed_def.0,
                         RegisterOperandAccess::Def,
@@ -1756,8 +1591,7 @@ mod span_tests {
                     work: vec![],
                 },
             },
-        }]
-        .into();
+        );
 
         for index in [63, 64, 65, 127, 128, 129, 163, 164, 169, 255, 256, 257] {
             let mut changed = blocks.clone();
@@ -1783,14 +1617,10 @@ mod span_tests {
 
         // Borrowed structural-case dispatch pointer must be recorded as a non-load register use.
         let summary = blocks.block_slot_summary(0).unwrap();
-        let has_borrowed_ptr = summary
-            .non_load_register_words()
-            .iter()
-            .any(|&(word, mask)| {
-                word as usize == (borrowed_ptr.0 as usize) / 64
-                    && (mask & (1u64 << (borrowed_ptr.0 % 64))) != 0
-            });
-        assert!(has_borrowed_ptr);
+        assert!(has_word_bit(
+            summary.non_load_register_words(),
+            borrowed_ptr
+        ));
 
         // Terminator fixed-view definitions must appear in `has_fixed_definition`.
         assert!(blocks.has_fixed_definition(term_fixed_def));
@@ -1798,12 +1628,7 @@ mod span_tests {
 
         // UseDef operands are both upward-exposed uses (when unkilled) and kills.
         let (uses, kills) = blocks.block_virtual_transfer(0).unwrap();
-        let test_reg = |words: &[(u32, u64)], reg: VirtualRegisterId| {
-            words.iter().any(|&(word, mask)| {
-                word as usize == (reg.0 as usize) / 64 && (mask & (1u64 << (reg.0 % 64))) != 0
-            })
-        };
-        assert!(test_reg(uses, usedef_reg));
-        assert!(test_reg(kills, usedef_reg));
+        assert!(has_word_bit(uses, usedef_reg));
+        assert!(has_word_bit(kills, usedef_reg));
     }
 }
