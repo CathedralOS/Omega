@@ -145,11 +145,3 @@ pub(super) fn encode_function_frame<FrameOrigin, ImportOrigin>(
         protocol: Arc::new(protocol),
     })
 }
-
-#[cfg(test)]
-pub(super) fn function_origins(
-    functions: &selected_instructions::SelectedFunctions,
-) -> Vec<machine_code::fragment_origins::FragmentFunctionOrigin> {
-    use encoding_admission::fragment_origins::prepare_function_origin;
-    functions.iter().map(prepare_function_origin).collect()
-}

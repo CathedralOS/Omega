@@ -2259,67 +2259,6 @@ fn base_pointer_copy_never_coalesces_when_source_is_redefined_while_copy_is_live
 }
 
 #[test]
-#[ignore]
-fn placement_scratch_reuse_benchmark() {
-    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let functions: Vec<_> = (0..500u32)
-        .map(|idx| {
-            let reg_count = 16 + (idx % 48);
-            let clique = 4 + (idx % 4);
-            build_synthetic_function(&env, u64::from(idx + 1), reg_count, 12, clique)
-        })
-        .collect();
-    let mut fresh_samples = Vec::with_capacity(5);
-    let mut reused_samples = Vec::with_capacity(5);
-    let mut checksum = 0usize;
-    for _ in 0..5 {
-        let start = std::time::Instant::now();
-        for _ in 0..4 {
-            for (index, (legality, ranges)) in functions.iter().enumerate() {
-                let homes =
-                    compute_function(index, legality, ranges, None, env.physical(), None).unwrap();
-                checksum ^= homes.assignments.len();
-            }
-        }
-        fresh_samples.push(start.elapsed().as_micros());
-
-        let start = std::time::Instant::now();
-        let mut scratch = PlacementScratch::default();
-        for _ in 0..4 {
-            for (index, (legality, ranges)) in functions.iter().enumerate() {
-                let homes = place_function(
-                    PlacementInputs {
-                        function: index,
-                        legality,
-                        ranges,
-                        selected: None,
-                        physical: env.physical(),
-                        avoid_mask: RegisterMask::EMPTY,
-                        avoid_views: &[],
-                    },
-                    None,
-                    &mut scratch,
-                )
-                .unwrap();
-                checksum ^= homes.assignments.len();
-            }
-        }
-        reused_samples.push(start.elapsed().as_micros());
-    }
-    fresh_samples.sort_unstable();
-    reused_samples.sort_unstable();
-    let fresh_med = fresh_samples[2];
-    let reused_med = reused_samples[2];
-    eprintln!(
-        "placement_scratch_reuse_benchmark (2000 fns): fresh_median={}us reused_median={}us speedup={:.2}x checksum={}",
-        fresh_med,
-        reused_med,
-        fresh_med as f64 / reused_med.max(1) as f64,
-        checksum
-    );
-}
-
-#[test]
 fn x86_two_address_shift_left_immediate_only_ties_shift_four_or_more() {
     use selected_instructions::SelectedInstructionKind;
 
