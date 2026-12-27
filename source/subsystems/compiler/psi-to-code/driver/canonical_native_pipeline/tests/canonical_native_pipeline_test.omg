@@ -19,6 +19,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as rec_inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
 use canonical_native_pipeline.omg as entry;
@@ -53,7 +54,8 @@ public data CanonicalNativeTestFn = machine(bufs: @mutable CanonicalNativeTestBu
 
 public machine with_canonical_native_bufs<const Test: CanonicalNativeTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |vm_pages|::allocate_zeroed::<CanonicalNativeTestBufs>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             crash Trap;
@@ -88,11 +90,19 @@ machine all_opt_selections(
     |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
 }
 
+machine without_inlining_selections(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections {
+        mask: |catalog|::OPT_ALL_MASK ^ |catalog|::opt_bit(|catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING)
+    }
+}
+
 machine require_ok(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -112,7 +122,8 @@ machine seed_constant_add_input(
     requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
         && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_types.length == 65536 {
+        && ad_types.length == 65536
+{
     input.target_arch = target_arch;
     input.entry_machine_id = 1u64;
     input.entry = |abstract_ir|::EntryInput::Declared {
@@ -232,7 +243,8 @@ machine seed_local_call(
         && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_types.length == 65536
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+{
     seed_constant_add_input(input, ad_fns, ad_blks, ad_ops, ad_types, arch);
     let word: u8 = |abstract_ir|::SCALAR_TYPE_U64;
     input.function_count = 2;
@@ -314,10 +326,14 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, 0);
-    check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64, 32);
-    check(bufs, |abstract_ir|::TARGET_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64, 0);
+    crashes? Trap
+{
+    // Keep the leaf callee outlined so call shadow storage stays live below the locals.
+    check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, 0, without_inlining_selections());
+    check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64, 32, without_inlining_selections());
+    check(bufs, |abstract_ir|::TARGET_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64, 0, without_inlining_selections());
+    // When acyclic inlining absorbs the leaf callee, the two local slots remain distinct without shadow storage.
+    check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64, 0, all_opt_selections());
     bufs.ad_ops[0].local_storage_bytes = 0;
     let empty: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
@@ -330,7 +346,7 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
         @bufs.ad_blks[..],
         @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_ARM64,
-        all_opt_selections(),
+        without_inlining_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -340,9 +356,11 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
         bufs: @mutable CanonicalNativeTestBufs,
         arch: u8,
         profile: u8,
-        shadow: u32
+        shadow: u32,
+        selections: |selections|::OptimizationSelections
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         seed_local_call(
             @mutable bufs.bridge_workspace.input_program,
             @mutable bufs.ad_fns[..],
@@ -363,7 +381,7 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
             @bufs.ad_blks[..],
             @bufs.ad_ops[..],
             profile,
-            all_opt_selections(),
+            selections,
             @mutable bufs.bridge_workspace.pipeline_workspace,
             @mutable bufs.image_output[..]
         );
@@ -378,7 +396,8 @@ public machine test_block_span_64(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check_span(bufs, 64u64);
 }
 
@@ -387,7 +406,8 @@ public machine test_block_span_128(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check_span(bufs, 128u64);
 }
 
@@ -396,7 +416,8 @@ public machine test_block_span_256(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check_span(bufs, 256u64);
 }
 
@@ -405,7 +426,8 @@ public machine test_block_span_512(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check_span(bufs, 512u64);
 }
 
@@ -414,13 +436,15 @@ public machine test_full_operation_span_and_capacity_refusal(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    // Two stores in the first `count - blocks` blocks and one store in the
-    // remaining blocks fill both tables without exhausting the per-function
-    // value namespace. The first parameter is the destination.
-    let count: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
-    let blocks: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
-    require_ok(count >= 8192u64 && blocks <= count && count <= blocks * 2u64);
+    crashes? Trap
+{
+    // Fill a single function to the full Stage 00/01/03 batch ceilings
+    // (`MAX_BATCH_OPERATIONS` across `MAX_BATCH_BLOCKS`) without exhausting the
+    // per-function value namespace. The first parameter is the destination.
+    let count: u64 = |abstract_ir|::MAX_BATCH_OPERATIONS;
+    let blocks: u64 = |abstract_ir|::MAX_BATCH_BLOCKS;
+    let per_block: u64 = count / blocks;
+    require_ok(count >= 8192u64 && blocks >= 2048u64 && per_block >= 1u64 && per_block <= 16u64 && per_block * blocks == count && count < |abstract_ir|::MAX_ABSTRACT_OPERATIONS);
     seed_constant_add_input(
         @mutable bufs.bridge_workspace.input_program,
         @mutable bufs.ad_fns[..],
@@ -436,7 +460,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     bufs.ad_fns[0].blocks_len = blocks;
     bufs.bridge_workspace.input_program.block_count = blocks;
     bufs.bridge_workspace.input_program.operation_count = count;
-    fill(@mutable bufs.bridge_workspace.input_program, @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], 0u64, blocks, count);
+    fill(@mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], 0u64, blocks, per_block);
     let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
@@ -455,7 +479,29 @@ public machine test_full_operation_span_and_capacity_refusal(
     require_ok(full.admitted && full.image_byte_length > 0u64);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.block_count == blocks);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instruction_count == count);
+    // Negative 1: a single function exceeding MAX_SELECTED_INSTRUCTIONS fails closed in Stage 01.
+    bufs.ad_ops[count] = bufs.ad_ops[0u64];
+    bufs.ad_blks[blocks - 1u64].operations_len = (per_block + 1u64) as u32;
     bufs.bridge_workspace.input_program.operation_count = count + 1u64;
+    let over_batch: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!over_batch.admitted && over_batch.failed_stage == |driver|::STAGE_SELECT);
+    require_ok(over_batch.status_code == |selected_ir|::SELECT_REFUSAL_CAPACITY && over_batch.image_byte_length == 0u64);
+    // Negative 2: program-wide count exceeding MAX_ABSTRACT_OPERATIONS fails closed in Stage 00.
+    bufs.bridge_workspace.input_program.operation_count = |abstract_ir|::MAX_ABSTRACT_OPERATIONS + 1u64;
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
@@ -474,55 +520,60 @@ public machine test_full_operation_span_and_capacity_refusal(
     require_ok(!over.admitted && over.failed_stage == |driver|::STAGE_ADMIT);
     require_ok(over.status_code == |abstract_ir|::ADMIT_REFUSAL_CAPACITY && over.image_byte_length == 0u64);
 
+    machine fill_stores(
+        ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+        start: u64,
+        slot: u64,
+        per_block: u64
+    )
+        requires slot <= per_block && per_block <= 16u64 && start <= ad_ops.length && per_block <= ad_ops.length - start
+        terminates by per_block - slot
+    {
+        transition slot < per_block {
+            false -> {},
+            true -> {
+                ad_ops[start + slot] = |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    left_value_id: 1u64,
+                    right_value_id: 2u64,
+                    storage_required_access: 2u8,
+                    storage_actual_access: 2u8,
+                    storage_has_unique_decl: true,
+                    storage_access_bytes: 8u8,
+                    storage_byte_offset: (slot * 8u64) as u32,
+                    ..
+                };
+                fill_stores(ad_ops, start, slot + 1u64, per_block)
+            }
+        }
+    }
+
     machine fill(
-        input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
         ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
         ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
         index: u64,
         blocks: u64,
-        count: u64
+        per_block: u64
     )
         requires index <
         blocks &&
-        blocks == |abstract_ir|::MAX_ABSTRACT_BLOCKS && count == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length ==
-        blocks && ad_ops.length == count &&
-        blocks <= count && count <=
-        blocks * 2u64
+        blocks == |abstract_ir|::MAX_BATCH_BLOCKS
+            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && per_block >= 1u64
+            && per_block <= 16u64
+            &&
+        blocks * per_block <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         terminates by
-        blocks - index {
-        let extra_blocks: u64 = count - blocks;
-        let has_second: bool8 = index < extra_blocks;
-        let start: u64 = match has_second {
-            true -> index * 2u64,
-            false -> index + extra_blocks
-        };
-        let block_ops: u64 = match has_second {
-            true -> 2u64,
-            false -> 1u64
-        };
-        let store: |abstract_ir|::AdmittedOpInput = |abstract_ir|::AdmittedOpInput {
-            operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
-            register_class: |abstract_ir|::REG_CLASS_GPR64,
-            left_value_id: 1u64,
-            right_value_id: 2u64,
-            storage_required_access: 2u8,
-            storage_actual_access: 2u8,
-            storage_has_unique_decl: true,
-            storage_access_bytes: 8u8,
-            ..
-        };
-        ad_ops[start] = store;
-        match has_second {
-            true -> {
-                ad_ops[start + 1u64] = store;
-                ad_ops[start + 1u64].storage_byte_offset = 8u32;
-            },
-            false -> {}
-        };
+        blocks - index
+    {
+        let start: u64 = index * per_block;
+        fill_stores(ad_ops, start, 0u64, per_block);
         ad_blks[index] = |abstract_ir|::AdmittedBlockInput {
             block_id: index + 1u64,
             operations_start: start as u32,
-            operations_len: block_ops as u32,
+            operations_len: per_block as u32,
             terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
             terminator_value_id: 2u32,
             terminator_return_kind: 1u8,
@@ -534,7 +585,7 @@ public machine test_full_operation_span_and_capacity_refusal(
                 ad_blks[index].terminator_value_id = 0u32;
                 ad_blks[index].terminator_return_kind = 0u8;
                 ad_blks[index].true_target_block = index + 2u64;
-                fill(input, ad_blks, ad_ops, index + 1u64, blocks, count)
+                fill(ad_blks, ad_ops, index + 1u64, blocks, per_block)
             },
             false -> {}
         }
@@ -546,11 +597,45 @@ public machine test_full_block_span_and_capacity_refusal(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    let count: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
-    require_ok(count >= 2048u64);
+    crashes? Trap
+{
+    let count: u64 = |abstract_ir|::MAX_BATCH_BLOCKS;
+    require_ok(count >= 2048u64 && count < |abstract_ir|::MAX_ABSTRACT_BLOCKS);
     check_span(bufs, count);
+    // Negative 1: a single function exceeding MAX_SELECTED_BLOCKS fails closed in Stage 01.
+    bufs.ad_blks[count - 1u64].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+    bufs.ad_blks[count - 1u64].terminator_value_id = 0u32;
+    bufs.ad_blks[count - 1u64].terminator_return_kind = 0u8;
+    bufs.ad_blks[count - 1u64].true_target_block = count + 1u64;
+    bufs.ad_blks[count] = |abstract_ir|::AdmittedBlockInput {
+        block_id: count + 1u64,
+        operations_start: 3u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 3u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_fns[0].blocks_len = count + 1u64;
     bufs.bridge_workspace.input_program.block_count = count + 1u64;
+    let over_batch: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!over_batch.admitted && over_batch.failed_stage == |driver|::STAGE_SELECT);
+    require_ok(over_batch.status_code == |selected_ir|::SELECT_REFUSAL_CAPACITY && over_batch.image_byte_length == 0u64);
+    // Negative 2: program-wide count exceeding MAX_ABSTRACT_BLOCKS fails closed in Stage 00.
+    bufs.bridge_workspace.input_program.block_count = |abstract_ir|::MAX_ABSTRACT_BLOCKS + 1u64;
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
@@ -575,7 +660,8 @@ machine check_span(
     count: u64
 )
     requires count > 0 && count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-    crashes? Trap {
+    crashes? Trap
+{
     // Keep the entry sum live through a full page of forward edges. The
     // last target must survive selection, allocation and branch patching.
     seed_constant_add_input(
@@ -614,7 +700,8 @@ machine check_span(
         requires index <
         blocks.length
         terminates by
-        blocks.length - index {
+        blocks.length - index
+    {
         transition index + 1u64 < blocks.length {
             true -> {
                 blocks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
@@ -641,7 +728,8 @@ public machine test_linux_dying_copy_adds_no_code(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_constant_add_input(
         @mutable bufs.bridge_workspace.input_program,
         @mutable bufs.ad_fns[..],
@@ -712,7 +800,8 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_constant_add_input(
         @mutable bufs.bridge_workspace.input_program,
         @mutable bufs.ad_fns[..],
@@ -791,7 +880,8 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_constant_add_input(
         @mutable bufs.bridge_workspace.input_program,
         @mutable bufs.ad_fns[..],
@@ -863,7 +953,8 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_constant_add_input(
         @mutable bufs.bridge_workspace.input_program,
         @mutable bufs.ad_fns[..],
@@ -921,7 +1012,8 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
 machine seed_published_sum(
     bufs: @mutable CanonicalNativeTestBufs
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a real canonical sealed PSIART v4 artifact: main() -> u64 { 19u64 +% 23u64 } (= 42).
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
@@ -997,7 +1089,8 @@ machine compile_sum_with_helper(
     count: u64
 ) -> |driver|::CanonicalNativeResult
     requires count > 0 && count <= |abstract_ir|::MAX_ABSTRACT_VREGS
-    crashes? Trap {
+    crashes? Trap
+{
     seed_published_sum(bufs);
     let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::helper");
     mutable helper: |canonical_publish|::PublishedMachineSpec = bufs.publish_input.machines[0];
@@ -1045,7 +1138,8 @@ machine compile_sum_with_helper(
         index: u64
     )
         requires index <= ops.length
-        terminates by ops.length - index {
+        terminates by ops.length - index
+    {
         transition index < ops.length {
             true -> {
                 ops[index] = |scalar_body|::ScalarOperation {
@@ -1071,7 +1165,8 @@ public machine test_program_offsets_are_independent_of_machine_value_ids(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let count: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     let full: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, count);
     require_ok(full.admitted && full.machine_count == 2 && full.abstract_operation_count == count + 3 && full.image_byte_length > 0);
@@ -1086,7 +1181,8 @@ public machine test_emit_from_the_selected_program_after_releasing_the_artifact(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_published_sum(bufs);
     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
@@ -1110,7 +1206,8 @@ machine check_selected_program(
     format: u8
 )
     crashes? Trap
-    requires length <= 16384 {
+    requires length <= 16384
+{
     mutable machines: [|scalar_inspection|::MachineSummary; 4];
     mutable parameters: [|scalar_body|::ScalarValue; 1];
     mutable operations: [|scalar_body|::ScalarOperation; 3];
@@ -1292,7 +1389,8 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_published_sum(bufs);
 
     let pub_res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
@@ -1386,7 +1484,8 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a 3-block branching sealed PSIART v4 artifact:
     //   block 1: v1 = 10u64; v2 = 20u64; v3 = (v1 < v2); branch v3 ? block 2 : block 3
     //   block 2: v4 = 42u64; return v4
@@ -1566,7 +1665,8 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a minimal unit-returning hosted entry `root::main() -> ()`.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
@@ -1679,7 +1779,8 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|admission|::arch_for_profile(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP) == |abstract_ir|::TARGET_ARCH_ALPHA);
     seed_constant_add_input(
         @mutable bufs.bridge_workspace.input_program,
@@ -1780,7 +1881,8 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable table: [|scalar_body|::ScalarType; |abstract_ir|::MAX_ABSTRACT_VREGS];
     mutable fields: [|scalar_body|::ScalarType; 1];
     mutable params: [|scalar_body|::ScalarValue; 1];
@@ -1864,7 +1966,8 @@ public machine test_canonical_native_pipeline_entrypoints(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativeEntrypointsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. canonical_native_pipeline: ABI lookup for Linux x64 vs unknown profile.
     let linux_abi: u8 = |entry|::abi_for_profile(|target_profile_mod|::PROFILE_LINUX_X64);
     let arm64_abi: u8 = |entry|::abi_for_profile(|target_profile_mod|::PROFILE_LINUX_ARM64);
@@ -2025,7 +2128,8 @@ public machine test_canonical_scalar_float_golden_ratio_x64_and_a64(
 )
     satisfies CanonicalNativePipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive 1: Linux ELF64 x86-64.
     seed_golden_float_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     let linux_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
