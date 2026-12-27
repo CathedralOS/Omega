@@ -681,6 +681,9 @@ impl TerminalExecution<'_> {
         arguments: &[crate::boundary::values::TerminalScalarValue],
         structural_arguments: &[StructuralArgument],
     ) -> Result<bool, TerminalInterpretError> {
+        if self.program.catalogs.access.access_view_plans.is_empty() {
+            return Ok(false);
+        }
         let program = std::sync::Arc::clone(&self.program);
         let mut operations = program
             .catalogs

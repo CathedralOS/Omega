@@ -47,8 +47,8 @@ impl FlowAdapter<'_> {
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
         let contract_id = contract;
-        let contract = crate::references::callable_reference_result(
-            &self.module.types.structural_types,
+        let contract = crate::references::callable_reference_result_indexed(
+            self.zeroed_cases.types(),
             self.module.execution.callables.contract(contract_id)?,
         )
         .inspect_err(|detail| *self.failure_detail = Some(*detail))
@@ -138,8 +138,9 @@ impl FlowAdapter<'_> {
         // itself. Both read one declared lifetime account,
         // and only a selected body supplies stored effects.
         let public = if returns_reference && operation.required_contract.is_some() {
-            crate::public_reference_result(
+            crate::public_reference_result_indexed(
                 self.module,
+                self.zeroed_cases.types(),
                 self.machine.id,
                 callee,
                 operation.required_contract,
@@ -151,8 +152,8 @@ impl FlowAdapter<'_> {
                 .ok_or("requirement reference call has no callee declaration")
                 .inspect_err(|detail| *self.failure_detail = Some(*detail))
                 .ok()?;
-            crate::requirement_reference_result_for_machine(
-                &self.module.types.structural_types,
+            crate::requirement_reference_result_for_machine_indexed(
+                self.zeroed_cases.types(),
                 callee_machine,
             )
             .inspect_err(|detail| *self.failure_detail = Some(*detail))
@@ -209,16 +210,35 @@ impl FlowAdapter<'_> {
                     OperationKind::BoundaryCall { arguments, .. } => arguments.as_slice(),
                     _ => operation.module_invocation()?.arguments,
                 };
+                let module = self.module;
+                let machine = self.machine;
+                let zeroed_cases = self.zeroed_cases;
+                let machine_slots = self.machine_slots;
+                let address_index = &self.address_index;
+                let return_sources = &self.return_sources;
+                let address_origin = |actual| {
+                    let machine_index = address_index.get_or_init(|| {
+                        crate::storage::native_borrows::MachineAddressIndex::new(machine)
+                    });
+                    let mut return_sources = return_sources.borrow_mut();
+                    crate::storage::native_borrows::address_origin_indexed(
+                        module,
+                        zeroed_cases.types(),
+                        machine_slots,
+                        machine_index,
+                        &mut return_sources,
+                        actual,
+                    )
+                };
                 self.graph.bind_terminal_native_addresses(
                     self.tracks_native_addresses,
                     &mut call,
-                    self.module,
                     self.zeroed_cases.types(),
-                    self.machine,
                     callee_body?,
                     position,
                     arguments,
                     result,
+                    address_origin,
                 )?;
             }
             call.retain_whole_scalar_result_address(self.module, &public);
@@ -253,9 +273,8 @@ impl FlowAdapter<'_> {
                     && self.slot_kind.tracks_references()
                     && let Some(result) = result
                 {
-                    let inventory = self.slot_kind.owned_inventory_indexed(
+                    let inventory = self.slot_kind.owned_inventory_template_indexed(
                         self.zeroed_cases.types(),
-                        result.place,
                         result.structural_type,
                     )?;
                     let all_lifetime_dependencies = if inventory.unknown_contents.is_empty() {
@@ -288,8 +307,7 @@ impl FlowAdapter<'_> {
                                     },
                                 )
                         };
-                    for packet in inventory.unknown_contents {
-                        let path = packet.location.path;
+                    for (path, _) in &inventory.unknown_contents {
                         let (last, prefix) = path.split_last()?;
                         if *last != DescriptorPathSegment::UnknownContents {
                             return None;
@@ -346,7 +364,7 @@ impl FlowAdapter<'_> {
                             lifetime_dependencies,
                         };
                         contents.push(DescriptorResultSlot {
-                            path,
+                            path: path.clone(),
                             origins: vec![DescriptorStoredOrigin::ProducedContents(produced)],
                         });
                     }
@@ -395,17 +413,36 @@ impl FlowAdapter<'_> {
                 })
             };
             let callee_body = callee_body?;
+            let module = self.module;
+            let machine = self.machine;
+            let zeroed_cases = self.zeroed_cases;
+            let machine_slots = self.machine_slots;
+            let address_index = &self.address_index;
+            let return_sources = &self.return_sources;
+            let address_origin = |actual| {
+                let machine_index = address_index.get_or_init(|| {
+                    crate::storage::native_borrows::MachineAddressIndex::new(machine)
+                });
+                let mut return_sources = return_sources.borrow_mut();
+                crate::storage::native_borrows::address_origin_indexed(
+                    module,
+                    zeroed_cases.types(),
+                    machine_slots,
+                    machine_index,
+                    &mut return_sources,
+                    actual,
+                )
+            };
             let call = self.graph.direct_invocation(
                 self.tracks_native_addresses,
-                self.machine,
                 position,
-                self.module,
                 self.zeroed_cases.types(),
                 callee_body,
                 self.slot_kind,
                 semantic_vocabulary::InvocationSite::Operation(operation.id),
                 inputs,
                 result,
+                address_origin,
                 selector,
             )?;
             self.graph.capture_indexed_arguments(
@@ -541,41 +578,30 @@ impl FlowAdapter<'_> {
             operation,
             declaration,
         );
-        let write_effect = super::super::boundary_calls::boundary_call_write_effect_for_row(
-            self.module,
-            self.machine,
-            operation,
-            self.scalar_premises,
-        );
-        let preserves_descriptor_liveness =
-            boundary_call_preserves_descriptor_storage(self.module, self.machine, operation)
-                || super::super::boundary_calls::boundary_completion_preserves_descriptor_storage(
-                    self.zeroed_cases.types(),
-                    declaration,
-                    match result {
-                        Some(result) => super::super::BoundaryCompletionResult::Structural(
-                            result.structural_type,
-                        ),
-                        None => match &operation.result {
-                            terminal_psi::OperationResult::Unit => {
-                                super::super::BoundaryCompletionResult::Unit
-                            }
-                            terminal_psi::OperationResult::Scalar(scalar) => {
-                                super::super::BoundaryCompletionResult::Scalar(scalar.scalar_type)
-                            }
-                            terminal_psi::OperationResult::Structural(_) => unreachable!(),
-                        },
-                    },
-                    false,
-                    structural_arguments,
-                    |place| self.graph.place_types.get(&place).copied(),
-                );
+        let write_effect =
+            super::super::boundary_calls::boundary_call_write_effect_for_row_indexed_with_providers(
+                self.module,
+                self.zeroed_cases.types(),
+                self.unsafe_write_services,
+                self.boundary_providers,
+                self.machine,
+                operation,
+                self.allow_checked_provider,
+                |place| self.graph.place_types.get(&place).copied(),
+            );
         if preparation.is_none()
             && park.is_none()
             && !is_access_view_formation
             && !preserves_access_token
             && write_effect == ProviderWriteEffect::Opaque
-            && !preserves_descriptor_liveness
+            && !super::super::boundary_calls::boundary_call_preserves_descriptor_storage_indexed(
+                self.module,
+                self.zeroed_cases.types(),
+                self.machine,
+                operation,
+                false,
+                |place| self.graph.place_types.get(&place).copied(),
+            )
         {
             self.mark_opaque_call_occupancy(
                 step,
@@ -593,7 +619,7 @@ impl FlowAdapter<'_> {
                 step.may_escape = false;
             }
         }
-        if let Some(declaration) = self.module.boundary_machine(boundary) {
+        {
             if let Some(call) = preparation {
                 insert_invocation(&mut self.graph.calls, position, call)?;
             } else if let Some(shape) = park
@@ -748,17 +774,37 @@ impl FlowAdapter<'_> {
                                         |id| scalar_formals.binary_search(&id).is_ok(),
                                     )
                                 };
+                                let module = self.module;
+                                let zeroed_cases = self.zeroed_cases;
+                                let machine_slots = self.machine_slots;
+                                let address_index = &self.address_index;
+                                let return_sources = &self.return_sources;
+                                let address_origin = |actual| {
+                                    let machine_index = address_index.get_or_init(|| {
+                                        crate::storage::native_borrows::MachineAddressIndex::new(
+                                            machine,
+                                        )
+                                    });
+                                    let mut return_sources = return_sources.borrow_mut();
+                                    crate::storage::native_borrows::address_origin_indexed(
+                                        module,
+                                        zeroed_cases.types(),
+                                        machine_slots,
+                                        machine_index,
+                                        &mut return_sources,
+                                        actual,
+                                    )
+                                };
                                 if let Some(call) = self.graph.direct_invocation(
                                     self.tracks_native_addresses,
-                                    self.machine,
                                     position,
-                                    self.module,
                                     self.zeroed_cases.types(),
                                     work_callee,
                                     self.slot_kind,
                                     semantic_vocabulary::InvocationSite::Operation(operation.id),
                                     inputs,
                                     None,
+                                    address_origin,
                                     selector,
                                 ) {
                                     insert_invocation(&mut self.graph.calls, position, call)?;

@@ -13,12 +13,13 @@ use terminal_semantics::{
 };
 
 fn element_view_result_place(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     result: &terminal_psi::StructuralOperationResult,
     multiplicity: StructuralMultiplicity,
 ) -> bool {
+    let types = analyses.types();
     result.multiplicity == multiplicity
         && result.qualifications.is_empty()
         && result.projected_qualifications.iter().all(|row| {
@@ -29,7 +30,7 @@ fn element_view_result_place(
         })
         && result.qualification_establishments.is_empty()
         && result.claims.is_empty()
-        && module.structural_type(result.structural_type).is_some_and(|row| (matches!(row.shape, StructuralTypeShape::ElementView { access, .. }
+        && types.find_declaration(result.structural_type).is_some_and(|row| (matches!(row.shape, StructuralTypeShape::ElementView { access, .. }
                     if !access.is_some_and(|access| !match multiplicity {
                         StructuralMultiplicity::Unrestricted => access == terminal_psi::StructuralAccess::SharedBorrow,
                         StructuralMultiplicity::Affine => access == terminal_psi::StructuralAccess::MutableBorrow,
@@ -37,16 +38,17 @@ fn element_view_result_place(
                     }))
                     || row.shape.is_borrowed_byte_view()
                     || (row.shape.is_borrowed_byte_carrier()
-                        && fixed_descriptor_establishment(module, machine, operation, &row.shape))))
+                        && fixed_descriptor_establishment(analyses, machine, operation, &row.shape))))
         && super::super::super::is_op_result_place(machine, operation, result)
 }
 
 fn fixed_descriptor_establishment(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     shape: &StructuralTypeShape,
 ) -> bool {
+    let types = analyses.types();
     let (OperationKind::EstablishElementView {
         source,
         element,
@@ -64,17 +66,15 @@ fn fixed_descriptor_establishment(
     };
     let (source, element, region) = (source, *element, *region);
     let extent = structural_place_type(machine, source.place)
-        .and_then(|root| validate_structural_path(module, root, &source.path).ok())
-        .and_then(|collection| {
-            collection_backing(module.types.structural_types.iter(), collection, element)
-        })
+        .and_then(|root| validate_structural_path_in(analyses, root, &source.path).ok())
+        .and_then(|collection| collection_backing(types, collection, element))
         .map(|backing| backing.extent);
     collection_view_descriptor(
         shape,
         extent,
         region,
         &source.path,
-        module.structural_type(element),
+        types.find_declaration(element),
     )
     .is_some()
 }
@@ -83,8 +83,11 @@ pub(crate) fn validate_establish_element_view(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    view_ctx: Option<(
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+    )>,
 ) -> Result<(), CodecError> {
-    let module = analyses.module();
     let OperationKind::EstablishElementView { .. } = &operation.kind else {
         unreachable!("dispatched validate_establish_element_view")
     };
@@ -92,7 +95,7 @@ pub(crate) fn validate_establish_element_view(
         return malformed("element-view establishment requires a structural result");
     };
     if !element_view_result_place(
-        module,
+        analyses,
         machine,
         operation,
         result,
@@ -101,7 +104,7 @@ pub(crate) fn validate_establish_element_view(
         return malformed("element-view establishment requires its exact borrowed result place");
     }
     if !result.projected_qualifications.is_empty() {
-        validate_element_memberships(analyses, machine, operation, result)?;
+        validate_element_memberships(analyses, machine, operation, result, view_ctx)?;
     }
     Ok(())
 }
@@ -110,8 +113,11 @@ pub(crate) fn validate_establish_mutable_element_view(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    view_ctx: Option<(
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+    )>,
 ) -> Result<(), CodecError> {
-    let module = analyses.module();
     let OperationKind::EstablishMutableElementView { .. } = &operation.kind else {
         unreachable!("dispatched validate_establish_mutable_element_view")
     };
@@ -119,7 +125,7 @@ pub(crate) fn validate_establish_mutable_element_view(
         return malformed("mutable element-view establishment requires a structural result");
     };
     if !element_view_result_place(
-        module,
+        analyses,
         machine,
         operation,
         result,
@@ -130,7 +136,7 @@ pub(crate) fn validate_establish_mutable_element_view(
         );
     }
     if !result.projected_qualifications.is_empty() {
-        validate_element_memberships(analyses, machine, operation, result)?;
+        validate_element_memberships(analyses, machine, operation, result, view_ctx)?;
     }
     Ok(())
 }
@@ -160,8 +166,12 @@ pub(crate) fn validate_element_view_subslice(
     machine: &TerminalMachine,
     operation: &Operation,
     previous: Option<&Operation>,
+    view_ctx: Option<(
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+    )>,
 ) -> Result<(), CodecError> {
-    let module = analyses.module();
+    let types = analyses.types();
     let OperationKind::ElementViewSubslice { source, length, .. } = &operation.kind else {
         unreachable!("dispatched validate_element_view_subslice")
     };
@@ -171,7 +181,7 @@ pub(crate) fn validate_element_view_subslice(
     if !matches!(
         result.multiplicity,
         terminal_psi::nonlinear_multiplicity_pair_pattern!()
-    ) || !element_view_result_place(module, machine, operation, result, result.multiplicity)
+    ) || !element_view_result_place(analyses, machine, operation, result, result.multiplicity)
     {
         return malformed("element-view subslice requires its exact borrowed result place");
     }
@@ -181,7 +191,7 @@ pub(crate) fn validate_element_view_subslice(
     let Some(root) = structural_place_type(machine, source.place) else {
         return malformed("element subslice has no source declaration");
     };
-    let selected = validate_structural_path(module, root, &source.path)?;
+    let selected = validate_structural_path_in(analyses, root, &source.path)?;
     if result.multiplicity == StructuralMultiplicity::Affine
         && !matches!(
             source.access,
@@ -190,9 +200,9 @@ pub(crate) fn validate_element_view_subslice(
     {
         return malformed("element subslice must preserve its selected descriptor and access");
     }
-    let same_element = module
-        .structural_type(selected)
-        .zip(module.structural_type(result.structural_type))
+    let same_element = types
+        .find_declaration(selected)
+        .zip(types.find_declaration(result.structural_type))
         .is_some_and(|(source, result)| {
             matches!((&source.shape, &result.shape),
             (StructuralTypeShape::ElementView { element: source, .. },
@@ -205,7 +215,7 @@ pub(crate) fn validate_element_view_subslice(
         return malformed("element-view subslice length does not measure its exact descriptor");
     }
     if !result.projected_qualifications.is_empty() {
-        validate_element_memberships(analyses, machine, operation, result)?;
+        validate_element_memberships(analyses, machine, operation, result, view_ctx)?;
     }
     Ok(())
 }
@@ -213,11 +223,12 @@ pub(crate) fn validate_element_view_subslice(
 /// A fixed-array reference borrows the entire measured view with exactly
 /// the access its descriptor carries.
 pub(crate) fn validate_element_view_fixed_array(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     previous: Option<&Operation>,
 ) -> Result<(), CodecError> {
+    let types = analyses.types();
     let OperationKind::ElementViewFixedArray {
         source,
         length,
@@ -242,8 +253,8 @@ pub(crate) fn validate_element_view_fixed_array(
     let Some(root) = structural_place_type(machine, source.place) else {
         return malformed("element-view fixed array has no source declaration");
     };
-    let selected = validate_structural_path(module, root, &source.path)?;
-    let Some(view) = module.structural_type(selected) else {
+    let selected = validate_structural_path_in(analyses, root, &source.path)?;
+    let Some(view) = types.find_declaration(selected) else {
         return malformed("element-view fixed array has no view type");
     };
     if view.shape.native_slice_access() != Some(source.access) {
@@ -256,8 +267,8 @@ pub(crate) fn validate_element_view_fixed_array(
     } else {
         return malformed("element-view fixed array requires an element or byte view source");
     };
-    let Some(StructuralTypeShape::Reference { referent, access }) = module
-        .structural_type(result.structural_type)
+    let Some(StructuralTypeShape::Reference { referent, access }) = types
+        .find_declaration(result.structural_type)
         .map(|row| &row.shape)
     else {
         return malformed("element-view fixed array requires a reference result");
@@ -266,7 +277,7 @@ pub(crate) fn validate_element_view_fixed_array(
         return malformed("element-view fixed array must preserve the descriptor's access");
     }
     let byte = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
-    if !module.structural_type(*referent).is_some_and(|row| {
+    if !types.find_declaration(*referent).is_some_and(|row| {
         if let StructuralTypeShape::FixedArray {
             element: array_element,
             length: array_length,
@@ -275,7 +286,7 @@ pub(crate) fn validate_element_view_fixed_array(
             array_length.literal() == Some(*extent)
                 && match element {
                     Some(element) => *array_element == element,
-                    None => module.structural_type(*array_element).is_some_and(|row| {
+                    None => types.find_declaration(*array_element).is_some_and(|row| {
                         row.shape == StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(byte))
                     }),
                 }
@@ -309,7 +320,7 @@ pub(crate) fn validate_element_view_fixed_array(
 }
 
 pub(crate) fn validate_element_view_length(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<(), CodecError> {
@@ -322,10 +333,14 @@ pub(crate) fn validate_element_view_length(
     let Some(root) = structural_place_type(machine, source.place) else {
         return malformed("element-view length has no source declaration");
     };
-    let selected = validate_structural_path(module, root, &source.path)?;
-    if !module.structural_type(selected).is_some_and(|declaration| {
-        matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
-    }) {
+    let selected = validate_structural_path_in(analyses, root, &source.path)?;
+    if !analyses
+        .types()
+        .find_declaration(selected)
+        .is_some_and(|declaration| {
+            matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
+        })
+    {
         return malformed("element-view length requires the exact selected element descriptor");
     }
     super::validate_unsigned_result(
@@ -336,11 +351,12 @@ pub(crate) fn validate_element_view_length(
 }
 
 pub(crate) fn validate_element_view_read(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     previous: Option<&Operation>,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
     let OperationKind::ElementViewRead {
         source,
         path,
@@ -356,12 +372,14 @@ pub(crate) fn validate_element_view_read(
     let Some(root) = structural_place_type(machine, source.place) else {
         return malformed("element-view read has an undeclared source place");
     };
-    let source_type = validate_structural_path(module, root, &source.path)?;
+    let source_type = validate_structural_path_in(analyses, root, &source.path)?;
     if !is_element_view_measurement(previous, source, *length) {
         return malformed("element-view read length does not measure its exact descriptor");
     }
-    let Some(StructuralTypeShape::ElementView { element, .. }) =
-        module.structural_type(source_type).map(|row| &row.shape)
+    let Some(StructuralTypeShape::ElementView { element, .. }) = analyses
+        .types()
+        .find_declaration(source_type)
+        .map(|row| &row.shape)
     else {
         return malformed("element-view read requires an element-view source");
     };
@@ -384,6 +402,10 @@ fn validate_element_memberships(
     machine: &TerminalMachine,
     operation: &Operation,
     result: &terminal_psi::StructuralOperationResult,
+    view_ctx: Option<(
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+    )>,
 ) -> Result<(), CodecError> {
     let module = analyses.module();
     let Some(StructuralTypeShape::ElementView { element, .. }) = module
@@ -398,38 +420,51 @@ fn validate_element_memberships(
     else {
         return malformed("universal membership has no view introduction");
     };
-    let position = machine
-        .blocks
-        .iter()
-        .find_map(|block| {
-            block
-                .operations
+    let evidence = match view_ctx {
+        Some((position, analysis)) => element_payload_memberships(
+            &module.types.structural_types,
+            &module.types.structural_domains,
+            machine,
+            analysis,
+            position,
+            source,
+            *element,
+        ),
+        None => {
+            let position = machine
+                .blocks
                 .iter()
-                .position(|row| row.id == operation.id)
-                .and_then(|ordinal| {
-                    u32::try_from(ordinal)
-                        .ok()
-                        .map(|ordinal| (block.id, ordinal))
+                .find_map(|block| {
+                    block
+                        .operations
+                        .iter()
+                        .position(|row| row.id == operation.id)
+                        .and_then(|ordinal| {
+                            u32::try_from(ordinal)
+                                .ok()
+                                .map(|ordinal| (block.id, ordinal))
+                        })
                 })
-        })
-        .ok_or(CodecError::MalformedStructuralFoundation(
-            "view introduction position is absent",
-        ))?;
-    // A body whose closure has an incomplete row gets an empty
-    // analysis, which proves no source payload.
-    let rows = analyses
-        .descriptor_closure(DescriptorSlotKind::Views, [machine.id])
-        .unwrap_or(DescriptorRows::Owned(Vec::new()));
-    let mut analysis = analyses.analysis(DescriptorSlotKind::Views, &rows);
-    let evidence = element_payload_memberships(
-        &module.types.structural_types,
-        &module.types.structural_domains,
-        machine,
-        &mut analysis,
-        position,
-        source,
-        *element,
-    )
+                .ok_or(CodecError::MalformedStructuralFoundation(
+                    "view introduction position is absent",
+                ))?;
+            // A body whose closure has an incomplete row gets an empty
+            // analysis, which proves no source payload.
+            let rows = analyses
+                .descriptor_closure(DescriptorSlotKind::Views, [machine.id])
+                .unwrap_or(DescriptorRows::Owned(Vec::new()));
+            let mut analysis = analyses.analysis(DescriptorSlotKind::Views, &rows);
+            element_payload_memberships(
+                &module.types.structural_types,
+                &module.types.structural_domains,
+                machine,
+                &mut analysis,
+                position,
+                source,
+                *element,
+            )
+        }
+    }
     .ok_or(CodecError::MalformedStructuralFoundation(
         "view element memberships have unknown source payloads",
     ))?;

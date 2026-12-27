@@ -1,120 +1,131 @@
 //! Adaptive binary intervals for the dictionary token streams.
 //! The model is local to a page. Both directions use the same interval split,
 //! probability update and most-significant-byte normalization.
-use crate::{CodecError, Reader};
+use crate::CodecError;
 
-/// Thread-reusable adaptive probability model whose dirty contexts reset to
-/// `2048` in O(touched contexts) instead of allocating and filling all rows per page.
-pub(super) struct ProbabilityTable {
-    rows: Box<[[u16; 256]; super::UNIFORM + 1]>,
-    dirty: [bool; super::UNIFORM + 1],
-    dirty_contexts: Vec<u16>,
-}
+pub(super) type ProbScratch = (Box<[[u16; 256]; super::UNIFORM]>, [u64; 5]);
 
-impl ProbabilityTable {
-    pub(super) fn new() -> Self {
-        let rows = vec![[2048u16; 256]; super::UNIFORM + 1]
-            .into_boxed_slice()
-            .try_into()
-            .expect("probability table row count matches UNIFORM + 1");
-        Self {
-            rows,
-            dirty: [false; super::UNIFORM + 1],
-            dirty_contexts: Vec::with_capacity(64),
-        }
-    }
-
-    #[inline]
-    fn mark_dirty(&mut self, context: usize) {
-        if context != super::UNIFORM && !self.dirty[context] {
-            self.dirty[context] = true;
-            self.dirty_contexts.push(context as u16);
-        }
-    }
-
-    pub(super) fn reset(&mut self) {
-        for context in self.dirty_contexts.drain(..) {
-            let index = usize::from(context);
-            self.rows[index].fill(2048);
-            self.dirty[index] = false;
-        }
-    }
+pub(super) fn new_prob_scratch() -> ProbScratch {
+    let table: Box<[[u16; 256]; super::UNIFORM]> = vec![[2048u16; 256]; super::UNIFORM]
+        .into_boxed_slice()
+        .try_into()
+        .unwrap_or_else(|_| unreachable!());
+    (table, [0u64; 5])
 }
 
 struct Interval<'model> {
     low: u32,
     high: u32,
-    probabilities: &'model mut ProbabilityTable,
+    probabilities: &'model mut [[u16; 256]; super::UNIFORM],
+    dirty: &'model mut [u64; 5],
 }
+
 impl<'model> Interval<'model> {
-    fn new(probabilities: &'model mut ProbabilityTable) -> Self {
+    fn new(scratch: &'model mut ProbScratch) -> Self {
+        for (word_index, word) in scratch.1.iter_mut().enumerate() {
+            let mut bits = *word;
+            while bits != 0 {
+                let bit_index = bits.trailing_zeros() as usize;
+                scratch.0[word_index * 64 + bit_index].fill(2048);
+                bits &= bits - 1;
+            }
+            *word = 0;
+        }
         Self {
             low: 0,
             high: u32::MAX,
-            probabilities,
+            probabilities: &mut scratch.0,
+            dirty: &mut scratch.1,
         }
-    }
-    #[inline]
-    fn split(&self, context: usize, node: usize) -> u32 {
-        if context == super::UNIFORM {
-            return self.low + ((self.high - self.low) >> 1);
-        }
-        let probability = u64::from(self.probabilities.rows[context][node]);
-        self.low + ((u64::from(self.high - self.low) * probability) >> 12) as u32
-    }
-    #[inline]
-    fn narrow(&mut self, context: usize, node: usize, mid: u32, one: bool) {
-        self.low = if one { mid + 1 } else { self.low };
-        self.high = if one { self.high } else { mid };
-        if context != super::UNIFORM {
-            let probability = &mut self.probabilities.rows[context][node];
-            let previous = *probability;
-            *probability = if one {
-                previous - (previous >> 5)
-            } else {
-                previous + ((4096 - previous) >> 5)
-            };
-        }
-    }
-    #[inline]
-    fn shift(&mut self) -> Option<u8> {
-        if self.low ^ self.high >= 1 << 24 {
-            return None;
-        }
-        let byte = (self.low >> 24) as u8;
-        self.low <<= 8;
-        self.high = (self.high << 8) | 255;
-        Some(byte)
     }
 }
 
-pub(super) struct Encoder<'model, Emit> {
+pub(super) struct Encoder<'model> {
     interval: Interval<'model>,
-    emit: Emit,
-    emitted: usize,
+    bytes: &'model mut Vec<u8>,
 }
-impl<'model, Emit: FnMut(u8)> Encoder<'model, Emit> {
-    pub(super) fn new(probabilities: &'model mut ProbabilityTable, emit: Emit) -> Self {
+
+impl<'model> Encoder<'model> {
+    pub(super) fn new(
+        scratch: &'model mut ProbScratch,
+        bytes: &'model mut Vec<u8>,
+        capacity_hint: usize,
+    ) -> Self {
+        bytes.clear();
+        if bytes.capacity() < capacity_hint {
+            bytes.reserve(capacity_hint);
+        }
         Self {
-            interval: Interval::new(probabilities),
-            emit,
-            emitted: 0,
+            interval: Interval::new(scratch),
+            bytes,
         }
     }
+
+    #[inline]
     pub(super) fn byte(&mut self, context: usize, byte: u8) {
-        self.interval.probabilities.mark_dirty(context);
-        let mut node = 1;
+        if context == super::UNIFORM {
+            self.byte_uniform(byte);
+            return;
+        }
+        let mut low = self.interval.low;
+        let mut high = self.interval.high;
+        let probabilities = &mut self.interval.probabilities[context];
+        self.interval.dirty[context >> 6] |= 1u64 << (context & 63);
+        let mut node = 1usize;
+        let mut pending = [0u8; 32];
+        let mut pending_len = 0usize;
         for shift in (0..8).rev() {
-            let mid = self.interval.split(context, node);
-            let one = (byte >> shift) & 1 != 0;
-            self.interval.narrow(context, node, mid, one);
-            node = node * 2 + usize::from(one);
-            while let Some(high) = self.interval.shift() {
-                (self.emit)(high);
-                self.emitted += 1;
+            let slot = node & 255;
+            let probability = probabilities[slot];
+            let mid = low + ((u64::from(high - low) * u64::from(probability)) >> 12) as u32;
+            let one = ((byte >> shift) & 1) != 0;
+            probabilities[slot] = if one {
+                probability - (probability >> 5)
+            } else {
+                probability + ((4096 - probability) >> 5)
+            };
+            low = if one { mid + 1 } else { low };
+            high = if one { high } else { mid };
+            node = (node << 1) | usize::from(one);
+            while (low ^ high) < (1 << 24) {
+                pending[pending_len] = (low >> 24) as u8;
+                pending_len += 1;
+                low <<= 8;
+                high = (high << 8) | 255;
             }
         }
+        if pending_len != 0 {
+            self.bytes.extend_from_slice(&pending[..pending_len]);
+        }
+        self.interval.low = low;
+        self.interval.high = high;
     }
+
+    #[inline]
+    fn byte_uniform(&mut self, byte: u8) {
+        let mut low = self.interval.low;
+        let mut high = self.interval.high;
+        let mut pending = [0u8; 32];
+        let mut pending_len = 0usize;
+        for shift in (0..8).rev() {
+            let mid = low + ((high - low) >> 1);
+            let one = ((byte >> shift) & 1) != 0;
+            low = if one { mid + 1 } else { low };
+            high = if one { high } else { mid };
+            while (low ^ high) < (1 << 24) {
+                pending[pending_len] = (low >> 24) as u8;
+                pending_len += 1;
+                low <<= 8;
+                high = (high << 8) | 255;
+            }
+        }
+        if pending_len != 0 {
+            self.bytes.extend_from_slice(&pending[..pending_len]);
+        }
+        self.interval.low = low;
+        self.interval.high = high;
+    }
+
     pub(super) fn number(&mut self, mut context: usize, mut value: usize) {
         while value >= 128 {
             self.byte(context, value as u8 | 128);
@@ -123,57 +134,179 @@ impl<'model, Emit: FnMut(u8)> Encoder<'model, Emit> {
         }
         self.byte(context, value as u8);
     }
+
+    #[inline]
     pub(super) fn emitted(&self) -> usize {
-        self.emitted
+        self.bytes.len()
     }
-    pub(super) fn finish(self) {
-        self.interval
-            .low
-            .to_be_bytes()
-            .into_iter()
-            .for_each(self.emit);
+
+    pub(super) fn finish(self) -> &'model [u8] {
+        self.bytes
+            .extend_from_slice(&self.interval.low.to_be_bytes());
+        self.bytes.as_slice()
     }
 }
 
 pub(super) struct Decoder<'bytes, 'model> {
     interval: Interval<'model>,
-    bytes: Reader<'bytes>,
+    input: &'bytes [u8],
+    pos: usize,
     code: u32,
 }
+
 impl<'bytes, 'model> Decoder<'bytes, 'model> {
     pub(super) fn new(
         input: &'bytes [u8],
-        probabilities: &'model mut ProbabilityTable,
+        scratch: &'model mut ProbScratch,
     ) -> Result<Self, CodecError> {
-        let mut bytes = Reader::new(input);
-        let code = u32::from_be_bytes(bytes.array()?);
+        if input.len() < 4 {
+            return Err(CodecError::UnexpectedEnd);
+        }
+        let code = u32::from_be_bytes([input[0], input[1], input[2], input[3]]);
         Ok(Self {
-            interval: Interval::new(probabilities),
-            bytes,
+            interval: Interval::new(scratch),
+            input,
+            pos: 4,
             code,
         })
     }
+
+    #[inline]
     pub(super) fn byte(&mut self, context: usize) -> Result<u8, CodecError> {
-        self.interval.probabilities.mark_dirty(context);
-        let mut node = 1;
-        for _ in 0..8 {
-            let mid = self.interval.split(context, node);
-            let one = self.code > mid;
-            self.interval.narrow(context, node, mid, one);
-            node = node * 2 + usize::from(one);
-            while self.interval.shift().is_some() {
-                self.code = (self.code << 8) | u32::from(self.bytes.u8()?);
+        if context == super::UNIFORM {
+            return self.byte_uniform();
+        }
+        let mut low = self.interval.low;
+        let mut high = self.interval.high;
+        let mut code = self.code;
+        let mut pos = self.pos;
+        let input = self.input;
+        let probabilities = &mut self.interval.probabilities[context];
+        self.interval.dirty[context >> 6] |= 1u64 << (context & 63);
+        let mut node = 1usize;
+        if let Some(window) = input.get(pos..pos + 32) {
+            let mut consumed = 0usize;
+            for _ in 0..8 {
+                let slot = node & 255;
+                let probability = probabilities[slot];
+                let mid = low + ((u64::from(high - low) * u64::from(probability)) >> 12) as u32;
+                let one = code > mid;
+                probabilities[slot] = if one {
+                    probability - (probability >> 5)
+                } else {
+                    probability + ((4096 - probability) >> 5)
+                };
+                low = if one { mid + 1 } else { low };
+                high = if one { high } else { mid };
+                node = (node << 1) | usize::from(one);
+                while (low ^ high) < (1 << 24) {
+                    let next = window[consumed];
+                    consumed += 1;
+                    low <<= 8;
+                    high = (high << 8) | 255;
+                    code = (code << 8) | u32::from(next);
+                }
+            }
+            pos += consumed;
+        } else {
+            for _ in 0..8 {
+                let slot = node & 255;
+                let probability = probabilities[slot];
+                let mid = low + ((u64::from(high - low) * u64::from(probability)) >> 12) as u32;
+                let one = code > mid;
+                probabilities[slot] = if one {
+                    probability - (probability >> 5)
+                } else {
+                    probability + ((4096 - probability) >> 5)
+                };
+                low = if one { mid + 1 } else { low };
+                high = if one { high } else { mid };
+                node = (node << 1) | usize::from(one);
+                while (low ^ high) < (1 << 24) {
+                    let Some(&next) = input.get(pos) else {
+                        return Err(CodecError::UnexpectedEnd);
+                    };
+                    pos += 1;
+                    low <<= 8;
+                    high = (high << 8) | 255;
+                    code = (code << 8) | u32::from(next);
+                }
             }
         }
+        self.interval.low = low;
+        self.interval.high = high;
+        self.code = code;
+        self.pos = pos;
         Ok(node as u8)
     }
-    pub(super) fn remaining(&self) -> usize {
-        self.bytes.remaining()
+
+    #[inline]
+    fn byte_uniform(&mut self) -> Result<u8, CodecError> {
+        let mut low = self.interval.low;
+        let mut high = self.interval.high;
+        let mut code = self.code;
+        let mut pos = self.pos;
+        let input = self.input;
+        let mut node = 1usize;
+        if let Some(window) = input.get(pos..pos + 32) {
+            let mut consumed = 0usize;
+            for _ in 0..8 {
+                let mid = low + ((high - low) >> 1);
+                let one = code > mid;
+                low = if one { mid + 1 } else { low };
+                high = if one { high } else { mid };
+                node = (node << 1) | usize::from(one);
+                while (low ^ high) < (1 << 24) {
+                    let next = window[consumed];
+                    consumed += 1;
+                    low <<= 8;
+                    high = (high << 8) | 255;
+                    code = (code << 8) | u32::from(next);
+                }
+            }
+            pos += consumed;
+        } else {
+            for _ in 0..8 {
+                let mid = low + ((high - low) >> 1);
+                let one = code > mid;
+                low = if one { mid + 1 } else { low };
+                high = if one { high } else { mid };
+                node = (node << 1) | usize::from(one);
+                while (low ^ high) < (1 << 24) {
+                    let Some(&next) = input.get(pos) else {
+                        return Err(CodecError::UnexpectedEnd);
+                    };
+                    pos += 1;
+                    low <<= 8;
+                    high = (high << 8) | 255;
+                    code = (code << 8) | u32::from(next);
+                }
+            }
+        }
+        self.interval.low = low;
+        self.interval.high = high;
+        self.code = code;
+        self.pos = pos;
+        Ok(node as u8)
     }
+
+    #[inline]
+    pub(super) fn emitted(&self) -> usize {
+        self.pos - 4
+    }
+
+    #[inline]
+    pub(super) fn verify_exact_finish(&self) -> bool {
+        self.pos == self.input.len() && self.code == self.interval.low
+    }
+
     pub(super) fn number(&mut self, context: usize) -> Result<usize, CodecError> {
         let mut value = 0;
         for index in 0..3 {
             let byte = self.byte(context + index)?;
+            if index > 0 && byte == 0 {
+                return Err(CodecError::NonCanonicalEncoding);
+            }
             value |= usize::from(byte & 127) << (7 * index);
             if byte < 128 {
                 return Ok(value);

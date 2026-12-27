@@ -48,10 +48,10 @@ impl TargetLayoutClosure {
 pub struct AdmittedTargetLayouts {
     terminal_psi: TerminalPsiIdentity,
     target: layout_plans::LayoutTargetFacts,
-    closures: Vec<TargetLayoutClosure>,
+    closures: std::sync::Arc<[TargetLayoutClosure]>,
     pub overlay_fields: OverlayFields,
-    records: Vec<StructuralTypeDeclaration>, // Sorted by `StructuralTypeId` for dense-slot probe + binary search.
-    lifecycles: Vec<terminal_psi::TerminalAccessLifecyclePlan>, // At most one placement per boundary.
+    records: std::sync::Arc<[StructuralTypeDeclaration]>, // Sorted by `StructuralTypeId` for dense-slot probe + binary search.
+    lifecycles: std::sync::Arc<[terminal_psi::TerminalAccessLifecyclePlan]>, // At most one placement per boundary.
 }
 impl AdmittedTargetLayouts {
     pub const fn terminal_psi(&self) -> TerminalPsiIdentity {
@@ -333,10 +333,10 @@ pub fn admit_target_layouts<'artifact>(
     Ok(AdmittedTargetLayouts {
         terminal_psi: artifact.identity(),
         target: target.clone(),
-        closures,
+        closures: closures.into(),
         overlay_fields,
-        records,
-        lifecycles,
+        records: records.into(),
+        lifecycles: lifecycles.into(),
     })
 }
 

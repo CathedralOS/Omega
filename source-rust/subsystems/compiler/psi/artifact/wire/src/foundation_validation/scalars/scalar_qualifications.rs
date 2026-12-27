@@ -1,9 +1,11 @@
 // Adapts `terminal_semantics::scalar_qualifications::validate` errors into `CodecError`
 // variants for receiving wire validation.
 
-pub(crate) fn validate(module: &terminal_psi::TerminalModule) -> Result<(), crate::CodecError> {
+pub(crate) fn validate(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+) -> Result<(), crate::CodecError> {
     use terminal_semantics::scalar_qualifications::ScalarQualificationError as Error;
-    terminal_semantics::scalar_qualifications::validate(module).map_err(|error| match error {
+    terminal_semantics::scalar_qualifications::validate_in(analyses).map_err(|error| match error {
         Error::DeniedEstablishment(_) => crate::CodecError::MalformedStructuralFoundation(
             "a scalar cast lacks both retained membership and an authorized issuer",
         ),

@@ -8,7 +8,7 @@
 // conserved-content rules from the wire tables. Flow-sensitive case establishment and affine
 // availability across blocks are checked separately in `case_path_foundations`.
 
-use super::super::{declared_scalar_type, structural_place_type, validate_structural_path};
+use super::super::{structural_place_type, validate_structural_path_in};
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, PlaceId, ScalarType, StructuralFieldId, StructuralPlaceKind,
@@ -30,11 +30,11 @@ pub(crate) use structural_transfers::*;
 use terminal_psi::{
     ByteSequenceCarrier, Operation, OperationKind, OperationResult, StructuralAccess,
     StructuralFieldType, StructuralMultiplicity, StructuralPathSegment, StructuralTypeShape,
-    TerminalMachine, TerminalModule, is_static_structural_scalar_store_path,
-    is_structural_scalar_store_path,
+    TerminalMachine, is_static_structural_scalar_store_path, is_structural_scalar_store_path,
 };
 use terminal_semantics::{
-    access_reference_correspondence, arrival_parameter, borrowed_primitive_projection_declaration,
+    ModuleAnalyses, StructuralDeclarations, access_reference_correspondence, arrival_parameter,
+    arrival_parameter_canonical, borrowed_primitive_projection_declaration,
     projected_field_declaration, reference_preserves_ancestor_qualifications,
     reference_source_projection_accessible, reference_source_projection_compatible,
     reference_source_storage_path, resident_reference_plan, runtime_structural_field,
@@ -43,23 +43,20 @@ use terminal_semantics::{
 };
 
 fn reference_store_carrier<'path>(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     destination: PlaceId,
     path: &'path [StructuralPathSegment],
     field: StructuralFieldId,
+    canonical_ids: bool,
 ) -> Option<(StructuralTypeId, &'path [StructuralPathSegment])> {
+    let types = analyses.types();
     let crossing = path
         .iter()
         .rposition(|segment| *segment == StructuralPathSegment::Referent)?;
     let suffix = &path[crossing + 1..];
     let structural_type = structural_place_type(machine, destination)?;
-    let member = projected_field_declaration(
-        module.types.structural_types.iter(),
-        structural_type,
-        path,
-        field,
-    )?;
+    let member = projected_field_declaration(types, structural_type, path, field)?;
     let preserves = |whole: &[_], projected: &[_]| {
         if whole.is_empty() && projected.is_empty() {
             return true;
@@ -95,20 +92,22 @@ fn reference_store_carrier<'path>(
             _ => None,
         }
         .or_else(|| {
-            machine
-                .operations()
-                .filter_map(|operation| operation.result.structural())
-                .find(|result| {
-                    result.place == destination
-                        && result.structural_type == structural_type
-                        && preserves(&result.qualifications, &result.projected_qualifications)
-                        && result.claims.is_empty()
-                })
+            (!canonical_ids).then(|| {
+                machine
+                    .operations()
+                    .filter_map(|operation| operation.result.structural())
+                    .find(|result| {
+                        result.place == destination
+                            && result.structural_type == structural_type
+                            && preserves(&result.qualifications, &result.projected_qualifications)
+                            && result.claims.is_empty()
+                    })
+            })?
         })?;
         (result.multiplicity, StructuralAccess::Owned)
     };
     if !reference_source_projection_accessible(
-        module.types.structural_types.iter(),
+        types,
         structural_type,
         multiplicity,
         access,
@@ -120,54 +119,64 @@ fn reference_store_carrier<'path>(
     let StructuralTypeShape::Reference {
         referent,
         access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
-    } = module
-        .structural_type(
-            validate_structural_path(module, structural_type, &path[..crossing]).ok()?,
+    } = types
+        .find_declaration(
+            validate_structural_path_in(analyses, structural_type, &path[..crossing]).ok()?,
         )?
         .shape
     else {
         return None;
     };
-    module.structural_type(referent).map(|_| (referent, suffix))
+    types.find_declaration(referent).map(|_| (referent, suffix))
 }
 
 fn owned_store_carrier(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     destination: PlaceId,
     path: &[StructuralPathSegment],
+    canonical_ids: bool,
 ) -> Option<StructuralTypeId> {
-    let (structural_type, multiplicity) =
-        if let Some(parameter) = arrival_parameter(machine, destination) {
-            if parameter.access != StructuralAccess::Owned
-                || !parameter.qualifications.is_empty()
-                || !parameter.projected_qualifications.is_empty()
-            {
-                return None;
-            }
-            (parameter.structural_type, parameter.multiplicity)
+    let parameter = if canonical_ids {
+        arrival_parameter_canonical(machine, destination)
+    } else {
+        arrival_parameter(machine, destination)
+    };
+    let (structural_type, multiplicity) = if let Some(parameter) = parameter {
+        if parameter.access != StructuralAccess::Owned
+            || !parameter.qualifications.is_empty()
+            || !parameter.projected_qualifications.is_empty()
+        {
+            return None;
+        }
+        (parameter.structural_type, parameter.multiplicity)
+    } else {
+        let StructuralPlaceKind::OperationResult {
+            producer,
+            structural_type,
+        } = machine.structural_place(destination)?.kind
+        else {
+            return None;
+        };
+        let result = if canonical_ids {
+            machine.operation(producer)?.result.structural()?
         } else {
-            let StructuralPlaceKind::OperationResult {
-                producer,
-                structural_type,
-            } = machine.structural_place(destination)?.kind
-            else {
-                return None;
-            };
             let mut producers = machine
                 .operations()
                 .filter(|operation| operation.id == producer);
             let result = producers.next()?.result.structural()?;
-            if producers.next().is_some()
-                || result.place != destination
-                || result.structural_type != structural_type
-            {
+            if producers.next().is_some() {
                 return None;
             }
-            (structural_type, result.multiplicity)
+            result
         };
+        if result.place != destination || result.structural_type != structural_type {
+            return None;
+        }
+        (structural_type, result.multiplicity)
+    };
     reference_source_projection_accessible(
-        module.types.structural_types.iter(),
+        analyses.types(),
         structural_type,
         multiplicity,
         StructuralAccess::Owned,
@@ -195,10 +204,11 @@ pub(crate) fn validate_unsigned_result(
 }
 
 pub(crate) fn validate_establish_access_reference(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
     let OperationKind::EstablishAccessReference { source, resident } = &operation.kind else {
         unreachable!("dispatched validate_establish_access_reference")
     };
@@ -208,7 +218,7 @@ pub(crate) fn validate_establish_access_reference(
     let Some(source_type) = structural_place_type(machine, source.place) else {
         return malformed("placed establishment source is unknown");
     };
-    let source_type = validate_structural_path(module, source_type, &source.path)?;
+    let source_type = validate_structural_path_in(analyses, source_type, &source.path)?;
     if result.multiplicity != StructuralMultiplicity::Affine
         || !result.qualifications.is_empty()
         || !result.projected_qualifications.is_empty()
@@ -236,15 +246,27 @@ pub(crate) fn validate_establish_access_reference(
 }
 
 pub(crate) fn validate_native_borrow(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let scalar_type = |value| {
+        terminal_semantics::ValueTypes::value_type(scalar_index, value).or_else(|| {
+            machine
+                .result
+                .scalar_ref()
+                .filter(|result| result.id == value)
+                .map(|result| result.scalar_type)
+        })
+    };
     let Some(result) = operation.result.structural() else {
         return malformed("native borrow requires a structural result");
     };
-    let Some(destination) = module
-        .structural_type(result.structural_type)
+    let Some(destination) = analyses
+        .types()
+        .find_declaration(result.structural_type)
         .map(|ty| &ty.shape)
     else {
         return malformed("native borrow result type is undeclared");
@@ -268,9 +290,8 @@ pub(crate) fn validate_native_borrow(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                 .expect("u64 is a supported integer type");
         if destination.native_slice_access().is_none()
-            || declared_scalar_type(machine, *address) != Some(ScalarType::Integer(unsigned_count))
-            || declared_scalar_type(machine, *element_count)
-                != Some(ScalarType::Integer(unsigned_count))
+            || scalar_type(*address) != Some(ScalarType::Integer(unsigned_count))
+            || scalar_type(*element_count) != Some(ScalarType::Integer(unsigned_count))
         {
             return malformed(
                 "native slice borrow requires a base address and element count of type u64 and a borrowed slice result",
@@ -287,7 +308,7 @@ pub(crate) fn validate_native_borrow(
                 access: SharedBorrow | MutableBorrow,
                 ..
             }
-        ) || !matches!(declared_scalar_type(machine, *address), Some(ScalarType::Integer(ty)) if ty.is_address())
+        ) || !matches!(scalar_type(*address), Some(ScalarType::Integer(ty)) if ty.is_address())
         {
             return malformed(
                 "native borrow requires an address and a shared or mutable reference result",
@@ -313,18 +334,22 @@ pub(crate) fn validate_native_borrow(
 }
 
 pub(crate) fn validate_establish_reference(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let types = analyses.types();
     let OperationKind::EstablishReference { source, storage } = &operation.kind else {
         unreachable!("dispatched validate_establish_reference")
     };
     let Some(result) = operation.result.structural() else {
         return malformed("reference establishment requires a structural result");
     };
-    let Some(StructuralTypeShape::Reference { access, .. }) = module
-        .structural_type(result.structural_type)
+    let Some(StructuralTypeShape::Reference { access, .. }) = types
+        .find_declaration(result.structural_type)
         .map(|row| &row.shape)
     else {
         return malformed("reference establishment requires a reference carrier type");
@@ -332,22 +357,19 @@ pub(crate) fn validate_establish_reference(
     let Some(source_type) = structural_place_type(machine, source.place) else {
         return malformed("reference establishment source is unknown");
     };
-    let source_path = reference_source_storage_path(
-        module.types.structural_types.iter(),
-        source_type,
-        &source.path,
-    );
-    validate_primitive_reference_presentation(module, machine, source.place, source_path, *access)?;
+    let source_path = reference_source_storage_path(types, source_type, &source.path);
+    validate_primitive_reference_presentation(
+        analyses,
+        machine,
+        source.place,
+        source_path,
+        *access,
+    )?;
     if let Some(storage) = storage {
         terminal_semantics::validate_reference_view_source(module, machine, source.place)
             .map_err(CodecError::MalformedStructuralFoundation)?;
         if storage.window_end.is_none() {
-            let producer = machine.operations().find(|candidate| {
-                candidate
-                    .result
-                    .as_scalar()
-                    .is_some_and(|result| result.id == storage.byte_offset)
-            });
+            let producer = scalar_index.unique_scalar_operation(storage.byte_offset);
             if !producer.is_some_and(|producer| {
                 terminal_semantics::reference_view_offset_is_zero(producer, storage.byte_offset)
             }) {
@@ -357,16 +379,25 @@ pub(crate) fn validate_establish_reference(
     }
     let compatible = match storage {
         Some(storage) if storage.window_end.is_some() => {
-            let types = |id| {
-                crate::foundation_validation::values(machine)
-                    .find(|value| value.id == id)
-                    .map(|value| value.scalar_type)
+            let value_types = |id| {
+                terminal_semantics::ValueTypes::value_type(scalar_index, id).or_else(|| {
+                    machine
+                        .result
+                        .scalar_ref()
+                        .filter(|result| result.id == id)
+                        .map(|result| result.scalar_type)
+                })
             };
-            terminal_semantics::reference_byte_window_goal(module, source_type, operation, types)
-                .map_err(CodecError::MalformedStructuralFoundation)?;
-            validate_storage_interpretation(
+            terminal_semantics::reference_byte_window_goal(
                 module,
-                validate_structural_path(module, source_type, source_path)?,
+                source_type,
+                operation,
+                value_types,
+            )
+            .map_err(CodecError::MalformedStructuralFoundation)?;
+            validate_storage_interpretation(
+                analyses,
+                validate_structural_path_in(analyses, source_type, source_path)?,
                 result.structural_type,
                 *access,
             )?;
@@ -379,8 +410,8 @@ pub(crate) fn validate_establish_reference(
             ) =>
         {
             let (_, prefix) = source_path.split_last().expect("matched range");
-            let array = validate_structural_path(module, source_type, prefix)?;
-            validate_storage_interpretation(module, array, result.structural_type, *access)?;
+            let array = validate_structural_path_in(analyses, source_type, prefix)?;
+            validate_storage_interpretation(analyses, array, result.structural_type, *access)?;
             terminal_semantics::reference_view_compatible(
                 module,
                 source_type,
@@ -393,19 +424,19 @@ pub(crate) fn validate_establish_reference(
         Some(_) => {
             let observed = (*access == StructuralAccess::SharedBorrow)
                 .then(|| {
-                    borrowed_primitive_projection_declaration(
-                        module.types.structural_types.iter(),
-                        source_type,
-                        source_path,
-                        None,
-                    )
+                    borrowed_primitive_projection_declaration(types, source_type, source_path, None)
                 })
                 .flatten();
             let presentation = match observed {
                 Some(observed) => observed,
-                None => validate_structural_path(module, source_type, source_path)?,
+                None => validate_structural_path_in(analyses, source_type, source_path)?,
             };
-            validate_storage_interpretation(module, presentation, result.structural_type, *access)?;
+            validate_storage_interpretation(
+                analyses,
+                presentation,
+                result.structural_type,
+                *access,
+            )?;
             // A field's displayed type can be wider than its stored codec.
             // Keep the original coordinates when measuring its backing.
             terminal_semantics::reference_formation_view_compatible(
@@ -425,7 +456,7 @@ pub(crate) fn validate_establish_reference(
         )
         .unwrap_or_else(|| {
             reference_source_projection_compatible(
-                module.types.structural_types.iter(),
+                types,
                 source_type,
                 source_path,
                 result.structural_type,
@@ -433,31 +464,33 @@ pub(crate) fn validate_establish_reference(
         }),
     };
     let ancestors_preserved = *access == StructuralAccess::SharedBorrow
-        || declared_memberships(machine, source.place).is_some_and(|(whole, projected)| {
-            ((whole.is_empty() && projected.is_empty())
-                || reference_preserves_ancestor_qualifications(
-                    module.types.structural_types.iter(),
-                    module.types.structural_domains.iter(),
-                    &module.identities,
-                    whole,
-                    projected,
-                    source_path,
-                    *access,
-                ))
-                && (machine.content_entry_claims.is_empty()
-                    || store_preserves_content(
-                        module.types.structural_types.iter(),
+        || declared_memberships(machine, source.place, canonical_ids).is_some_and(
+            |(whole, projected)| {
+                ((whole.is_empty() && projected.is_empty())
+                    || reference_preserves_ancestor_qualifications(
+                        types,
                         module.types.structural_domains.iter(),
                         &module.identities,
-                        source_type,
-                        source.place,
-                        machine
-                            .content_entry_claims
-                            .iter()
-                            .filter(|claim| claim.input.segments.len() < source_path.len()),
+                        whole,
+                        projected,
                         source_path,
+                        *access,
                     ))
-        });
+                    && (machine.content_entry_claims.is_empty()
+                        || store_preserves_content(
+                            types,
+                            module.types.structural_domains.iter(),
+                            &module.identities,
+                            source_type,
+                            source.place,
+                            machine
+                                .content_entry_claims
+                                .iter()
+                                .filter(|claim| claim.input.segments.len() < source_path.len()),
+                            source_path,
+                        ))
+            },
+        );
     if !ancestors_preserved {
         return malformed("reference establishment cannot preserve source ancestor obligations");
     }
@@ -469,10 +502,7 @@ pub(crate) fn validate_establish_reference(
     let valid_multiplicity = result.multiplicity == StructuralMultiplicity::Affine
         || result.multiplicity == StructuralMultiplicity::Unrestricted
             && *access == StructuralAccess::SharedBorrow
-            && terminal_semantics::is_copyable_carrier(
-                module.types.structural_types.iter(),
-                result.structural_type,
-            );
+            && terminal_semantics::is_copyable_carrier(types, result.structural_type);
     if !valid_multiplicity
         || !result.qualifications.is_empty()
         || !result.claims.is_empty()
@@ -484,10 +514,20 @@ pub(crate) fn validate_establish_reference(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn validate_release_reference(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+) -> Result<(), CodecError> {
+    validate_release_reference_in(analyses, machine, operation, false)
+}
+
+pub(crate) fn validate_release_reference_in(
+    analyses: &ModuleAnalyses<'_>,
+    machine: &TerminalMachine,
+    operation: &Operation,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
     let OperationKind::ReleaseReference { source, path } = &operation.kind else {
         unreachable!("dispatched validate_release_reference")
@@ -495,9 +535,13 @@ pub(crate) fn validate_release_reference(
     let Some(source_type) = structural_place_type(machine, *source) else {
         return malformed("reference release source is absent");
     };
+    let owner = if canonical_ids {
+        terminal_semantics::structural_argument_source_canonical(machine, *source, 0)
+    } else {
+        terminal_semantics::structural_argument_source(machine, *source, 0)
+    };
     if operation.result != OperationResult::Unit
-        || !terminal_semantics::structural_argument_source(machine, *source, 0)
-            .is_some_and(|owner| owner.access == StructuralAccess::Owned)
+        || !owner.is_some_and(|owner| owner.access == StructuralAccess::Owned)
         || path.iter().any(|segment| {
             !matches!(
                 segment,
@@ -509,37 +553,28 @@ pub(crate) fn validate_release_reference(
     {
         return malformed("reference release requires an owned descriptor path and Unit result");
     }
-    if terminal_semantics::inline_descriptor_type(
-        module.types.structural_types.iter(),
-        source_type,
-        path,
-    )
-    .is_none()
-    {
+    if terminal_semantics::inline_descriptor_type(analyses.types(), source_type, path).is_none() {
         return malformed("reference release requires a borrowed descriptor");
     }
     Ok(())
 }
 
 fn field_store_carrier<'path>(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     destination: PlaceId,
     path: &'path [StructuralPathSegment],
     field: StructuralFieldId,
+    canonical_ids: bool,
 ) -> Result<(StructuralTypeId, &'path [StructuralPathSegment]), CodecError> {
+    let module = analyses.module();
+    let types = analyses.types();
     let preserves = |root, whole: &[_], projected: &[_]| {
         if whole.is_empty() && projected.is_empty() {
-            return projected_field_declaration(
-                module.types.structural_types.iter(),
-                root,
-                path,
-                field,
-            )
-            .is_some();
+            return projected_field_declaration(types, root, path, field).is_some();
         }
         scalar_field_store_preserves_domain_content(
-            module.types.structural_types.iter(),
+            types,
             module.types.structural_domains.iter(),
             &module.identities,
             root,
@@ -549,7 +584,8 @@ fn field_store_carrier<'path>(
             field,
         )
     };
-    let reference = reference_store_carrier(module, machine, destination, path, field);
+    let reference =
+        reference_store_carrier(analyses, machine, destination, path, field, canonical_ids);
     let destination_type = if let Some((referent, _)) = reference {
         referent
     } else if let Some(parameter) = machine.structural_parameter(destination) {
@@ -567,11 +603,19 @@ fn field_store_carrier<'path>(
         }
         parameter.structural_type
     } else {
-        let Some(result) = machine
-            .operations()
-            .filter_map(|producer| producer.result.structural())
-            .find(|result| result.place == destination)
-        else {
+        let local_result = machine
+            .producing_operation(destination)
+            .and_then(|(producer, _)| producer.result.structural())
+            .filter(|result| result.place == destination)
+            .or_else(|| {
+                (!canonical_ids).then(|| {
+                    machine
+                        .operations()
+                        .filter_map(|producer| producer.result.structural())
+                        .find(|result| result.place == destination)
+                })?
+            });
+        let Some(result) = local_result else {
             return malformed("structural field store destination has no record home");
         };
         if !preserves(
@@ -587,16 +631,10 @@ fn field_store_carrier<'path>(
         return malformed("structural field store has no declared content root");
     };
     let content_ok = if machine.content_entry_claims.is_empty() {
-        projected_field_declaration(
-            module.types.structural_types.iter(),
-            content_root,
-            path,
-            field,
-        )
-        .is_some()
+        projected_field_declaration(types, content_root, path, field).is_some()
     } else {
         scalar_field_store_preserves_content(
-            module.types.structural_types.iter(),
+            types,
             module.types.structural_domains.iter(),
             &module.identities,
             content_root,
@@ -617,10 +655,12 @@ fn field_store_carrier<'path>(
 }
 
 pub(crate) fn validate_global_descriptor_table(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
     let OperationKind::GlobalDescriptorTable {
         service,
         operation: action,
@@ -649,13 +689,14 @@ pub(crate) fn validate_global_descriptor_table(
             "descriptor-table operation requires Unit, service authority, and the declared byte borrow",
         );
     }
-    validate_hardware_array_loan(module, machine, source, writes, 8, 10)
+    validate_hardware_array_loan(analyses, machine, source, writes, 8, 10, canonical_ids)
 }
 
 pub(crate) fn validate_fx_state(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
     let OperationKind::FxState {
         operation: action,
@@ -681,17 +722,20 @@ pub(crate) fn validate_fx_state(
             "fx-state operation requires Unit and the declared 512-byte buffer borrow",
         );
     }
-    validate_hardware_array_loan(module, machine, source, writes, 8, 512)
+    validate_hardware_array_loan(analyses, machine, source, writes, 8, 512, canonical_ids)
 }
 
 pub(crate) fn validate_hardware_array_loan(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     source: &terminal_psi::StructuralArgument,
     writes: bool,
     bits: u16,
     extent: u64,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let types = analyses.types();
     let root = structural_place_type(machine, source.place).ok_or(
         CodecError::MalformedStructuralFoundation(
             "descriptor-table operand has no declared storage",
@@ -702,7 +746,12 @@ pub(crate) fn validate_hardware_array_loan(
             || (whole.is_empty() && projected.is_empty())
             || structural_memberships_disjoint_from_write(whole, projected, &source.path)
     };
-    let (multiplicity, access) = if let Some(parameter) = arrival_parameter(machine, source.place) {
+    let parameter = if canonical_ids {
+        arrival_parameter_canonical(machine, source.place)
+    } else {
+        arrival_parameter(machine, source.place)
+    };
+    let (multiplicity, access) = if let Some(parameter) = parameter {
         if !preserves(
             &parameter.qualifications,
             &parameter.projected_qualifications,
@@ -724,10 +773,12 @@ pub(crate) fn validate_hardware_array_loan(
             _ => None,
         }
         .or_else(|| {
-            machine
-                .operations()
-                .filter_map(|row| row.result.structural())
-                .find(|result| result.place == source.place && result.structural_type == root)
+            (!canonical_ids).then(|| {
+                machine
+                    .operations()
+                    .filter_map(|row| row.result.structural())
+                    .find(|result| result.place == source.place && result.structural_type == root)
+            })?
         })
         .ok_or(CodecError::MalformedStructuralFoundation(
             "descriptor-table operand has no retained producer",
@@ -744,7 +795,7 @@ pub(crate) fn validate_hardware_array_loan(
     if writes
         && !machine.content_entry_claims.is_empty()
         && !store_preserves_content(
-            module.types.structural_types.iter(),
+            types,
             module.types.structural_domains.iter(),
             &module.identities,
             root,
@@ -756,7 +807,7 @@ pub(crate) fn validate_hardware_array_loan(
         return malformed("descriptor-table store changes conserved content");
     }
     if !terminal_semantics::descriptor_source_projection_accessible(
-        module.types.structural_types.iter(),
+        types,
         root,
         multiplicity,
         access,
@@ -766,15 +817,15 @@ pub(crate) fn validate_hardware_array_loan(
         return malformed("descriptor-table byte borrow exceeds its source access");
     }
     if writes
-        && runtime_structural_field(module.types.structural_types.iter(), root, &source.path)
+        && runtime_structural_field(types, root, &source.path)
             .is_some_and(|field| !field.field_type.byte_predicates().is_empty())
     {
         return malformed("descriptor-table store cannot preserve a predicate on its byte field");
     }
-    let selected = validate_structural_path(module, root, &source.path)?;
+    let selected = validate_structural_path_in(analyses, root, &source.path)?;
     let declaration =
-        module
-            .structural_type(selected)
+        types
+            .find_declaration(selected)
             .ok_or(CodecError::MalformedStructuralFoundation(
                 "descriptor-table byte array declaration is absent",
             ))?;
@@ -792,7 +843,7 @@ pub(crate) fn validate_hardware_array_loan(
             StructuralTypeShape::FixedArray {
                 element,
                 length: terminal_psi::ArrayExtent::Literal(length),
-            } if *length == extent => module.structural_type(*element).is_some_and(|element| {
+            } if *length == extent => types.find_declaration(*element).is_some_and(|element| {
                 plain(element)
                     && matches!(
                         element.shape,
@@ -827,10 +878,22 @@ pub(crate) fn validate_hardware_array_loan(
 }
 
 pub(crate) fn validate_descriptor_operation(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let scalar_type = |value| {
+        terminal_semantics::ValueTypes::value_type(scalar_index, value).or_else(|| {
+            machine
+                .result
+                .scalar_ref()
+                .filter(|result| result.id == value)
+                .map(|result| result.scalar_type)
+        })
+    };
     let unsigned = |bits| {
         ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, bits).expect("fixed scalar width"),
@@ -853,14 +916,22 @@ pub(crate) fn validate_descriptor_operation(
         if !(1..=8192).contains(entries)
             || gdt.access != StructuralAccess::MutableBorrow
             || scratch.access != StructuralAccess::MutableBorrow
-            || declared_scalar_type(machine, *selector) != Some(unsigned(16))
+            || scalar_type(*selector) != Some(unsigned(16))
         {
             return malformed(
                 "selector reload requires a mutable GDT, mutable ten-byte scratch and u16 selector",
             );
         }
-        validate_hardware_array_loan(module, machine, gdt, true, 64, u64::from(*entries))?;
-        validate_hardware_array_loan(module, machine, scratch, true, 8, 10)?;
+        validate_hardware_array_loan(
+            analyses,
+            machine,
+            gdt,
+            true,
+            64,
+            u64::from(*entries),
+            canonical_ids,
+        )?;
+        validate_hardware_array_loan(analyses, machine, scratch, true, 8, 10, canonical_ids)?;
         (*service, 8)
     } else if let OperationKind::ActivateTaskRegister {
         service,
@@ -878,15 +949,23 @@ pub(crate) fn validate_descriptor_operation(
                 task_state.access,
                 StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
             )
-            || declared_scalar_type(machine, *selector) != Some(unsigned(16))
+            || scalar_type(*selector) != Some(unsigned(16))
         {
             return malformed(
                 "task activation requires a mutable GDT, readable 104-byte task state, mutable ten-byte scratch and u16 selector",
             );
         }
-        validate_hardware_array_loan(module, machine, gdt, true, 64, u64::from(*entries))?;
-        validate_hardware_array_loan(module, machine, task_state, false, 8, 104)?;
-        validate_hardware_array_loan(module, machine, scratch, true, 8, 10)?;
+        validate_hardware_array_loan(
+            analyses,
+            machine,
+            gdt,
+            true,
+            64,
+            u64::from(*entries),
+            canonical_ids,
+        )?;
+        validate_hardware_array_loan(analyses, machine, task_state, false, 8, 104, canonical_ids)?;
+        validate_hardware_array_loan(analyses, machine, scratch, true, 8, 10, canonical_ids)?;
         (*service, 8)
     } else {
         return malformed("descriptor validator received another operation");

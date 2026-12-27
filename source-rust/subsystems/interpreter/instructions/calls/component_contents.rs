@@ -122,7 +122,7 @@ impl TerminalExecution<'_> {
                 "component contents cannot manufacture opaque backing or erased custody",
             ));
         }
-        let (values, _) = contents::capture(
+        let values = contents::capture_values(
             self,
             argument.place,
             value,

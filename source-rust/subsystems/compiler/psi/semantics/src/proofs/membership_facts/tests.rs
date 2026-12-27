@@ -112,6 +112,8 @@ fn straight_line_length_does_not_change_observations_or_retained_states() {
             &[id],
             &tests,
             &mut answers,
+            true,
+            None,
         )
         .unwrap();
         assert_eq!(answers, [true, true, false]);
@@ -420,6 +422,8 @@ fn loop_observations_meet_the_first_arrival_and_the_back_edge() {
             &[id],
             std::slice::from_ref(&test),
             &mut answers,
+            true,
+            None,
         )
         .unwrap();
         assert_eq!(answers, [expected]);

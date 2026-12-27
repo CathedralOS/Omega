@@ -300,12 +300,14 @@ impl From<&psi_provider_selections::AdmittedProviderSelections> for TerminalRunt
             require_all_exit_sites: false,
             code_identity: selected.execution_identity().clone(),
             entry: None,
-            supplies: selected
-                .providers()
-                .map(|(boundary, machine)| {
-                    (boundary, AdmittedBoundarySupply::CheckedProvider(machine))
-                })
-                .collect(),
+            supplies: crate::SortedIdMap::from_sorted_unique(
+                selected
+                    .providers()
+                    .map(|(boundary, machine)| {
+                        (boundary, AdmittedBoundarySupply::CheckedProvider(machine))
+                    })
+                    .collect(),
+            ),
             folded_constant_target: selected.folded_constant_target().map(std::sync::Arc::from),
             target_machines: None,
             target_layouts: None,

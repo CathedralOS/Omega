@@ -225,6 +225,12 @@ pub fn decode_content_term(reader: &mut Reader<'_>) -> Result<ContentTerm, Codec
                 )),
                 tag => Err(CodecError::InvalidTag("ContentTerm", tag)),
             })?;
+            // Reject unsorted lists instead of letting `ContentTerm::separate`
+            // silently canonicalize them; duplicates still report the existing
+            // `NonCanonicalContentSeparationOrder` error.
+            if terms.len() >= 2 && !terms.is_sorted() {
+                return Err(CodecError::NonCanonicalEncoding);
+            }
             ContentTerm::separate(terms).map_err(CodecError::MalformedProposition)
         }
         tag => Err(CodecError::InvalidTag("ContentTerm", tag)),

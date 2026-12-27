@@ -29,9 +29,218 @@ mod returned_storage;
 pub use super::borrowed_storage::Position;
 use arena::IdSet;
 pub use returned_addresses::AddressReturnBody;
+pub(crate) use returned_addresses::ReturnSources;
 pub use returned_storage::{ReturnedStorage, StorageHome};
 use semantic_vocabulary::{MachineId, ValueId};
 use terminal_psi::{OperationKind, StructuralArgument, TerminalMachine};
+
+pub(crate) struct MachineAddressIndex {
+    definitions: Box<[(ValueId, AddressDefinition<StructuralArgument>)]>,
+    has_potential_address: bool,
+}
+
+impl MachineAddressIndex {
+    pub(crate) fn new(machine: &TerminalMachine) -> Self {
+        let mut defined_values = IdSet::<ValueId>::new();
+        let mut definitions = Vec::new();
+        let mut has_potential_address = !machine.parameters.is_empty();
+        let mut has_block_parameters = false;
+        for block in &machine.blocks {
+            has_block_parameters |= !block.parameters.is_empty();
+            for (index, operation) in block.operations.iter().enumerate() {
+                let Some(result) = operation.result.as_scalar() else {
+                    continue;
+                };
+                if !defined_values.insert(result.id) {
+                    continue;
+                }
+                let Some(ordinal) = u32::try_from(index).ok() else {
+                    continue;
+                };
+                let at = (block.id, ordinal);
+                if let Some(call) = operation.module_invocation() {
+                    has_potential_address = true;
+                    definitions.push((
+                        result.id,
+                        AddressDefinition::Call(AddressCall {
+                            callee: call.callee,
+                            scalars: call.arguments.to_vec(),
+                            storage: call.structural_arguments.to_vec(),
+                            at,
+                        }),
+                    ));
+                    continue;
+                }
+                match &operation.kind {
+                    OperationKind::StorageAddress { source } => {
+                        has_potential_address = true;
+                        definitions
+                            .push((result.id, AddressDefinition::Storage(source.clone(), at)));
+                    }
+                    OperationKind::ScalarRepresentationView { operand, .. }
+                    | OperationKind::IntegerWiden { operand }
+                    | OperationKind::IntegerExactCast { operand, .. } => {
+                        definitions.push((result.id, AddressDefinition::Forward(*operand)));
+                    }
+                    OperationKind::ExactIntegerAdd { left, right, .. }
+                    | OperationKind::WrappingIntegerAdd { left, right }
+                    | OperationKind::SaturatingIntegerAdd { left, right }
+                    | OperationKind::ExactIntegerSubtract { left, right, .. }
+                    | OperationKind::WrappingIntegerSubtract { left, right }
+                    | OperationKind::SaturatingIntegerSubtract { left, right } => {
+                        definitions.push((result.id, AddressDefinition::Adjust(*left, *right)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !has_potential_address {
+            return Self {
+                definitions: Box::new([]),
+                has_potential_address: false,
+            };
+        }
+        for formal in &machine.parameters {
+            if defined_values.insert(formal.id) {
+                definitions.push((formal.id, AddressDefinition::Parameter));
+            }
+        }
+        if has_block_parameters {
+            let mut incoming_by_target: Vec<(semantic_vocabulary::BlockId, &[ValueId])> =
+                Vec::new();
+            for predecessor in &machine.blocks {
+                for (target, arguments, _) in predecessor.terminator.successor_arguments() {
+                    incoming_by_target.push((target, arguments));
+                }
+            }
+            if incoming_by_target.len() > 1
+                && !incoming_by_target.is_sorted_by_key(|&(target, _)| target)
+            {
+                incoming_by_target.sort_by_key(|&(target, _)| target);
+            }
+            for block in &machine.blocks {
+                if block.parameters.is_empty() {
+                    continue;
+                }
+                let start = incoming_by_target.partition_point(|&(target, _)| target < block.id);
+                let end = start
+                    + incoming_by_target[start..]
+                        .iter()
+                        .take_while(|&&(target, _)| target == block.id)
+                        .count();
+                let incoming_edges = &incoming_by_target[start..end];
+                for (position, parameter) in block.parameters.iter().enumerate() {
+                    if !defined_values.insert(parameter.id) {
+                        continue;
+                    }
+                    let incoming = incoming_edges
+                        .iter()
+                        .map(|&(_, arguments)| arguments.get(position).copied())
+                        .collect();
+                    definitions.push((parameter.id, AddressDefinition::Incoming(incoming)));
+                }
+            }
+        }
+        if definitions.len() > 1 && !definitions.is_sorted_by_key(|&(id, _)| id) {
+            definitions.sort_unstable_by_key(|&(id, _)| id);
+        }
+        Self {
+            definitions: definitions.into_boxed_slice(),
+            has_potential_address: true,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn lookup(&self, value: ValueId) -> AddressDefinition<StructuralArgument> {
+        self.definitions
+            .binary_search_by_key(&value, |&(id, _)| id)
+            .ok()
+            .map(|index| self.definitions[index].1.clone())
+            .unwrap_or(AddressDefinition::Opaque)
+    }
+}
+
+#[inline]
+fn opaque_address_origin() -> NativeAddressOrigin<StructuralArgument> {
+    NativeAddressOrigin {
+        sources: Vec::new(),
+        observations: Vec::new(),
+        parameters: Vec::new(),
+        opaque: true,
+        expired: false,
+        exact: false,
+    }
+}
+
+pub(crate) fn address_origin_indexed(
+    module: &terminal_psi::TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    machine_slots: Option<&crate::module_analyses::MachineSlots>,
+    machine_index: &MachineAddressIndex,
+    return_sources: &mut ReturnSources,
+    value: ValueId,
+) -> NativeAddressOrigin<StructuralArgument> {
+    if !machine_index.has_potential_address {
+        return opaque_address_origin();
+    }
+    match machine_index.lookup(value) {
+        AddressDefinition::Opaque => opaque_address_origin(),
+        AddressDefinition::Parameter => NativeAddressOrigin {
+            sources: Vec::new(),
+            observations: Vec::new(),
+            parameters: vec![value],
+            opaque: false,
+            expired: false,
+            exact: true,
+        },
+        AddressDefinition::Storage(source, at) => NativeAddressOrigin {
+            sources: vec![source],
+            observations: vec![(at, 0)],
+            parameters: Vec::new(),
+            opaque: false,
+            expired: false,
+            exact: true,
+        },
+        AddressDefinition::Forward(_)
+        | AddressDefinition::Call(_)
+        | AddressDefinition::Adjust(_, _)
+        | AddressDefinition::Incoming(_) => {
+            let mut returned = |callee| {
+                let body = machine_slots
+                    .and_then(|slots| slots.slot(callee))
+                    .map(|slot| &module.machines[slot])
+                    .or_else(|| module.machine(callee))?;
+                let results = body
+                    .blocks
+                    .iter()
+                    .filter_map(|block| match &block.terminator {
+                        terminal_psi::Terminator::Return { value, .. } => Some(*value),
+                        _ => None,
+                    })
+                    .collect();
+                let callee_index = MachineAddressIndex::new(body);
+                Some(AddressReturnBody::new(
+                    body.parameters
+                        .iter()
+                        .map(|parameter| parameter.id)
+                        .collect(),
+                    results,
+                    |current_value| callee_index.lookup(current_value),
+                    |source, at| {
+                        ReturnedStorage::classify_indexed(types, source, at, |place, cut| {
+                            terminal_home(body, place, cut)
+                        })
+                    },
+                ))
+            };
+            trace_local(
+                value,
+                |current_value| machine_index.lookup(current_value),
+                |call| return_sources.actuals(call, &mut returned),
+            )
+        }
+    }
+}
 
 pub(crate) fn tracks_native_addresses(module: &terminal_psi::TerminalModule) -> bool {
     module.machines.iter().any(|body| {
@@ -217,48 +426,17 @@ pub fn address_origin(
     machine: &TerminalMachine,
     value: ValueId,
 ) -> NativeAddressOrigin<StructuralArgument> {
-    let type_index = std::cell::OnceCell::new();
-    trace_address(
+    let type_index =
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
+    let machine_index = MachineAddressIndex::new(machine);
+    let mut return_sources = ReturnSources::default();
+    address_origin_indexed(
+        module,
+        &type_index,
+        None,
+        &machine_index,
+        &mut return_sources,
         value,
-        |current_value| terminal_definition(machine, current_value),
-        |callee| {
-            let body = module.machine(callee)?;
-            let results = body
-                .blocks
-                .iter()
-                .filter_map(|block| match &block.terminator {
-                    terminal_psi::Terminator::Return { value, .. } => Some(*value),
-                    _ => None,
-                })
-                .collect();
-            Some(AddressReturnBody::new(
-                body.parameters
-                    .iter()
-                    .map(|parameter| parameter.id)
-                    .collect(),
-                results,
-                |current_value| terminal_definition(body, current_value),
-                |source, at| {
-                    if source.path.is_empty() {
-                        ReturnedStorage::classify(
-                            &module.types.structural_types,
-                            source,
-                            at,
-                            |place, cut| terminal_home(body, place, cut),
-                        )
-                    } else {
-                        let types = type_index.get_or_init(|| {
-                            crate::descriptor_lifetimes::StructuralTypeIndex::new(
-                                &module.types.structural_types,
-                            )
-                        });
-                        ReturnedStorage::classify_indexed(types, source, at, |place, cut| {
-                            terminal_home(body, place, cut)
-                        })
-                    }
-                },
-            ))
-        },
     )
 }
 
@@ -322,73 +500,6 @@ fn terminal_home(
         }
         _ => StorageHome::Other,
     }
-}
-
-fn terminal_definition(
-    machine: &TerminalMachine,
-    value: ValueId,
-) -> AddressDefinition<StructuralArgument> {
-    if let Some((operation, at)) = machine.blocks.iter().find_map(|block| {
-        block
-            .operations
-            .iter()
-            .enumerate()
-            .find_map(|(index, operation)| {
-                operation
-                    .result
-                    .as_scalar()
-                    .filter(|result| result.id == value)?;
-                Some((operation, (block.id, u32::try_from(index).ok()?)))
-            })
-    }) {
-        if let Some(call) = operation.module_invocation() {
-            return AddressDefinition::Call(AddressCall {
-                callee: call.callee,
-                scalars: call.arguments.to_vec(),
-                storage: call.structural_arguments.to_vec(),
-                at,
-            });
-        }
-        return match &operation.kind {
-            OperationKind::StorageAddress { source } => {
-                AddressDefinition::Storage(source.clone(), at)
-            }
-            OperationKind::ScalarRepresentationView { operand, .. }
-            | OperationKind::IntegerWiden { operand }
-            | OperationKind::IntegerExactCast { operand, .. } => {
-                AddressDefinition::Forward(*operand)
-            }
-            OperationKind::ExactIntegerAdd { left, right, .. }
-            | OperationKind::WrappingIntegerAdd { left, right }
-            | OperationKind::SaturatingIntegerAdd { left, right }
-            | OperationKind::ExactIntegerSubtract { left, right, .. }
-            | OperationKind::WrappingIntegerSubtract { left, right }
-            | OperationKind::SaturatingIntegerSubtract { left, right } => {
-                AddressDefinition::Adjust(*left, *right)
-            }
-            _ => AddressDefinition::Opaque,
-        };
-    }
-    if machine.parameters.iter().any(|formal| formal.id == value) {
-        return AddressDefinition::Parameter;
-    }
-    let Some((block, position)) = machine.blocks.iter().find_map(|block| {
-        block
-            .parameters
-            .iter()
-            .position(|parameter| parameter.id == value)
-            .map(|position| (block.id, position))
-    }) else {
-        return AddressDefinition::Opaque;
-    };
-    AddressDefinition::Incoming(
-        machine
-            .blocks
-            .iter()
-            .flat_map(|predecessor| predecessor.terminator.scalar_arguments_to(block))
-            .map(|arguments| arguments.get(position).copied())
-            .collect(),
-    )
 }
 
 /// The typed operation determines its authority even when the source omitted a

@@ -17,15 +17,44 @@ pub fn encode_structural_path(
     encode_projection_path(writer, label, path)
 }
 
+#[inline]
 fn encode_projection_path(
     writer: &mut Writer,
     label: &'static str,
     path: &[StructuralPathSegment],
 ) -> Result<(), CodecError> {
-    writer.reserve(4usize.saturating_add(path.len()));
+    if path.is_empty() {
+        writer.u32(0);
+        return Ok(());
+    }
+    writer.reserve(4usize.saturating_add(path.len().saturating_mul(5)));
     writer.len(label, path.len())?;
     for segment in path {
-        encode_projection(writer, segment)?;
+        match segment {
+            StructuralPathSegment::Field(field) => {
+                let raw = field.0.to_le_bytes();
+                writer.bytes(&[
+                    terminal_psi::structural_path_encoding::SegmentTag::Field as u8,
+                    raw[0],
+                    raw[1],
+                    raw[2],
+                    raw[3],
+                ]);
+            }
+            StructuralPathSegment::Referent => {
+                writer.u8(terminal_psi::structural_path_encoding::SegmentTag::Referent as u8);
+            }
+            StructuralPathSegment::AllElements => {
+                writer.u8(terminal_psi::structural_path_encoding::SegmentTag::AllElements as u8);
+            }
+            StructuralPathSegment::Case(_)
+            | StructuralPathSegment::FixedIndex(_)
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::RuntimeIndex { .. }
+            | StructuralPathSegment::RepresentationView { .. } => {
+                encode_projection(writer, segment)?
+            }
+        }
     }
     Ok(())
 }
@@ -120,11 +149,138 @@ pub fn encode_structural_place_kind(writer: &mut Writer, kind: StructuralPlaceKi
     }
 }
 
+#[inline(always)]
+fn decode_single_projection_fast(
+    reader: &mut Reader<'_>,
+    forbid_view_and_wildcard: bool,
+) -> Result<Option<Vec<StructuralPathSegment>>, CodecError> {
+    if let Some(chunk) = reader.peek_chunk::<5>()
+        && chunk[0] == 1
+        && chunk[1] == 0
+        && chunk[2] == 0
+        && chunk[3] == 0
+    {
+        match chunk[4] {
+            1 => {
+                if let Some(full) = reader.peek_chunk::<9>() {
+                    let index = u32::from_le_bytes([full[5], full[6], full[7], full[8]]);
+                    reader.skip(9);
+                    return Ok(Some(vec![StructuralPathSegment::Field(
+                        TerminalIdentityIndex(index),
+                    )]));
+                }
+            }
+            3 => {
+                reader.skip(5);
+                return Ok(Some(vec![StructuralPathSegment::Referent]));
+            }
+            10 if !forbid_view_and_wildcard => {
+                reader.skip(5);
+                return Ok(Some(vec![StructuralPathSegment::AllElements]));
+            }
+            2 => {
+                if let Some(full) = reader.peek_chunk::<13>() {
+                    let index = u64::from_le_bytes([
+                        full[5], full[6], full[7], full[8], full[9], full[10], full[11], full[12],
+                    ]);
+                    reader.skip(13);
+                    return Ok(Some(vec![StructuralPathSegment::FixedIndex(index)]));
+                }
+            }
+            7 => {
+                if let Some(full) = reader.peek_chunk::<13>() {
+                    let raw_case = u64::from_le_bytes([
+                        full[5], full[6], full[7], full[8], full[9], full[10], full[11], full[12],
+                    ]);
+                    if let Some(case_id) = semantic_vocabulary::StructuralCaseId::new(raw_case) {
+                        reader.skip(13);
+                        return Ok(Some(vec![StructuralPathSegment::Case(case_id)]));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+#[inline(always)]
+fn decode_projection_fast(reader: &mut Reader<'_>) -> Result<StructuralPathSegment, CodecError> {
+    if let Some(&[tag]) = reader.peek_chunk::<1>() {
+        match tag {
+            1 => {
+                if let Some(chunk) = reader.peek_chunk::<5>() {
+                    let index = u32::from_le_bytes([chunk[1], chunk[2], chunk[3], chunk[4]]);
+                    reader.skip(5);
+                    return Ok(StructuralPathSegment::Field(TerminalIdentityIndex(index)));
+                }
+            }
+            3 => {
+                reader.skip(1);
+                return Ok(StructuralPathSegment::Referent);
+            }
+            10 => {
+                reader.skip(1);
+                return Ok(StructuralPathSegment::AllElements);
+            }
+            2 => {
+                if let Some(chunk) = reader.peek_chunk::<9>() {
+                    let index = u64::from_le_bytes([
+                        chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+                        chunk[8],
+                    ]);
+                    reader.skip(9);
+                    return Ok(StructuralPathSegment::FixedIndex(index));
+                }
+            }
+            7 => {
+                if let Some(chunk) = reader.peek_chunk::<9>() {
+                    let raw_case = u64::from_le_bytes([
+                        chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+                        chunk[8],
+                    ]);
+                    if let Some(case_id) = semantic_vocabulary::StructuralCaseId::new(raw_case) {
+                        reader.skip(9);
+                        return Ok(StructuralPathSegment::Case(case_id));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let tag = reader.u8()?;
+    decode_projection(reader, tag)
+}
+
+#[inline]
 pub fn decode_structural_path(
     reader: &mut Reader<'_>,
 ) -> Result<Vec<StructuralPathSegment>, CodecError> {
-    let path = decode_projection_path(reader)?;
-    require_operand_path(&path)?;
+    if reader.consume_zeros::<4>() {
+        return Ok(Vec::new());
+    }
+    if let Some(single) = decode_single_projection_fast(reader, true)? {
+        return Ok(single);
+    }
+    let count = crate::wire::bounded_count(reader, 1)?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut path = Vec::new();
+    path.try_reserve_exact(count)
+        .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+    let mut has_forbidden = false;
+    for _ in 0..count {
+        let segment = decode_projection_fast(reader)?;
+        has_forbidden |= matches!(
+            segment,
+            StructuralPathSegment::RepresentationView { .. } | StructuralPathSegment::AllElements
+        );
+        path.push(segment);
+    }
+    if has_forbidden {
+        return crate::malformed("returned-origin interpretation is not an operand or owned path");
+    }
     Ok(path)
 }
 
@@ -143,6 +299,7 @@ pub fn decode_reference_origin_path(
     })
 }
 
+#[inline]
 fn decode_projection(
     reader: &mut Reader<'_>,
     tag: u8,
@@ -187,6 +344,7 @@ fn require_operand_path(path: &[StructuralPathSegment]) -> Result<(), CodecError
     Ok(())
 }
 
+#[inline]
 pub fn decode_structural_place_kind(
     reader: &mut Reader<'_>,
 ) -> Result<StructuralPlaceKind, CodecError> {
@@ -229,13 +387,27 @@ pub fn decode_structural_place_kind(
     })
 }
 
+#[inline]
 fn decode_projection_path(
     reader: &mut Reader<'_>,
 ) -> Result<Vec<StructuralPathSegment>, CodecError> {
-    decode_counted(reader, |reader| {
-        let tag = reader.u8()?;
-        decode_projection(reader, tag)
-    })
+    if reader.consume_zeros::<4>() {
+        return Ok(Vec::new());
+    }
+    if let Some(single) = decode_single_projection_fast(reader, false)? {
+        return Ok(single);
+    }
+    let count = crate::wire::bounded_count(reader, 1)?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut path = Vec::new();
+    path.try_reserve_exact(count)
+        .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+    for _ in 0..count {
+        path.push(decode_projection_fast(reader)?);
+    }
+    Ok(path)
 }
 pub fn encode_qualification_path(
     writer: &mut Writer,
@@ -244,6 +416,7 @@ pub fn encode_qualification_path(
     encode_projection_path(writer, "qualification pattern", path)
 }
 
+#[inline]
 pub fn decode_qualification_path(
     reader: &mut Reader<'_>,
 ) -> Result<Vec<StructuralPathSegment>, CodecError> {

@@ -107,7 +107,7 @@ pub(crate) struct StructuralLoanBinding {
     aggregate: Option<crate::storage::reference::AggregateBacking>,
     normal_qualifications:
         Vec<crate::boundary::effects::normal_qualifications::CapturedNormalQualification>,
-    original: Vec<TerminalBoundaryStorageValue>,
+    original: Arc<[TerminalBoundaryStorageValue]>,
     leaves: Vec<contents::StorageLeaf>,
     completed_leaves: Option<Vec<contents::StorageLeaf>>, // Populated by `borrowed_completion::stage` and read by `reference_outputs` / `reference_result`.
     scalars: Vec<contents::PinnedScalar>,
@@ -125,7 +125,7 @@ struct OwnedPayloadSnapshot {
     identity: Arc<()>,
     argument_index: usize,
     structural_type: semantic_vocabulary::StructuralTypeId,
-    values: Vec<TerminalBoundaryStorageValue>, // Must remain unchanged on return because owned storage is passed by value.
+    values: Arc<[TerminalBoundaryStorageValue]>, // Must remain unchanged on return because owned storage is passed by value.
 }
 
 #[derive(Default)]
@@ -228,6 +228,7 @@ fn capture_owned_byte_views(
 ) -> Result<Option<build_model::accounting::EvaluationStorageLease>, TerminalInterpretError> {
     use contents::StorageLeafKind;
     let mut lease = None;
+    let mut pushed = false;
     for leaf in leaves {
         let readable = match &leaf.kind {
             StorageLeafKind::ByteField { declaration, .. } => declaration
@@ -271,8 +272,9 @@ fn capture_owned_byte_views(
             path: leaf.path.clone(),
             contents: crate::TerminalStorageContents::Bytes(bytes.into()),
         });
+        pushed = true;
     }
-    if !values.is_sorted_by(|left, right| left.path <= right.path) {
+    if pushed && !values.is_sorted_by(|left, right| left.path <= right.path) {
         values.sort_unstable_by(|left, right| left.path.cmp(&right.path));
     }
     Ok(lease)
@@ -329,19 +331,32 @@ impl BoundaryStorageInputs {
             {
                 return Err(malformed());
             }
-            let leaves = contents::describe(execution, referent, parameter.access, None)?.leaves;
-            let (mut values, _) = contents::capture(
-                execution,
-                argument.place,
-                referent,
-                array_loan,
-                aggregate,
-                parameter.access,
-                &leaves,
-                &[],
-                None,
-            )?;
-            let byte_lease = capture_owned_byte_views(execution, &leaves, &mut values)?;
+            let (values, byte_lease) = if array_loan.is_none() && aggregate.is_none() {
+                contents::capture_owned_direct(
+                    execution,
+                    argument.place,
+                    referent,
+                    parameter.access,
+                )?
+            } else {
+                let leaves =
+                    contents::describe_for_owned_capture(execution, referent, parameter.access)?
+                        .leaves;
+                let mut values = contents::capture_values(
+                    execution,
+                    argument.place,
+                    referent,
+                    array_loan,
+                    aggregate,
+                    parameter.access,
+                    &leaves,
+                    &[],
+                    None,
+                )?;
+                let byte_lease = capture_owned_byte_views(execution, &leaves, &mut values)?;
+                (values, byte_lease)
+            };
+            let values: Arc<[TerminalBoundaryStorageValue]> = Arc::from(values);
             let identity = Arc::new(());
             self.buffers.push(TerminalBoundaryStorageBuffer::Structural(
                 TerminalBoundaryStructuralBuffer {
@@ -350,7 +365,7 @@ impl BoundaryStorageInputs {
                     argument_index,
                     access: parameter.access,
                     structural_type: referent.structural_type,
-                    values: values.clone(),
+                    values: Arc::clone(&values),
                     references: Vec::new(),
                 },
             ));
@@ -429,6 +444,7 @@ impl BoundaryStorageInputs {
                 contents,
             });
         }
+        let original: Arc<[TerminalBoundaryStorageValue]> = Arc::from(original);
         let identity = Arc::new(());
         self.buffers.push(TerminalBoundaryStorageBuffer::Structural(
             TerminalBoundaryStructuralBuffer {
@@ -437,7 +453,7 @@ impl BoundaryStorageInputs {
                 argument_index,
                 access: parameter.access,
                 structural_type: referent.structural_type,
-                values: original.clone(),
+                values: Arc::clone(&original),
                 references: Vec::new(),
             },
         ));
@@ -531,6 +547,9 @@ impl BoundaryStorageInputs {
         declaration: &terminal_psi::BoundaryMachineDeclaration,
         identity_cursor: &mut Option<u64>,
     ) -> Result<(), TerminalInterpretError> {
+        if self.is_empty() {
+            return Ok(());
+        }
         self.validate_byte_views(execution)?;
         let scalar_buffers: Vec<_> = self
             .buffers
@@ -558,7 +577,8 @@ impl BoundaryStorageInputs {
             if !Arc::ptr_eq(&buffer.identity, &original.identity)
                 || buffer.argument_index != original.argument_index
                 || buffer.structural_type != original.structural_type
-                || buffer.values != original.values
+                || !(Arc::ptr_eq(&buffer.values, &original.values)
+                    || *buffer.values == *original.values)
                 || !buffer.references.is_empty()
             {
                 return Err(malformed());
@@ -599,6 +619,9 @@ impl BoundaryStorageInputs {
         mut self,
         execution: &mut TerminalExecution,
     ) -> Result<(), TerminalInterpretError> {
+        if self.is_empty() {
+            return Ok(());
+        }
         self.commit_byte_views(execution)?;
         let mut scalars = Vec::new();
         for buffer in self.buffers {

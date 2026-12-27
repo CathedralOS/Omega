@@ -50,7 +50,9 @@ pub(crate) use canonical_order::validate_canonical_order;
 pub(crate) use module_foundation_validation::validate_structural_foundation;
 pub(crate) use module_wire::decode_module_body;
 
-pub(crate) use proposition_wire::{decode_proposition, encode_proposition};
+#[cfg(test)]
+pub(crate) use proposition_wire::decode_proposition;
+pub(crate) use proposition_wire::encode_proposition;
 pub(crate) use terminal_psi::{SemanticFingerprint, TerminalModule, TerminalPsiIdentity};
 pub(crate) use wire::{Reader, Writer};
 

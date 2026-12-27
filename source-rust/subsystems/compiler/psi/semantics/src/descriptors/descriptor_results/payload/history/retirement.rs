@@ -295,10 +295,11 @@ pub(super) fn observe_scalar(
     None
 }
 
-// Only an entry borrow or an out-of-line referent of an owned input
-// identifies external storage. Replacing the owned input itself does not.
-pub(super) fn retire_incoming_write(
-    types: &[StructuralTypeDeclaration],
+// A write through a reference supplied at entry cannot replace an owned
+// value in this invocation. Its referent may still alias other incoming
+// storage, so only grants independent of contents survive on inline values.
+pub(super) fn retire_incoming_write_indexed(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &DescriptorMachine,
     input: &DescriptorContentsQuery,
     content_independent: &[semantic_vocabulary::StructuralDomainId],
@@ -314,22 +315,22 @@ pub(super) fn retire_incoming_write(
     };
     if *access == StructuralAccess::Owned
         && !input
-            .inline_layout(types, *structural_type)
+            .inline_layout_indexed(type_index, *structural_type)
             .is_some_and(|layout| !layout.is_inline())
     {
         return clear(state);
     }
-    retire_external_write(types, machine, content_independent, state);
+    retire_external_write_indexed(type_index, machine, content_independent, state);
 }
 
-pub(super) fn retire_external_write(
-    types: &[StructuralTypeDeclaration],
+pub(super) fn retire_external_write_indexed(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &DescriptorMachine,
     content_independent: &[semantic_vocabulary::StructuralDomainId],
     state: &mut PayloadContracts,
 ) {
-    filter_private_grants(
-        types,
+    filter_private_grants_indexed(
+        type_index,
         machine,
         content_independent,
         state,
@@ -338,8 +339,8 @@ pub(super) fn retire_external_write(
     );
 }
 
-pub(super) fn writes_incoming_bytes(
-    types: &[StructuralTypeDeclaration],
+pub(super) fn writes_incoming_bytes_indexed(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &DescriptorMachine,
     analysis: &mut DescriptorAnalysis<'_>,
     position: DescriptorPosition,
@@ -349,7 +350,7 @@ pub(super) fn writes_incoming_bytes(
         return false;
     };
     if !query
-        .access_byte_carrier(types, ty)
+        .access_byte_carrier_indexed(type_index, ty)
         .flatten()
         .is_some_and(|bytes| bytes.is_borrowed())
     {
@@ -381,7 +382,7 @@ pub(super) fn writes_incoming_bytes(
             let Ok(path) = projection.captured_address_path() else {
                 return false;
             };
-            crate::runtime_structural_path_tip(types.iter(), *structural_type, &path).is_some_and(
+            crate::runtime_structural_path_tip(type_index, *structural_type, &path).is_some_and(
                 |selected| match &selected.shape {
                     StructuralTypeShape::ByteSequence(bytes) => bytes.is_borrowed(),
                     _ => false,
@@ -451,6 +452,19 @@ pub(super) fn writes_provider_access_view(
     })
 }
 
+#[cfg(test)]
+pub(super) fn retire_incoming_write(
+    types: &[StructuralTypeDeclaration],
+    machine: &DescriptorMachine,
+    input: &DescriptorContentsQuery,
+    content_independent: &[semantic_vocabulary::StructuralDomainId],
+    state: &mut PayloadContracts,
+) {
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    retire_incoming_write_indexed(&type_index, machine, input, content_independent, state);
+}
+
+#[cfg(test)]
 pub(super) fn retain_private_grants(
     types: &[StructuralTypeDeclaration],
     machine: &DescriptorMachine,
@@ -458,8 +472,19 @@ pub(super) fn retain_private_grants(
     state: &mut PayloadContracts,
     unexposed: impl Fn(PlaceId) -> bool,
 ) {
-    filter_private_grants(
-        types,
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    retain_private_grants_indexed(&type_index, machine, content_independent, state, unexposed);
+}
+
+pub(super) fn retain_private_grants_indexed(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    machine: &DescriptorMachine,
+    content_independent: &[semantic_vocabulary::StructuralDomainId],
+    state: &mut PayloadContracts,
+    unexposed: impl Fn(PlaceId) -> bool,
+) {
+    filter_private_grants_indexed(
+        type_index,
         machine,
         content_independent,
         state,
@@ -474,6 +499,7 @@ pub(super) enum GrantSource {
     UnknownCall,
 }
 
+#[cfg(test)]
 pub(super) fn filter_private_grants(
     types: &[StructuralTypeDeclaration],
     machine: &DescriptorMachine,
@@ -482,8 +508,26 @@ pub(super) fn filter_private_grants(
     unexposed: impl Fn(PlaceId) -> bool,
     source: GrantSource,
 ) {
-    let mut type_index = None;
-    for (root, contract) in &mut state.0 {
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    filter_private_grants_indexed(
+        &type_index,
+        machine,
+        content_independent,
+        state,
+        unexposed,
+        source,
+    );
+}
+
+pub(super) fn filter_private_grants_indexed(
+    index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    machine: &DescriptorMachine,
+    content_independent: &[semantic_vocabulary::StructuralDomainId],
+    state: &mut PayloadContracts,
+    unexposed: impl Fn(PlaceId) -> bool,
+    source: GrantSource,
+) {
+    for (root, contract) in &mut state.entries {
         if contract.scalar_observations.is_empty()
             && contract.qualifications.is_empty()
             && contract.projected_qualifications.is_empty()
@@ -499,23 +543,20 @@ pub(super) fn filter_private_grants(
         // may still alias the destination, so the shape check applies to
         // the entire owner before we keep content-dependent memberships.
         let storage = &machine.private_storage;
-        let owned = match source {
-            GrantSource::UnknownCall => {
-                independent
-                    && storage.typed_memory
-                    && storage.no_native_write_reach
-                    && (storage.unexposed_locals.binary_search(root).is_ok() || unexposed(*root))
-            }
-            GrantSource::ExternalStore => {
-                independent && storage.typed_memory && storage.no_native_write_reach
-            }
-            GrantSource::Store => false,
-        } && crate::descriptor_results::plain_owned_shape_indexed(
-            type_index.get_or_insert_with(|| {
-                crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types)
-            }),
-            contract.carrier,
-        );
+        let owned =
+            match source {
+                GrantSource::UnknownCall => {
+                    independent
+                        && storage.typed_memory
+                        && storage.no_native_write_reach
+                        && (storage.unexposed_locals.binary_search(root).is_ok()
+                            || unexposed(*root))
+                }
+                GrantSource::ExternalStore => {
+                    independent && storage.typed_memory && storage.no_native_write_reach
+                }
+                GrantSource::Store => false,
+            } && crate::descriptor_results::plain_owned_shape_indexed(index, contract.carrier);
         let private = owned || (independent && !content_independent.is_empty() && unexposed(*root));
         if !private {
             let contract = Arc::make_mut(contract);
@@ -537,18 +578,15 @@ pub(super) fn filter_private_grants(
             contract.qualifications.retain(keep);
             continue;
         }
-        let index = type_index.get_or_insert_with(|| {
-            crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types)
-        });
         let keep_projection = |row: &terminal_psi::StructuralPathQualification| {
             keep(&row.domain)
-                && (crate::canonical_inline_region(&*index, carrier, &row.path).is_some()
+                && (crate::canonical_inline_region(index, carrier, &row.path).is_some()
                     || crate::descriptors::descriptor_results::invocation::erased_argument_runtime_prefix(
                         index, carrier, &row.path,
                     )
                     .is_some_and(|prefix| {
                         prefix.is_empty()
-                            || crate::canonical_inline_region(&*index, carrier, prefix).is_some()
+                            || crate::canonical_inline_region(index, carrier, prefix).is_some()
                     }))
         };
         if contract.scalar_observations.is_empty()
@@ -572,7 +610,7 @@ pub(super) fn clear(state: &mut PayloadContracts) {
 }
 
 pub(super) fn clear_except(state: &mut PayloadContracts, preserves: impl Fn(&PlaceId) -> bool) {
-    for (place, contract) in &mut state.0 {
+    for (place, contract) in &mut state.entries {
         if preserves(place) {
             continue;
         }
@@ -622,6 +660,17 @@ pub(super) fn retire_scalar_instances(
     if definitions.is_empty() {
         return;
     }
+    let has_value_data =
+        state.values.has_observations || state.values.has_contract_scalar_requirements;
+    if state.scalar_requirements.is_empty()
+        && state.shared_requirements.is_empty()
+        && (!has_value_data
+            || state.values.entries.values().all(|contract| {
+                contract.scalar_requirements.is_empty() && contract.scalar_observations.is_empty()
+            }))
+    {
+        return;
+    }
     if state
         .scalar_requirements
         .iter()
@@ -638,18 +687,29 @@ pub(super) fn retire_scalar_instances(
         Arc::make_mut(&mut state.shared_requirements)
             .retain(|premise| premise.survives_payload_retirement(definitions));
     }
-    for contract in state.values.values_mut() {
-        if !contract.scalar_observations.iter().any(|observation| {
+    let contract_needs_retire = |contract: &PayloadMembershipContract| {
+        contract.scalar_observations.iter().any(|observation| {
             (observation.value.is_none() && observation.entry.is_none())
                 || observation
                     .value
                     .as_ref()
                     .is_some_and(|value| value.any_value_id(|value| definitions.contains(&value)))
-        }) && !contract
+        }) || contract
             .scalar_requirements
             .iter()
             .any(|premise| !survives_payload_retirement(premise, definitions))
-        {
+    };
+    if !has_value_data
+        || !state
+            .values
+            .entries
+            .values()
+            .any(|contract| contract_needs_retire(contract))
+    {
+        return;
+    }
+    for contract in state.values_mut().entries_mut() {
+        if !contract_needs_retire(contract) {
             continue;
         }
         let contract = Arc::make_mut(contract);

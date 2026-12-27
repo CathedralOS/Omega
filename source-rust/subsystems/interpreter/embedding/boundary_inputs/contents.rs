@@ -13,6 +13,49 @@ thread_local! {
     static ENTRY_LEAVES: std::cell::Cell<Vec<StorageLeaf>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
+struct StagedBatches {
+    scalars: Vec<(
+        crate::boundary::values::StructuralScalarRuntimeField,
+        crate::storage::scalar_storage::ScalarCell,
+    )>,
+    primitives: Vec<(
+        crate::boundary::values::StructuralRuntimePlace,
+        crate::storage::scalar_storage::ScalarCell,
+    )>,
+    cases: Vec<(
+        crate::boundary::values::StructuralRuntimePlace,
+        crate::boundary::structural_inputs::case_membership::StructuralCaseContents,
+    )>,
+    overlay_roots: Vec<crate::TerminalStructuralValue>,
+    track_overlays: bool,
+}
+
+impl StagedBatches {
+    fn new(track_overlays: bool) -> Self {
+        Self {
+            scalars: Vec::new(),
+            primitives: Vec::new(),
+            cases: Vec::new(),
+            overlay_roots: Vec::new(),
+            track_overlays,
+        }
+    }
+
+    fn flush_and_bind_overlays(
+        self,
+        execution: &TerminalExecution,
+        staged: &mut ConstructorStorage,
+    ) -> Result<(), TerminalInterpretError> {
+        if !self.scalars.is_empty() || !self.primitives.is_empty() || !self.cases.is_empty() {
+            staged.stage_batched_contents(self.scalars, self.primitives, self.cases)?;
+        }
+        for overlay_root in self.overlay_roots {
+            staged.bind_overlay_subtree(execution, &overlay_root)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct EntryDescription(contents::StorageDescription);
 
@@ -223,6 +266,12 @@ impl TerminalExecution<'_> {
                 {
                     return Err(invalid("missing empty sequence backing"));
                 }
+                let track_overlays = self
+                    .program
+                    .target_layouts
+                    .as_ref()
+                    .is_some_and(|layouts| !layouts.overlay_fields.is_empty());
+                let mut batches = StagedBatches::new(track_overlays);
                 self.stage_immutable_sequence_contents(
                     ContentsOrigin {
                         argument_index: Some(argument_index),
@@ -232,8 +281,10 @@ impl TerminalExecution<'_> {
                     *length,
                     values,
                     &mut staged,
+                    &mut batches,
                     &mut cursor,
                 )?;
+                batches.flush_and_bind_overlays(self, &mut staged)?;
             }
         }
         staged.publish(self)?;
@@ -639,6 +690,12 @@ impl TerminalExecution<'_> {
         }
         let mut staged = ConstructorStorage::new(self.account.as_ref());
         let mut cursor = self.local_structural_identities.cursor();
+        let track_overlays = self
+            .program
+            .target_layouts
+            .as_ref()
+            .is_some_and(|layouts| !layouts.overlay_fields.is_empty());
+        let mut batches = StagedBatches::new(track_overlays);
         for argument in arguments {
             let invalid = |reason| TerminalInterpretError::StructuralContentsArgumentInvalid {
                 argument_index: argument.argument_index,
@@ -660,9 +717,11 @@ impl TerminalExecution<'_> {
                 &argument.values,
                 &[],
                 &mut staged,
+                &mut batches,
                 &mut cursor,
             )?;
         }
+        batches.flush_and_bind_overlays(self, &mut staged)?;
         staged.publish(self)?;
         self.local_structural_identities.commit_cursor(cursor);
         Ok(())
@@ -676,6 +735,12 @@ impl TerminalExecution<'_> {
         staged: &mut ConstructorStorage,
         cursor: &mut Option<u64>,
     ) -> Result<(), TerminalInterpretError> {
+        let track_overlays = self
+            .program
+            .target_layouts
+            .as_ref()
+            .is_some_and(|layouts| !layouts.overlay_fields.is_empty());
+        let mut batches = StagedBatches::new(track_overlays);
         self.stage_structural_contents(
             ContentsOrigin {
                 argument_index: None,
@@ -685,8 +750,10 @@ impl TerminalExecution<'_> {
             values,
             &[],
             staged,
+            &mut batches,
             cursor,
-        )
+        )?;
+        batches.flush_and_bind_overlays(self, staged)
     }
 
     fn stage_structural_contents(
@@ -696,6 +763,7 @@ impl TerminalExecution<'_> {
         values: &[TerminalBoundaryStorageValue],
         prefix: &[semantic_vocabulary::CanonicalStructuralPathSegment],
         staged: &mut ConstructorStorage,
+        batches: &mut StagedBatches,
         cursor: &mut Option<u64>,
     ) -> Result<(), TerminalInterpretError> {
         let invalid = |reason| origin.invalid(reason);
@@ -704,10 +772,18 @@ impl TerminalExecution<'_> {
                 "contents must have unique paths in canonical order",
             ));
         }
-        if let Ok(plan) = crate::boundary::values::AggregatePlan::new(
-            self.structural_declaration(root.structural_type)?,
-            |identity| self.structural_types().get(&identity),
-        ) && plan.count()? != values.len()
+        let has_backing = values.iter().any(|value| {
+            matches!(
+                &value.contents,
+                TerminalStorageContents::Bytes(_) | TerminalStorageContents::Elements { .. }
+            )
+        });
+        if !has_backing
+            && let Ok(plan) = crate::boundary::values::AggregatePlan::new(
+                self.structural_declaration(root.structural_type)?,
+                |identity| self.structural_types().get(&identity),
+            )
+            && plan.count()? != values.len()
         {
             return Err(invalid(
                 "contents differ from the complete declared leaf count",
@@ -730,12 +806,6 @@ impl TerminalExecution<'_> {
             ));
         }
         let leaves = description.leaves.as_slice();
-        let has_backing = values.iter().any(|value| {
-            matches!(
-                &value.contents,
-                TerminalStorageContents::Bytes(_) | TerminalStorageContents::Elements { .. }
-            )
-        });
         // Byte-array and empty-scalar-array leaves are container markers rather
         // than standalone values in `values`; we exclude them from `visible_count`
         // and pack their contiguous scalar spans in a second pass below.
@@ -769,23 +839,6 @@ impl TerminalExecution<'_> {
             ));
         }
         let mut in_byte_array = byte_array_prefix_cursor(&deferred_arrays, byte_array_count);
-        let mut staged_scalars = Vec::new();
-        let mut staged_primitives = Vec::new();
-        let mut staged_cases = Vec::new();
-        let flush_batches = |staged: &mut ConstructorStorage,
-                             scalars: &mut Vec<_>,
-                             primitives: &mut Vec<_>,
-                             cases: &mut Vec<_>|
-         -> Result<(), TerminalInterpretError> {
-            if !scalars.is_empty() || !primitives.is_empty() || !cases.is_empty() {
-                staged.stage_batched_contents(
-                    std::mem::take(scalars),
-                    std::mem::take(primitives),
-                    std::mem::take(cases),
-                )?;
-            }
-            Ok(())
-        };
         for (leaf, value) in ordered_contents_leaves(leaves, visible_count).zip(values) {
             let plain_root;
             let root = if matches!(
@@ -802,12 +855,6 @@ impl TerminalExecution<'_> {
                 root
             };
             if let TerminalStorageContents::Elements { length, values } = &value.contents {
-                flush_batches(
-                    staged,
-                    &mut staged_scalars,
-                    &mut staged_primitives,
-                    &mut staged_cases,
-                )?;
                 if leaf.path != value.path {
                     return Err(invalid(
                         "sequence contents do not name the complete active path",
@@ -824,17 +871,11 @@ impl TerminalExecution<'_> {
                 home.path = destination.path.clone();
                 home.structural_type = *declaration;
                 self.stage_immutable_sequence_contents(
-                    origin, &home, *length, values, staged, cursor,
+                    origin, &home, *length, values, staged, batches, cursor,
                 )?;
                 continue;
             }
             if let TerminalStorageContents::Bytes(bytes) = &value.contents {
-                flush_batches(
-                    staged,
-                    &mut staged_scalars,
-                    &mut staged_primitives,
-                    &mut staged_cases,
-                )?;
                 if leaf.path != value.path {
                     return Err(invalid(
                         "byte contents do not name the complete active path",
@@ -856,7 +897,7 @@ impl TerminalExecution<'_> {
                         use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
                         match destination {
                             PrimitiveStorageEndpoint::Scalar(home) => {
-                                staged_primitives.push((
+                                batches.primitives.push((
                                     home.clone(),
                                     crate::storage::scalar_storage::ScalarCell::Local(
                                         value.clone(),
@@ -864,7 +905,7 @@ impl TerminalExecution<'_> {
                                 ));
                             }
                             PrimitiveStorageEndpoint::ScalarField(field) => {
-                                staged_scalars.push((
+                                batches.scalars.push((
                                     field.clone(),
                                     crate::storage::scalar_storage::ScalarCell::Local(
                                         value.clone(),
@@ -890,7 +931,7 @@ impl TerminalExecution<'_> {
                     },
                     TerminalStorageContents::Case(_),
                 ) => {
-                    staged_cases.push((
+                    batches.cases.push((
                         destination.clone(),
                         crate::boundary::structural_inputs::case_membership::StructuralCaseContents {
                             structural_type: *structural_type,
@@ -901,12 +942,6 @@ impl TerminalExecution<'_> {
                 _ => return Err(invalid("contents do not select a scalar or case")),
             }
         }
-        flush_batches(
-            staged,
-            &mut staged_scalars,
-            &mut staged_primitives,
-            &mut staged_cases,
-        )?;
         for &leaf in &deferred_arrays {
             match &leaf.kind {
                 StorageLeafKind::ByteArray {
@@ -947,7 +982,9 @@ impl TerminalExecution<'_> {
                 | StorageLeafKind::ByteField { .. } => {}
             }
         }
-        staged.bind_overlay_subtree(self, root)?;
+        if batches.track_overlays {
+            batches.overlay_roots.push(root.clone());
+        }
         Ok(())
     }
 
@@ -1001,6 +1038,7 @@ impl TerminalExecution<'_> {
         length: usize,
         values: &[TerminalBoundaryStorageValue],
         staged: &mut ConstructorStorage,
+        batches: &mut StagedBatches,
         cursor: &mut Option<u64>,
     ) -> Result<(), TerminalInterpretError> {
         use crate::boundary::errors::malformed;
@@ -1047,7 +1085,9 @@ impl TerminalExecution<'_> {
                     element,
                     Vec::new(),
                 );
-                self.stage_structural_contents(origin, &child, group, &prefix, staged, cursor)?;
+                self.stage_structural_contents(
+                    origin, &child, group, &prefix, staged, batches, cursor,
+                )?;
                 Ok(child)
             }),
             self.account.as_ref(),
@@ -1239,6 +1279,7 @@ mod tests {
                     destination: home(),
                     structural_type: ty,
                     length: 1,
+                    compact: false,
                 },
             },
             StorageLeaf {
@@ -1294,6 +1335,7 @@ mod tests {
                 destination: home(),
                 structural_type: ty,
                 length: 2,
+                compact: false,
             },
         };
         let first = array(vec![Path::FixedIndex(1)]);

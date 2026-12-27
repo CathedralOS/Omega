@@ -514,8 +514,14 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     where
         Key: crate::storage::structural_storage::StorageKey,
     {
-        self.version = self.version.wrapping_add(1);
+        if self.rows.is_empty() {
+            return;
+        }
+        let previous_len = self.rows.len();
         crate::storage::structural_storage::prune_rows(&mut self.rows, root);
+        if self.rows.len() != previous_len {
+            self.version = self.version.wrapping_add(1);
+        }
     }
     pub(crate) fn get(&self, key: &Key) -> Option<&ScalarCell> {
         self.rows.get(key)
@@ -544,6 +550,23 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     pub(crate) fn keys(&self) -> impl Iterator<Item = &Key> {
         self.rows.keys()
     }
+}
+
+impl ScalarStorageRows<crate::boundary::values::StructuralRuntimePlace> {
+    pub(crate) fn has_prefix(
+        &self,
+        opaque_identity: u64,
+        path: &[terminal_psi::StructuralPathSegment],
+    ) -> bool {
+        crate::boundary::values::StructuralRuntimePlace::has_prefix_in(
+            self.rows.as_map(),
+            opaque_identity,
+            path,
+        )
+    }
+}
+
+impl<Key: Ord> ScalarStorageRows<Key> {
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Key, &ScalarCell) -> bool) {
         self.version = self.version.wrapping_add(1);
         self.rows.retain(|key, cell| keep(key, cell));

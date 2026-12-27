@@ -14,7 +14,7 @@ pub struct EncodedIntegerTypes {
     fixed_unsigned_bits: u128,
 }
 
-#[inline]
+#[inline(always)]
 fn fixed_width_bit(integer: IntegerType) -> Option<(IntegerSign, u128)> {
     match (integer.carrier(), integer.sign(), integer.width()) {
         (IntegerCarrier::Fixed, sign, Some(IntegerWidth::Bits(bits)))
@@ -29,7 +29,7 @@ fn fixed_width_bit(integer: IntegerType) -> Option<(IntegerSign, u128)> {
 }
 
 impl EncodedIntegerTypes {
-    #[inline]
+    #[inline(always)]
     fn contains_fixed_bit(&self, integer: IntegerType) -> bool {
         match fixed_width_bit(integer) {
             Some((IntegerSign::Signed, bit)) => self.fixed_signed_bits & bit != 0,
@@ -38,7 +38,7 @@ impl EncodedIntegerTypes {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn mark_fixed_bit(&mut self, integer: IntegerType) {
         if let Some((sign, bit)) = fixed_width_bit(integer) {
             match sign {
@@ -73,7 +73,7 @@ impl EncodedIntegerTypes {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn record(&mut self, integer: IntegerType) -> Result<(), CodecError> {
         // The fixed-width catalog supplies storage descriptors. Unbounded
         // computational types carry their complete identity in the sign.
@@ -83,6 +83,8 @@ impl EncodedIntegerTypes {
         self.record_slow(integer)
     }
 
+    #[cold]
+    #[inline(never)]
     fn record_slow(&mut self, integer: IntegerType) -> Result<(), CodecError> {
         // Fast path for monotonically increasing inserts: append in O(1)
         // without searching or shifting elements.
@@ -181,6 +183,9 @@ impl EncodedIntegerTypes {
             return Err(CodecError::IntegerWidthClosure(
                 semantic_vocabulary::IntegerWidthClosureError::Unbounded(integer.sign()),
             ));
+        }
+        if self.contains_fixed_bit(integer) {
+            return ClosedIntegerType::try_from(integer).map_err(CodecError::IntegerWidthClosure);
         }
         self.search_integer(integer)
             .map(|slot| self.entries[slot].1)

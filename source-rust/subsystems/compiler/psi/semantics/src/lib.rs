@@ -61,11 +61,12 @@ pub use invocations::{
 };
 pub use membership_facts::{
     BodyMemberships, MembershipTest, TestedMembership, same_boundary_memberships,
-    service_memberships, test_memberships_in, validate_boundary_memberships,
+    service_memberships, test_memberships_in, test_memberships_in_storage,
+    validate_boundary_memberships,
 };
 pub use module_analyses::{
-    BorrowedStorageMachineSemantics, DescriptorRowFamily, DescriptorRowView, DescriptorRows,
-    MachineSlots, ModuleAnalyses, ReusableModuleAnalyses,
+    BorrowedStorageMachineSemantics, BoundaryProviderIndex, DescriptorRowFamily, DescriptorRowView,
+    DescriptorRows, MachineSlots, ModuleAnalyses, ReusableModuleAnalyses, StructuralDomainIndex,
 };
 pub(crate) use proofs::membership_facts;
 pub use proofs::{inhabitation, theorems};
@@ -98,7 +99,7 @@ pub use access::access_ram_correspondence::{
 };
 pub use access::access_view_plans::{
     access_view_matches_lifecycle, borrowed_view_matches_lifecycle, contains_access_carrier,
-    validate_access_view_plans,
+    contains_access_carrier_in_analyses, validate_access_view_plans,
 };
 pub(crate) use access::access_view_plans::{
     contains_access_carrier_in_catalog, validate_access_view_catalog,
@@ -175,7 +176,10 @@ pub use references::{DeclaredReferenceResult, selected_reference_result};
 pub use references::{
     boundary_result_lifetimes, boundary_result_lifetimes_match, boundary_result_slots,
 };
-pub(crate) use references::{public_reference_result, requirement_reference_result_for_machine};
+pub(crate) use references::{
+    public_reference_result, public_reference_result_indexed,
+    requirement_reference_result_for_machine_indexed,
+};
 pub use structural::inline_carriers::{
     InlineCarrierError, inline_carrier_declaration, inline_field_presentation,
     validate_inline_carriers,
@@ -198,9 +202,10 @@ pub use bytes::byte_sequence_predicates::{
     byte_parameter_predicates, byte_parameter_predicates_in, byte_predicate_carrier,
     byte_predicate_requirement, byte_qualification_predicates_in,
     byte_sequence_argument_predicates, byte_sequence_source_predicates, byte_subslice_is_whole,
-    byte_transfer_qualifications_hold, incoming_byte_sequence_argument_predicates,
-    pure_byte_qualifications, scalar_array_qualifications_hold, scalar_operation_literal,
-    scalar_operation_origin, shared_byte_field_copy_predicates,
+    byte_transfer_qualifications_hold, byte_transfer_qualifications_hold_indexed,
+    incoming_byte_sequence_argument_predicates, pure_byte_qualifications,
+    scalar_array_qualifications_hold, scalar_operation_literal, scalar_operation_origin,
+    shared_byte_field_copy_predicates,
 };
 pub use bytes::operation_bounds::{byte_sequence_access_width, operation_safety_goal};
 pub use calls::call_composition::{
@@ -246,8 +251,9 @@ pub use scalars::scalar_array::{
     PackedArrayRole, PackedFloatRole, packed_float_array_type, packed_float_binary_operand_type,
     packed_float_ternary_operand_type, packed_float_unary_operand_type, packed_integer_array_type,
     packed_integer_ternary_array_type, packed_integer_unary_array_type,
-    scalar_array_application_leaf, scalar_array_leaf_declaration, scalar_array_leaf_path,
-    scalar_array_leaf_path_with, scalar_array_leaf_shape,
+    scalar_array_application_leaf, scalar_array_leaf_declaration,
+    scalar_array_leaf_declaration_indexed, scalar_array_leaf_path, scalar_array_leaf_path_with,
+    scalar_array_leaf_shape, scalar_array_leaf_shape_indexed,
 };
 pub use scalars::scalar_field_requirements::{
     scalar_domain_admits_zero, scalar_field_accepts_literal, scalar_field_requirement,
@@ -267,10 +273,11 @@ pub use scalars::scalar_leaf_semantics::{
     validate_goal_free_scalar_leaf_types,
 };
 pub use storage::arrival_storage::{
-    arrival_parameter, borrowed_storage_parameter, borrowed_storage_reference_ceiling,
-    borrowed_view_payload_parameter, descriptor_parameter_access, projection_before_edge,
-    structural_argument_source, structural_projection_authority, view_descriptor_parameter,
-    view_descriptor_projected_qualifications,
+    arrival_parameter, arrival_parameter_canonical, borrowed_storage_parameter,
+    borrowed_storage_reference_ceiling, borrowed_view_payload_parameter,
+    descriptor_parameter_access, projection_before_edge, structural_argument_source,
+    structural_argument_source_canonical, structural_projection_authority,
+    view_descriptor_parameter, view_descriptor_projected_qualifications,
 };
 pub use storage::collection_backing::{
     CollectionBacking, CollectionExtent, CollectionStorage, CollectionViewDescriptor,
@@ -297,8 +304,8 @@ pub use structural::primitive_place::{
     primitive_projection_declaration, primitive_projection_restriction, primitive_projection_type,
     primitive_read_projection_type, primitive_store_preserves_custody,
     projection_stays_in_inline_storage, runtime_read_projection_tip, runtime_structural_copy_type,
-    runtime_structural_path_tip, scalar_index_bound, stored_descriptor_paths,
-    visit_runtime_index_goals,
+    runtime_structural_path_tip, scalar_index_bound, static_projection_tip,
+    stored_descriptor_paths, visit_runtime_index_goals,
 };
 pub(crate) use structural::primitive_place::{
     byte_carrier_geometry_matches, primitive_operation_projection_type, primitive_read_field,
@@ -331,11 +338,12 @@ pub use structural::structural_effect::{
 pub use structural::structural_window::{
     structural_window_origins, structural_window_projection, structural_window_selects_child,
 };
-pub(crate) use structural::zeroed_structural::zeroed_structural_types_and_fields_satisfy;
+pub(crate) use structural::zeroed_structural::zeroed_structural_types_and_fields_satisfy_indexed;
 pub use structural::zeroed_structural::{
     EstablishedErasedStructuralField, RepeatedZeroedElement, ZeroedStructuralLeaf,
     ZeroedStructuralStorage, zeroed_projected_byte_qualifications_hold, zeroed_structural_leaves,
-    zeroed_structural_leaves_modulo_references, zeroed_structural_shape, zeroed_structural_storage,
+    zeroed_structural_leaves_modulo_references, zeroed_structural_shape,
+    zeroed_structural_shape_indexed, zeroed_structural_storage,
 };
 pub use terminal_psi::types::representation_views::{
     ScalarRepresentationViewPair, ScalarViewValue, declaration as representation_view_declaration,
@@ -362,6 +370,7 @@ pub use storage::collection_backing::collection_view_preserves_coordinates;
 pub use structural::structural_claims::{
     ResultClaimCatalogError, result_claim_bindings_match_returns, result_claim_paths_match_returns,
     structural_claim_paths_may_overlap, validate_result_claim_catalog,
+    validate_result_claim_catalog_in,
 };
 
 pub use scalars::scalar_observations::{

@@ -104,18 +104,8 @@ fn derive_write_frames(
     let can_reuse_shared_rows = if can_use_bundle {
         let analyses = analyses.expect("bundle guard checked analyses");
         if !module.interfaces.provider_selections.is_empty() {
-            let mut checked_ids: Vec<semantic_vocabulary::BoundaryMachineId> = module
-                .interfaces
-                .boundary_machines
-                .iter()
-                .filter(|declaration| {
-                    crate::descriptor_results::selected_checked_provider_body(module, declaration)
-                        .is_some()
-                })
-                .map(|declaration| declaration.id)
-                .collect();
+            let checked_ids = analyses.boundary_providers().checked_provider_ids();
             if !checked_ids.is_empty() {
-                checked_ids.sort_unstable();
                 checked_provider_slots = vec![false; module.machines.len()];
                 for (slot, machine) in module.machines.iter().enumerate() {
                     if machine.operations().any(|operation| {
@@ -124,8 +114,15 @@ fn derive_write_frames(
                             terminal_psi::OperationKind::BoundaryCall { boundary, .. }
                                 if checked_ids.binary_search(boundary).is_ok()
                         ) && matches!(
-                            crate::descriptor_results::boundary_calls::boundary_call_write_effect_for_row(
-                                module, machine, operation, true,
+                            crate::descriptor_results::boundary_calls::boundary_call_write_effect_for_row_indexed_with_providers(
+                                module,
+                                analyses.types(),
+                                analyses.unsafe_write_services(),
+                                Some(analyses.boundary_providers()),
+                                machine,
+                                operation,
+                                true,
+                                |place| machine.structural_place_type(place),
                             ),
                             crate::descriptor_results::ProviderWriteEffect::CheckedProvider(_)
                         )
@@ -221,8 +218,9 @@ fn derive_write_frames(
     }
     let mut owned_graph = Vec::new();
     if shared_rows.is_none() {
-        owned_graph.reserve(module.machines.len());
-        for row in write_frame_rows(module, analyses) {
+        let rows = write_frame_rows(module, analyses);
+        owned_graph.reserve(rows.len());
+        for row in rows {
             match row {
                 Ok(body) => owned_graph.push(body),
                 Err(
@@ -321,6 +319,10 @@ fn write_frame_rows(
         || crate::storage::native_borrows::tracks_native_addresses(module),
         crate::module_analyses::ModuleAnalyses::tracks_native_addresses,
     );
+    let unsafe_write_services = analyses.map_or_else(
+        || crate::module_analyses::resolve_unsafe_write_services(module),
+        crate::module_analyses::ModuleAnalyses::unsafe_write_services,
+    );
     let adapt = |body, selectors: Option<&[DescriptorMachine]>| {
         terminal_flow::adapt(
             tracks_native_addresses,
@@ -333,6 +335,8 @@ fn write_frame_rows(
             Default::default(),
             zeroed,
             machine_slots,
+            Some(unsafe_write_services),
+            analyses.map(crate::module_analyses::ModuleAnalyses::boundary_providers),
         )
     };
     let mut rows: Vec<_> = roster.iter().map(|body| adapt(body, None)).collect();

@@ -236,22 +236,39 @@ impl FlowAdapter<'_> {
                             "descriptor arrival scalar arity differs from target parameters",
                         );
                     }
-                    block
-                        .parameters
-                        .iter()
-                        .zip(arguments)
-                        .map(|(parameter, actual)| {
-                            let value = self.scalar_expression(*actual).ok_or(
-                                "descriptor arrival scalar operand has no current typed expression",
-                            )?;
-                            if value.scalar_type() != parameter.scalar_type {
-                                return Err(
-                                    "descriptor arrival scalar type differs from target parameter",
-                                );
+                    if self.scalar_premises {
+                        block
+                            .parameters
+                            .iter()
+                            .zip(arguments)
+                            .map(|(parameter, actual)| {
+                                let value = self.scalar_expression(*actual).ok_or(
+                                    "descriptor arrival scalar operand has no current typed expression",
+                                )?;
+                                if value.scalar_type() != parameter.scalar_type {
+                                    return Err(
+                                        "descriptor arrival scalar type differs from target parameter",
+                                    );
+                                }
+                                Ok((parameter.id, value))
+                            })
+                            .collect::<Result<Vec<_>, _>>()?
+                    } else {
+                        if !block.parameters.is_empty() {
+                            let value_types = self.scalar_value_types();
+                            for (parameter, actual) in block.parameters.iter().zip(arguments) {
+                                let actual_type = value_types.unique_type(*actual).ok_or(
+                                    "descriptor arrival scalar operand has no current typed expression",
+                                )?;
+                                if actual_type != parameter.scalar_type {
+                                    return Err(
+                                        "descriptor arrival scalar type differs from target parameter",
+                                    );
+                                }
                             }
-                            Ok((parameter.id, value))
-                        })
-                        .collect::<Result<Vec<_>, _>>()?
+                        }
+                        Vec::new()
+                    }
                 }
                 ScalarArrival::CasePayload {
                     source,
@@ -288,9 +305,11 @@ impl FlowAdapter<'_> {
                     Vec::new()
                 }
             };
-            self.graph
-                .payload_scalar_bindings
-                .insert((position, step.successors.len()), scalar_bindings);
+            if self.scalar_premises {
+                self.graph
+                    .payload_scalar_bindings
+                    .insert((position, step.successors.len()), scalar_bindings);
+            }
             let parameters = block
                 .structural_parameters
                 .iter()
@@ -494,24 +513,47 @@ impl FlowAdapter<'_> {
         {
             *self.failure_detail =
                 Some("descriptor terminal invocation does not match its callee header");
-            let expressions = self.scalar_expressions();
+            let scalar_expressions = &self.scalar_expressions;
+            let machine = self.machine;
             let scalar_formals = &self.scalar_formals;
             let selector = |value| {
+                let expressions = scalar_expressions.get_or_init(|| {
+                    super::super::payload_predicates::TerminalScalarExpressions::new(machine)
+                });
                 super::super::entry_selector(expressions.expression(value)?, |id| {
                     scalar_formals.binary_search(&id).is_ok()
                 })
             };
+            let module = self.module;
+            let machine = self.machine;
+            let zeroed_cases = self.zeroed_cases;
+            let machine_slots = self.machine_slots;
+            let address_index = &self.address_index;
+            let return_sources = &self.return_sources;
+            let address_origin = |actual| {
+                let machine_index = address_index.get_or_init(|| {
+                    crate::storage::native_borrows::MachineAddressIndex::new(machine)
+                });
+                let mut return_sources = return_sources.borrow_mut();
+                crate::storage::native_borrows::address_origin_indexed(
+                    module,
+                    zeroed_cases.types(),
+                    machine_slots,
+                    machine_index,
+                    &mut return_sources,
+                    actual,
+                )
+            };
             Some(self.graph.direct_invocation(
                 self.tracks_native_addresses,
-                self.machine,
                 position,
-                self.module,
                 self.zeroed_cases.types(),
                 callee,
                 self.slot_kind,
                 semantic_vocabulary::InvocationSite::InvokeNoNormal(block.terminator.edge()),
                 inputs,
                 None,
+                address_origin,
                 selector,
             )?)
         } else {

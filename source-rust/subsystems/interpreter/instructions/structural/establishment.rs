@@ -566,8 +566,17 @@ impl TerminalExecution<'_> {
                     };
                     let child = ConstructorValue::resolve(self, argument)?;
                     child.append_memberships(&member.path, &mut value.projected_qualifications);
-                    let frontier_mut =
-                        frontier.get_or_insert_with(|| self.live_affine_frontier.clone());
+                    let has_affine_entry = !crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        argument.place,
+                    )
+                    .is_empty();
+                    let mut empty_frontier = crate::SortedIdSet::new();
+                    let frontier_mut = if has_affine_entry || frontier.is_some() {
+                        frontier.get_or_insert_with(|| self.live_affine_frontier.clone())
+                    } else {
+                        &mut empty_frontier
+                    };
                     if let Some(bytes) = self.prepare_constructor_byte_field(
                         declaration,
                         argument,
@@ -575,6 +584,7 @@ impl TerminalExecution<'_> {
                         frontier_mut,
                         &mut consumed,
                     )? {
+                        debug_assert!(empty_frontier.is_empty());
                         claim_operands.push((argument, member.path));
                         storage.stage_byte_field(
                             StructuralByteSequenceRuntimeField {
@@ -588,6 +598,7 @@ impl TerminalExecution<'_> {
                     }
                     let transfers_custody =
                         self.stage_constructor_operand(argument, frontier_mut, &mut consumed)?;
+                    debug_assert!(empty_frontier.is_empty());
                     if declaration.field_type.atomic_cell_type().is_some() {
                         storage.stage_atomic_field(
                             self,
@@ -623,22 +634,24 @@ impl TerminalExecution<'_> {
             }
             value.projected_qualifications.dedup();
         }
-        let shape = &self
-            .program
-            .structural_declaration(result.structural_type)?
-            .shape;
-        storage.validate_projected_memberships(
-            self,
-            &value,
-            result.projected_qualifications.iter().filter(|row| {
-                !terminal_psi::uninitialized_constructor_member(
-                    shape,
-                    Some(result_case),
-                    fields,
-                    &row.path,
-                )
-            }),
-        )?;
+        if !result.projected_qualifications.is_empty() {
+            let shape = &self
+                .program
+                .structural_declaration(result.structural_type)?
+                .shape;
+            storage.validate_projected_memberships(
+                self,
+                &value,
+                result.projected_qualifications.iter().filter(|row| {
+                    !terminal_psi::uninitialized_constructor_member(
+                        shape,
+                        Some(result_case),
+                        fields,
+                        &row.path,
+                    )
+                }),
+            )?;
+        }
         storage.publish_construction(
             self,
             result,
@@ -816,16 +829,29 @@ impl TerminalExecution<'_> {
         value: &TerminalStructuralValue,
         established_fields: &[terminal_semantics::EstablishedErasedStructuralField],
     ) -> Result<(), TerminalInterpretError> {
-        let storage = {
+        let compute_zeroed = || {
             let types = self.structural_types();
             let mut reachable = Vec::new();
-            let mut seen = Vec::new();
+            let mut seen_dense: Vec<bool> = Vec::new();
+            let mut seen_overflow: Vec<StructuralTypeId> = Vec::new();
             let mut pending = vec![value.structural_type];
             while let Some(type_id) = pending.pop() {
-                if seen.contains(&type_id) {
-                    continue;
+                let raw = type_id.get();
+                if raw <= 65_536 {
+                    let index = usize::try_from(raw - 1).expect("bounded type id");
+                    if index >= seen_dense.len() {
+                        seen_dense.resize(index + 1, false);
+                    }
+                    if seen_dense[index] {
+                        continue;
+                    }
+                    seen_dense[index] = true;
+                } else {
+                    if seen_overflow.contains(&type_id) {
+                        continue;
+                    }
+                    seen_overflow.push(type_id);
                 }
-                seen.push(type_id);
                 let Some(declaration) = types.get(&type_id) else {
                     continue;
                 };
@@ -856,19 +882,43 @@ impl TerminalExecution<'_> {
                     | StructuralTypeShape::TypeParameter => {}
                 }
             }
+            if reachable.len() > 1 && !reachable.is_sorted_by_key(|declaration| declaration.id) {
+                reachable.sort_unstable_by_key(|declaration| declaration.id);
+            }
             terminal_semantics::zeroed_structural_storage(
                 reachable.into_iter(),
                 value.structural_type,
                 established_fields,
             )
-            .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
-                "zeroed structural backing or erased establishment cannot be materialized",
-            ))?
+        };
+        let cached = if established_fields.is_empty() {
+            self.program
+                .compiled()
+                .and_then(|compiled| {
+                    if usize::try_from(value.structural_type.get().saturating_sub(1)).is_ok() {
+                        Some(compiled.cached_zeroed_storage(value.structural_type, compute_zeroed))
+                    } else {
+                        None
+                    }
+                })
+                .flatten()
+        } else {
+            None
+        };
+        let uncached;
+        let storage = if let Some(plan) = cached.as_deref() {
+            plan
+        } else {
+            uncached =
+                compute_zeroed().ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
+                    "zeroed structural backing or erased establishment cannot be materialized",
+                ))?;
+            &uncached
         };
         self.materialize_zeroed_leaves(source, value, &storage.leaves)?;
-        for array in storage.arrays {
+        for array in &storage.arrays {
             let mut home = StructuralRuntimePlace::from(value);
-            home.path.extend(array.path);
+            home.path.extend(array.path.iter().cloned());
             self.array_initialization
                 .establish_zeroed_elements(home, array.array_type)?;
         }
@@ -1021,7 +1071,19 @@ impl TerminalExecution<'_> {
         value: &TerminalStructuralValue,
         leaves: &[ZeroedStructuralLeaf],
     ) -> Result<(), TerminalInterpretError> {
+        let overlay_fields = self
+            .program
+            .target_layouts
+            .as_ref()
+            .map(|layout| &layout.overlay_fields)
+            .filter(|fields| !fields.is_empty());
         let mut overlay_groups = Vec::new();
+        let mut scalar_batch = Vec::new();
+        let mut case_batch = Vec::new();
+        let mut byte_array_batch = Vec::new();
+        let mut array_scalar_batch = Vec::new();
+        let mut byte_field_batch = Vec::new();
+        let mut element_view_batch = Vec::new();
         for leaf in leaves {
             let storage_path = || {
                 let suffix = crate::boundary::values::structural_storage_path(leaf.path());
@@ -1041,13 +1103,7 @@ impl TerminalExecution<'_> {
                         path: storage_path(),
                     };
                     let cell = StructuralScalarRuntimeField::member(parent, *field);
-                    if let Some(layouts) = self
-                        .program
-                        .target_layouts
-                        .as_ref()
-                        .map(|layout| &layout.overlay_fields)
-                        .filter(|fields| !fields.is_empty())
-                    {
+                    if let Some(layouts) = overlay_fields {
                         let parent_type = crate::engine::custody::resolve_structural_path_type(
                             &self.structural_types(),
                             value.structural_type,
@@ -1059,17 +1115,19 @@ impl TerminalExecution<'_> {
                             overlay_groups.push((parent_type, cell.clone()));
                         }
                     }
-                    self.structural_scalar_fields.insert(
+                    scalar_batch.push((
                         cell,
-                        TerminalScalarValue::zero(*scalar_type).ok_or(malformed())?,
-                    )?;
+                        crate::storage::scalar_storage::ScalarCell::Local(
+                            TerminalScalarValue::zero(*scalar_type).ok_or(malformed())?,
+                        ),
+                    ));
                 }
                 ZeroedStructuralLeaf::EmptyView {
                     field: Some(field),
                     carrier,
                     ..
                 } if carrier.byte_sequence_carrier().is_some() => {
-                    self.structural_byte_sequence_fields.insert(
+                    byte_field_batch.push((
                         StructuralByteSequenceRuntimeField {
                             parent: StructuralRuntimePlace {
                                 opaque_identity: value.opaque_identity,
@@ -1081,7 +1139,7 @@ impl TerminalExecution<'_> {
                         ByteSequenceBinding::Immutable(ByteSequenceView::new(
                             ByteSequenceStorage::zeroed(0, self.account.as_ref())?,
                         )),
-                    )?;
+                    ));
                 }
                 ZeroedStructuralLeaf::EmptyView {
                     field: None,
@@ -1112,10 +1170,10 @@ impl TerminalExecution<'_> {
                         std::iter::empty(),
                         self.account.as_ref(),
                     )?;
-                    self.structural_element_view_fields.insert(
+                    element_view_batch.push((
                         StructuralRuntimePlace::from(&descriptor),
                         ElementView::immutable_sequence(empty, descriptor, source),
-                    )?;
+                    ));
                 }
                 ZeroedStructuralLeaf::EmptyView { .. } => return Err(malformed()),
                 ZeroedStructuralLeaf::CaseField {
@@ -1128,10 +1186,12 @@ impl TerminalExecution<'_> {
                         opaque_identity: value.opaque_identity,
                         path: storage_path(),
                     };
-                    self.structural_scalar_fields.insert(
+                    scalar_batch.push((
                         StructuralScalarRuntimeField::case_payload(parent, *field),
-                        TerminalScalarValue::zero(*scalar_type).ok_or(malformed())?,
-                    )?;
+                        crate::storage::scalar_storage::ScalarCell::Local(
+                            TerminalScalarValue::zero(*scalar_type).ok_or(malformed())?,
+                        ),
+                    ));
                 }
                 ZeroedStructuralLeaf::EmptyScalarArray {
                     structural_type, ..
@@ -1152,26 +1212,33 @@ impl TerminalExecution<'_> {
                         path: storage_path(),
                     };
                     if !self.structural_byte_storage.contains_key(&home) {
-                        self.structural_byte_storage.insert(
+                        let array_type =
+                            crate::boundary::structural_inputs::byte_arrays::array_path_type(
+                                &self.structural_types(),
+                                value.structural_type,
+                                leaf.path(),
+                            )
+                            .ok_or(malformed())?;
+                        byte_array_batch.push((
                             home,
                             crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(
-                                crate::boundary::structural_inputs::byte_arrays::array_path_type(
-                                    &self.structural_types(), value.structural_type, leaf.path(),
-                                ).ok_or(malformed())?,
+                                array_type,
                                 ByteSequenceView::new(ByteSequenceStorage::zeroed(length, self.account.as_ref())?),
                                 self.account.as_ref(),
                             ),
-                        )?;
+                        ));
                     }
                 }
                 ZeroedStructuralLeaf::ArrayScalar { scalar_type, .. } => {
-                    self.structural_primitive_storage.insert(
+                    array_scalar_batch.push((
                         StructuralRuntimePlace {
                             opaque_identity: value.opaque_identity,
                             path: storage_path(),
                         },
-                        TerminalScalarValue::zero(*scalar_type).ok_or(malformed())?,
-                    )?;
+                        crate::storage::scalar_storage::ScalarCell::Local(
+                            TerminalScalarValue::zero(*scalar_type).ok_or(malformed())?,
+                        ),
+                    ));
                 }
                 ZeroedStructuralLeaf::SumSelection {
                     path: _,
@@ -1179,7 +1246,7 @@ impl TerminalExecution<'_> {
                     case,
                     ..
                 } => {
-                    self.structural_cases.insert(
+                    case_batch.push((
                         StructuralRuntimePlace {
                             opaque_identity: value.opaque_identity,
                             path: storage_path(),
@@ -1188,16 +1255,44 @@ impl TerminalExecution<'_> {
                             structural_type: *structural_type,
                             case: *case,
                         },
-                    )?;
+                    ));
                 }
             }
         }
+        if !byte_field_batch.is_empty() {
+            self.structural_byte_sequence_fields
+                .extend_batch(byte_field_batch)?;
+        }
+        if !element_view_batch.is_empty() {
+            self.structural_element_view_fields
+                .extend_batch(element_view_batch)?;
+        }
+        if !scalar_batch.is_empty() {
+            self.structural_scalar_fields
+                .extend_cells_batch(scalar_batch)?;
+        }
+        if !array_scalar_batch.is_empty() {
+            self.structural_primitive_storage
+                .extend_cells_batch(array_scalar_batch)?;
+        }
+        if !case_batch.is_empty() {
+            self.structural_cases.extend_batch(case_batch)?;
+        }
+        if !byte_array_batch.is_empty() {
+            if byte_array_batch.len() > 1
+                && !byte_array_batch
+                    .windows(2)
+                    .all(|pair| pair[0].0 < pair[1].0)
+            {
+                byte_array_batch.sort_by(|left, right| left.0.cmp(&right.0));
+                byte_array_batch.dedup_by(|later, earlier| later.0 == earlier.0);
+            }
+            self.structural_byte_storage
+                .extend_batch(byte_array_batch)?;
+        }
         for (parent_type, cell) in overlay_groups {
-            let group = self
-                .program
-                .target_layouts
-                .as_ref()
-                .and_then(|layout| layout.overlay_fields.group(parent_type, cell.field))
+            let group = overlay_fields
+                .and_then(|fields| fields.group(parent_type, cell.field))
                 .ok_or(malformed())?;
             self.structural_scalar_fields
                 .bind_overlay_group(&cell, group)?;

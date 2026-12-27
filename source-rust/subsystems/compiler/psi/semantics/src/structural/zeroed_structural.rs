@@ -103,6 +103,13 @@ pub fn zeroed_structural_shape<'types>(
     zeroed_structural_fields_satisfy(types, root, |_| true)
 }
 
+pub fn zeroed_structural_shape_indexed(
+    types: &StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+) -> bool {
+    zeroed_declaration_graph(types, root, false, false, &|_| true, &|_| true)
+}
+
 pub(crate) fn zeroed_structural_fields_satisfy<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
@@ -128,6 +135,15 @@ pub(crate) fn zeroed_structural_types_and_fields_satisfy<'types>(
         &accepts_type,
         &accepts_field,
     )
+}
+
+pub(crate) fn zeroed_structural_types_and_fields_satisfy_indexed(
+    types: &StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+    accepts_type: impl Fn(&StructuralTypeDeclaration) -> bool,
+    accepts_field: impl Fn(&StructuralFieldDeclaration) -> bool,
+) -> bool {
+    zeroed_declaration_graph(types, root, false, false, &accepts_type, &accepts_field)
 }
 
 /// The declaration lookups the zeroed walks need. A caller's plain list

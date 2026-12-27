@@ -484,7 +484,8 @@ mod tests {
             cleanup_actions: vec![retire],
         };
         block.operations.push(release.clone());
-        storage_foundations::validate_release_reference(&module, &module.machines[0], &release)
+        let analyses = terminal_semantics::ModuleAnalyses::new(&module).unwrap();
+        storage_foundations::validate_release_reference(&analyses, &module.machines[0], &release)
             .unwrap();
         admitted(&module).unwrap();
 
@@ -508,9 +509,14 @@ mod tests {
         ));
 
         module.machines[0].structural_parameters[0].access = StructuralAccess::SharedBorrow;
+        let analyses = terminal_semantics::ModuleAnalyses::new(&module).unwrap();
         assert!(
-            storage_foundations::validate_release_reference(&module, &module.machines[0], &release)
-                .is_err()
+            storage_foundations::validate_release_reference(
+                &analyses,
+                &module.machines[0],
+                &release
+            )
+            .is_err()
         );
     }
 

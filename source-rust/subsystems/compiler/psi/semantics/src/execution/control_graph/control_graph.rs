@@ -671,6 +671,24 @@ impl DominatorTree {
             .map(|index| self.positions[index].1)
     }
 
+    #[inline]
+    pub fn position_of(&self, block: BlockId) -> Option<usize> {
+        self.position(block)
+    }
+
+    #[inline]
+    pub fn dominates_positions(&self, definition: usize, use_block: usize) -> bool {
+        self.nodes
+            .get(definition)
+            .zip(self.nodes.get(use_block))
+            .is_some_and(|(definition_node, use_node)| definition_node.dominates(use_node))
+    }
+
+    #[inline]
+    pub fn immediate_dominator_position(&self, position: usize) -> Option<usize> {
+        self.nodes.get(position)?.immediate_dominator()
+    }
+
     pub fn dominates(&self, definition: BlockId, use_block: BlockId) -> bool {
         let (Some(definition), Some(use_block)) =
             (self.position(definition), self.position(use_block))

@@ -22,7 +22,6 @@ use crate::descriptors::descriptor_lifetimes::{
     descriptor_location, descriptor_location_type, descriptor_path,
 };
 
-use super::payload_predicates::introduction_predicate;
 pub use crate::descriptors::descriptor_lifetimes::{
     DescriptorContentsQuery, DescriptorContentsStep,
 };
@@ -928,6 +927,7 @@ impl DescriptorContentsQuery {
 
     /// Inline byte fields and separately declared byte values can both carry
     /// a view. A scalar field has no backing descriptor to trace.
+    #[cfg(test)]
     pub(crate) fn access_byte_carrier(
         &self,
         types: &[StructuralTypeDeclaration],
@@ -961,6 +961,117 @@ impl DescriptorContentsQuery {
         types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
         root_type: StructuralTypeId,
     ) -> Option<Option<terminal_psi::ByteSequenceCarrier>> {
+        if self.steps.is_empty() {
+            return Some(match types.find(root_type)?.shape {
+                StructuralTypeShape::ByteSequence(bytes) => Some(bytes),
+                _ => None,
+            });
+        }
+        // Allocation-free fast path for pure Address paths (`Field`, `Case`,
+        // `FixedIndex`, `Referent`) — falling through to the general path on
+        // any unusual shape so behavior is 100% identical.
+        let fast_result: Option<Option<terminal_psi::ByteSequenceCarrier>> = 'fast: {
+            use crate::StructuralDeclarations;
+            let declarations = &types;
+            let mut tip = root_type;
+            let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+            let step_count = self.steps.len();
+            for (step_index, step) in self.steps.iter().enumerate() {
+                let DescriptorContentsStep::Address(segment) = step else {
+                    break 'fast None;
+                };
+                let Some(declaration) = declarations.unique(tip) else {
+                    break 'fast None;
+                };
+                match segment {
+                    DescriptorPathSegment::Referent if case_fields.is_none() => {
+                        let StructuralTypeShape::Reference { referent, .. } = declaration.shape
+                        else {
+                            break 'fast None;
+                        };
+                        tip = referent;
+                    }
+                    DescriptorPathSegment::FixedIndex(index) if case_fields.is_none() => {
+                        match declaration.shape {
+                            StructuralTypeShape::FixedArray {
+                                element,
+                                length: terminal_psi::ArrayExtent::Literal(extent),
+                            } if *index < extent => {
+                                tip = element;
+                            }
+                            _ => break 'fast None,
+                        }
+                    }
+                    DescriptorPathSegment::Case(id) if case_fields.is_none() => {
+                        let Some(cases) = declaration.shape.sum_cases() else {
+                            break 'fast None;
+                        };
+                        let mut matched = None;
+                        for case in cases {
+                            if case.id == *id {
+                                if matched.is_some() {
+                                    break 'fast None;
+                                }
+                                matched = Some(case.fields.as_slice());
+                            }
+                        }
+                        let Some(fields) = matched else {
+                            break 'fast None;
+                        };
+                        case_fields = Some(fields);
+                    }
+                    DescriptorPathSegment::Field(id) => {
+                        let fields = match case_fields.take() {
+                            Some(fields) => fields,
+                            None => match &declaration.shape {
+                                StructuralTypeShape::Record { fields, .. } => fields.as_slice(),
+                                _ => break 'fast None,
+                            },
+                        };
+                        let mut matched = None;
+                        for field in fields {
+                            if field.id == *id && !field.relevance.is_erased() {
+                                if matched.is_some() {
+                                    break 'fast None;
+                                }
+                                matched = Some(field);
+                            }
+                        }
+                        let Some(field) = matched else {
+                            break 'fast None;
+                        };
+                        tip = match field.field_type {
+                            terminal_psi::StructuralFieldType::Structural(next_id) => next_id,
+                            _ => match declarations.inline_carrier(field) {
+                                Some(decl) => decl.id,
+                                None if step_index + 1 == step_count => {
+                                    if let Some(carrier) = field.field_type.byte_sequence_carrier()
+                                    {
+                                        return Some(Some(carrier));
+                                    }
+                                    break 'fast None;
+                                }
+                                None => break 'fast None,
+                            },
+                        };
+                    }
+                    _ => break 'fast None,
+                }
+            }
+            if case_fields.is_some() {
+                break 'fast None;
+            }
+            let Some(final_decl) = types.find(tip) else {
+                break 'fast None;
+            };
+            Some(match final_decl.shape {
+                StructuralTypeShape::ByteSequence(bytes) => Some(bytes),
+                _ => None,
+            })
+        };
+        if let Some(carrier) = fast_result {
+            return Some(carrier);
+        }
         let mut bytes = None;
         let mut tip = root_type;
         let mut path = Vec::new();
@@ -1174,7 +1285,7 @@ impl ByteSequenceAccess {
     }
 }
 
-fn storage_use_keeps_query(
+pub(crate) fn storage_use_keeps_query(
     operation: &terminal_psi::OperationKind,
     query: &DescriptorContentsQuery,
     bytes: Option<Option<terminal_psi::ByteSequenceCarrier>>,
@@ -1928,18 +2039,31 @@ impl PayloadMembershipContract {
     }
 
     pub fn presented(
-        mut self,
+        self,
         types: &[StructuralTypeDeclaration],
         domains: &[terminal_psi::StructuralDomainDeclaration],
         destination: StructuralTypeId,
     ) -> Option<Self> {
-        if crate::borrowed_referent_presentation(types.iter(), self.carrier, destination)
+        let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+        self.presented_indexed(&type_index, domains, destination)
+    }
+
+    pub(crate) fn presented_indexed(
+        mut self,
+        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        domains: &[terminal_psi::StructuralDomainDeclaration],
+        destination: StructuralTypeId,
+    ) -> Option<Self> {
+        if self.carrier == destination {
+            return Some(self);
+        }
+        if crate::borrowed_referent_presentation(types, self.carrier, destination)
             != Some(crate::BorrowedReferentPresentation::Unchanged)
         {
             return None;
         }
         crate::present_structural_memberships(
-            types.iter(),
+            types,
             domains.iter(),
             destination,
             &mut self.qualifications,
@@ -1957,19 +2081,58 @@ pub(crate) fn select_payload_memberships(
     contract: &PayloadMembershipContract,
     address: &[crate::descriptors::descriptor_lifetimes::DescriptorPathSegment],
 ) -> Option<PayloadMembershipContract> {
-    let path = descriptor_path(types, contract.carrier, address)?;
-    let carrier = crate::qualification_path_carrier(types.iter(), contract.carrier, &path)?;
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    let closable_domains = super::payload_predicates::closable_domains_index(domains);
+    select_payload_memberships_indexed(&type_index, domains, &closable_domains, contract, address)
+}
+
+pub(crate) fn select_payload_memberships_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    domains: &[terminal_psi::StructuralDomainDeclaration],
+    closable_domains: &[(StructuralTypeId, usize)],
+    contract: &PayloadMembershipContract,
+    address: &[crate::descriptors::descriptor_lifetimes::DescriptorPathSegment],
+) -> Option<PayloadMembershipContract> {
+    select_payload_memberships_with_domain_index(
+        types,
+        domains,
+        None,
+        closable_domains,
+        contract,
+        address,
+        true,
+    )
+}
+
+pub(crate) fn select_payload_memberships_with_domain_index(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    domains: &[terminal_psi::StructuralDomainDeclaration],
+    domain_index: Option<&crate::module_analyses::StructuralDomainIndex<'_>>,
+    closable_domains: &[(StructuralTypeId, usize)],
+    contract: &PayloadMembershipContract,
+    address: &[crate::descriptors::descriptor_lifetimes::DescriptorPathSegment],
+    close_predicates: bool,
+) -> Option<PayloadMembershipContract> {
+    let path = types.descriptor_path(contract.carrier, address)?;
+    let carrier = crate::qualification_path_carrier(types, contract.carrier, &path)?;
     let (mut qualifications, projected_qualifications) = StructuralPathQualification::select(
         &contract.qualifications,
         &contract.projected_qualifications,
         &path,
     );
     if let Some(predicates) =
-        crate::shared_byte_field_copy_predicates(types.iter(), contract.carrier, &path)
+        crate::shared_byte_field_copy_predicates(types, contract.carrier, &path)
     {
-        qualifications.extend(byte_predicate_memberships(domains, carrier, predicates));
-        qualifications.sort();
-        qualifications.dedup();
+        match domain_index {
+            Some(index) => index.byte_domains_matching(carrier, predicates, &mut qualifications),
+            None => qualifications.extend(byte_predicate_memberships(domains, carrier, predicates)),
+        }
+        if qualifications.len() > 1 && !qualifications.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !qualifications.is_sorted() {
+                qualifications.sort_unstable();
+            }
+            qualifications.dedup();
+        }
     }
     let mut selected = PayloadMembershipContract {
         scalar_requirements: contract.scalar_requirements.clone(),
@@ -1988,7 +2151,19 @@ pub(crate) fn select_payload_memberships(
         qualifications,
         projected_qualifications,
     };
-    super::payload_predicates::close(types, domains, &mut selected);
+    if close_predicates && !closable_domains.is_empty() {
+        super::payload_predicates::close_with_shared_requirements_with_domain_index::<
+            semantic_vocabulary::Proposition,
+        >(
+            types,
+            domains,
+            domain_index,
+            closable_domains,
+            &mut selected,
+            &[],
+            None,
+        );
+    }
     Some(selected)
 }
 
@@ -1996,28 +2171,72 @@ pub(crate) fn payload_memberships(
     types: &[StructuralTypeDeclaration],
     domains: &[terminal_psi::StructuralDomainDeclaration],
     targets: impl IntoIterator<Item = DescriptorPayloadTarget>,
+    source: impl FnMut(PlaceId) -> Option<PayloadMembershipContract>,
+) -> Option<PayloadMembershipContract> {
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    let closable_domains = super::payload_predicates::closable_domains_index(domains);
+    payload_memberships_indexed(&type_index, domains, &closable_domains, targets, source)
+}
+
+pub(crate) fn payload_memberships_indexed(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    domains: &[terminal_psi::StructuralDomainDeclaration],
+    closable_domains: &[(StructuralTypeId, usize)],
+    targets: impl IntoIterator<Item = DescriptorPayloadTarget>,
+    source: impl FnMut(PlaceId) -> Option<PayloadMembershipContract>,
+) -> Option<PayloadMembershipContract> {
+    payload_memberships_with_domain_index(
+        type_index,
+        domains,
+        None,
+        closable_domains,
+        targets,
+        source,
+    )
+}
+
+pub(crate) fn payload_memberships_with_domain_index(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    domains: &[terminal_psi::StructuralDomainDeclaration],
+    domain_index: Option<&crate::module_analyses::StructuralDomainIndex<'_>>,
+    closable_domains: &[(StructuralTypeId, usize)],
+    targets: impl IntoIterator<Item = DescriptorPayloadTarget>,
     mut source: impl FnMut(PlaceId) -> Option<PayloadMembershipContract>,
 ) -> Option<PayloadMembershipContract> {
+    let types = type_index.types();
     let mut common: Option<PayloadMembershipContract> = None;
     for target in targets {
         let mut selected = match target {
             DescriptorPayloadTarget::Storage {
                 location,
                 completed: None,
-            } => {
-                select_payload_memberships(types, domains, &source(location.root)?, &location.path)?
-            }
+            } => select_payload_memberships_with_domain_index(
+                type_index,
+                domains,
+                domain_index,
+                closable_domains,
+                &source(location.root)?,
+                &location.path,
+                // Closed once below inside `close_predicate_memberships_with_domain_index`.
+                false,
+            )?,
             DescriptorPayloadTarget::Storage {
                 completed: Some(_), ..
             } => return None,
             DescriptorPayloadTarget::Incoming(query) => {
                 let contract = source(query.root)?;
-                query.validate(types, contract.carrier)?;
+                query.validate_indexed(type_index, contract.carrier)?;
                 incoming_memberships::select(types, domains, contract, &query.steps)?
             }
         };
         let carrier = selected.carrier;
-        close_predicate_memberships(types, domains, &mut selected);
+        close_predicate_memberships_with_domain_index(
+            type_index,
+            domains,
+            domain_index,
+            closable_domains,
+            &mut selected,
+        );
         if let Some(common) = &mut common {
             if common.carrier != carrier {
                 return None;
@@ -2080,28 +2299,80 @@ fn close_predicate_memberships(
     domains: &[terminal_psi::StructuralDomainDeclaration],
     contract: &mut PayloadMembershipContract,
 ) {
-    super::payload_predicates::close(types, domains, contract);
-    admit_declared_scalar_refinement(types, domains, contract);
-    contract
-        .qualifications
-        .extend(implied_predicate_memberships(
-            types,
-            domains,
-            contract.carrier,
-            &contract.qualifications,
-        ));
-    contract.qualifications.sort();
-    contract.qualifications.dedup();
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    let closable_domains = super::payload_predicates::closable_domains_index(domains);
+    close_predicate_memberships_with_domain_index(
+        &type_index,
+        domains,
+        None,
+        &closable_domains,
+        contract,
+    );
+}
+
+fn close_predicate_memberships_with_domain_index(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    domains: &[terminal_psi::StructuralDomainDeclaration],
+    domain_index: Option<&crate::module_analyses::StructuralDomainIndex<'_>>,
+    closable_domains: &[(StructuralTypeId, usize)],
+    contract: &mut PayloadMembershipContract,
+) {
+    super::payload_predicates::close_with_shared_requirements_with_domain_index::<
+        semantic_vocabulary::Proposition,
+    >(
+        type_index,
+        domains,
+        domain_index,
+        closable_domains,
+        contract,
+        &[],
+        None,
+    );
+    admit_declared_scalar_refinement_with_domain_index(
+        type_index,
+        domains,
+        domain_index,
+        closable_domains,
+        contract,
+    );
+    let implied = implied_predicate_memberships_with_domain_index(
+        type_index,
+        domains,
+        domain_index,
+        contract.carrier,
+        &contract.qualifications,
+    );
+    if !implied.is_empty() {
+        contract.qualifications.extend(implied);
+    }
+    if contract.qualifications.len() > 1
+        && contract
+            .qualifications
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+    {
+        if !contract.qualifications.is_sorted() {
+            contract.qualifications.sort_unstable();
+        }
+        contract.qualifications.dedup();
+    }
+    if contract.projected_qualifications.is_empty() {
+        return;
+    }
     let mut paths: Vec<_> = contract
         .projected_qualifications
         .iter()
         .map(|row| row.path.clone())
         .collect();
-    paths.sort();
-    paths.dedup();
+    if paths.len() > 1 && paths.windows(2).any(|pair| pair[0] >= pair[1]) {
+        if !paths.is_sorted() {
+            paths.sort_unstable();
+        }
+        paths.dedup();
+    }
+    let mut added_projected = false;
     for path in paths {
-        let Some(carrier) =
-            crate::qualification_path_carrier(types.iter(), contract.carrier, &path)
+        let Some(carrier) = crate::qualification_path_carrier(type_index, contract.carrier, &path)
         else {
             continue;
         };
@@ -2111,45 +2382,74 @@ fn close_predicate_memberships(
             .filter(|row| row.path == path)
             .map(|row| row.domain)
             .collect();
-        for domain in implied_predicate_memberships(types, domains, carrier, &whole) {
+        for domain in implied_predicate_memberships_with_domain_index(
+            type_index,
+            domains,
+            domain_index,
+            carrier,
+            &whole,
+        ) {
             contract
                 .projected_qualifications
                 .push(StructuralPathQualification {
                     path: path.clone(),
                     domain,
                 });
+            added_projected = true;
         }
     }
-    contract.projected_qualifications.sort();
-    contract.projected_qualifications.dedup();
+    if added_projected
+        || (contract.projected_qualifications.len() > 1
+            && contract
+                .projected_qualifications
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1]))
+    {
+        if !contract.projected_qualifications.is_sorted() {
+            contract.projected_qualifications.sort_unstable();
+        }
+        contract.projected_qualifications.dedup();
+    }
 }
 
-fn admit_declared_scalar_refinement(
-    types: &[StructuralTypeDeclaration],
+fn admit_declared_scalar_refinement_with_domain_index(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     domains: &[terminal_psi::StructuralDomainDeclaration],
+    domain_index: Option<&crate::module_analyses::StructuralDomainIndex<'_>>,
+    closable_domains: &[(StructuralTypeId, usize)],
     contract: &mut PayloadMembershipContract,
 ) {
-    let Some(refinement) = types
-        .iter()
-        .find(|row| row.id == contract.carrier)
-        .and_then(|row| match &row.scalar_restriction {
-            Some(terminal_psi::StructuralFieldType::RefinedScalar(refinement)) => Some(refinement),
-            _ => None,
-        })
+    if closable_domains.is_empty() {
+        return;
+    }
+    let Some(refinement) =
+        type_index
+            .find(contract.carrier)
+            .and_then(|row| match &row.scalar_restriction {
+                Some(terminal_psi::StructuralFieldType::RefinedScalar(refinement)) => {
+                    Some(refinement)
+                }
+                _ => None,
+            })
     else {
         return;
     };
-    for domain in domains {
-        if domain.carrier != contract.carrier
-            || domain.content_projection.is_some()
-            || domain.establishment_routes.is_some()
-            || contract.qualifications.contains(&domain.id)
-        {
+    let start = closable_domains.partition_point(|&(carrier, _)| carrier < contract.carrier);
+    for &(carrier, domain_slot) in &closable_domains[start..] {
+        if carrier != contract.carrier {
+            break;
+        }
+        let domain = &domains[domain_slot];
+        if contract.qualifications.contains(&domain.id) {
             continue;
         }
-        let Some(predicate) =
-            introduction_predicate(types, domains, domain, &contract.qualifications)
-        else {
+        let Some(predicate) = super::payload_predicates::introduction_predicate_with_domain_index(
+            type_index,
+            domains,
+            domain_index,
+            domain,
+            &contract.qualifications,
+        ) else {
             continue;
         };
         let mut proposition = predicate.proposition.clone();
@@ -2311,43 +2611,93 @@ fn normalize_boolean_comparison(proposition: &mut semantic_vocabulary::Propositi
     }
 }
 
-fn implied_predicate_memberships(
-    types: &[StructuralTypeDeclaration],
+fn implied_predicate_memberships_with_domain_index(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     domains: &[terminal_psi::StructuralDomainDeclaration],
+    domain_index: Option<&crate::module_analyses::StructuralDomainIndex<'_>>,
     carrier: StructuralTypeId,
     qualifications: &[semantic_vocabulary::StructuralDomainId],
 ) -> Vec<semantic_vocabulary::StructuralDomainId> {
-    let mut implied = domains
-        .iter()
-        .filter(|domain| {
-            domain.carrier == carrier
+    let mut implied = Vec::new();
+    let mut missing_scratch = Vec::new();
+    if let Some(index) = domain_index {
+        for &(_, slot_u32) in index.for_carrier(carrier) {
+            let domain = &domains[slot_u32 as usize];
+            let missing_empty = index
+                .missing_membership_requirements_indexed(
+                    domain,
+                    qualifications,
+                    &mut missing_scratch,
+                )
+                .is_some()
+                && missing_scratch.is_empty();
+            let truth_intro = missing_empty
+                || super::payload_predicates::introduction_predicate_with_domain_index(
+                    type_index,
+                    domains,
+                    Some(index),
+                    domain,
+                    qualifications,
+                )
+                .is_some_and(|predicate| {
+                    predicate.proposition == semantic_vocabulary::Proposition::Truth
+                });
+            if truth_intro {
+                implied.push(domain.id);
+            }
+        }
+    } else {
+        for domain in domains {
+            if domain.carrier == carrier
                 && (domain
                     .missing_membership_requirements(domains, qualifications)
                     .is_some_and(|missing| missing.is_empty())
-                    || introduction_predicate(types, domains, domain, qualifications).is_some_and(
-                        |predicate| {
-                            predicate.proposition == semantic_vocabulary::Proposition::Truth
-                        },
-                    ))
-        })
-        .map(|domain| domain.id)
-        .collect::<Vec<_>>();
-    if !crate::byte_predicate_carrier(types.iter(), carrier) {
-        return implied;
-    }
-    let mut supplied = terminal_psi::ByteSequencePredicateSet::EMPTY;
-    for domain in qualifications {
-        if let Some(predicates) =
-            crate::byte_qualification_predicates_in(domains.iter(), carrier, &[*domain])
-        {
-            for predicate in predicates.predicates() {
-                supplied.insert(predicate);
+                    || super::payload_predicates::introduction_predicate_indexed(
+                        type_index,
+                        domains,
+                        domain,
+                        qualifications,
+                    )
+                    .is_some_and(|predicate| {
+                        predicate.proposition == semantic_vocabulary::Proposition::Truth
+                    }))
+            {
+                implied.push(domain.id);
             }
         }
     }
-    implied.extend(byte_predicate_memberships(domains, carrier, supplied));
-    implied.sort();
-    implied.dedup();
+    if !crate::byte_predicate_carrier(type_index, carrier) {
+        return implied;
+    }
+    let mut supplied = terminal_psi::ByteSequencePredicateSet::EMPTY;
+    match domain_index {
+        Some(index) => {
+            for &domain in qualifications {
+                if let Some(predicate) = index.primitive_byte_predicate(carrier, domain) {
+                    supplied.insert(predicate);
+                }
+            }
+            index.byte_domains_matching(carrier, supplied, &mut implied);
+        }
+        None => {
+            for domain in qualifications {
+                if let Some(predicates) =
+                    crate::byte_qualification_predicates_in(domains.iter(), carrier, &[*domain])
+                {
+                    for predicate in predicates.predicates() {
+                        supplied.insert(predicate);
+                    }
+                }
+            }
+            implied.extend(byte_predicate_memberships(domains, carrier, supplied));
+        }
+    }
+    if implied.len() > 1 && implied.windows(2).any(|pair| pair[0] >= pair[1]) {
+        if !implied.is_sorted() {
+            implied.sort_unstable();
+        }
+        implied.dedup();
+    }
     implied
 }
 
@@ -2377,6 +2727,21 @@ pub fn terminal_payload_contract(
             carrier: parameter.structural_type,
             qualifications: parameter.qualifications.clone(),
             projected_qualifications: parameter.projected_qualifications.clone(),
+        });
+    }
+    if let Some(declaration) = machine.structural_place(place)
+        && let semantic_vocabulary::StructuralPlaceKind::OperationResult { producer, .. } =
+            declaration.kind
+        && let Some(operation) = machine.operation(producer)
+        && let Some(result) = operation.result.structural()
+        && result.place == place
+    {
+        return Some(PayloadMembershipContract {
+            scalar_observations: Vec::new(),
+            scalar_requirements: Vec::new(),
+            carrier: result.structural_type,
+            qualifications: result.qualifications.clone(),
+            projected_qualifications: result.projected_qualifications.clone(),
         });
     }
     for operation in machine.operations() {
@@ -2411,6 +2776,64 @@ pub fn terminal_payload_contract(
         }
     }
     None
+}
+
+/// Fast path of [`terminal_payload_contract`] for machines whose
+/// `structural_places`, `blocks`, and cross-block `operations` are strictly
+/// sorted by identity and whose parameter places are verified unique.
+pub fn terminal_payload_contract_canonical(
+    machine: &TerminalMachine,
+    place: PlaceId,
+) -> Option<PayloadMembershipContract> {
+    if let Some(parameter) = crate::arrival_parameter_canonical(machine, place) {
+        return Some(PayloadMembershipContract {
+            scalar_observations: Vec::new(),
+            scalar_requirements: Vec::new(),
+            carrier: parameter.structural_type,
+            qualifications: parameter.qualifications.clone(),
+            projected_qualifications: parameter.projected_qualifications.clone(),
+        });
+    }
+    let declaration = machine.structural_place(place)?;
+    match declaration.kind {
+        semantic_vocabulary::StructuralPlaceKind::OperationResult { producer, .. } => {
+            let result = machine.operation(producer)?.result.structural()?;
+            (result.place == place).then(|| PayloadMembershipContract {
+                scalar_observations: Vec::new(),
+                scalar_requirements: Vec::new(),
+                carrier: result.structural_type,
+                qualifications: result.qualifications.clone(),
+                projected_qualifications: result.projected_qualifications.clone(),
+            })
+        }
+        semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral {
+            structural_type, ..
+        } => {
+            for operation in machine.operations() {
+                if let OperationKind::EstablishByteSequenceLiteral {
+                    destination,
+                    qualifications,
+                    ..
+                } = &operation.kind
+                    && *destination == place
+                {
+                    return Some(PayloadMembershipContract {
+                        scalar_observations: Vec::new(),
+                        scalar_requirements: Vec::new(),
+                        carrier: structural_type,
+                        qualifications: qualifications.clone(),
+                        projected_qualifications: Vec::new(),
+                    });
+                }
+            }
+            None
+        }
+        semantic_vocabulary::StructuralPlaceKind::Parameter { .. }
+        | semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
+        | semantic_vocabulary::StructuralPlaceKind::Result
+        | semantic_vocabulary::StructuralPlaceKind::ProviderAttachment { .. }
+        | semantic_vocabulary::StructuralPlaceKind::TrivialAffineLocal { .. } => None,
+    }
 }
 
 #[derive(Clone, Debug)]

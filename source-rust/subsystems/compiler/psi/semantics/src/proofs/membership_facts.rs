@@ -30,8 +30,14 @@ mod validation;
 
 #[cfg(test)]
 pub(crate) use analysis::analyze;
-pub use analysis::{BodyMemberships, MembershipTest, TestedMembership, test_memberships_in};
-pub(crate) use analysis::{MembershipFacts, analyze_bodies, analyze_bodies_from, analyze_from};
+pub use analysis::{
+    BodyMemberships, MembershipTest, TestedMembership, test_memberships_in,
+    test_memberships_in_storage,
+};
+pub(crate) use analysis::{
+    MembershipFacts, PreparedMembershipHeaders, analyze_bodies, analyze_bodies_from, analyze_from,
+    prepare_membership_headers,
+};
 pub(crate) use inputs::refinement as input_membership_refinement;
 pub(crate) use promises::normal_membership_refinement;
 #[cfg(test)]

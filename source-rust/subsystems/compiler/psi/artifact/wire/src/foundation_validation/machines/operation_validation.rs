@@ -3,6 +3,7 @@
 
 use super::super::*;
 
+#[cfg(test)]
 pub(crate) fn validate_structural_path(
     module: &TerminalModule,
     structural_type: StructuralTypeId,
@@ -14,41 +15,61 @@ pub(crate) fn validate_structural_path(
     {
         return malformed("returned-origin interpretation is not an operand or owned path");
     }
-    validate_reference_origin_path(module, structural_type, path)
+    validate_reference_origin_path_with(
+        module,
+        module.types.structural_types.iter(),
+        structural_type,
+        path,
+    )
 }
 
-pub(crate) fn validate_reference_origin_family(
-    module: &TerminalModule,
+pub(crate) fn validate_structural_path_in(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    structural_type: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Result<StructuralTypeId, CodecError> {
+    if path
+        .iter()
+        .any(|segment| matches!(segment, StructuralPathSegment::RepresentationView { .. }))
+    {
+        return malformed("returned-origin interpretation is not an operand or owned path");
+    }
+    validate_reference_origin_path_with(analyses.module(), analyses.types(), structural_type, path)
+}
+
+pub(crate) fn validate_reference_origin_family_in(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     structural_type: StructuralTypeId,
     path: &[ReferenceOriginProjection],
 ) -> Result<StructuralTypeId, CodecError> {
-    reference_origin_type(module.types.structural_types.iter(), structural_type, path).ok_or(
+    reference_origin_type(analyses.types(), structural_type, path).ok_or(
         CodecError::MalformedStructuralFoundation(
             "reference origin has an invalid typed projection",
         ),
     )
 }
 
-fn validate_reference_origin_path(
+fn validate_reference_origin_path_with<'a>(
     module: &TerminalModule,
+    types: impl terminal_semantics::StructuralDeclarations<'a>,
     mut structural_type: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Result<StructuralTypeId, CodecError> {
-    if let Some(endpoint) =
-        runtime_structural_path_tip(module.types.structural_types.iter(), structural_type, path)
-    {
+    if path.is_empty() {
+        if types.find_declaration(structural_type).is_none() {
+            return malformed("structural path has an unknown structural type");
+        }
+        return Ok(structural_type);
+    }
+    if let Some(endpoint) = runtime_structural_path_tip(types.clone(), structural_type, path) {
         return Ok(endpoint.id);
     }
-    if let Some(endpoint) = primitive_projection_declaration(
-        module.types.structural_types.iter(),
-        structural_type,
-        path,
-    ) {
+    if let Some(endpoint) = primitive_projection_declaration(types.clone(), structural_type, path) {
         return Ok(endpoint);
     }
     let mut payload_fields = None;
     for segment in path {
-        let Some(declaration) = module.structural_type(structural_type) else {
+        let Some(declaration) = types.find_declaration(structural_type) else {
             return malformed("structural path has an unknown structural type");
         };
         if let StructuralPathSegment::Case(case) = segment {
@@ -101,11 +122,7 @@ fn validate_reference_origin_path(
                         .validate_scalar_type(*scalar)
                         .map_err(CodecError::MalformedStructuralFoundation)?;
                 }
-                let Some(view) = representation_view_declaration(
-                    module.types.structural_types.iter(),
-                    *view,
-                    *stored_scalar,
-                ) else {
+                let Some(view) = types.representation_view(*view, *stored_scalar) else {
                     return malformed(
                         "storage interpretation has an unknown or incompatible declaration",
                     );
@@ -149,10 +166,10 @@ fn validate_reference_origin_path(
                 if let StructuralFieldType::Structural(next) = &field.field_type {
                     *next
                 } else {
-                    let Some(declaration) =
-                        field.field_type.canonical_leaf_type().and_then(|leaf| {
-                            leaf.leaf_declaration(module.types.structural_types.iter())
-                        })
+                    let Some(declaration) = field
+                        .field_type
+                        .canonical_leaf_type()
+                        .and_then(|leaf| types.leaf_declaration(&leaf))
                     else {
                         return malformed("structural path must retain structural custody");
                     };
@@ -216,9 +233,10 @@ fn validate_reference_origin_path(
 }
 
 pub(in crate::foundation_validation) fn validate_structural_parameters(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     parameters: &[StructuralParameterDeclaration],
 ) -> Result<(), CodecError> {
+    let types = analyses.types();
     for (index, parameter) in parameters.iter().enumerate() {
         if parameters[..index]
             .iter()
@@ -226,16 +244,16 @@ pub(in crate::foundation_validation) fn validate_structural_parameters(
         {
             return malformed("structural parameters reuse a place identity");
         }
-        if !has_structural_type(module, parameter.structural_type) {
+        if types.find_declaration(parameter.structural_type).is_none() {
             return malformed("structural parameter references an unknown type");
         }
         if parameter.access == StructuralAccess::Owned
-            && contains_access_carrier(module, parameter.structural_type)
+            && contains_access_carrier_in_analyses(analyses, parameter.structural_type)
         {
             return malformed("ordinary owned parameters cannot receive placed custody");
         }
         validate_structural_qualifications(
-            module,
+            analyses,
             parameter.structural_type,
             &parameter.qualifications,
             &parameter.projected_qualifications,
@@ -276,6 +294,19 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
     operation: &Operation,
     previous: Option<&Operation>,
     scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
+    op_claims: &std::cell::OnceCell<Vec<ClaimId>>,
+    canonical_ids: bool,
+    transfer_ctx: Option<(
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+        &mut terminal_semantics::descriptor_results::PayloadMembershipHistory<'_>,
+    )>,
+    view_ctx: Option<(
+        terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+    )>,
+    reference_memberships: &terminal_semantics::ReferenceResultMemberships<'_, '_>,
+    deferred_routed: Option<&mut Vec<terminal_semantics::MembershipTest>>,
 ) -> Result<(), CodecError> {
     let module = analyses.module();
     if let OperationKind::SelectMachine { descriptor } = operation.kind {
@@ -323,16 +354,26 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         return malformed("returned-origin interpretation is not an executable projection");
     }
     if let Some(result) = operation.result.structural() {
-        if contains_access_carrier(module, result.structural_type) {
+        if contains_access_carrier_in_analyses(analyses, result.structural_type) {
             return malformed("ordinary value production cannot establish placed custody");
         }
         validate_structural_qualifications(
-            module,
+            analyses,
             result.structural_type,
             &result.qualifications,
             &result.projected_qualifications,
         )?;
     }
+    let scalar_type_of = |value_id| {
+        use terminal_semantics::ValueTypes;
+        scalar_index.value_type(value_id).or_else(|| {
+            machine
+                .result
+                .scalar_ref()
+                .filter(|result| result.id == value_id)
+                .map(|result| result.scalar_type)
+        })
+    };
     match &operation.kind {
         OperationKind::CpuSupports { .. } => {
             if operation.result.scalar().map(|result| result.scalar_type)
@@ -342,16 +383,27 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             }
         }
         OperationKind::BorrowAt { .. } | OperationKind::UpgradeMutability { .. } => {
-            storage_foundations::validate_native_borrow(module, machine, operation)?
+            storage_foundations::validate_native_borrow(analyses, machine, operation, scalar_index)?
         }
         OperationKind::EstablishAccessReference { .. } => {
-            storage_foundations::validate_establish_access_reference(module, machine, operation)?
+            storage_foundations::validate_establish_access_reference(analyses, machine, operation)?
         }
         OperationKind::EstablishReference { .. } => {
-            storage_foundations::validate_establish_reference(module, machine, operation)?
+            storage_foundations::validate_establish_reference(
+                analyses,
+                machine,
+                operation,
+                scalar_index,
+                canonical_ids,
+            )?
         }
         OperationKind::ReleaseReference { .. } => {
-            storage_foundations::validate_release_reference(module, machine, operation)?
+            storage_foundations::validate_release_reference_in(
+                analyses,
+                machine,
+                operation,
+                canonical_ids,
+            )?
         }
         OperationKind::ByteSequenceStore { .. }
         | OperationKind::StructuralByteSequenceFieldByteStore { .. }
@@ -361,16 +413,23 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             }
         }
         OperationKind::ByteSequenceWrite { .. } => {
-            storage_foundations::validate_byte_sequence_write(module, machine, operation)?
+            storage_foundations::validate_byte_sequence_write(analyses, machine, operation)?
         }
         OperationKind::StructuralByteSequenceFieldStore { .. } => {
             storage_foundations::validate_structural_byte_sequence_field_store(
-                module, machine, operation,
+                analyses,
+                machine,
+                operation,
+                scalar_index,
+                canonical_ids,
             )?
         }
         OperationKind::StructuralByteViewFieldStore { .. } => {
             storage_foundations::validate_structural_byte_view_field_store(
-                module, machine, operation,
+                analyses,
+                machine,
+                operation,
+                canonical_ids,
             )?
         }
         OperationKind::StructuralByteSequenceFieldLength { .. } => {
@@ -388,16 +447,23 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             )?
         }
         OperationKind::ByteSequenceRead { .. } => {
-            storage_foundations::validate_byte_sequence_read(module, machine, operation)?
+            storage_foundations::validate_byte_sequence_read(analyses, machine, operation)?
         }
         OperationKind::ByteSequenceSubslice { .. } => {
-            storage_foundations::validate_byte_sequence_subslice(module, machine, operation)?
+            storage_foundations::validate_byte_sequence_subslice(
+                analyses,
+                machine,
+                operation,
+                canonical_ids,
+            )?
         }
         OperationKind::EstablishElementView { .. } => {
-            storage_foundations::validate_establish_element_view(analyses, machine, operation)?
+            storage_foundations::validate_establish_element_view(
+                analyses, machine, operation, view_ctx,
+            )?
         }
         OperationKind::EstablishActivationClaim { committed, .. } => {
-            if !is_fixed_u64(declared_scalar_type(machine, *committed)) {
+            if !is_fixed_u64(scalar_type_of(*committed)) {
                 return malformed(
                     "activation committed extent must be an unsigned fixed 64-bit value",
                 );
@@ -420,7 +486,7 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         } => {
             if operation.result.structural().is_none()
                 || source.access != StructuralAccess::Owned
-                || !is_fixed_u64(declared_scalar_type(machine, *committed_at))
+                || !is_fixed_u64(scalar_type_of(*committed_at))
             {
                 return malformed(
                     "activation split requires one owned claim and an unsigned fixed 64-bit cut",
@@ -437,18 +503,22 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         }
         OperationKind::EstablishMutableElementView { .. } => {
             storage_foundations::validate_establish_mutable_element_view(
-                analyses, machine, operation,
+                analyses, machine, operation, view_ctx,
             )?
         }
         OperationKind::FixedArrayLength { source } => {
             terminal_semantics::fixed_array_length(analyses.types(), machine, operation)
                 .map_err(CodecError::MalformedStructuralFoundation)?;
-            let owner = terminal_semantics::structural_argument_source(machine, source.place, 0)
-                .ok_or(CodecError::MalformedStructuralFoundation(
-                    "fixed-array length has no source declaration",
-                ))?;
+            let owner = (if canonical_ids {
+                terminal_semantics::structural_argument_source_canonical(machine, source.place, 0)
+            } else {
+                terminal_semantics::structural_argument_source(machine, source.place, 0)
+            })
+            .ok_or(CodecError::MalformedStructuralFoundation(
+                "fixed-array length has no source declaration",
+            ))?;
             if !terminal_semantics::reference_source_projection_accessible(
-                module.types.structural_types.iter(),
+                analyses.types(),
                 owner.structural_type,
                 owner.multiplicity,
                 owner.access,
@@ -459,19 +529,19 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             }
         }
         OperationKind::ElementViewLength { .. } => {
-            storage_foundations::validate_element_view_length(module, machine, operation)?
+            storage_foundations::validate_element_view_length(analyses, machine, operation)?
         }
         OperationKind::ElementViewRead { .. } => {
-            storage_foundations::validate_element_view_read(module, machine, operation, previous)?
+            storage_foundations::validate_element_view_read(analyses, machine, operation, previous)?
         }
         OperationKind::ElementViewSubslice { .. } => {
             storage_foundations::validate_element_view_subslice(
-                analyses, machine, operation, previous,
+                analyses, machine, operation, previous, view_ctx,
             )?
         }
         OperationKind::ElementViewFixedArray { .. } => {
             storage_foundations::validate_element_view_fixed_array(
-                module, machine, operation, previous,
+                analyses, machine, operation, previous,
             )?
         }
         OperationKind::ElementViewWrite {
@@ -484,9 +554,17 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             if operation.result != OperationResult::Unit {
                 return malformed("element-view write requires a Unit result");
             }
-            let root = terminal_payload_contract(machine, destination.place).ok_or(
-                CodecError::MalformedStructuralFoundation("element-view write root is absent"),
-            )?;
+            let root = (if canonical_ids {
+                terminal_semantics::descriptor_results::terminal_payload_contract_canonical(
+                    machine,
+                    destination.place,
+                )
+            } else {
+                terminal_payload_contract(machine, destination.place)
+            })
+            .ok_or(CodecError::MalformedStructuralFoundation(
+                "element-view write root is absent",
+            ))?;
             if !root.qualifications.is_empty() || !root.projected_qualifications.is_empty() {
                 let mut written = Vec::with_capacity(destination.path.len() + 1 + path.len());
                 written.extend(destination.path.iter().cloned());
@@ -509,9 +587,14 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         OperationKind::StructuralCaseMembership { .. } => {
             storage_foundations::validate_structural_case_membership(operation)?
         }
-        structural_leaf_copy_pair_pattern!() => {
-            storage_foundations::validate_structural_leaf_copy(analyses, machine, operation)?
-        }
+        structural_leaf_copy_pair_pattern!() => storage_foundations::validate_structural_leaf_copy(
+            analyses,
+            machine,
+            operation,
+            canonical_ids,
+            transfer_ctx,
+            deferred_routed,
+        )?,
         OperationKind::DecomposeStructuralValue { subject } => {
             if operation.result != OperationResult::Unit
                 || subject.access != terminal_psi::StructuralAccess::Owned
@@ -525,65 +608,87 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
                 .map_err(CodecError::MalformedStructuralFoundation)?;
         }
         OperationKind::MoveStructuralValue { .. } => {
-            storage_foundations::validate_move_structural_value(analyses, machine, operation)?
+            storage_foundations::validate_move_structural_value(
+                analyses,
+                machine,
+                operation,
+                canonical_ids,
+                transfer_ctx,
+                deferred_routed,
+            )?
         }
         OperationKind::TransformContent { .. } => {
             terminal_semantics::content_transformations::validate_shape(module, machine, operation)
                 .map_err(CodecError::MalformedStructuralFoundation)?;
         }
         OperationKind::ByteSequenceLength { .. } => {
-            storage_foundations::validate_byte_sequence_length(module, machine, operation)?
+            storage_foundations::validate_byte_sequence_length(analyses, machine, operation)?
         }
         OperationKind::WriteOnlyPrimitiveStore { .. } => {
-            storage_foundations::validate_write_only_primitive_store(module, machine, operation)?
+            storage_foundations::validate_write_only_primitive_store(
+                analyses,
+                machine,
+                operation,
+                scalar_index,
+                canonical_ids,
+            )?
         }
         OperationKind::StructuralScalarFieldStore { .. } => {
             storage_foundations::validate_structural_scalar_field_store(
-                module,
+                analyses,
                 machine,
                 operation,
                 analyses
                     .package_sites()
                     .map_err(CodecError::MalformedStructuralFoundation)?,
+                scalar_index,
+                canonical_ids,
             )?
         }
         OperationKind::MoveStructuralField { .. } => {
             storage_foundations::validate_move_structural_field(
-                module,
+                analyses,
                 machine,
                 operation,
                 analyses
                     .package_sites()
                     .map_err(CodecError::MalformedStructuralFoundation)?,
+                canonical_ids,
             )?
         }
         OperationKind::StoreStructuralField { .. } => {
             storage_foundations::validate_store_structural_field(
-                module,
+                analyses,
                 machine,
                 operation,
                 analyses
                     .package_sites()
                     .map_err(CodecError::MalformedStructuralFoundation)?,
+                canonical_ids,
             )?
         }
         OperationKind::ScalarStructuralField { .. }
         | OperationKind::BooleanStructuralField { .. } => {
-            storage_foundations::validate_scalar_structural_field(module, machine, operation)?
+            storage_foundations::validate_scalar_structural_field(
+                analyses,
+                machine,
+                operation,
+                canonical_ids,
+            )?
         }
         OperationKind::PackedIntegerBinary { .. }
         | OperationKind::PackedIntegerUnary { .. }
         | OperationKind::PackedIntegerTernary { .. } => {
-            value_foundations::validate_packed_integer(module, machine, operation)?
+            value_foundations::validate_packed_integer(analyses, machine, operation)?
         }
         OperationKind::PackedFloatUnary { .. }
         | OperationKind::PackedFloatBinary { .. }
         | OperationKind::PackedFloatTernary { .. } => {
-            value_foundations::validate_packed_float(module, machine, operation)?
+            value_foundations::validate_packed_float(analyses, machine, operation)?
         }
         OperationKind::EstablishScalarArray { .. } => {
             value_foundations::validate_establish_scalar_array(
-                module,
+                analyses,
                 machine,
                 operation,
                 scalar_index,
@@ -602,47 +707,65 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         }
         OperationKind::CallUnit { .. } => validate_call_unit(module, operation)?,
         OperationKind::CallMachine { .. } => validate_call_machine(
-            module,
+            analyses,
             machine,
             operation,
             analyses
                 .package_sites()
                 .map_err(CodecError::MalformedStructuralFoundation)?,
+            scalar_index,
+            op_claims,
+            canonical_ids,
         )?,
         OperationKind::CallStructuralScalar { .. } => {
             validate_call_structural_scalar(module, operation)?
         }
         call_structural_pair_pattern!(..) => {
-            validate_call_structural(analyses, machine, operation)?
+            validate_call_structural(analyses, machine, operation, reference_memberships)?
         }
-        OperationKind::BoundaryCall { .. } => validate_boundary_call(module, machine, operation)?,
+        OperationKind::BoundaryCall { .. } => {
+            validate_boundary_call(analyses, machine, operation, op_claims, canonical_ids)?
+        }
         OperationKind::PortWrite { .. } => validate_port_write(module, operation)?,
         OperationKind::ActivateTaskRegister { .. }
         | OperationKind::ReadTaskRegister { .. }
         | OperationKind::ReloadSegmentDescriptors { .. }
         | OperationKind::ReadSegmentSelector { .. } => {
-            storage_foundations::validate_descriptor_operation(module, machine, operation)?
+            storage_foundations::validate_descriptor_operation(
+                analyses,
+                machine,
+                operation,
+                scalar_index,
+                canonical_ids,
+            )?
         }
         OperationKind::GlobalDescriptorTable { .. } => {
-            storage_foundations::validate_global_descriptor_table(module, machine, operation)?
+            storage_foundations::validate_global_descriptor_table(
+                analyses,
+                machine,
+                operation,
+                canonical_ids,
+            )?
         }
         OperationKind::FxState { .. } => {
-            storage_foundations::validate_fx_state(module, machine, operation)?
+            storage_foundations::validate_fx_state(analyses, machine, operation, canonical_ids)?
         }
         OperationKind::RegisterAccess { .. } => {
-            validate_register_access(module, machine, operation)?
+            validate_register_access(module, machine, operation, scalar_index)?
         }
         OperationKind::EstablishZeroedStructural { .. } => {
-            value_foundations::validate_establish_zeroed_structural(module, machine, operation)?
+            value_foundations::validate_establish_zeroed_structural(analyses, machine, operation)?
         }
         OperationKind::EstablishStructuralLocal { .. } => {
-            value_foundations::validate_establish_structural_local(module, machine, operation)?
+            value_foundations::validate_establish_structural_local(analyses, machine, operation)?
         }
         OperationKind::EstablishTrivialAffineLocal { .. } => {
-            value_foundations::validate_establish_trivial_affine_local(module, machine, operation)?
+            value_foundations::validate_establish_trivial_affine_local(
+                analyses, machine, operation,
+            )?
         }
         OperationKind::EstablishStructuralArray { .. } => {
-            value_foundations::validate_establish_structural_array(module, machine, operation)?
+            value_foundations::validate_establish_structural_array(analyses, machine, operation)?
         }
         OperationKind::EstablishNativeCodeLayout { .. } => {
             value_foundations::validate_native_code_layout(module, machine, operation)?;
@@ -651,7 +774,7 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             value_foundations::validate_machine_address(module, operation)?;
         }
         OperationKind::EstablishRecord { .. } => value_foundations::validate_establish_record(
-            module,
+            analyses,
             machine,
             operation,
             analyses
@@ -659,10 +782,15 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
                 .map_err(CodecError::MalformedStructuralFoundation)?,
         )?,
         OperationKind::EstablishStructuralCase { .. } => {
-            value_foundations::validate_establish_structural_case(module, machine, operation)?
+            value_foundations::validate_establish_structural_case(analyses, machine, operation)?
         }
         OperationKind::EstablishPrimitiveLocal { .. } => {
-            value_foundations::validate_establish_primitive_local(module, machine, operation)?
+            value_foundations::validate_establish_primitive_local(
+                analyses,
+                machine,
+                operation,
+                scalar_index,
+            )?
         }
         OperationKind::Call { .. } => {
             if !matches!(operation.result, OperationResult::Scalar(_)) {
@@ -681,14 +809,12 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             let root = structural_place_type(machine, *place).ok_or({
                 CodecError::MalformedStructuralFoundation("atomic location has no declared root")
             })?;
-            let cell = terminal_semantics::atomic_cell_type(
-                module.types.structural_types.iter(),
-                root,
-                path,
-            )
-            .ok_or({
-                CodecError::MalformedStructuralFoundation("atomic location is not an atomic cell")
-            })?;
+            let cell =
+                terminal_semantics::atomic_cell_type(analyses.types(), root, path).ok_or({
+                    CodecError::MalformedStructuralFoundation(
+                        "atomic location is not an atomic cell",
+                    )
+                })?;
             if !event.supports_cell(cell) {
                 return malformed("atomic event is not admitted for the carrier");
             }
@@ -702,7 +828,7 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             if event
                 .operands()
                 .iter()
-                .any(|value| declared_scalar_type(machine, *value) != Some(resident))
+                .any(|value| scalar_type_of(*value) != Some(resident))
             {
                 return malformed("atomic operand differs from the exact resident type");
             }
@@ -715,13 +841,14 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
                 OperationResult::Structural(result) => {
                     event.single_attempt_custody().is_some_and(|custody| {
                         terminal_psi::types::atomic_once_result_is_plain(result, custody)
-                    }) && module.structural_type(result.structural_type).is_some_and(
-                        |declaration| {
+                    }) && analyses
+                        .types()
+                        .find_declaration(result.structural_type)
+                        .is_some_and(|declaration| {
                             event.single_attempt_custody().is_some_and(|custody| {
                                 atomic_once_outcome_cases(declaration, resident, custody).is_some()
                             })
-                        },
-                    )
+                        })
                 }
             };
             if !shape_matches {
@@ -795,7 +922,7 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
 }
 
 pub(in crate::foundation_validation) fn validate_structural_qualifications(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     structural_type: StructuralTypeId,
     whole: &[StructuralDomainId],
     projected: &[StructuralPathQualification],
@@ -806,6 +933,7 @@ pub(in crate::foundation_validation) fn validate_structural_qualifications(
     if !strictly_increasing(whole.iter().copied()) || !strictly_increasing(projected.iter()) {
         return malformed("structural qualifications are noncanonical");
     }
+    let types = analyses.types();
     for (domain, carrier) in whole
         .iter()
         .map(|domain| (*domain, Ok(structural_type)))
@@ -815,20 +943,17 @@ pub(in crate::foundation_validation) fn validate_structural_qualifications(
                 if row.path.is_empty() {
                     malformed("projected qualification requires a child path")
                 } else {
-                    qualification_path_carrier(
-                        module.types.structural_types.iter(),
-                        structural_type,
-                        &row.path,
+                    qualification_path_carrier(types, structural_type, &row.path).ok_or(
+                        CodecError::MalformedStructuralFoundation(
+                            "qualification pattern has no exact carrier",
+                        ),
                     )
-                    .ok_or(CodecError::MalformedStructuralFoundation(
-                        "qualification pattern has no exact carrier",
-                    ))
                 },
             )
         }))
     {
         let carrier = carrier?;
-        let Some(declaration) = module.structural_domain(domain) else {
+        let Some((_, declaration)) = analyses.domain_index().unique(domain) else {
             return malformed("structural qualification references an unknown domain");
         };
         if declaration.carrier != carrier {
@@ -914,22 +1039,25 @@ pub(in crate::foundation_validation) enum StructuralArgumentPresentation {
 }
 
 pub(in crate::foundation_validation) fn validate_structural_arguments(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     arguments: &[StructuralArgument],
     expected: &[StructuralParameterDeclaration],
     presentation: StructuralArgumentPresentation,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let types = analyses.types();
     for (argument, expected) in arguments.iter().zip(expected) {
         scalar_fields::validate_primitive_reference_presentation(
-            module,
+            analyses,
             machine,
             argument.place,
             &argument.path,
             expected.access,
         )?;
         if expected.access == StructuralAccess::Owned
-            && contains_access_carrier(module, expected.structural_type)
+            && contains_access_carrier_in_analyses(analyses, expected.structural_type)
         {
             return malformed("ordinary owned call transport cannot carry placed custody");
         }
@@ -942,16 +1070,24 @@ pub(in crate::foundation_validation) fn validate_structural_arguments(
             .and_then(|(operation, _)| operation.result.structural())
             .filter(|result| result.place == argument.place);
         let owned_array_payload =
-            scalar_array_leaf_shape(module.types.structural_types.iter(), actual_type).is_some()
+            terminal_semantics::scalar_array_leaf_shape_indexed(types, actual_type).is_some()
                 && (parameter.is_some_and(|parameter| {
                     parameter.access == StructuralAccess::Owned
                         && parameter.multiplicity == StructuralMultiplicity::Unrestricted
                 }) || result.is_some());
-        let source = terminal_semantics::structural_argument_source(
-            machine,
-            argument.place,
-            expected.position,
-        );
+        let source = if canonical_ids {
+            terminal_semantics::structural_argument_source_canonical(
+                machine,
+                argument.place,
+                expected.position,
+            )
+        } else {
+            terminal_semantics::structural_argument_source(
+                machine,
+                argument.place,
+                expected.position,
+            )
+        };
         let backing = source.as_deref();
         if owned_array_payload {
             let payload_loan =
@@ -983,7 +1119,7 @@ pub(in crate::foundation_validation) fn validate_structural_arguments(
                     || same_element_loan
                     || payload_loan
                         && pure_byte_qualifications(
-                            module.types.structural_types.iter(),
+                            types,
                             module.types.structural_domains.iter(),
                             carrier,
                             whole,
@@ -1037,20 +1173,14 @@ pub(in crate::foundation_validation) fn validate_structural_arguments(
         if no_result_claims
             && backing.is_some_and(|actual| {
                 fixed_byte_array_loan(
-                    module.types.structural_types.iter(),
+                    types,
                     module.types.structural_domains.iter(),
                     actual,
                     argument,
                     expected,
                 )
                 .is_some()
-                    || fixed_element_array_extent(
-                        module.types.structural_types.iter(),
-                        actual,
-                        argument,
-                        expected,
-                    )
-                    .is_some()
+                    || fixed_element_array_extent(types, actual, argument, expected).is_some()
                     || (matches!(presentation, StructuralArgumentPresentation::Ordinary)
                         && bounded_byte_owner_capacity(module, actual, argument, expected)
                             .is_some())
@@ -1074,35 +1204,17 @@ pub(in crate::foundation_validation) fn validate_structural_arguments(
             }
         };
         if inline_byte_view
-            && boundary_buffer_capacity(
-                module.types.structural_types.iter(),
-                actual_type,
-                argument,
-                expected,
-            )
-            .is_some()
+            && boundary_buffer_capacity(types, actual_type, argument, expected).is_some()
         {
             continue;
         }
-        let shared_byte_field_loan = shared_boundary_buffer_capacity(
-            module.types.structural_types.iter(),
-            actual_type,
-            argument,
-            expected,
-        )
-        .is_some()
-            && expected.multiplicity == StructuralMultiplicity::Unrestricted;
+        let shared_byte_field_loan =
+            shared_boundary_buffer_capacity(types, actual_type, argument, expected).is_some()
+                && expected.multiplicity == StructuralMultiplicity::Unrestricted;
         if shared_byte_field_loan {
             continue;
         }
-        if stored_view_field_presentation(
-            module.types.structural_types.iter(),
-            actual_type,
-            argument,
-            expected,
-        )
-        .is_some()
-        {
+        if stored_view_field_presentation(types, actual_type, argument, expected).is_some() {
             continue;
         }
         if owned_byte_view_presentation(module, machine, argument, expected) {
@@ -1112,7 +1224,7 @@ pub(in crate::foundation_validation) fn validate_structural_arguments(
             && argument.access != StructuralAccess::Owned)
             .then(|| {
                 borrowed_primitive_projection_declaration(
-                    module.types.structural_types.iter(),
+                    types,
                     actual_type,
                     &argument.path,
                     Some(expected.structural_type),
@@ -1121,16 +1233,12 @@ pub(in crate::foundation_validation) fn validate_structural_arguments(
             .flatten();
         let actual_type = match borrowed_endpoint {
             Some(endpoint) => endpoint,
-            None => validate_structural_path(module, actual_type, &argument.path)?,
+            None => validate_structural_path_in(analyses, actual_type, &argument.path)?,
         };
         if actual_type != expected.structural_type
             && !(argument.access == expected.access
                 && argument.access != StructuralAccess::Owned
-                && borrowed_referent_matches(
-                    module.types.structural_types.iter(),
-                    actual_type,
-                    expected.structural_type,
-                ))
+                && borrowed_referent_matches(types, actual_type, expected.structural_type))
         {
             return malformed("structural argument has the wrong concrete type");
         }
@@ -1175,53 +1283,55 @@ pub(in crate::foundation_validation) fn structural_place_type(
     machine: &TerminalMachine,
     place: PlaceId,
 ) -> Option<StructuralTypeId> {
-    machine
-        .structural_parameters
-        .iter()
-        .find_map(|parameter| (parameter.place == place).then_some(parameter.structural_type))
-        .or_else(|| {
-            machine.structural_places.iter().find_map(|declaration| {
-                if declaration.id != place {
-                    return None;
-                }
-                match declaration.kind {
-                    StructuralPlaceKind::BlockParameter { block, position } => machine
-                        .block(&block)?
-                        .structural_parameters
-                        .get(position as usize)
-                        .filter(|parameter| parameter.place == place)
-                        .map(|parameter| parameter.structural_type),
-                    StructuralPlaceKind::ByteSequenceLiteral {
-                        structural_type, ..
-                    }
-                    | StructuralPlaceKind::TrivialAffineLocal {
-                        structural_type, ..
-                    }
-                    | StructuralPlaceKind::OperationResult {
-                        structural_type, ..
-                    } => Some(structural_type),
-                    StructuralPlaceKind::Parameter { .. }
-                    | StructuralPlaceKind::ProviderAttachment { .. }
-                    | StructuralPlaceKind::Result => None,
-                }
-            })
-        })
+    if let Some(parameter) = machine.signature_structural_parameter(place) {
+        return Some(parameter.structural_type);
+    }
+    let declaration = machine.structural_place(place)?;
+    match declaration.kind {
+        StructuralPlaceKind::BlockParameter { block, position } => machine
+            .block(&block)?
+            .structural_parameters
+            .get(position as usize)
+            .filter(|parameter| parameter.place == place)
+            .map(|parameter| parameter.structural_type),
+        StructuralPlaceKind::ByteSequenceLiteral {
+            structural_type, ..
+        }
+        | StructuralPlaceKind::TrivialAffineLocal {
+            structural_type, ..
+        }
+        | StructuralPlaceKind::OperationResult {
+            structural_type, ..
+        } => Some(structural_type),
+        StructuralPlaceKind::Parameter { .. }
+        | StructuralPlaceKind::ProviderAttachment { .. }
+        | StructuralPlaceKind::Result => None,
+    }
 }
 
 pub(in crate::foundation_validation) fn is_owned_cleanup_operation_result(
     machine: &TerminalMachine,
     place: PlaceId,
+    canonical_ids: bool,
 ) -> bool {
-    let mut places = machine
-        .structural_places
-        .iter()
-        .filter(|candidate| candidate.id == place);
-    let Some(declaration) = places.next() else {
-        return false;
+    let declaration = if canonical_ids {
+        match machine.structural_place(place) {
+            Some(declaration) => declaration,
+            None => return false,
+        }
+    } else {
+        let mut places = machine
+            .structural_places
+            .iter()
+            .filter(|candidate| candidate.id == place);
+        let Some(declaration) = places.next() else {
+            return false;
+        };
+        if places.next().is_some() {
+            return false;
+        }
+        declaration
     };
-    if places.next().is_some() {
-        return false;
-    }
     let StructuralPlaceKind::OperationResult {
         producer,
         structural_type,
@@ -1229,15 +1339,23 @@ pub(in crate::foundation_validation) fn is_owned_cleanup_operation_result(
     else {
         return false;
     };
-    let mut operations = machine
-        .operations()
-        .filter(|operation| operation.id == producer);
-    let Some(operation) = operations.next() else {
-        return false;
+    let operation = if canonical_ids {
+        match machine.operation(producer) {
+            Some(operation) => operation,
+            None => return false,
+        }
+    } else {
+        let mut operations = machine
+            .operations()
+            .filter(|operation| operation.id == producer);
+        let Some(operation) = operations.next() else {
+            return false;
+        };
+        if operations.next().is_some() {
+            return false;
+        }
+        operation
     };
-    if operations.next().is_some() {
-        return false;
-    }
     operation.result.as_structural().is_some_and(|result| {
         result.place == place
             && result.structural_type == structural_type
@@ -1252,6 +1370,7 @@ pub(in crate::foundation_validation) fn validate_claim_actions(
     machine: &TerminalMachine,
     arguments: &[StructuralArgument],
     claims: impl Iterator<Item = (ClaimId, u32)>,
+    op_claims: &std::cell::OnceCell<Vec<ClaimId>>,
 ) -> Result<(), CodecError> {
     let mut transferred = Vec::new();
     for (claim, argument_index) in claims {
@@ -1273,12 +1392,25 @@ pub(in crate::foundation_validation) fn validate_claim_actions(
                     .iter()
                     .any(|binding| binding.claim == claim)
             })
-            || machine.operations().any(|operation| {
-                operation.result.structural().is_some_and(|result| {
-                    is_op_result_place(machine, operation, result)
-                        && result.claims.iter().any(|binding| binding.claim == claim)
+            || op_claims
+                .get_or_init(|| {
+                    let mut collected = Vec::new();
+                    for operation in machine.operations() {
+                        if let Some(result) = operation.result.structural()
+                            && !result.claims.is_empty()
+                            && is_op_result_place(machine, operation, result)
+                        {
+                            collected.extend(result.claims.iter().map(|binding| binding.claim));
+                        }
+                    }
+                    if collected.len() > 1 && !collected.is_sorted() {
+                        collected.sort_unstable();
+                    }
+                    collected.dedup();
+                    collected
                 })
-            });
+                .binary_search(&claim)
+                .is_ok();
         if !declared {
             return malformed("claim action has an undeclared structural claim identity");
         }

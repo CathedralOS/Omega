@@ -4,6 +4,7 @@
 use terminal_psi::{
     ResultQualificationEstablishment, StructuralOperationResult, StructuralQualificationChange,
 };
+use terminal_semantics::StructuralDeclarations;
 
 use super::CodecError;
 
@@ -27,13 +28,15 @@ pub(crate) fn validate_reference_sources(
     let mut needs_package_replay = false;
     for reference in &result.reference_sources {
         let reference_type =
-            crate::sections::semantic_module::module_foundation_validation::validate_structural_path(
-                module,
+            crate::sections::semantic_module::module_foundation_validation::validate_structural_path_in(
+                analyses,
                 result.structural_type,
                 &reference.path,
             )?;
-        let Some(terminal_psi::StructuralTypeShape::Reference { referent, access }) =
-            module.structural_type(reference_type).map(|row| &row.shape)
+        let Some(terminal_psi::StructuralTypeShape::Reference { referent, access }) = analyses
+            .types()
+            .find_declaration(reference_type)
+            .map(|row| &row.shape)
         else {
             return crate::codec_error::malformed(
                 "reference result source must identify a reference leaf",
@@ -60,8 +63,8 @@ pub(crate) fn validate_reference_sources(
                 );
             }
             let endpoint =
-                crate::sections::semantic_module::module_foundation_validation::validate_reference_origin_family(
-                    module, root, source.path(),
+                crate::sections::semantic_module::module_foundation_validation::validate_reference_origin_family_in(
+                    analyses, root, source.path(),
                 )?;
             if source.extent() == semantic_vocabulary::ReferenceOriginExtent::Projected
                 && *referent != endpoint
@@ -119,10 +122,10 @@ wire_record! {
         structural_type: Id,
         multiplicity: Multiplicity,
         qualifications: Ids,
-        projected_qualifications: List<PathQualification>,
-        additional_input_qualifications: List<PathQualification>,
-        qualification_establishments: List<Establishment>,
-        claims: List<ClaimBinding>,
+        projected_qualifications: List<PathQualification, 12>,
+        additional_input_qualifications: List<PathQualification, 12>,
+        qualification_establishments: List<Establishment, 16>,
+        claims: List<ClaimBinding, 12>,
     }
     Establishment: ResultQualificationEstablishment { domain: Id, route: RouteIndex }
     QualificationChange: StructuralQualificationChange {
@@ -131,7 +134,7 @@ wire_record! {
         argument_ordinal: U32,
         source: Id,
         destination: Id,
-        establishments: List<Establishment>,
+        establishments: List<Establishment, 16>,
     }
 }
 
@@ -149,17 +152,138 @@ impl Field<u32> for RouteIndex {
     }
 }
 
+#[inline]
 pub(crate) fn encode_operation_result(
     writer: &mut Writer,
     result: &StructuralOperationResult,
 ) -> Result<(), CodecError> {
+    if result.qualifications.is_empty()
+        && result.projected_qualifications.is_empty()
+        && result.additional_input_qualifications.is_empty()
+        && result.qualification_establishments.is_empty()
+        && result.claims.is_empty()
+    {
+        let mut buffer = [0u8; 37];
+        buffer[0..8].copy_from_slice(&result.place.get().to_le_bytes());
+        buffer[8..16].copy_from_slice(&result.structural_type.get().to_le_bytes());
+        buffer[16] = match result.multiplicity {
+            terminal_psi::StructuralMultiplicity::Unrestricted => 1,
+            terminal_psi::StructuralMultiplicity::Affine => 2,
+            terminal_psi::StructuralMultiplicity::Linear => 3,
+        };
+        writer.bytes(&buffer);
+        return Ok(());
+    }
     OperationResult::write(writer, result)
 }
 
+#[inline]
 pub(crate) fn decode_operation_result(
     reader: &mut Reader<'_>,
 ) -> Result<StructuralOperationResult, CodecError> {
-    OperationResult::read(reader)
+    if let Some(chunk) = reader.peek_chunk::<37>()
+        && chunk[17..37] == [0u8; 20]
+    {
+        let raw_place = u64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        let raw_type = u64::from_le_bytes([
+            chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15],
+        ]);
+        let multiplicity = match chunk[16] {
+            1 => Some(terminal_psi::StructuralMultiplicity::Unrestricted),
+            2 => Some(terminal_psi::StructuralMultiplicity::Affine),
+            3 => Some(terminal_psi::StructuralMultiplicity::Linear),
+            _ => None,
+        };
+        if let (Some(place), Some(structural_type), Some(multiplicity)) = (
+            semantic_vocabulary::PlaceId::new(raw_place),
+            semantic_vocabulary::StructuralTypeId::new(raw_type),
+            multiplicity,
+        ) {
+            reader.skip(37);
+            return Ok(StructuralOperationResult {
+                place,
+                structural_type,
+                multiplicity,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            });
+        }
+    }
+    let place = Id::read(reader)?;
+    let structural_type = Id::read(reader)?;
+    let multiplicity = Multiplicity::read(reader)?;
+    if reader.consume_zeros::<20>() {
+        return Ok(StructuralOperationResult {
+            place,
+            structural_type,
+            multiplicity,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        });
+    }
+    let qualifications = Ids::read(reader)?;
+    if reader.consume_zeros::<16>() {
+        return Ok(StructuralOperationResult {
+            place,
+            structural_type,
+            multiplicity,
+            qualifications,
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        });
+    }
+    let projected_qualifications = List::<PathQualification, 12>::read(reader)?;
+    if reader.consume_zeros::<12>() {
+        return Ok(StructuralOperationResult {
+            place,
+            structural_type,
+            multiplicity,
+            qualifications,
+            projected_qualifications,
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        });
+    }
+    let additional_input_qualifications = List::<PathQualification, 12>::read(reader)?;
+    if reader.consume_zeros::<8>() {
+        return Ok(StructuralOperationResult {
+            place,
+            structural_type,
+            multiplicity,
+            qualifications,
+            projected_qualifications,
+            additional_input_qualifications,
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        });
+    }
+    let qualification_establishments = List::<Establishment, 16>::read(reader)?;
+    let claims = if reader.consume_zeros::<4>() {
+        Vec::new()
+    } else {
+        List::<ClaimBinding, 12>::read(reader)?
+    };
+    Ok(StructuralOperationResult {
+        place,
+        structural_type,
+        multiplicity,
+        qualifications,
+        projected_qualifications,
+        additional_input_qualifications,
+        qualification_establishments,
+        claims,
+    })
 }
 
 #[cfg(test)]

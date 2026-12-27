@@ -1,6 +1,25 @@
 // We verify, install, project, replace, and retire standalone `OwnedPsiProvider`
 // images bound to a receiver's closed service schema.
 
+#[path = "owned_provider/loader.rs"]
+pub mod loader;
+#[path = "owned_provider/policy.rs"]
+pub mod policy;
+#[cfg(test)]
+#[path = "owned_provider/tests.rs"]
+mod tests;
+
+pub use loader::{
+    OwnedProviderCandidate, OwnedProviderSlot, ProviderLoaderImport, ProviderLoaderRegistry,
+    ProviderReplaceOutcome,
+};
+pub use policy::{
+    OwnedProviderCarrierCheck, OwnedProviderCustodyState, ProviderLoadPolicyInput,
+    ProviderLoadRequest, compute_provider_bytes_digest, validate_load_provider_admission,
+    validate_load_provider_policy, validate_owned_provider_carrier,
+    validate_owned_provider_custody_op,
+};
+
 use component_description::{
     AcceptedComponentAssumptions, COMPONENT_DESCRIPTION_SCHEMA, ComponentVerificationRequest,
     verify_component,

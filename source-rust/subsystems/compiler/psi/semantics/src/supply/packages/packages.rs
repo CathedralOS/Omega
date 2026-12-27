@@ -306,7 +306,7 @@ impl CheckedPackageSites {
         self.moved_owner_carries_indexed(module, None, machine, operation, public_type, public)
     }
 
-    pub(crate) fn moved_owner_carries_indexed(
+    pub fn moved_owner_carries_indexed(
         &self,
         module: &TerminalModule,
         type_index: Option<&StructuralTypeIndex<'_>>,

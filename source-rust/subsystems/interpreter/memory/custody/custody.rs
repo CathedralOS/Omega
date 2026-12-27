@@ -49,6 +49,13 @@ pub(crate) mod windows {
             &self,
             operation: semantic_vocabulary::OperationId,
         ) -> Result<Vec<terminal_psi::LoanCompletion>, TerminalInterpretError> {
+            if let Some(compiled) = self.program.compiled()
+                && let Some(compiled_machine) =
+                    compiled.compiled_machine_if_ready(self.current_machine)
+                && !compiled_machine.has_loan_completion(operation)
+            {
+                return Ok(Vec::new());
+            }
             let machine = self.program.verified_machine(self.current_machine)?;
             if machine.loan_completions.is_empty() {
                 return Ok(Vec::new());
@@ -562,6 +569,13 @@ impl crate::engine::execution::TerminalExecution<'_> {
                 | other @ TerminalInterpretError::Storage(_)
                 | other @ TerminalInterpretError::StorageAllocationFailed { .. } => other,
             })?;
+        }
+        if argument.path.is_empty()
+            && self.live_claims.is_empty()
+            && self.linear_homes.is_empty()
+            && self.program.structural_type_is_claim_free(selected.id)
+        {
+            return Ok(Some(selected.multiplicity));
         }
         let roster = self.program.claim_roster();
         require_owned_value_claims(

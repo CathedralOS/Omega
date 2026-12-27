@@ -6,28 +6,35 @@ use semantic_vocabulary::{
     IntegerSign, IntegerType, PlaceId, Proposition, ScalarReadProjection, ScalarTerm, ScalarType,
     StructuralTypeId, ValueId,
 };
+#[cfg(test)]
+use terminal_psi::TerminalModule;
 use terminal_psi::{
-    ArrayExtent, BoundaryMachineDeclaration, StructuralAccess, StructuralTypeShape,
-    TerminalMachine, TerminalModule,
+    ArrayExtent, BoundaryMachineDeclaration, StructuralAccess, StructuralTypeShape, TerminalMachine,
 };
-use terminal_semantics::{canonical_structural_path_tip, structural_read_scalar_type};
+use terminal_semantics::{
+    StructuralDeclarations, canonical_structural_path_tip, structural_read_scalar_type,
+};
 
 pub(crate) fn machine(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
 ) -> Result<(), CodecError> {
+    use terminal_semantics::ValueTypes;
     let module = analyses.module();
     let root = |place| {
-        let parameter = machine
-            .structural_parameters
-            .iter()
-            .chain(
-                machine
-                    .blocks
-                    .iter()
-                    .flat_map(|block| &block.structural_parameters),
-            )
-            .find(|parameter| parameter.place == place);
+        let parameter = machine.signature_structural_parameter(place).or_else(|| {
+            let semantic_vocabulary::StructuralPlaceKind::BlockParameter { block, position } =
+                machine.structural_place(place)?.kind
+            else {
+                return None;
+            };
+            machine
+                .block(&block)?
+                .structural_parameters
+                .get(position as usize)
+                .filter(|parameter| parameter.place == place)
+        });
         if parameter.is_some_and(|parameter| parameter.access == StructuralAccess::WriteOnlyBorrow)
         {
             return None;
@@ -42,28 +49,40 @@ pub(crate) fn machine(
         })
     };
     let value = |id| {
-        super::super::declared_scalar_type(machine, id).or_else(|| {
-            machine
-                .contract
-                .erased_scalar_formals
-                .iter()
-                .chain(
-                    machine
-                        .blocks
-                        .iter()
-                        .flat_map(|block| &block.erased_scalar_formals),
-                )
-                .find(|formal| formal.id == id)
-                .map(|formal| formal.scalar_type)
-        })
+        scalar_index
+            .value_type(id)
+            .or_else(|| {
+                machine
+                    .result
+                    .scalar_ref()
+                    .filter(|result| result.id == id)
+                    .map(|result| result.scalar_type)
+            })
+            .or_else(|| {
+                machine
+                    .contract
+                    .erased_scalar_formals
+                    .iter()
+                    .find(|formal| formal.id == id)
+                    .map(|formal| formal.scalar_type)
+            })
+            .or_else(|| {
+                machine
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.erased_scalar_formals)
+                    .find(|formal| formal.id == id)
+                    .map(|formal| formal.scalar_type)
+            })
     };
     // Callable clauses use their formal namespace, including bodyless declarations.
-    for invariant in module
-        .proofs
-        .scalar_block_invariants
-        .iter()
-        .filter(|row| row.machine == machine.id)
-    {
+    // `canonical_order` guarantees `scalar_block_invariants` are sorted by `(machine, header)`.
+    let invariants = &module.proofs.scalar_block_invariants;
+    let start = invariants.partition_point(|row| row.machine < machine.id);
+    for invariant in &invariants[start..] {
+        if invariant.machine != machine.id {
+            break;
+        }
         validate(
             analyses,
             Some(machine.id),
@@ -115,7 +134,7 @@ pub(crate) fn machine(
         if !arguments.is_empty() {
             scratch_scalars.clear();
             scratch_scalars.extend(arguments.iter().map(|term| (term, false)));
-            validate_terms_in_place(module, &mut scratch_scalars, None, &root, &value)?;
+            validate_terms_in_place(analyses, &mut scratch_scalars, None, &root, &value)?;
         }
         for route in routes.iter().flat_map(|row| &row.alternatives) {
             if let terminal_psi::CrashRouteGuard::Predicate(predicate) = route {
@@ -136,7 +155,7 @@ pub(crate) fn machine(
                 scratch_scalars.clear();
                 scratch_scalars
                     .extend(invocation.erased_arguments.iter().map(|term| (term, false)));
-                validate_terms_in_place(module, &mut scratch_scalars, None, &root, &value)?;
+                validate_terms_in_place(analyses, &mut scratch_scalars, None, &root, &value)?;
             }
             for route in invocation
                 .crash_continuations
@@ -160,7 +179,7 @@ pub(crate) fn machine(
             } if !erased_arguments.is_empty() => {
                 scratch_scalars.clear();
                 scratch_scalars.extend(erased_arguments.iter().map(|term| (term, false)));
-                validate_terms_in_place(module, &mut scratch_scalars, None, &root, &value)?;
+                validate_terms_in_place(analyses, &mut scratch_scalars, None, &root, &value)?;
             }
             Terminator::Conditional {
                 when_true,
@@ -177,7 +196,7 @@ pub(crate) fn machine(
                         .chain(&when_false.erased_arguments)
                         .map(|term| (term, false)),
                 );
-                validate_terms_in_place(module, &mut scratch_scalars, None, &root, &value)?;
+                validate_terms_in_place(analyses, &mut scratch_scalars, None, &root, &value)?;
             }
             Terminator::Crash { site_guard, .. } => {
                 for predicate in site_guard {
@@ -289,7 +308,6 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
     ) {
         return Ok(());
     }
-    let module = analyses.module();
     enum ValidationStep<'a> {
         Proposition(&'a Proposition),
         PopBinder,
@@ -311,7 +329,7 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
                             .or_else(|| root_type(place))
                     };
                     validate_terms_in_place(
-                        module,
+                        analyses,
                         &mut scalars,
                         returned_stores,
                         &scoped_root,
@@ -352,7 +370,7 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
                                 return malformed("Identity input has no readable declared root");
                             };
                             let Some(endpoint) = canonical_structural_path_tip(
-                                module.types.structural_types.iter(),
+                                analyses.types(),
                                 root,
                                 subject.path(),
                             ) else {
@@ -441,7 +459,7 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
                 binder,
                 body,
             } => {
-                if module.structural_type(*carrier).is_none() {
+                if analyses.types().find_declaration(*carrier).is_none() {
                     return malformed("universal proposition names an unknown carrier type");
                 }
                 if !scalars.is_empty() {
@@ -454,7 +472,7 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
                             .or_else(|| root_type(place))
                     };
                     validate_terms_in_place(
-                        module,
+                        analyses,
                         &mut scalars,
                         returned_stores,
                         &scoped_root,
@@ -477,7 +495,13 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
     if scalars.is_empty() {
         return Ok(());
     }
-    validate_terms_in_place(module, &mut scalars, returned_stores, root_type, value_type)
+    validate_terms_in_place(
+        analyses,
+        &mut scalars,
+        returned_stores,
+        root_type,
+        value_type,
+    )
 }
 
 // A normal guarantee describes the storage the caller regains. Resolve each
@@ -541,12 +565,14 @@ fn returned_scalar_root(
 // check `ScalarTerm::Value` against declared scalar types and refuse to open write-only
 // returned-store roots.
 fn validate_terms_in_place(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     scalars: &mut Vec<(&ScalarTerm, bool)>,
     returned_stores: Option<&terminal_psi::MachineContract>,
     root_type: &impl Fn(PlaceId) -> Option<StructuralTypeId>,
     value_type: &impl Fn(ValueId) -> Option<ScalarType>,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let types = analyses.types();
     let mut projections = Vec::new();
     while let Some((term, selector)) = scalars.pop() {
         if let ScalarTerm::Application {
@@ -574,11 +600,10 @@ fn validate_terms_in_place(
             }) else {
                 return malformed("scalar field predicate has no readable declared root");
             };
-            let types = &module.types.structural_types;
             let is_view_extent = matches!(term, ScalarTerm::ViewExtent { .. });
             let closed_array_extent = is_view_extent
                 && matches!(
-                    canonical_structural_path_tip(types.iter(), root, path).map(|row| &row.shape),
+                    canonical_structural_path_tip(types, root, path).map(|row| &row.shape),
                     Some(StructuralTypeShape::FixedArray {
                         length: ArrayExtent::Literal(_),
                         ..
@@ -594,7 +619,7 @@ fn validate_terms_in_place(
                 if is_view_extent {
                     projections.push(ScalarReadProjection::Extent);
                 }
-                structural_read_scalar_type(types.iter(), root, &projections)
+                structural_read_scalar_type(types, root, &projections)
             };
             if actual != Some(term.scalar_type()) {
                 return malformed(
@@ -611,9 +636,7 @@ fn validate_terms_in_place(
             let Some(root) = root_type(*root) else {
                 return malformed("structural read predicate has no readable declared root");
             };
-            if structural_read_scalar_type(module.types.structural_types.iter(), root, path)
-                != Some(*scalar_type)
-            {
+            if structural_read_scalar_type(types, root, path) != Some(*scalar_type) {
                 return malformed(
                     "structural read predicate disagrees with its declaration path or scalar carrier",
                 );

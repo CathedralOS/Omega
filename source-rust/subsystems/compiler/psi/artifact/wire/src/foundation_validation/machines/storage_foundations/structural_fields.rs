@@ -31,10 +31,14 @@ pub(crate) fn validate_structural_case_membership(operation: &Operation) -> Resu
 }
 
 pub(crate) fn validate_write_only_primitive_store(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let types = analyses.types();
     let OperationKind::WriteOnlyPrimitiveStore {
         destination,
         value,
@@ -91,20 +95,45 @@ pub(crate) fn validate_write_only_primitive_store(
                 parameter.additional_input_qualifications.as_slice(),
             )
         } else {
-            let Some(result) = machine
-                .operations()
-                .filter(|producer| {
-                    projected
-                        || matches!(producer.kind, OperationKind::EstablishPrimitiveLocal { .. })
-                })
-                .filter_map(|producer| producer.result.structural())
-                .find(|result| {
-                    result.place == *destination
-                        && result.claims.is_empty()
-                        && (result.multiplicity == StructuralMultiplicity::Unrestricted
-                            || (projected && result.multiplicity == StructuralMultiplicity::Affine))
-                })
-            else {
+            let producer_result = if canonical_ids {
+                machine
+                    .producing_operation(*destination)
+                    .map(|(producer, _)| producer)
+                    .filter(|producer| {
+                        projected
+                            || matches!(
+                                producer.kind,
+                                OperationKind::EstablishPrimitiveLocal { .. }
+                            )
+                    })
+                    .and_then(|producer| producer.result.structural())
+                    .filter(|result| {
+                        result.place == *destination
+                            && result.claims.is_empty()
+                            && (result.multiplicity == StructuralMultiplicity::Unrestricted
+                                || (projected
+                                    && result.multiplicity == StructuralMultiplicity::Affine))
+                    })
+            } else {
+                machine
+                    .operations()
+                    .filter(|producer| {
+                        projected
+                            || matches!(
+                                producer.kind,
+                                OperationKind::EstablishPrimitiveLocal { .. }
+                            )
+                    })
+                    .filter_map(|producer| producer.result.structural())
+                    .find(|result| {
+                        result.place == *destination
+                            && result.claims.is_empty()
+                            && (result.multiplicity == StructuralMultiplicity::Unrestricted
+                                || (projected
+                                    && result.multiplicity == StructuralMultiplicity::Affine))
+                    })
+            };
+            let Some(result) = producer_result else {
                 return malformed(
                     "primitive store destination is neither a parameter nor an initialized local",
                 );
@@ -119,13 +148,11 @@ pub(crate) fn validate_write_only_primitive_store(
                 result.additional_input_qualifications.as_slice(),
             )
         };
-    let Some(expected) =
-        primitive_projection_type(module.types.structural_types.iter(), destination_type, path)
-    else {
+    let Some(expected) = primitive_projection_type(types, destination_type, path) else {
         return malformed("write-only primitive store requires a primitive-scalar root");
     };
     let Some(restriction) = primitive_store_restriction(
-        module.types.structural_types.iter(),
+        types,
         module.types.structural_domains.iter(),
         destination_type,
         qualifications,
@@ -138,12 +165,11 @@ pub(crate) fn validate_write_only_primitive_store(
     if restriction.is_some() != range_obligation.is_some() {
         return malformed("primitive store receiving obligation does not match its declaration");
     }
-    let Some(source) = super::super::super::values(machine).find(|source| source.id == *value)
-    else {
+    let Some(source) = scalar_index.unique_scalar_declaration(*value) else {
         return malformed("primitive store lost its completed SSA source");
     };
     if !primitive_store_preserves_scalar_memberships(
-        module.types.structural_types.iter(),
+        types,
         module.types.structural_domains.iter(),
         &module.types.scalar_qualifications,
         destination_type,
@@ -162,10 +188,12 @@ pub(crate) fn validate_write_only_primitive_store(
 }
 
 pub(crate) fn validate_structural_scalar_field_store(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     package_sites: &terminal_semantics::packages::CheckedPackageSites,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
     let OperationKind::StructuralScalarFieldStore {
         destination,
@@ -181,13 +209,10 @@ pub(crate) fn validate_structural_scalar_field_store(
         return malformed("structural scalar field store declares a non-Unit result");
     }
     let (root_type, carrier_path) =
-        field_store_carrier(module, machine, *destination, path, *field)?;
-    let Some(declaration) = projected_field_declaration(
-        module.types.structural_types.iter(),
-        root_type,
-        carrier_path,
-        *field,
-    ) else {
+        field_store_carrier(analyses, machine, *destination, path, *field, canonical_ids)?;
+    let Some(declaration) =
+        projected_field_declaration(analyses.types(), root_type, carrier_path, *field)
+    else {
         return malformed("structural scalar field store does not select a relevant scalar field");
     };
     let expected = match &declaration.field_type {
@@ -218,17 +243,25 @@ pub(crate) fn validate_structural_scalar_field_store(
         .stored_field_type(machine.id, operation.id)
         .and_then(StructuralFieldType::scalar_type)
         .unwrap_or(expected);
-    if declared_scalar_type(machine, *value) != Some(expected) {
+    let actual = terminal_semantics::ValueTypes::value_type(scalar_index, *value).or_else(|| {
+        machine
+            .result
+            .scalar_ref()
+            .filter(|result| result.id == *value)
+            .map(|result| result.scalar_type)
+    });
+    if actual != Some(expected) {
         return malformed("structural scalar field store value type does not match field");
     }
     Ok(())
 }
 
 pub(crate) fn validate_move_structural_field(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     packages: &terminal_semantics::packages::CheckedPackageSites,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
     let OperationKind::MoveStructuralField {
         source,
@@ -242,16 +275,17 @@ pub(crate) fn validate_move_structural_field(
         return malformed("structural field move has no structural result");
     };
     let Some(root_type) = window_root_type(
-        module,
+        analyses,
         machine,
         *source,
         path,
         *field,
         StructuralAccess::MutableBorrow,
+        canonical_ids,
     ) else {
         return malformed("structural field move requires a mutable-borrowed parameter");
     };
-    if result.structural_type != window_field_type(module, root_type, path, *field)?
+    if result.structural_type != window_field_type(analyses, root_type, path, *field)?
         && packages.projected_structural_type(machine.id, operation.id)
             != Some(result.structural_type)
     {
@@ -261,11 +295,13 @@ pub(crate) fn validate_move_structural_field(
 }
 
 pub(crate) fn validate_store_structural_field(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     package_sites: &terminal_semantics::packages::CheckedPackageSites,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let types = analyses.types();
     let OperationKind::StoreStructuralField {
         disposition,
         destination,
@@ -282,12 +318,7 @@ pub(crate) fn validate_store_structural_field(
     }
     if value.access != StructuralAccess::Owned
         || !value.path.is_empty()
-        || !structural_store_value_admitted(
-            machine,
-            module.types.structural_types.iter(),
-            *disposition,
-            value.place,
-        )
+        || !structural_store_value_admitted(machine, types, *disposition, value.place)
     {
         return malformed("structural field store value must be a whole owned place");
     }
@@ -298,51 +329,44 @@ pub(crate) fn validate_store_structural_field(
     // destination's previous cleanup or conserved claims.
     if let Some(owned) = owned_root
         && *disposition == StructuralStoreDisposition::ReplaceDiscardable
-        && (!module.structural_type(owned).is_some_and(|declared| {
+        && (!types.find_declaration(owned).is_some_and(|declared| {
             declared.nominal_cleanup.is_none() && !declared.owns_linear_claim
-        }) || !structural_store_value_admitted(
-            machine,
-            module.types.structural_types.iter(),
-            *disposition,
-            *destination,
-        ))
+        }) || !structural_store_value_admitted(machine, types, *disposition, *destination))
     {
         return malformed("owned structural replacement cannot discard the destination's contents");
     }
     let Some(root_type) = owned_root.or_else(|| {
         window_root_type(
-            module,
+            analyses,
             machine,
             *destination,
             path,
             *field,
             disposition.required_access(),
+            canonical_ids,
         )
     }) else {
         return malformed(
             "structural field store requires an owned root or an accessible borrowed window",
         );
     };
-    let projection = structural_window_projection(
-        module.types.structural_types.iter(),
-        root_type,
-        path,
-        *field,
-    )
-    .ok_or(CodecError::MalformedStructuralFoundation(
-        "structural field move does not select a structural field",
-    ))?;
+    let projection = structural_window_projection(types, root_type, path, *field).ok_or(
+        CodecError::MalformedStructuralFoundation(
+            "structural field move does not select a structural field",
+        ),
+    )?;
     let field_type = package_sites
         .stored_type(machine.id, operation.id)
         .unwrap_or(projection.structural_type);
     if structural_place_type(machine, value.place) != Some(field_type) {
         return malformed("structural field store value type does not match field");
     }
-    let Some((whole, projected)) = declared_memberships(machine, *destination) else {
+    let Some((whole, projected)) = declared_memberships(machine, *destination, canonical_ids)
+    else {
         return malformed("structural window has no membership declaration");
     };
     if whole.is_empty() && projected.is_empty() {
-        if declared_memberships(machine, value.place).is_none() {
+        if declared_memberships(machine, value.place, canonical_ids).is_none() {
             return malformed("structural field store value has no membership declaration");
         }
         return Ok(());
@@ -353,7 +377,9 @@ pub(crate) fn validate_store_structural_field(
                 "structural window cannot restore an ancestor's qualification",
             ),
         )?;
-    let Some((offered, offered_projected)) = declared_memberships(machine, value.place) else {
+    let Some((offered, offered_projected)) =
+        declared_memberships(machine, value.place, canonical_ids)
+    else {
         return malformed("structural field store value has no membership declaration");
     };
     if !required.iter().all(|domain| offered.contains(domain))
@@ -412,13 +438,15 @@ fn owned_store_root_type(machine: &TerminalMachine, place: PlaceId) -> Option<St
 }
 
 fn window_root_type(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     place: PlaceId,
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
     required_access: StructuralAccess,
+    canonical_ids: bool,
 ) -> Option<StructuralTypeId> {
+    let types = analyses.types();
     if !structural_window_selects_child(path, field) {
         if path.is_empty() {
             return mutable_borrowed_parameter_type(machine, place, required_access);
@@ -426,15 +454,11 @@ fn window_root_type(
         let (StructuralPathSegment::Referent, carrier_path) = path.split_last()? else {
             return None;
         };
-        let root_type = borrowed_field_store_root_type(machine, place, required_access)?;
-        let carrier = structural_window_projection(
-            module.types.structural_types.iter(),
-            root_type,
-            carrier_path,
-            None,
-        )?;
-        module
-            .structural_type(carrier.structural_type)
+        let root_type =
+            borrowed_field_store_root_type(machine, place, required_access, canonical_ids)?;
+        let carrier = structural_window_projection(types, root_type, carrier_path, None)?;
+        types
+            .find_declaration(carrier.structural_type)
             .is_some_and(|declaration| {
                 matches!(
                     declaration.shape,
@@ -444,7 +468,7 @@ fn window_root_type(
             })
             .then_some(root_type)
     } else {
-        borrowed_field_store_root_type(machine, place, required_access)
+        borrowed_field_store_root_type(machine, place, required_access, canonical_ids)
     }
 }
 
@@ -452,6 +476,7 @@ fn borrowed_field_store_root_type(
     machine: &TerminalMachine,
     place: PlaceId,
     required_access: StructuralAccess,
+    canonical_ids: bool,
 ) -> Option<StructuralTypeId> {
     if let Some(parameter) = machine.structural_parameter(place)
         && required_access.admits(parameter.access)
@@ -468,10 +493,12 @@ fn borrowed_field_store_root_type(
         .and_then(|(producer, _)| producer.result.structural())
         .filter(|result| result.place == place)
         .or_else(|| {
-            machine
-                .operations()
-                .filter_map(|producer| producer.result.structural())
-                .find(|result| result.place == place)
+            (!canonical_ids).then(|| {
+                machine
+                    .operations()
+                    .filter_map(|producer| producer.result.structural())
+                    .find(|result| result.place == place)
+            })?
         })
         .map(|result| result.structural_type)
 }
@@ -497,6 +524,7 @@ fn mutable_borrowed_parameter_type(
 pub(crate) fn declared_memberships(
     machine: &TerminalMachine,
     place: PlaceId,
+    canonical_ids: bool,
 ) -> Option<(&[StructuralDomainId], &[StructuralPathQualification])> {
     machine
         .structural_parameter(place)
@@ -512,10 +540,12 @@ pub(crate) fn declared_memberships(
                 .and_then(|(operation, _)| operation.result.structural())
                 .filter(|result| result.place == place)
                 .or_else(|| {
-                    machine
-                        .operations()
-                        .filter_map(|operation| operation.result.structural())
-                        .find(|result| result.place == place)
+                    (!canonical_ids).then(|| {
+                        machine
+                            .operations()
+                            .filter_map(|operation| operation.result.structural())
+                            .find(|result| result.place == place)
+                    })?
                 })
                 .map(|result| {
                     (
@@ -527,12 +557,12 @@ pub(crate) fn declared_memberships(
 }
 
 fn window_field_type(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     root_type: StructuralTypeId,
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
 ) -> Result<StructuralTypeId, CodecError> {
-    structural_window_projection(module.types.structural_types.iter(), root_type, path, field)
+    structural_window_projection(analyses.types(), root_type, path, field)
         .map(|projection| projection.structural_type)
         .ok_or(CodecError::MalformedStructuralFoundation(
             "structural field move does not select a structural field",
@@ -540,21 +570,24 @@ fn window_field_type(
 }
 
 fn owns_observed_storage(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     structural_type: StructuralTypeId,
     access: StructuralAccess,
 ) -> bool {
     access == StructuralAccess::Owned
-        && module
-            .structural_type(structural_type)
+        && analyses
+            .types()
+            .find_declaration(structural_type)
             .is_some_and(|declaration| declaration.shape.is_composite_shape())
 }
 
 pub(crate) fn validate_scalar_structural_field(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let types = analyses.types();
     let (OperationKind::ScalarStructuralField {
         source,
         path,
@@ -593,16 +626,20 @@ pub(crate) fn validate_scalar_structural_field(
                 .map(|local| (producer, local))
         })
         .or_else(|| {
-            machine
-                .operations()
-                .filter_map(|producer| producer.result.structural().map(|local| (producer, local)))
-                .find(|(_, local)| local.place == *source)
+            (!canonical_ids).then(|| {
+                machine
+                    .operations()
+                    .filter_map(|producer| {
+                        producer.result.structural().map(|local| (producer, local))
+                    })
+                    .find(|(_, local)| local.place == *source)
+            })?
         });
     let (observed_root, access, custody_ok, err_msg) = if let Some((producer, local)) =
         local_producer
     {
-        let (root, access) = match module
-            .structural_type(local.structural_type)
+        let (root, access) = match types
+            .find_declaration(local.structural_type)
             .map(|declaration| &declaration.shape)
         {
             Some(StructuralTypeShape::Reference { referent, access }) => (*referent, *access),
@@ -618,7 +655,7 @@ pub(crate) fn validate_scalar_structural_field(
                 },
             ),
         };
-        let ok = owns_observed_storage(module, local.structural_type, access)
+        let ok = owns_observed_storage(analyses, local.structural_type, access)
             || (local.multiplicity != StructuralMultiplicity::Linear && local.claims.is_empty());
         (
             root,
@@ -638,7 +675,7 @@ pub(crate) fn validate_scalar_structural_field(
             .get(position as usize)
             .filter(|parameter| parameter.place == *source && parameter.position == position)
     }) {
-        let owned = owns_observed_storage(module, parameter.structural_type, parameter.access);
+        let owned = owns_observed_storage(analyses, parameter.structural_type, parameter.access);
         let ok = (owned || parameter.multiplicity != StructuralMultiplicity::Linear)
             && matches!(
                 parameter.access,
@@ -656,22 +693,17 @@ pub(crate) fn validate_scalar_structural_field(
     } else {
         return malformed("scalar structural field source is not a parameter");
     };
-    let matching = observed_field_declaration(
-        module.types.structural_types.iter(),
-        observed_root,
-        path,
-        *field,
-    )
-    .is_some_and(|candidate| {
-        candidate.field_type.scalar_type() == Some(result.scalar_type)
-            && scalar_observation_authorized(
-                module,
-                observed_root,
-                path,
-                &candidate.field_type,
-                access,
-            )
-    });
+    let matching =
+        observed_field_declaration(types, observed_root, path, *field).is_some_and(|candidate| {
+            candidate.field_type.scalar_type() == Some(result.scalar_type)
+                && scalar_observation_authorized(
+                    analyses,
+                    observed_root,
+                    path,
+                    &candidate.field_type,
+                    access,
+                )
+        });
     if !custody_ok || !matching {
         return malformed(err_msg);
     }
@@ -679,15 +711,13 @@ pub(crate) fn validate_scalar_structural_field(
 }
 
 fn scalar_observation_authorized(
-    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
     field: &StructuralFieldType,
     access: StructuralAccess,
 ) -> bool {
-    let Some(access) =
-        observed_field_backing_access(module.types.structural_types.iter(), root, path, access)
-    else {
+    let Some(access) = observed_field_backing_access(analyses.types(), root, path, access) else {
         return false;
     };
     access != StructuralAccess::WriteOnlyBorrow

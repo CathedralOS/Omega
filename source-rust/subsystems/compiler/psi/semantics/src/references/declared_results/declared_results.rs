@@ -60,10 +60,26 @@ pub fn boundary_result_lifetimes_from_signature(
     )
 }
 
+enum ReferenceTypeIndex<'module> {
+    Owned(crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>),
+    Borrowed(&'module crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>),
+}
+
+impl<'module> std::ops::Deref for ReferenceTypeIndex<'module> {
+    type Target = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(index) => index,
+            Self::Borrowed(index) => index,
+        }
+    }
+}
+
 /// A call's public reference result: the declared lifetime groups of the
 /// contract it invokes, validated against that contract's result frontier.
 pub struct DeclaredReferenceResult<'module> {
-    type_index: crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>,
+    type_index: ReferenceTypeIndex<'module>,
     contract: &'module MachineContract,
     groups: &'module [DeclaredResultLifetime], // Canonical, strictly sorted lifetime groups from `contract.result_lifetimes`.
     leaves: usize, // Total count of borrowed result leaves across `groups`; must match `borrowed_result_leaves`.
@@ -85,12 +101,69 @@ pub(crate) fn public_reference_result(
     }
 }
 
+pub(crate) fn public_reference_result_indexed<'module>(
+    module: &'module TerminalModule,
+    type_index: &'module crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>,
+    caller: MachineId,
+    callee: MachineId,
+    required: Option<ContractId>,
+) -> Result<Option<DeclaredReferenceResult<'module>>, &'static str> {
+    match required {
+        Some(required) => {
+            selected_reference_result_indexed(module, type_index, caller, callee, required)
+                .map(Some)
+        }
+        None => {
+            let machine = module
+                .machine(callee)
+                .ok_or("requirement reference call has no callee declaration")?;
+            requirement_reference_result_for_machine_indexed(type_index, machine)
+        }
+    }
+}
+
 pub fn selected_reference_result(
     module: &TerminalModule,
     caller: MachineId,
     callee: MachineId,
     required: ContractId,
 ) -> Result<DeclaredReferenceResult<'_>, &'static str> {
+    selected_reference_result_with_index(
+        module,
+        ReferenceTypeIndex::Owned(
+            crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+                &module.types.structural_types,
+            ),
+        ),
+        caller,
+        callee,
+        required,
+    )
+}
+
+pub(crate) fn selected_reference_result_indexed<'module>(
+    module: &'module TerminalModule,
+    type_index: &'module crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>,
+    caller: MachineId,
+    callee: MachineId,
+    required: ContractId,
+) -> Result<DeclaredReferenceResult<'module>, &'static str> {
+    selected_reference_result_with_index(
+        module,
+        ReferenceTypeIndex::Borrowed(type_index),
+        caller,
+        callee,
+        required,
+    )
+}
+
+fn selected_reference_result_with_index<'module>(
+    module: &'module TerminalModule,
+    type_index: ReferenceTypeIndex<'module>,
+    caller: MachineId,
+    callee: MachineId,
+    required: ContractId,
+) -> Result<DeclaredReferenceResult<'module>, &'static str> {
     let contract = module
         .invocation_machine_contract(callee, Some(required))
         .ok_or("selected reference call has no exact public header and body association")?;
@@ -116,7 +189,7 @@ pub fn selected_reference_result(
         dispatch.requirement_identity,
         dispatch.realization_identity,
     )?;
-    let declared = declared_reference_result(&module.types.structural_types, contract)?;
+    let declared = declared_reference_result_indexed(type_index, contract)?;
     if definition::result_lifetimes(module, contract, schema)? != declared.groups {
         return Err("selected result lifetimes differ from the original public definition");
     }
@@ -143,7 +216,29 @@ pub(crate) fn requirement_reference_result_for_machine<'module>(
     if !machine.blocks.is_empty() {
         return Ok(None);
     }
-    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    let type_index = ReferenceTypeIndex::Owned(
+        crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types),
+    );
+    requirement_reference_result_for_machine_with_index(type_index, machine)
+}
+
+pub(crate) fn requirement_reference_result_for_machine_indexed<'module>(
+    type_index: &'module crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>,
+    machine: &'module terminal_psi::TerminalMachine,
+) -> Result<Option<DeclaredReferenceResult<'module>>, &'static str> {
+    if !machine.blocks.is_empty() {
+        return Ok(None);
+    }
+    requirement_reference_result_for_machine_with_index(
+        ReferenceTypeIndex::Borrowed(type_index),
+        machine,
+    )
+}
+
+fn requirement_reference_result_for_machine_with_index<'module>(
+    type_index: ReferenceTypeIndex<'module>,
+    machine: &'module terminal_psi::TerminalMachine,
+) -> Result<Option<DeclaredReferenceResult<'module>>, &'static str> {
     if machine.contract.result_lifetimes.is_none()
         && let Some(leaves) = static_shared_byte_view_only_result(&type_index, &machine.contract)
     {
@@ -206,18 +301,8 @@ fn static_shared_byte_view_only_result(
     all_shared_byte_views.then_some(leaves.len())
 }
 
-fn declared_reference_result<'module>(
-    types: &'module [StructuralTypeDeclaration],
-    contract: &'module MachineContract,
-) -> Result<DeclaredReferenceResult<'module>, &'static str> {
-    declared_reference_result_indexed(
-        crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types),
-        contract,
-    )
-}
-
 fn declared_reference_result_indexed<'module>(
-    type_index: crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>,
+    type_index: ReferenceTypeIndex<'module>,
     contract: &'module MachineContract,
 ) -> Result<DeclaredReferenceResult<'module>, &'static str> {
     let groups = match contract.result_lifetimes.as_deref() {
@@ -228,7 +313,7 @@ fn declared_reference_result_indexed<'module>(
             // borrowed result still refuses instead of fabricating origins.
             if let Some(result) = contract.result.structural() {
                 crate::borrowed_result_leaves(
-                    &type_index,
+                    &*type_index,
                     result.structural_type,
                     result.multiplicity,
                     0,
@@ -258,6 +343,25 @@ pub fn callable_reference_result<'module>(
     types: &'module [StructuralTypeDeclaration],
     callable: &'module TerminalCallableContract,
 ) -> Result<DeclaredReferenceResult<'module>, &'static str> {
+    callable_reference_result_with_index(
+        ReferenceTypeIndex::Owned(
+            crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types),
+        ),
+        callable,
+    )
+}
+
+pub(crate) fn callable_reference_result_indexed<'module>(
+    type_index: &'module crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>,
+    callable: &'module TerminalCallableContract,
+) -> Result<DeclaredReferenceResult<'module>, &'static str> {
+    callable_reference_result_with_index(ReferenceTypeIndex::Borrowed(type_index), callable)
+}
+
+fn callable_reference_result_with_index<'module>(
+    type_index: ReferenceTypeIndex<'module>,
+    callable: &'module TerminalCallableContract,
+) -> Result<DeclaredReferenceResult<'module>, &'static str> {
     if callable.parameter_order != callable.proof.parameter_order
         || callable.scalar_parameters != callable.proof.parameters
         || callable.structural_parameters != callable.proof.structural_parameters
@@ -269,7 +373,7 @@ pub fn callable_reference_result<'module>(
     {
         return Err("runtime result differs from its one declared lifetime account");
     }
-    declared_reference_result(types, &callable.proof)
+    declared_reference_result_indexed(type_index, &callable.proof)
 }
 
 pub use terminal_psi::declared_lifetime_path_is_static;
@@ -331,7 +435,7 @@ impl DeclaredReferenceResult<'_> {
             .structural()
             .ok_or("selected reference body has no structural public result")?;
         let leaves = super::reference_origins::reference_leaves(
-            &self.type_index,
+            &*self.type_index,
             result.structural_type,
             mappings.len(),
         )
@@ -376,7 +480,7 @@ impl DeclaredReferenceResult<'_> {
                         access: region.access,
                     };
                     if super::reference_origins::reference_origin_is_covered(
-                        &self.type_index,
+                        &*self.type_index,
                         root,
                         actual,
                         std::slice::from_ref(&allowed),
@@ -459,7 +563,7 @@ impl DeclaredReferenceResult<'_> {
             return Err("public reference result replaces declared lifetimes with body origins");
         }
         let leaves = crate::borrowed_result_leaves(
-            &self.type_index,
+            &*self.type_index,
             result.structural_type,
             result.multiplicity,
             self.leaves,
@@ -497,7 +601,7 @@ impl DeclaredReferenceResult<'_> {
                 )?;
                 let arg = region_argument(&region)?;
                 super::reference_origins::result_regions::validate_input_region(
-                    &self.type_index,
+                    &*self.type_index,
                     self.contract.structural_parameters[arg].structural_type,
                     self.contract.structural_parameters[arg].access,
                     &region.source_path,

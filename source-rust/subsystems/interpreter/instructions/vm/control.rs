@@ -24,14 +24,33 @@ impl CheckedMachine {
         {
             return None;
         }
+        let mut expected_loan_completions: Vec<semantic_vocabulary::OperationId> = source
+            .loan_completions
+            .iter()
+            .map(|completion| completion.operation)
+            .collect();
+        if expected_loan_completions.len() > 1 {
+            if !expected_loan_completions.is_sorted() {
+                expected_loan_completions.sort_unstable();
+            }
+            expected_loan_completions.dedup();
+        }
+        if code.loan_completion_ops.as_ref() != expected_loan_completions.as_slice() {
+            return None;
+        }
         for (block, lowered) in source.blocks.iter().zip(code.blocks.iter()) {
             let lowered_ops = lowered.ops.slice(&code.pools.ops);
             if block.operations.len() != lowered_ops.len()
-                || !block
-                    .operations
-                    .iter()
-                    .zip(lowered_ops)
-                    .all(|(op, fast)| operation(module, source, &code.pools, op, fast))
+                || !block.operations.iter().zip(lowered_ops).all(|(op, fast)| {
+                    operation(
+                        module,
+                        source,
+                        &expected_loan_completions,
+                        &code.pools,
+                        op,
+                        fast,
+                    )
+                })
                 || !terminator(source, &code.pools, block, &lowered.terminator)
             {
                 return None;
@@ -52,6 +71,7 @@ fn arguments(ids: &[ValueId], slots: &[usize]) -> bool {
 fn operation(
     module: &TerminalModule,
     machine: &TerminalMachine,
+    loan_completion_ops: &[semantic_vocabulary::OperationId],
     pools: &CompiledMachinePools,
     op: &Operation,
     fast: &CompiledOp,
@@ -70,13 +90,63 @@ fn operation(
                 && target.entry_claims.is_empty()
                 && target.content_entry_claims.is_empty()
                 && target.block_entry_claims.is_empty()
-        }) && !machine
-            .loan_completions
-            .iter()
-            .any(|c| c.operation == op.id)
+        }) && loan_completion_ops.binary_search(&op.id).is_err()
     };
     match fast {
         F::Generic => true,
+        F::FastEstablishPrimitiveLocal {
+            place,
+            structural_type,
+            value_slot,
+            scalar_type,
+        } => {
+            matches!(
+                &op.kind,
+                K::EstablishPrimitiveLocal { value, .. }
+                    if ScalarSlots::dense_index(*value) == Some(*value_slot)
+            ) && matches!(
+                &op.result,
+                OperationResult::Structural(res)
+                    if res.place == *place
+                        && res.structural_type == *structural_type
+                        && res.multiplicity == StructuralMultiplicity::Unrestricted
+                        && res.claims.is_empty()
+                        && res.qualifications.is_empty()
+                        && res.projected_qualifications.is_empty()
+                        && res.qualification_establishments.is_empty()
+            ) && module
+                .types
+                .structural_types
+                .binary_search_by_key(structural_type, |decl| decl.id)
+                .ok()
+                .and_then(|pos| module.types.structural_types.get(pos))
+                .is_some_and(|decl| {
+                    decl.scalar_restriction.is_none()
+                        && decl.shape == StructuralTypeShape::PrimitiveScalar(*scalar_type)
+                })
+        }
+        F::FastEstablishScalarArray {
+            place,
+            structural_type,
+            element_slots,
+            ..
+        } => {
+            matches!(
+                &op.kind,
+                K::EstablishScalarArray { elements }
+                    if arguments(elements, element_slots.slice(&pools.slot_indices))
+            ) && matches!(
+                &op.result,
+                OperationResult::Structural(res)
+                    if res.place == *place
+                        && res.structural_type == *structural_type
+                        && res.multiplicity == StructuralMultiplicity::Unrestricted
+                        && res.claims.is_empty()
+                        && res.qualifications.is_empty()
+                        && res.projected_qualifications.is_empty()
+                        && res.qualification_establishments.is_empty()
+            )
+        }
         F::PureScalarCall {
             callee_idx,
             args,
@@ -650,6 +720,8 @@ impl crate::embedding::program::TerminalProgram<'_> {
                         | F::FastReleaseDescriptor { .. }
                         | F::FastByteSequenceLength { .. }
                         | F::FastByteSequenceRead { .. }
+                        | F::FastEstablishScalarArray { .. }
+                        | F::FastEstablishPrimitiveLocal { .. }
                         | F::FastElementViewLength { .. } => out.push('l'),
                     }
                     out.push(',');

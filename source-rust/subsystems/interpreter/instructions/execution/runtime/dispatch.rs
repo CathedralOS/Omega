@@ -147,6 +147,13 @@ impl<'program> DispatchBlock<'program> {
                 .map(|(machine, block)| (&machine.pools, &block.terminator)),
         )
     }
+
+    #[inline]
+    pub(super) fn primitive_local_places(&self) -> &'program [semantic_vocabulary::PlaceId] {
+        self.translation.map_or(&[], |(machine, _)| {
+            machine.primitive_local_places.slice(&machine.pools.places)
+        })
+    }
 }
 
 #[cold]

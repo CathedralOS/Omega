@@ -7,6 +7,7 @@ use super::*;
 // claim-free owned). Primitive borrows, scalar arrays, linear values,
 // and mutable byte/view loans keep the full loan-binding path.
 pub(super) fn classify_fast_parameter(
+    compiled_program: &CompiledProgram,
     parameter: &terminal_psi::StructuralParameterDeclaration,
     types: &crate::embedding::program::ProgramDeclarations<
         '_,
@@ -27,7 +28,12 @@ pub(super) fn classify_fast_parameter(
             return None;
         }
         let is_affine = parameter.multiplicity == StructuralMultiplicity::Affine;
-        if !program_structural_type_is_claim_free(program, types, parameter.structural_type) {
+        if !program_structural_type_is_claim_free(
+            compiled_program,
+            program,
+            types,
+            parameter.structural_type,
+        ) {
             return None;
         }
         return match &declaration.shape {
@@ -62,7 +68,23 @@ pub(super) fn classify_fast_parameter(
         return None;
     }
     match &declaration.shape {
-        StructuralTypeShape::PrimitiveScalar(_) => None,
+        StructuralTypeShape::PrimitiveScalar(_) => {
+            if declaration.scalar_restriction.is_none()
+                && parameter.qualifications.is_empty()
+                && matches!(
+                    parameter.access,
+                    StructuralAccess::SharedBorrow
+                        | StructuralAccess::MutableBorrow
+                        | StructuralAccess::WriteOnlyBorrow
+                )
+            {
+                Some(BorrowedParamKind::PrimitiveLoan {
+                    access: parameter.access,
+                })
+            } else {
+                None
+            }
+        }
         StructuralTypeShape::ByteSequence(_) => {
             if parameter.access == StructuralAccess::SharedBorrow
                 && declaration.shape.is_borrowed_byte_carrier()
@@ -101,6 +123,7 @@ pub(super) fn classify_fast_parameter(
 }
 
 pub(super) fn program_structural_type_is_claim_free(
+    compiled_program: &CompiledProgram,
     program: &AdmittedTerminalProgram<'_>,
     types: &crate::embedding::program::ProgramDeclarations<
         '_,
@@ -108,6 +131,16 @@ pub(super) fn program_structural_type_is_claim_free(
     >,
     structural_type: StructuralTypeId,
 ) -> bool {
+    let cache_slot = usize::try_from(structural_type.get().saturating_sub(1))
+        .ok()
+        .and_then(|pos| compiled_program.claim_free_type_states.get(pos));
+    if let Some(slot) = cache_slot {
+        match slot.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => return false,
+            2 => return true,
+            _ => {}
+        }
+    }
     let Ok(claim_roster) = program.claim_roster() else {
         return false;
     };
@@ -116,16 +149,27 @@ pub(super) fn program_structural_type_is_claim_free(
         &claim_lookup,
         claim_roster.as_ref(),
     );
-    structural_type_is_claim_free(Some(&prepared), structural_type)
+    let claim_free = structural_type_is_claim_free(Some(&prepared), structural_type);
+    if let Some(slot) = cache_slot {
+        slot.store(
+            if claim_free { 2 } else { 1 },
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+    claim_free
 }
 
 pub(super) fn can_fast_borrow_descriptor(
     machine: &terminal_psi::TerminalMachine,
+    has_block_structural_params: bool,
     place: PlaceId,
     expected_type: StructuralTypeId,
     requested: StructuralAccess,
 ) -> bool {
     if let Some(parameter) = machine.structural_parameter(place).or_else(|| {
+        if !has_block_structural_params {
+            return None;
+        }
         machine
             .blocks
             .iter()
@@ -305,13 +349,163 @@ impl CompiledProgram {
             .map(|_| std::sync::atomic::AtomicU8::new(0))
             .collect::<Vec<_>>();
 
+        let mut max_type_id: u64 = 0;
+        for declaration in &module.types.structural_types {
+            if declaration.id.get() <= 65_536 {
+                max_type_id = max_type_id.max(declaration.id.get());
+            }
+        }
+        let claim_free_type_states = (0..max_type_id)
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
+            .collect::<Vec<_>>();
+        let plain_inline_type_states = (0..max_type_id)
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
+            .collect::<Vec<_>>();
+
+        let mut max_boundary_id: u64 = 0;
+        for declaration in &module.interfaces.boundary_machines {
+            if declaration.id.get() <= 65_536 {
+                max_boundary_id = max_boundary_id.max(declaration.id.get());
+            }
+        }
+        let boundary_check_states = (0..max_boundary_id)
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
+            .collect::<Vec<_>>();
+        let mut zeroed_storage_cache = Vec::with_capacity(max_type_id as usize);
+        zeroed_storage_cache.resize_with(max_type_id as usize, std::sync::OnceLock::new);
+
         Self {
             machines: std::sync::Arc::from(machines),
             dense_machine_map: std::sync::Arc::from(dense_machine_map),
             overflow_machine_map: std::sync::Arc::from(overflow_machine_map),
             pure_scalar_states: std::sync::Arc::from(pure_scalar_states),
             borrowed_callable_states: std::sync::Arc::from(borrowed_callable_states),
+            claim_free_type_states: std::sync::Arc::from(claim_free_type_states),
+            plain_inline_type_states: std::sync::Arc::from(plain_inline_type_states),
+            boundary_check_states: std::sync::Arc::from(boundary_check_states),
+            zeroed_storage_cache: std::sync::Arc::from(zeroed_storage_cache),
         }
+    }
+
+    pub(crate) fn cached_zeroed_storage(
+        &self,
+        structural_type: StructuralTypeId,
+        compute: impl FnOnce() -> Option<terminal_semantics::ZeroedStructuralStorage>,
+    ) -> Option<std::sync::Arc<terminal_semantics::ZeroedStructuralStorage>> {
+        let slot = usize::try_from(structural_type.get().saturating_sub(1))
+            .ok()
+            .and_then(|pos| self.zeroed_storage_cache.get(pos))?;
+        slot.get_or_init(|| compute().map(std::sync::Arc::new))
+            .clone()
+    }
+
+    #[inline]
+    pub(crate) fn compiled_machine_if_ready(
+        &self,
+        machine_id: MachineId,
+    ) -> Option<&CompiledMachine> {
+        let machine_idx = self.machine_index(machine_id)?;
+        self.machines
+            .get(machine_idx)?
+            .get()?
+            .as_ref()
+            .map(control::CheckedMachine::get)
+    }
+
+    #[inline]
+    pub(crate) fn compiled_block_if_ready(
+        &self,
+        machine_id: MachineId,
+        block_id: BlockId,
+        machine: &terminal_psi::TerminalMachine,
+    ) -> Option<(&CompiledMachine, &CompiledBlock)> {
+        let compiled_machine = self.compiled_machine_if_ready(machine_id)?;
+        let block_idx = compiled_machine.block_index(machine, block_id)?;
+        let compiled_block = compiled_machine.blocks.get(block_idx)?;
+        Some((compiled_machine, compiled_block))
+    }
+
+    #[inline]
+    pub(crate) fn structural_type_is_claim_free(
+        &self,
+        program: &AdmittedTerminalProgram<'_>,
+        structural_type: StructuralTypeId,
+    ) -> bool {
+        let cache_slot = usize::try_from(structural_type.get().saturating_sub(1))
+            .ok()
+            .and_then(|pos| self.claim_free_type_states.get(pos));
+        if let Some(slot) = cache_slot {
+            match slot.load(std::sync::atomic::Ordering::Relaxed) {
+                1 => return false,
+                2 => return true,
+                _ => {}
+            }
+        }
+        let types = program.structural_types();
+        program_structural_type_is_claim_free(self, program, &types, structural_type)
+    }
+
+    fn boundary_check_flags(
+        &self,
+        program: &AdmittedTerminalProgram<'_>,
+        declaration: &terminal_psi::BoundaryMachineDeclaration,
+    ) -> u8 {
+        let cache_slot = usize::try_from(declaration.id.get().saturating_sub(1))
+            .ok()
+            .and_then(|pos| self.boundary_check_states.get(pos));
+        if let Some(slot) = cache_slot {
+            let cached = slot.load(std::sync::atomic::Ordering::Relaxed);
+            if (cached & 0b001) != 0 {
+                return cached;
+            }
+        }
+        let types = program.structural_types();
+        let needs_non_observation =
+            declaration.requires_checked_non_observation(|id| types.get(&id));
+        let needs_checked_result = declaration.requires_checked_result(
+            &program.catalogs.types.structural_domains,
+            &program.catalogs.types.scalar_qualifications.domains,
+        );
+        let has_owned_non_unrestricted_param =
+            declaration.structural_parameters.iter().any(|parameter| {
+                parameter.access == StructuralAccess::Owned
+                    && parameter.multiplicity != StructuralMultiplicity::Unrestricted
+            });
+        let flags = 0b001
+            | (u8::from(needs_non_observation) << 1)
+            | (u8::from(needs_checked_result) << 2)
+            | (u8::from(has_owned_non_unrestricted_param) << 3);
+        if let Some(slot) = cache_slot {
+            slot.store(flags, std::sync::atomic::Ordering::Relaxed);
+        }
+        flags
+    }
+
+    #[inline]
+    pub(crate) fn boundary_requires_checked_non_observation(
+        &self,
+        program: &AdmittedTerminalProgram<'_>,
+        declaration: &terminal_psi::BoundaryMachineDeclaration,
+    ) -> bool {
+        (self.boundary_check_flags(program, declaration) & 0b010) != 0
+    }
+
+    #[inline]
+    pub(crate) fn boundary_requires_checked_result(
+        &self,
+        program: &AdmittedTerminalProgram<'_>,
+        declaration: &terminal_psi::BoundaryMachineDeclaration,
+    ) -> bool {
+        (self.boundary_check_flags(program, declaration) & 0b100) != 0
+    }
+
+    #[inline]
+    pub(crate) fn boundary_has_owned_non_unrestricted_param(
+        &self,
+        program: &AdmittedTerminalProgram<'_>,
+        declaration: &terminal_psi::BoundaryMachineDeclaration,
+    ) -> bool {
+        (self.boundary_check_flags(program, declaration) & 0b01000) != 0
     }
 
     fn cached_machine_flag(
@@ -376,6 +570,7 @@ impl CompiledProgram {
                             && signature.projected_qualifications.is_empty()
                             && signature.reference_sources.is_empty()
                             && program_structural_type_is_claim_free(
+                                self,
                                 program,
                                 types,
                                 signature.structural_type,
@@ -389,10 +584,9 @@ impl CompiledProgram {
                     .parameters
                     .iter()
                     .all(|param| ScalarSlots::dense_index(param.id).is_some())
-                && machine
-                    .structural_parameters
-                    .iter()
-                    .all(|parameter| classify_fast_parameter(parameter, types, program).is_some())
+                && machine.structural_parameters.iter().all(|parameter| {
+                    classify_fast_parameter(self, parameter, types, program).is_some()
+                })
         })
     }
 
@@ -459,11 +653,14 @@ impl CompiledProgram {
 
         let mut pools = CompiledMachinePoolsBuilder::new();
         let mut has_primitive_locals = false;
+        let mut primitive_local_places_vec: Vec<PlaceId> = Vec::new();
         let mut block_scalar_params: Vec<VmPoolRange> = Vec::with_capacity(machine.blocks.len());
         let mut block_scalar_params_dense = Vec::with_capacity(machine.blocks.len());
-        let mut block_op_places: Vec<Vec<PlaceId>> = Vec::with_capacity(machine.blocks.len());
+        let mut all_op_places: Vec<PlaceId> = Vec::new();
+        let mut block_op_ranges: Vec<(usize, usize)> = Vec::with_capacity(machine.blocks.len());
         let mut block_has_primitive_local: Vec<bool> = Vec::with_capacity(machine.blocks.len());
         let mut structural_blocks: Vec<(usize, BlockId)> = Vec::new();
+        let mut has_block_structural_params = false;
         for (block_idx, block) in machine.blocks.iter().enumerate() {
             let param_start = u32::try_from(pools.param_slots.len()).expect("VM pool index fits");
             let mut all_dense = true;
@@ -485,21 +682,26 @@ impl CompiledProgram {
                 }
             });
             block_scalar_params_dense.push(all_dense);
-            let mut op_places = Vec::new();
+            let op_places_start = all_op_places.len();
             let mut primitive_local = false;
             for op in &block.operations {
                 if let Some(result) = op.result.structural() {
-                    op_places.push(result.place);
+                    all_op_places.push(result.place);
                     if matches!(op.kind, OperationKind::EstablishPrimitiveLocal { .. }) {
                         primitive_local = true;
                         has_primitive_locals = true;
+                        primitive_local_places_vec.push(result.place);
                     }
                 }
             }
-            if !op_places.is_empty() || !block.structural_parameters.is_empty() {
+            let op_places_end = all_op_places.len();
+            if !block.structural_parameters.is_empty() {
+                has_block_structural_params = true;
+            }
+            if op_places_end > op_places_start || !block.structural_parameters.is_empty() {
                 structural_blocks.push((block_idx, block.id));
             }
-            block_op_places.push(op_places);
+            block_op_ranges.push((op_places_start, op_places_end));
             block_has_primitive_local.push(primitive_local);
         }
 
@@ -508,25 +710,206 @@ impl CompiledProgram {
                 .map(|_| (VmPoolRange::EMPTY, false))
                 .collect()
         } else {
-            let dominators = (machine.blocks.len() > 1)
-                .then(|| terminal_semantics::control_graph::dominators(machine));
+            let block_count = machine.blocks.len();
+            let find_block_idx = |id: BlockId| -> Option<usize> {
+                let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;
+                if machine.blocks.get(pos).is_some_and(|block| block.id == id) {
+                    return Some(pos);
+                }
+                machine.blocks.iter().position(|block| block.id == id)
+            };
+            let mut pred_offsets = vec![0u32; block_count + 1];
+            for block in &machine.blocks {
+                match &block.terminator {
+                    Terminator::Jump { target, .. } => {
+                        if let Some(target_idx) = find_block_idx(*target) {
+                            pred_offsets[target_idx + 1] += 1;
+                        }
+                    }
+                    Terminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => {
+                        if let Some(target_idx) = find_block_idx(when_true.target) {
+                            pred_offsets[target_idx + 1] += 1;
+                        }
+                        if let Some(target_idx) = find_block_idx(when_false.target) {
+                            pred_offsets[target_idx + 1] += 1;
+                        }
+                    }
+                    Terminator::StructuralCase { cases, .. } => {
+                        for case_edge in cases {
+                            if let Some(target_idx) = find_block_idx(case_edge.target) {
+                                pred_offsets[target_idx + 1] += 1;
+                            }
+                        }
+                    }
+                    Terminator::EliminateEmpty { .. }
+                    | Terminator::InvokeNoNormal { .. }
+                    | Terminator::ExternalCompletion { .. }
+                    | Terminator::Return { .. }
+                    | Terminator::ReturnUnit { .. }
+                    | Terminator::ReturnStructural { .. }
+                    | Terminator::Crash { .. }
+                    | Terminator::PrivilegeExit { .. } => {}
+                }
+            }
+            for target_idx in 0..block_count {
+                pred_offsets[target_idx + 1] += pred_offsets[target_idx];
+            }
+            let total_edges = pred_offsets[block_count] as usize;
+            let mut pred_slots = vec![0u32; total_edges];
+            for (source_idx, block) in machine.blocks.iter().enumerate() {
+                let source_u32 = u32::try_from(source_idx).expect("block index fits in u32");
+                let mut record_pred = |target: BlockId| {
+                    if let Some(target_idx) = find_block_idx(target) {
+                        let write_idx = pred_offsets[target_idx] as usize;
+                        pred_slots[write_idx] = source_u32;
+                        pred_offsets[target_idx] = (write_idx + 1) as u32;
+                    }
+                };
+                match &block.terminator {
+                    Terminator::Jump { target, .. } => record_pred(*target),
+                    Terminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => {
+                        record_pred(when_true.target);
+                        record_pred(when_false.target);
+                    }
+                    Terminator::StructuralCase { cases, .. } => {
+                        for case_edge in cases {
+                            record_pred(case_edge.target);
+                        }
+                    }
+                    Terminator::EliminateEmpty { .. }
+                    | Terminator::InvokeNoNormal { .. }
+                    | Terminator::ExternalCompletion { .. }
+                    | Terminator::Return { .. }
+                    | Terminator::ReturnUnit { .. }
+                    | Terminator::ReturnStructural { .. }
+                    | Terminator::Crash { .. }
+                    | Terminator::PrivilegeExit { .. } => {}
+                }
+            }
+            pred_offsets.copy_within(0..block_count, 1);
+            pred_offsets[0] = 0;
+            let words_per_row = block_count.div_ceil(64);
+            let mut can_reach = vec![0u64; block_count * words_per_row];
+            for target_idx in 0..block_count {
+                let row_offset = target_idx * words_per_row;
+                let start = pred_offsets[target_idx] as usize;
+                let end = pred_offsets[target_idx + 1] as usize;
+                for &pred_u32 in &pred_slots[start..end] {
+                    let pred_idx = pred_u32 as usize;
+                    can_reach[row_offset + (pred_idx >> 6)] |= 1u64 << (pred_idx & 63);
+                }
+            }
+            let mut changed = true;
+            while changed {
+                changed = false;
+                for target_idx in 0..block_count {
+                    let start = pred_offsets[target_idx] as usize;
+                    let end = pred_offsets[target_idx + 1] as usize;
+                    if start == end {
+                        continue;
+                    }
+                    let target_offset = target_idx * words_per_row;
+                    for &pred_u32 in &pred_slots[start..end] {
+                        let pred_idx = pred_u32 as usize;
+                        if pred_idx == target_idx {
+                            continue;
+                        }
+                        let pred_offset = pred_idx * words_per_row;
+                        for word in 0..words_per_row {
+                            let incoming = can_reach[pred_offset + word];
+                            let slot = &mut can_reach[target_offset + word];
+                            let next = *slot | incoming;
+                            if next != *slot {
+                                *slot = next;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            let mut structural_mask = vec![0u64; words_per_row];
+            for &(other_idx, _other_id) in &structural_blocks {
+                structural_mask[other_idx >> 6] |= 1u64 << (other_idx & 63);
+            }
+            let reaches = |from_idx: usize, to_idx: usize| -> bool {
+                let row_offset = to_idx * words_per_row;
+                (can_reach[row_offset + (from_idx >> 6)] & (1u64 << (from_idx & 63))) != 0
+            };
+            let dominators =
+                (block_count > 1).then(|| terminal_semantics::control_graph::dominators(machine));
+            let dom_positions: Vec<Option<usize>> = dominators
+                .as_ref()
+                .map(|tree| {
+                    machine
+                        .blocks
+                        .iter()
+                        .map(|block| tree.position_of(block.id))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut pos_to_block: Vec<Option<usize>> = if dominators.is_some() {
+                vec![None; block_count]
+            } else {
+                Vec::new()
+            };
+            if dominators.is_some() {
+                for (block_idx, &pos) in dom_positions.iter().enumerate() {
+                    if let Some(pos) = pos
+                        && pos < pos_to_block.len()
+                    {
+                        pos_to_block[pos] = Some(block_idx);
+                    }
+                }
+            }
+            let mut dom_bits = vec![0u64; words_per_row];
+            let mut retire = Vec::new();
             machine
                 .blocks
                 .iter()
                 .enumerate()
-                .map(|(block_idx, block)| {
-                    let mut retire = block_op_places[block_idx].clone();
-                    let mut retire_primitive_local = block_has_primitive_local[block_idx];
+                .map(|(block_idx, _block)| {
+                    retire.clear();
+                    let mut retire_primitive_local = false;
+                    if reaches(block_idx, block_idx) {
+                        let (start, end) = block_op_ranges[block_idx];
+                        retire.extend_from_slice(&all_op_places[start..end]);
+                        retire_primitive_local |= block_has_primitive_local[block_idx];
+                    }
                     if let Some(dominators) = &dominators {
-                        for &(other_idx, other_id) in &structural_blocks {
-                            if other_idx != block_idx && !dominators.dominates(other_id, block.id) {
+                        dom_bits.fill(0);
+                        let mut cursor = dom_positions[block_idx];
+                        while let Some(pos) = cursor {
+                            if let Some(dom_block_idx) = pos_to_block.get(pos).copied().flatten() {
+                                dom_bits[dom_block_idx >> 6] |= 1u64 << (dom_block_idx & 63);
+                            }
+                            cursor = dominators.immediate_dominator_position(pos);
+                        }
+                        dom_bits[block_idx >> 6] |= 1u64 << (block_idx & 63);
+                        let row_offset = block_idx * words_per_row;
+                        for word in 0..words_per_row {
+                            let mut bits = can_reach[row_offset + word]
+                                & structural_mask[word]
+                                & !dom_bits[word];
+                            while bits != 0 {
+                                let bit = bits.trailing_zeros() as usize;
+                                bits &= bits - 1;
+                                let other_idx = (word << 6) + bit;
                                 retire.extend(
                                     machine.blocks[other_idx]
                                         .structural_parameters
                                         .iter()
                                         .map(|param| param.place),
                                 );
-                                retire.extend_from_slice(&block_op_places[other_idx]);
+                                let (other_start, other_end) = block_op_ranges[other_idx];
+                                retire.extend_from_slice(&all_op_places[other_start..other_end]);
                                 retire_primitive_local |= block_has_primitive_local[other_idx];
                             }
                         }
@@ -545,6 +928,38 @@ impl CompiledProgram {
                 .collect()
         };
 
+        let mut loan_completion_ops_vec: Vec<semantic_vocabulary::OperationId> = machine
+            .loan_completions
+            .iter()
+            .map(|completion| completion.operation)
+            .collect();
+        if loan_completion_ops_vec.len() > 1 {
+            if !loan_completion_ops_vec.is_sorted() {
+                loan_completion_ops_vec.sort_unstable();
+            }
+            loan_completion_ops_vec.dedup();
+        }
+        let loan_completion_ops: std::sync::Arc<[semantic_vocabulary::OperationId]> =
+            std::sync::Arc::from(loan_completion_ops_vec);
+
+        let mut qual_change_edges: Vec<EdgeId> = Vec::new();
+        if !module.types.structural_qualification_changes.is_empty() {
+            let changes = &module.types.structural_qualification_changes;
+            let start = changes.partition_point(|change| change.machine < machine.id);
+            for change in &changes[start..] {
+                if change.machine != machine.id {
+                    break;
+                }
+                if qual_change_edges.last() != Some(&change.edge) {
+                    qual_change_edges.push(change.edge);
+                }
+            }
+            if qual_change_edges.len() > 1 && !qual_change_edges.is_sorted() {
+                qual_change_edges.sort_unstable();
+                qual_change_edges.dedup();
+            }
+        }
+
         let find_block_idx = |id: BlockId| -> Option<usize> {
             let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;
             if machine.blocks.get(pos).is_some_and(|b| b.id == id) {
@@ -554,13 +969,16 @@ impl CompiledProgram {
         };
 
         let return_type_is_claim_free = match &machine.result {
-            TerminalMachineResult::Structural(signature) => {
-                program_structural_type_is_claim_free(program, &types, signature.structural_type)
-            }
+            TerminalMachineResult::Structural(signature) => program_structural_type_is_claim_free(
+                self,
+                program,
+                &types,
+                signature.structural_type,
+            ),
             TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => false,
         };
         let mut compiled_blocks = Vec::with_capacity(machine.blocks.len());
-        for block in &machine.blocks {
+        for (block_idx, block) in machine.blocks.iter().enumerate() {
             let ops_start = u32::try_from(pools.ops.len()).expect("VM ops index fits in u32");
             for op in &block.operations {
                 let compiled_op = compile_op(
@@ -571,6 +989,8 @@ impl CompiledProgram {
                     &types,
                     package_sites,
                     self,
+                    has_block_structural_params,
+                    &loan_completion_ops,
                     &lookup_machine,
                     &mut pools,
                 );
@@ -594,7 +1014,8 @@ impl CompiledProgram {
                     &block.terminator,
                     machine,
                     program,
-                    module,
+                    self,
+                    &qual_change_edges,
                     &types,
                     &find_block_idx,
                     &block_scalar_params,
@@ -605,10 +1026,17 @@ impl CompiledProgram {
                     &mut pools,
                 )
             };
-
-            compiled_blocks.push(CompiledBlock { ops, terminator });
+            let &(retire_places, retire_has_primitive_locals) = &block_retire_places[block_idx];
+            compiled_blocks.push(CompiledBlock {
+                ops,
+                terminator,
+                retire_places,
+                retire_has_primitive_locals,
+            });
         }
 
+        let primitive_local_places =
+            CompiledMachinePoolsBuilder::push_slice(&mut pools.places, &primitive_local_places_vec);
         let scalar_params = CompiledMachinePoolsBuilder::range(
             &mut pools.param_slots,
             machine
@@ -623,7 +1051,7 @@ impl CompiledProgram {
                 Some((
                     param.place,
                     param.structural_type,
-                    classify_fast_parameter(param, &types, program)?,
+                    classify_fast_parameter(self, param, &types, program)?,
                 ))
             })
             .collect::<Vec<_>>();
@@ -634,6 +1062,8 @@ impl CompiledProgram {
             blocks: std::sync::Arc::from(compiled_blocks),
             scalar_params,
             structural_params: std::sync::Arc::from(structural_params),
+            primitive_local_places,
+            loan_completion_ops,
             pools: pools.finish(),
         }
     }
@@ -693,6 +1123,8 @@ pub(super) fn compile_op(
     >,
     package_sites: Option<&terminal_semantics::packages::CheckedPackageSites>,
     compiled_program: &CompiledProgram,
+    has_block_structural_params: bool,
+    loan_completion_ops: &[semantic_vocabulary::OperationId],
     lookup_machine: &impl Fn(MachineId) -> Option<usize>,
     pools: &mut CompiledMachinePoolsBuilder,
 ) -> CompiledOp {
@@ -868,10 +1300,7 @@ pub(super) fn compile_op(
             ..
         } => {
             if crash_continuations.is_empty()
-                && !machine
-                    .loan_completions
-                    .iter()
-                    .any(|completion| completion.operation == operation.id)
+                && loan_completion_ops.binary_search(&operation.id).is_err()
                 && let Some(callee_idx) = lookup_machine(*callee)
                 && compiled_program.is_pure_scalar_callee(program, callee_idx)
                 && let Some(arg_slots) = arguments
@@ -946,6 +1375,7 @@ pub(super) fn compile_op(
                     types,
                     program,
                     compiled_program,
+                    loan_completion_ops,
                     lookup_machine,
                 },
                 FastBorrowedCallArgs {
@@ -1033,9 +1463,21 @@ pub(super) fn compile_op(
                             ),
                         };
                     }
+                    let has_overlay_fields = program
+                        .target_layouts
+                        .as_ref()
+                        .is_some_and(|layouts| !layouts.overlay_fields.is_empty());
                     if !decl.owns_linear_claim
                         && !decl.shape.is_access_record()
+                        && (!has_overlay_fields
+                            || fields.iter().all(|field| {
+                                !matches!(
+                                    field.value,
+                                    terminal_psi::RecordFieldValue::Uninitialized
+                                )
+                            }))
                         && let Some(plain_fields) = compile_plain_aggregate_fields(
+                            compiled_program,
                             machine,
                             types,
                             live_decls.iter().map(|&field| {
@@ -1046,6 +1488,7 @@ pub(super) fn compile_op(
                                 )
                             }),
                             fields,
+                            result.multiplicity == StructuralMultiplicity::Affine,
                             Some((sites, operation.id)),
                             dense,
                         )
@@ -1103,6 +1546,7 @@ pub(super) fn compile_op(
                     let descriptor_kind = if decl.shape.is_borrowed_byte_carrier()
                         && can_fast_borrow_descriptor(
                             machine,
+                            has_block_structural_params,
                             *source,
                             expected_source_type,
                             StructuralAccess::SharedBorrow,
@@ -1111,6 +1555,7 @@ pub(super) fn compile_op(
                     } else if matches!(decl.shape, StructuralTypeShape::ElementView { .. })
                         && can_fast_borrow_descriptor(
                             machine,
+                            has_block_structural_params,
                             *source,
                             expected_source_type,
                             StructuralAccess::SharedBorrow,
@@ -1151,7 +1596,12 @@ pub(super) fn compile_op(
                     }
                     if result.multiplicity == StructuralMultiplicity::Unrestricted
                         && result.qualifications.is_empty()
-                        && is_plain_inline_value_type(types, result.structural_type, 0)
+                        && is_plain_inline_value_type(
+                            compiled_program,
+                            types,
+                            result.structural_type,
+                            0,
+                        )
                     {
                         return CompiledOp::FastCopyPlainInline {
                             source: *source,
@@ -1255,7 +1705,7 @@ pub(super) fn compile_op(
                                 .iter()
                                 .any(|f| f.value == terminal_psi::RecordFieldValue::Uninitialized)
                         })
-                    && is_plain_inline_value_type(types, expected_source_type, 0)
+                    && is_plain_inline_value_type(compiled_program, types, expected_source_type, 0)
                 {
                     return CompiledOp::FastMovePlainValue {
                         source: value.place,
@@ -1302,7 +1752,7 @@ pub(super) fn compile_op(
                     }
                 } else if !returns_references
                     && !(is_vacant && destination_is_affine)
-                    && is_plain_inline_value_type(types, expected_source_type, 0)
+                    && is_plain_inline_value_type(compiled_program, types, expected_source_type, 0)
                     && let Some(steps) = resolve_inline_store_steps(
                         types,
                         expected_destination_type,
@@ -1355,6 +1805,7 @@ pub(super) fn compile_op(
                 && let Some(expected_source_type) = machine.structural_place_type(source.place)
                 && can_fast_borrow_descriptor(
                     machine,
+                    has_block_structural_params,
                     source.place,
                     expected_source_type,
                     StructuralAccess::SharedBorrow,
@@ -1458,6 +1909,7 @@ pub(super) fn compile_op(
                 && let Some(expected_type) = machine.structural_place_type(source.place)
                 && can_fast_borrow_descriptor(
                     machine,
+                    has_block_structural_params,
                     source.place,
                     expected_type,
                     StructuralAccess::SharedBorrow,
@@ -1501,6 +1953,7 @@ pub(super) fn compile_op(
                 && let Some(expected_type) = machine.structural_place_type(source.place)
                 && can_fast_borrow_descriptor(
                     machine,
+                    has_block_structural_params,
                     source.place,
                     expected_type,
                     StructuralAccess::SharedBorrow,
@@ -1534,6 +1987,7 @@ pub(super) fn compile_op(
                         StructuralAccess::SharedBorrow,
                     ) && can_fast_borrow_descriptor(
                         machine,
+                        has_block_structural_params,
                         source.place,
                         expected_type,
                         StructuralAccess::SharedBorrow,
@@ -1949,9 +2403,16 @@ pub(super) fn compile_op(
                                 )
                             }),
                     );
-                if let Some(plain_fields) =
-                    compile_plain_aggregate_fields(machine, types, roster, fields, None, dense)
-                {
+                if let Some(plain_fields) = compile_plain_aggregate_fields(
+                    compiled_program,
+                    machine,
+                    types,
+                    roster,
+                    fields,
+                    result.multiplicity == StructuralMultiplicity::Affine,
+                    None,
+                    dense,
+                ) {
                     return CompiledOp::FastEstablishPlainCase {
                         place: result.place,
                         structural_type: result.structural_type,
@@ -1978,12 +2439,61 @@ pub(super) fn compile_op(
                     .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
                 && package_sites
                     .is_some_and(|sites| sites.projected_field(machine.id, operation.id).is_none())
-                && is_plain_inline_value_type(types, result.structural_type, 0)
+                && is_plain_inline_value_type(compiled_program, types, result.structural_type, 0)
             {
                 return CompiledOp::FastMovePlainValue {
                     source: source.place,
                     target: PlainMoveTarget::Result(result.place),
                     structural_type: result.structural_type,
+                };
+            }
+        }
+        OperationKind::EstablishScalarArray { elements } => {
+            if let Some(result) = operation.result.structural()
+                && result.multiplicity == StructuralMultiplicity::Unrestricted
+                && result.claims.is_empty()
+                && result.qualifications.is_empty()
+                && result.projected_qualifications.is_empty()
+                && result.qualification_establishments.is_empty()
+                && let Some((scalar_type, count)) =
+                    types.scalar_array_leaf_shape(result.structural_type)
+                && u64::try_from(elements.len()).ok() == Some(count)
+                && let Some(element_slots) = elements
+                    .iter()
+                    .map(|element| dense(*element))
+                    .collect::<Option<Vec<_>>>()
+            {
+                return CompiledOp::FastEstablishScalarArray {
+                    place: result.place,
+                    structural_type: result.structural_type,
+                    scalar_type,
+                    element_slots: CompiledMachinePoolsBuilder::range(
+                        &mut pools.slot_indices,
+                        element_slots,
+                    ),
+                };
+            }
+        }
+        OperationKind::EstablishPrimitiveLocal { value, .. } => {
+            if let Some(result) = operation.result.structural()
+                && result.multiplicity == StructuralMultiplicity::Unrestricted
+                && result.claims.is_empty()
+                && result.qualifications.is_empty()
+                && result.projected_qualifications.is_empty()
+                && result.qualification_establishments.is_empty()
+                && machine.structural_place(result.place).is_some_and(|place| {
+                    place.kind.as_operation_result() == Some((operation.id, result.structural_type))
+                })
+                && let Some(decl) = types.get(&result.structural_type)
+                && decl.scalar_restriction.is_none()
+                && let StructuralTypeShape::PrimitiveScalar(scalar_type) = decl.shape
+                && let Some(value_slot) = dense(*value)
+            {
+                return CompiledOp::FastEstablishPrimitiveLocal {
+                    place: result.place,
+                    structural_type: result.structural_type,
+                    value_slot,
+                    scalar_type,
                 };
             }
         }
@@ -2010,13 +2520,11 @@ pub(super) fn compile_op(
         | OperationKind::FxState { .. }
         | OperationKind::EstablishAccessReference { .. }
         | OperationKind::EstablishReference { .. }
-        | OperationKind::EstablishScalarArray { .. }
         | OperationKind::EstablishActivationClaim { .. }
         | OperationKind::ReleaseActivationClaim { .. }
         | OperationKind::SplitActivationClaim { .. }
         | OperationKind::MergeActivationClaim { .. }
         | OperationKind::EstablishStructuralArray { .. }
-        | OperationKind::EstablishPrimitiveLocal { .. }
         | OperationKind::StructuralByteSequenceFieldLength { .. }
         | OperationKind::StructuralByteSequenceFieldByteStore { .. }
         | OperationKind::ByteSequenceStore { .. }
@@ -2070,6 +2578,7 @@ pub(super) struct FastBorrowedCallEnv<'a, F> {
     >,
     pub(super) program: &'a AdmittedTerminalProgram<'a>,
     pub(super) compiled_program: &'a CompiledProgram,
+    pub(super) loan_completion_ops: &'a [semantic_vocabulary::OperationId],
     pub(super) lookup_machine: &'a F,
 }
 
@@ -2089,11 +2598,12 @@ pub(super) fn compile_fast_borrowed_call<F: Fn(MachineId) -> Option<usize>>(
 ) -> Option<CompiledOp> {
     let FastBorrowedCallEnv {
         operation,
-        machine,
+        machine: _machine,
         module,
         types,
         program,
         compiled_program,
+        loan_completion_ops,
         lookup_machine,
     } = env;
     let FastBorrowedCallArgs {
@@ -2105,10 +2615,7 @@ pub(super) fn compile_fast_borrowed_call<F: Fn(MachineId) -> Option<usize>>(
     } = args;
     if !claim_transfers.is_empty()
         || !crash_continuations.is_empty()
-        || machine
-            .loan_completions
-            .iter()
-            .any(|completion| completion.operation == operation.id)
+        || loan_completion_ops.binary_search(&operation.id).is_ok()
     {
         return None;
     }
@@ -2158,7 +2665,7 @@ pub(super) fn compile_fast_borrowed_call<F: Fn(MachineId) -> Option<usize>>(
         .iter()
         .zip(&callee_machine.structural_parameters)
     {
-        let kind = classify_fast_parameter(param, types, program)?;
+        let kind = classify_fast_parameter(compiled_program, param, types, program)?;
         if !arg.path.is_empty() || arg.access != param.access {
             return None;
         }
@@ -2320,7 +2827,64 @@ pub(super) fn plain_scalar_record_fields(
     ))
 }
 
+fn plain_u8_array_length(
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    structural_type: StructuralTypeId,
+) -> Option<u64> {
+    let decl = types.get(&structural_type)?;
+    if decl.quotient_carrier.is_some() || decl.owns_linear_claim {
+        return None;
+    }
+    let StructuralTypeShape::FixedArray {
+        element,
+        length: terminal_psi::ArrayExtent::Literal(length),
+    } = &decl.shape
+    else {
+        return None;
+    };
+    if *length == 0 {
+        return None;
+    }
+    let elem_decl = types.get(element)?;
+    if elem_decl.scalar_restriction.is_some() {
+        return None;
+    }
+    matches!(
+        elem_decl.shape,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(carrier))
+            if carrier.bits() == Some(8)
+                && !carrier.is_address()
+                && carrier.sign() == IntegerSign::Unsigned
+    )
+    .then_some(*length)
+}
+
+fn is_zero_length_plain_scalar_array(
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    element: StructuralTypeId,
+    length: u64,
+) -> bool {
+    length == 0
+        && types.get(&element).is_some_and(|elem| {
+            elem.quotient_carrier.is_none()
+                && !elem.owns_linear_claim
+                && elem.scalar_restriction.is_none()
+                && matches!(
+                    elem.shape,
+                    StructuralTypeShape::PrimitiveScalar(scalar)
+                        if !matches!(scalar, ScalarType::Callable(_))
+                )
+        })
+}
+
 fn is_plain_inline_value_type(
+    compiled_program: &CompiledProgram,
     types: &crate::embedding::program::ProgramDeclarations<
         '_,
         terminal_psi::StructuralTypeDeclaration,
@@ -2331,13 +2895,127 @@ fn is_plain_inline_value_type(
     if depth >= 8 {
         return false;
     }
+    let cache_slot = if depth == 0 {
+        usize::try_from(structural_type.get().saturating_sub(1))
+            .ok()
+            .and_then(|pos| compiled_program.plain_inline_type_states.get(pos))
+    } else {
+        None
+    };
+    if let Some(slot) = cache_slot {
+        match slot.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => return false,
+            2 => return true,
+            _ => {}
+        }
+    }
+    let result = (|| {
+        let Some(decl) = types.get(&structural_type) else {
+            return false;
+        };
+        if decl.quotient_carrier.is_some() || decl.owns_linear_claim {
+            return false;
+        }
+        let field_is_plain = |field: &terminal_psi::StructuralFieldDeclaration| {
+            if field.relevance.is_erased()
+                && matches!(
+                    field.field_type,
+                    terminal_psi::StructuralFieldType::Erased { .. }
+                )
+            {
+                return true;
+            }
+            if field.relevance.is_erased() {
+                return false;
+            }
+            match &field.field_type {
+                terminal_psi::StructuralFieldType::Scalar(scalar) => {
+                    !matches!(scalar, ScalarType::Callable(_))
+                }
+                terminal_psi::StructuralFieldType::IeeeFloat(_)
+                | terminal_psi::StructuralFieldType::BoundedInteger(_)
+                | terminal_psi::StructuralFieldType::RefinedScalar(_) => true,
+                terminal_psi::StructuralFieldType::Structural(child) => {
+                    is_plain_inline_value_type(compiled_program, types, *child, depth + 1)
+                }
+                terminal_psi::StructuralFieldType::ByteSequence(_)
+                | terminal_psi::StructuralFieldType::PredicateByteSequence { .. }
+                | terminal_psi::StructuralFieldType::Atomic(_)
+                | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+                | terminal_psi::StructuralFieldType::Erased { .. } => false,
+            }
+        };
+        match &decl.shape {
+            StructuralTypeShape::Record { fields, .. } => {
+                !decl.shape.is_access_record() && fields.iter().all(field_is_plain)
+            }
+            StructuralTypeShape::Sum { cases } => cases
+                .iter()
+                .all(|case| case.fields.iter().all(field_is_plain)),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                fields.iter().all(field_is_plain)
+                    && cases
+                        .iter()
+                        .all(|case| case.fields.iter().all(field_is_plain))
+            }
+            StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(length),
+            } => {
+                plain_u8_array_length(types, structural_type).is_some()
+                    || is_zero_length_plain_scalar_array(types, *element, *length)
+                    || (types.get(element).is_some_and(|elem| {
+                        !matches!(elem.shape, StructuralTypeShape::PrimitiveScalar(_))
+                    }) && is_plain_inline_value_type(
+                        compiled_program,
+                        types,
+                        *element,
+                        depth + 1,
+                    ))
+            }
+            StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => false,
+        }
+    })();
+    if let Some(slot) = cache_slot {
+        slot.store(
+            if result { 2 } else { 1 },
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+    result
+}
+
+fn is_plain_inline_or_shared_bytes_type(
+    compiled_program: &CompiledProgram,
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    structural_type: StructuralTypeId,
+    depth: u8,
+) -> bool {
+    if depth >= 8 {
+        return false;
+    }
+    if depth == 0 && is_plain_inline_value_type(compiled_program, types, structural_type, 0) {
+        return true;
+    }
     let Some(decl) = types.get(&structural_type) else {
         return false;
     };
     if decl.quotient_carrier.is_some() || decl.owns_linear_claim {
         return false;
     }
-    let field_is_plain = |field: &terminal_psi::StructuralFieldDeclaration| {
+    let field_is_allowed = |field: &terminal_psi::StructuralFieldDeclaration| {
         if field.relevance.is_erased()
             && matches!(
                 field.field_type,
@@ -2353,45 +3031,53 @@ fn is_plain_inline_value_type(
             terminal_psi::StructuralFieldType::Scalar(scalar) => {
                 !matches!(scalar, ScalarType::Callable(_))
             }
-            terminal_psi::StructuralFieldType::IeeeFloat(_) => true,
-            terminal_psi::StructuralFieldType::Structural(child) => {
-                is_plain_inline_value_type(types, *child, depth + 1)
+            terminal_psi::StructuralFieldType::IeeeFloat(_)
+            | terminal_psi::StructuralFieldType::BoundedInteger(_)
+            | terminal_psi::StructuralFieldType::RefinedScalar(_) => true,
+            terminal_psi::StructuralFieldType::ByteSequence(carrier) => {
+                carrier.is_shared_readable_view()
             }
-            terminal_psi::StructuralFieldType::BoundedInteger(_)
-            | terminal_psi::StructuralFieldType::RefinedScalar(_)
-            | terminal_psi::StructuralFieldType::ByteSequence(_)
-            | terminal_psi::StructuralFieldType::PredicateByteSequence { .. }
+            terminal_psi::StructuralFieldType::Structural(child) => {
+                is_plain_inline_or_shared_bytes_type(compiled_program, types, *child, depth + 1)
+            }
+            terminal_psi::StructuralFieldType::PredicateByteSequence { .. }
             | terminal_psi::StructuralFieldType::Atomic(_)
             | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
             | terminal_psi::StructuralFieldType::Erased { .. } => false,
         }
     };
     match &decl.shape {
+        StructuralTypeShape::ByteSequence(carrier) => carrier.is_shared_readable_view(),
         StructuralTypeShape::Record { fields, .. } => {
-            !decl.shape.is_access_record() && fields.iter().all(field_is_plain)
+            !decl.shape.is_access_record() && fields.iter().all(field_is_allowed)
         }
         StructuralTypeShape::Sum { cases } => cases
             .iter()
-            .all(|case| case.fields.iter().all(field_is_plain)),
+            .all(|case| case.fields.iter().all(field_is_allowed)),
         StructuralTypeShape::Mixed { fields, cases }
         | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-            fields.iter().all(field_is_plain)
+            fields.iter().all(field_is_allowed)
                 && cases
                     .iter()
-                    .all(|case| case.fields.iter().all(field_is_plain))
+                    .all(|case| case.fields.iter().all(field_is_allowed))
         }
         StructuralTypeShape::FixedArray {
             element,
-            length: terminal_psi::ArrayExtent::Literal(_),
+            length: terminal_psi::ArrayExtent::Literal(length),
         } => {
-            types
-                .get(element)
-                .is_some_and(|elem| !matches!(elem.shape, StructuralTypeShape::PrimitiveScalar(_)))
-                && is_plain_inline_value_type(types, *element, depth + 1)
+            plain_u8_array_length(types, structural_type).is_some()
+                || is_zero_length_plain_scalar_array(types, *element, *length)
+                || (types.get(element).is_some_and(|elem| {
+                    !matches!(elem.shape, StructuralTypeShape::PrimitiveScalar(_))
+                }) && is_plain_inline_or_shared_bytes_type(
+                    compiled_program,
+                    types,
+                    *element,
+                    depth + 1,
+                ))
         }
         StructuralTypeShape::PrimitiveScalar(_)
         | StructuralTypeShape::FixedArray { .. }
-        | StructuralTypeShape::ByteSequence(_)
         | StructuralTypeShape::ElementView { .. }
         | StructuralTypeShape::Reference { .. }
         | StructuralTypeShape::Opaque
@@ -2520,6 +3206,7 @@ fn compile_zeroed_plan(
 }
 
 fn compile_plain_aggregate_fields<'a>(
+    compiled_program: &CompiledProgram,
     machine: &terminal_psi::TerminalMachine,
     types: &crate::embedding::program::ProgramDeclarations<
         '_,
@@ -2533,6 +3220,7 @@ fn compile_plain_aggregate_fields<'a>(
         ),
     >,
     fields: &[terminal_psi::RecordFieldInitializer],
+    result_is_affine: bool,
     package_site_check: Option<(
         &terminal_semantics::packages::CheckedPackageSites,
         semantic_vocabulary::OperationId,
@@ -2558,35 +3246,99 @@ fn compile_plain_aggregate_fields<'a>(
             return None;
         }
         match &binding.value {
+            terminal_psi::RecordFieldValue::Uninitialized if !result_is_affine => continue,
             terminal_psi::RecordFieldValue::Uninitialized => return None,
             terminal_psi::RecordFieldValue::Scalar { value: operand, .. }
             | terminal_psi::RecordFieldValue::PendingScalar { value: operand } => {
-                let terminal_psi::StructuralFieldType::Scalar(scalar_type) = declaration.field_type
-                else {
+                if matches!(
+                    declaration.field_type,
+                    terminal_psi::StructuralFieldType::Atomic(_)
+                        | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+                ) {
                     return None;
-                };
+                }
+                let scalar_type = declaration.field_type.scalar_type()?;
                 if matches!(scalar_type, ScalarType::Callable(_)) {
                     return None;
                 }
                 let value_slot = dense(*operand)?;
-                compiled.push(FastPlainFieldInit::Scalar {
-                    namespace,
-                    field: binding.field,
-                    value_slot,
-                    scalar_type,
-                });
+                if matches!(
+                    declaration.field_type,
+                    terminal_psi::StructuralFieldType::Scalar(_)
+                ) {
+                    compiled.push(FastPlainFieldInit::Scalar {
+                        namespace,
+                        field: binding.field,
+                        value_slot,
+                        scalar_type,
+                    });
+                } else {
+                    compiled.push(FastPlainFieldInit::RestrictedScalar {
+                        namespace,
+                        field: binding.field,
+                        value_slot,
+                        scalar_type,
+                        restriction: declaration.field_type.clone(),
+                    });
+                }
             }
             terminal_psi::RecordFieldValue::Structural(argument) => {
                 if argument.access != StructuralAccess::Owned || !argument.path.is_empty() {
                     return None;
+                }
+                if declaration
+                    .field_type
+                    .byte_sequence_carrier()
+                    .is_some_and(|carrier| carrier.is_shared_readable_view())
+                {
+                    let source_type = machine.structural_place_type(argument.place)?;
+                    if !types
+                        .get(&source_type)
+                        .is_some_and(|row| row.shape.is_shared_readable_byte_view())
+                    {
+                        return None;
+                    }
+                    let source_mult = place_multiplicity(machine, argument.place)?;
+                    if source_mult == StructuralMultiplicity::Linear {
+                        return None;
+                    }
+                    let source_is_affine = source_mult == StructuralMultiplicity::Affine;
+                    if structural_sources.iter().any(|&(prev_place, prev_affine)| {
+                        prev_place == argument.place && (source_is_affine || prev_affine)
+                    }) {
+                        return None;
+                    }
+                    structural_sources.push((argument.place, source_is_affine));
+                    compiled.push(FastPlainFieldInit::ImmutableByteField {
+                        namespace,
+                        field: binding.field,
+                        source: argument.place,
+                        expected_type: source_type,
+                        field_type: declaration.field_type.clone(),
+                        source_is_affine,
+                    });
+                    continue;
                 }
                 let terminal_psi::StructuralFieldType::Structural(child_type) =
                     declaration.field_type
                 else {
                     return None;
                 };
-                if machine.structural_place_type(argument.place) != Some(child_type)
-                    || !is_plain_inline_value_type(types, child_type, 0)
+                if machine.structural_place_type(argument.place) != Some(child_type) {
+                    return None;
+                }
+                let is_shared_byte_desc = types
+                    .get(&child_type)
+                    .is_some_and(|row| row.shape.is_shared_readable_byte_view());
+                let byte_len = if is_shared_byte_desc {
+                    None
+                } else {
+                    plain_u8_array_length(types, child_type)
+                        .and_then(|len| usize::try_from(len).ok())
+                };
+                if !is_shared_byte_desc
+                    && byte_len.is_none()
+                    && !is_plain_inline_or_shared_bytes_type(compiled_program, types, child_type, 0)
                 {
                     return None;
                 }
@@ -2606,12 +3358,29 @@ fn compile_plain_aggregate_fields<'a>(
                     path.push(StructuralPathSegment::Case(case));
                 }
                 path.push(StructuralPathSegment::Field(declaration.identity));
-                compiled.push(FastPlainFieldInit::Structural {
-                    path: std::sync::Arc::from(path),
-                    source: argument.place,
-                    expected_type: child_type,
-                    source_is_affine,
-                });
+                if is_shared_byte_desc {
+                    compiled.push(FastPlainFieldInit::ImmutableByteDescriptor {
+                        path: std::sync::Arc::from(path),
+                        source: argument.place,
+                        expected_type: child_type,
+                        source_is_affine,
+                    });
+                } else if let Some(length) = byte_len {
+                    compiled.push(FastPlainFieldInit::ByteArray {
+                        path: std::sync::Arc::from(path),
+                        source: argument.place,
+                        expected_type: child_type,
+                        length,
+                        source_is_affine,
+                    });
+                } else {
+                    compiled.push(FastPlainFieldInit::Structural {
+                        path: std::sync::Arc::from(path),
+                        source: argument.place,
+                        expected_type: child_type,
+                        source_is_affine,
+                    });
+                }
             }
         }
     }
@@ -2703,7 +3472,7 @@ fn resolve_inline_store_steps(
     Some(std::sync::Arc::from(steps))
 }
 
-pub(super) fn structural_type_is_claim_free<
+pub(crate) fn structural_type_is_claim_free<
     'types,
     L: terminal_semantics::owned_structure::DeclarationLookup<'types>,
 >(
@@ -2810,7 +3579,8 @@ pub(super) fn compile_fast_edge(
     cleanup_actions: &[terminal_psi::TerminalAffineCleanupAction],
     machine: &terminal_psi::TerminalMachine,
     program: &AdmittedTerminalProgram<'_>,
-    module: &terminal_psi::TerminalModule,
+    compiled_program: &CompiledProgram,
+    qual_change_edges: &[EdgeId],
     types: &crate::embedding::program::ProgramDeclarations<
         '_,
         terminal_psi::StructuralTypeDeclaration,
@@ -2841,21 +3611,16 @@ pub(super) fn compile_fast_edge(
         .map(|arg| ScalarSlots::dense_index(*arg))
         .collect::<Option<Vec<_>>>()?;
 
-    let changes = &module.types.structural_qualification_changes;
+    if !structural_arguments.is_empty() && qual_change_edges.binary_search(&edge).is_ok() {
+        return None;
+    }
     let mut rebind_places = Vec::with_capacity(structural_arguments.len());
     for (arg, param) in structural_arguments
         .iter()
         .zip(&target_decl.structural_parameters)
     {
-        let kind = classify_fast_parameter(param, types, program)?;
+        let kind = classify_fast_parameter(compiled_program, param, types, program)?;
         if !arg.path.is_empty() || arg.access != param.access {
-            return None;
-        }
-        if !changes.is_empty()
-            && changes
-                .iter()
-                .any(|change| change.machine == machine.id && change.edge == edge)
-        {
             return None;
         }
         rebind_places.push(FastEdgeRebind {
@@ -2916,7 +3681,8 @@ pub(super) fn compile_terminator(
     terminator: &Terminator,
     machine: &terminal_psi::TerminalMachine,
     program: &AdmittedTerminalProgram<'_>,
-    module: &terminal_psi::TerminalModule,
+    compiled_program: &CompiledProgram,
+    qual_change_edges: &[EdgeId],
     types: &crate::embedding::program::ProgramDeclarations<
         '_,
         terminal_psi::StructuralTypeDeclaration,
@@ -2938,7 +3704,8 @@ pub(super) fn compile_terminator(
             cleanup_actions,
             machine,
             program,
-            module,
+            compiled_program,
+            qual_change_edges,
             types,
             find_block_idx,
             block_scalar_params,

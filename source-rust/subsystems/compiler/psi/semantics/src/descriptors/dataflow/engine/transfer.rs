@@ -65,6 +65,31 @@ impl<'a> DescriptorDataflow<'a> {
         self.build_initial(machine)
     }
 
+    /// Allocation-free check that matches `build_initial(machine).is_some()`.
+    pub(crate) fn can_build_initial(&self, machine: &DescriptorMachine) -> bool {
+        if let Some(cell) =
+            self.machines
+                .entry_state_cell(machine, self.slot_kind, self.types.len())
+            && let Some(cached) = cell.get()
+        {
+            return cached.is_some();
+        }
+        machine.places.iter().all(|row| {
+            machine
+                .place_types
+                .get(&row.place)
+                .is_some_and(|&structural_type| {
+                    self.slot_kind
+                        .entry_inventory_template_for_place_indexed(
+                            &self.type_index,
+                            structural_type,
+                            &row.definition,
+                        )
+                        .is_some()
+                })
+        })
+    }
+
     fn build_initial(&self, machine: &DescriptorMachine) -> Option<State> {
         let mut independent = Vec::with_capacity(machine.places.len());
         let mut root_entries = Vec::with_capacity(machine.places.len());

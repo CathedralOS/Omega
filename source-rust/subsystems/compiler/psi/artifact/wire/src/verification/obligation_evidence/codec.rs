@@ -1,7 +1,7 @@
 use semantic_vocabulary::{MachineId, Proposition};
 
 use crate::CodecError;
-use crate::semantic_module::{Reader, Writer, decode_proposition, encode_proposition};
+use crate::semantic_module::{Reader, Writer, encode_proposition};
 use crate::wire_fields::Field;
 use crate::wire_fields::wire::bounded_count;
 
@@ -29,6 +29,19 @@ pub(super) fn write_operation_evidence_seal_parts(
     ProofEvidence::write(writer, &seal.proof_evidence)
 }
 
+/// Estimates encoded bytes for one evidence seal including its proof tree so
+/// chunk buffers avoid repeated reallocations.
+fn estimate_seal_bytes(seal: &ObligationEvidenceSeal) -> usize {
+    128usize
+        .saturating_add(seal.assumptions.len().saturating_mul(64))
+        .saturating_add(seal.axioms.len().saturating_mul(64))
+        .saturating_add(
+            psi_callable_encoding::proof_evidence::estimate_proof_evidence_bytes(
+                &seal.proof_evidence,
+            ),
+        )
+}
+
 /// Encodes operation evidence as a separate companion to the semantic module.
 /// The fingerprints bind recorded parts; they grant no truth or execution
 /// authority. This record does not change the semantic module's bytes.
@@ -41,12 +54,13 @@ pub fn encode_operation_evidence(evidence: &EvidenceSeals) -> Result<Vec<u8>, Co
 /// Verify the fingerprint of the exact row bytes before appending it.
 fn encode_and_verify_seal(
     out: &mut Writer,
+    base_digest: &crate::digest_encoder::DomainDigestEncoder,
     seal: &ObligationEvidenceSeal,
 ) -> Result<(), CodecError> {
     let start = out.as_bytes().len();
     write_operation_evidence_seal_parts(out, seal)?;
     let bytes = &out.as_bytes()[start..];
-    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
+    let mut digest = base_digest.clone();
     let length = u64::try_from(bytes.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
     digest.raw(&length.to_le_bytes());
     digest.raw(bytes);
@@ -79,12 +93,16 @@ pub(crate) fn write_seal_chunks(
         "operation evidence seals",
         chunks.iter().map(|chunk| chunk.len()).sum(),
     )?;
+    let base_digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
     // Fingerprints bind individual rows. Packing binds the concatenation,
     // so chunk boundaries must disappear before the dictionary sees them.
     let chunks = terminal_semantics::ordered_work::map_batches(chunks, |chunk| {
-        let mut rows = Writer::default();
+        let estimated = chunk.iter().fold(0usize, |total, seal| {
+            total.saturating_add(estimate_seal_bytes(seal))
+        });
+        let mut rows = Writer::with_capacity(estimated);
         for seal in chunk {
-            encode_and_verify_seal(&mut rows, seal)?;
+            encode_and_verify_seal(&mut rows, &base_digest, seal)?;
         }
         Ok::<_, CodecError>(rows.finish())
     });
@@ -124,7 +142,7 @@ pub(crate) fn read_seals(
     bytes: &[u8],
     mut accept: impl FnMut(ObligationEvidenceSeal) -> Result<(), CodecError>,
 ) -> Result<crate::TerminalPsiIdentity, CodecError> {
-    let reader = &mut Reader::new(bytes);
+    let mut reader = Reader::new_untracked(bytes);
     if reader.take(OPERATION_EVIDENCE_MAGIC.len())? != OPERATION_EVIDENCE_MAGIC {
         return Err(CodecError::InvalidMagic);
     }
@@ -141,37 +159,111 @@ pub(crate) fn read_seals(
     };
     let count = reader.count()? as usize;
     let mut account = crate::LoadAccount::open(Default::default(), bytes.len())?;
-    let rows = crate::packed::read(reader, &mut account)?;
+    let rows = crate::packed::read(&mut reader, &mut account)?;
     if reader.remaining() != 0 {
         return Err(CodecError::TrailingBytes(reader.remaining()));
     }
-    let reader = &mut Reader::new(&rows);
+    let mut reader = Reader::new_untracked(&rows);
     // Each row has two u64 identities and a 32-byte fingerprint, before
     // any goal, hypotheses or proof evidence bytes. Bound allocation by
     // that minimum, just as the shared term-table decoder does.
     if count > reader.remaining() / (8 + 8 + 32) {
         return Err(CodecError::UnexpectedEnd);
     }
-    let mut canonical = Writer::default();
+    let mut prop_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
+    let mut scalar_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
+    let mut integer_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
+    let mut proof_scratch = psi_callable_encoding::proof_evidence::ProofNodeScratch::new();
+    let mut assumption_spans = Vec::new();
+    let mut axiom_spans = Vec::new();
+    let base_digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
     for _ in 0..count {
-        let start = rows.len() - reader.remaining();
-        let seal = ObligationEvidenceSeal {
-            machine: reader.id("operation evidence machine")?,
-            obligation: reader.id("operation evidence obligation")?,
-            goal: decode_proposition(reader)?,
-            assumptions: read_operation_evidence_hypotheses(reader)?,
-            axioms: read_operation_evidence_hypotheses(reader)?,
-            proof_evidence: ProofEvidence::read(reader)?,
-            fingerprint: reader.array()?,
+        let parts_start = reader.offset();
+        let (machine, obligation) = if let Some(chunk) = reader.peek_chunk::<16>()
+            && let Some(machine) = MachineId::new(u64::from_le_bytes([
+                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+            ]))
+            && let Some(obligation) = semantic_vocabulary::ObligationId::new(u64::from_le_bytes([
+                chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14],
+                chunk[15],
+            ])) {
+            reader.skip(16);
+            (machine, obligation)
+        } else {
+            (
+                reader.id("operation evidence machine")?,
+                reader.id("operation evidence obligation")?,
+            )
         };
-        // The page spelling has already been checked. Verify the logical
-        // row and its fingerprint without packing the entire table again.
-        canonical.clear();
-        encode_and_verify_seal(&mut canonical, &seal)?;
-        if canonical.as_bytes() != &rows[start..rows.len() - reader.remaining()] {
-            return Err(CodecError::NonCanonicalEncoding);
+        let goal_start = reader.offset();
+        let goal = psi_declaration_encoding::terms::proposition::decode_proposition_with_scratch(
+            &mut reader,
+            &mut prop_scratch,
+            &mut scalar_scratch,
+            &mut integer_scratch,
+        )?;
+        let goal_end = reader.offset();
+        assumption_spans.clear();
+        axiom_spans.clear();
+        let (assumptions, axioms) = if reader.consume_zeros::<8>() {
+            (Vec::new(), Vec::new())
+        } else {
+            (
+                read_operation_evidence_hypotheses(
+                    &mut reader,
+                    &mut prop_scratch,
+                    &mut scalar_scratch,
+                    &mut integer_scratch,
+                    &mut assumption_spans,
+                )?,
+                read_operation_evidence_hypotheses(
+                    &mut reader,
+                    &mut prop_scratch,
+                    &mut scalar_scratch,
+                    &mut integer_scratch,
+                    &mut axiom_spans,
+                )?,
+            )
+        };
+        let seal_slices = psi_callable_encoding::proof_evidence::SealPropositionSlices {
+            bytes: &rows,
+            goal_span: (goal_start, goal_end),
+            goal: &goal,
+            assumption_spans: &assumption_spans,
+            assumptions: &assumptions,
+            axiom_spans: &axiom_spans,
+            axioms: &axioms,
+        };
+        let proof_evidence = ProofEvidence::read_in_with_seal_slices(
+            &mut reader,
+            &mut proof_scratch,
+            &mut prop_scratch,
+            &mut scalar_scratch,
+            &mut integer_scratch,
+            Some(&seal_slices),
+        )?;
+        let parts_end = reader.offset();
+        let fingerprint = reader.array()?;
+        let raw_parts = &rows[parts_start..parts_end];
+        let mut digest = base_digest.clone();
+        let length =
+            u64::try_from(raw_parts.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
+        digest.raw(&length.to_le_bytes());
+        digest.raw(raw_parts);
+        if digest.finish() != fingerprint {
+            return Err(CodecError::MalformedMathematicalProofEvidence(
+                "operation evidence seal fingerprint mismatch",
+            ));
         }
-        accept(seal)?;
+        accept(ObligationEvidenceSeal {
+            machine,
+            obligation,
+            goal,
+            assumptions,
+            axioms,
+            proof_evidence,
+            fingerprint,
+        })?;
     }
     if reader.remaining() != 0 {
         return Err(CodecError::TrailingBytes(reader.remaining()));
@@ -179,12 +271,39 @@ pub(crate) fn read_seals(
     Ok(module)
 }
 
+#[inline]
 fn read_operation_evidence_hypotheses(
     reader: &mut Reader<'_>,
+    prop_scratch: &mut psi_declaration_encoding::terms::table::TermTableScratch<Proposition>,
+    scalar_scratch: &mut psi_declaration_encoding::terms::table::TermTableScratch<
+        semantic_vocabulary::ScalarTerm,
+    >,
+    integer_scratch: &mut psi_declaration_encoding::terms::table::TermTableScratch<
+        semantic_vocabulary::IntegerMathTerm,
+    >,
+    spans: &mut Vec<(usize, usize)>,
 ) -> Result<Vec<Proposition>, CodecError> {
     // A proposition has at least its u32 term count and one row tag.
     let count = bounded_count(reader, 5)?;
-    (0..count).map(|_| decode_proposition(reader)).collect()
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut propositions = Vec::with_capacity(count);
+    spans.reserve(count);
+    for _ in 0..count {
+        let start = reader.offset();
+        let proposition =
+            psi_declaration_encoding::terms::proposition::decode_proposition_with_scratch(
+                reader,
+                prop_scratch,
+                scalar_scratch,
+                integer_scratch,
+            )?;
+        let end = reader.offset();
+        spans.push((start, end));
+        propositions.push(proposition);
+    }
+    Ok(propositions)
 }
 
 /// Why in-memory evidence cannot be attached to the requested module or scope.

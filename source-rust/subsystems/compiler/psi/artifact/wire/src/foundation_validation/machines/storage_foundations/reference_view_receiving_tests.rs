@@ -127,22 +127,23 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
         })),
         kind,
     };
+    let check_native = |module: &TerminalModule, body: &TerminalMachine, op: &Operation| {
+        let analyses = terminal_semantics::ModuleAnalyses::new(module).unwrap();
+        let scalar_index = terminal_semantics::MachineScalarIndex::new(body);
+        validate_native_borrow(&analyses, body, op, &scalar_index)
+    };
     let affine = StructuralMultiplicity::Affine;
     let at = OperationKind::BorrowAt {
         address,
         element_count: None,
     };
     for result in [ty(2), ty(3)] {
-        validate_native_borrow(&module, &machine, &operation(at.clone(), result, affine)).unwrap();
+        check_native(&module, &machine, &operation(at.clone(), result, affine)).unwrap();
     }
-    assert!(
-        validate_native_borrow(&module, &machine, &operation(at.clone(), ty(1), affine)).is_err()
-    );
-    assert!(
-        validate_native_borrow(&module, &machine, &operation(at.clone(), ty(6), affine)).is_err()
-    );
+    assert!(check_native(&module, &machine, &operation(at.clone(), ty(1), affine)).is_err());
+    assert!(check_native(&module, &machine, &operation(at.clone(), ty(6), affine)).is_err());
     machine.parameters[0].scalar_type = byte;
-    assert!(validate_native_borrow(&module, &machine, &operation(at, ty(3), affine)).is_err());
+    assert!(check_native(&module, &machine, &operation(at, ty(3), affine)).is_err());
 
     let element_count = ValueId::new(2).unwrap();
     let unsigned_count = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
@@ -157,22 +158,20 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
         element_count: Some(element_count),
     };
     for result in [ty(5), ty(6), ty(10), ty(11)] {
-        validate_native_borrow(&module, &machine, &operation(slice.clone(), result, affine))
-            .unwrap();
+        check_native(&module, &machine, &operation(slice.clone(), result, affine)).unwrap();
     }
     for result in [ty(3), ty(7), ty(13), ty(14)] {
         assert!(
-            validate_native_borrow(&module, &machine, &operation(slice.clone(), result, affine))
-                .is_err()
+            check_native(&module, &machine, &operation(slice.clone(), result, affine)).is_err()
         );
     }
     machine.parameters[1].scalar_type = byte;
-    assert!(validate_native_borrow(&module, &machine, &operation(slice, ty(10), affine)).is_err());
+    assert!(check_native(&module, &machine, &operation(slice, ty(10), affine)).is_err());
 
     let upgrade = OperationKind::UpgradeMutability {
         source: StructuralArgument::whole(argument, SharedBorrow),
     };
-    validate_native_borrow(
+    check_native(
         &module,
         &machine,
         &operation(upgrade.clone(), ty(3), affine),
@@ -184,7 +183,7 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
         (ty(3), StructuralMultiplicity::Unrestricted),
     ] {
         assert!(
-            validate_native_borrow(
+            check_native(
                 &module,
                 &machine,
                 &operation(upgrade.clone(), result, multiplicity)
@@ -193,7 +192,7 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
         );
     }
     machine.structural_parameters[0].structural_type = ty(3);
-    assert!(validate_native_borrow(&module, &machine, &operation(upgrade, ty(3), affine)).is_err());
+    assert!(check_native(&module, &machine, &operation(upgrade, ty(3), affine)).is_err());
 
     let upgrade = || OperationKind::UpgradeMutability {
         source: StructuralArgument::whole(argument, SharedBorrow),
@@ -215,17 +214,14 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
     ] {
         machine.structural_parameters[0].structural_type = ty(input);
         assert_eq!(
-            validate_native_borrow(&module, &machine, &operation(upgrade(), ty(output), affine))
-                .is_ok(),
+            check_native(&module, &machine, &operation(upgrade(), ty(output), affine)).is_ok(),
             accepted,
             "upgrade {input} to {output}",
         );
     }
     machine.structural_parameters[0].structural_type = ty(13);
     machine.structural_parameters[0].access = MutableBorrow;
-    assert!(
-        validate_native_borrow(&module, &machine, &operation(upgrade(), ty(6), affine)).is_err()
-    );
+    assert!(check_native(&module, &machine, &operation(upgrade(), ty(6), affine)).is_err());
 }
 
 #[test]
@@ -350,8 +346,13 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
             }),
         },
     };
+    let check_ref = |module: &TerminalModule, body: &TerminalMachine, op: &Operation| {
+        let analyses = terminal_semantics::ModuleAnalyses::new(module).unwrap();
+        let scalar_index = terminal_semantics::MachineScalarIndex::new(body);
+        validate_establish_reference(&analyses, body, op, &scalar_index, false)
+    };
     assert_eq!(
-        validate_establish_reference(&module, &machine, &formation),
+        check_ref(&module, &machine, &formation),
         Err(CodecError::MalformedStructuralFoundation(
             "reference establishment has incompatible source storage geometry"
         ))
@@ -440,7 +441,9 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         source.place = descriptor;
         source.path = vec![StructuralPathSegment::Referent];
         body.blocks[0].operations.push(child.clone());
-        validate_establish_reference(module, &body, &child)
+        let analyses = terminal_semantics::ModuleAnalyses::new(module).unwrap();
+        let scalar_index = terminal_semantics::MachineScalarIndex::new(&body);
+        validate_establish_reference(&analyses, &body, &child, &scalar_index, false)
     };
     let whole = |bits| ReferenceStorageView {
         byte_offset: offset,
@@ -470,10 +473,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         byte_size: 8,
         byte_alignment: 8,
     });
-    assert_eq!(
-        validate_establish_reference(&module, &machine, &formation),
-        Ok(())
-    );
+    assert_eq!(check_ref(&module, &machine, &formation), Ok(()));
 
     let shifted = ReferenceStorageView {
         byte_offset: ValueId::new(2).unwrap(),
@@ -503,10 +503,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         unreachable!()
     };
     result.multiplicity = StructuralMultiplicity::Unrestricted;
-    assert_eq!(
-        validate_establish_reference(&module, &machine, &formation),
-        Ok(())
-    );
+    assert_eq!(check_ref(&module, &machine, &formation), Ok(()));
     let StructuralTypeShape::Reference { access, .. } = &mut module.types.structural_types[4].shape
     else {
         unreachable!()
@@ -518,7 +515,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
     source.access = StructuralAccess::MutableBorrow;
     machine.structural_parameters[0].access = StructuralAccess::MutableBorrow;
     assert_eq!(
-        validate_establish_reference(&module, &machine, &formation),
+        check_ref(&module, &machine, &formation),
         Err(CodecError::MalformedStructuralFoundation(
             "reference establishment has inconsistent carrier ownership or access"
         ))
@@ -538,7 +535,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
     };
     result.multiplicity = StructuralMultiplicity::Linear;
     assert_eq!(
-        validate_establish_reference(&module, &machine, &formation),
+        check_ref(&module, &machine, &formation),
         Err(CodecError::MalformedStructuralFoundation(
             "reference establishment has inconsistent carrier ownership or access"
         ))
@@ -557,7 +554,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
     };
     source.path = vec![StructuralPathSegment::Referent];
     assert_eq!(
-        validate_establish_reference(&module, &machine, &formation),
+        check_ref(&module, &machine, &formation),
         Err(CodecError::MalformedStructuralFoundation(
             "reference view crossing requires its captured physical storage correspondence"
         ))

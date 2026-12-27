@@ -886,6 +886,12 @@ fn descriptor_location_with<'a, L: crate::StructuralDeclarations<'a>>(
     path: &[StructuralPathSegment],
     final_field: Option<StructuralFieldId>,
 ) -> Option<DescriptorLocation> {
+    if path.is_empty() && final_field.is_none() {
+        return Some(DescriptorLocation {
+            root,
+            path: Vec::new(),
+        });
+    }
     let mut result = DescriptorLocation {
         root,
         path: Vec::with_capacity(path.len() + usize::from(final_field.is_some())),

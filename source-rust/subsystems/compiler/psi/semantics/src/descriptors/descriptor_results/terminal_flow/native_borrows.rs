@@ -198,6 +198,8 @@ pub(crate) fn residence_rules(
     machine: &TerminalMachine,
 ) -> Option<crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules> {
     let mut rules = crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules::default();
+    let address_index = std::cell::OnceCell::new();
+    let mut return_sources = crate::storage::native_borrows::ReturnSources::default();
     for block in &machine.blocks {
         for (ordinal, operation) in block.operations.iter().enumerate() {
             let position = (block.id, u32::try_from(ordinal).ok()?);
@@ -224,9 +226,18 @@ pub(crate) fn residence_rules(
                 OperationKind::BorrowAt { address, .. } => {
                     let destination =
                         DescriptorLocation::whole(operation.result.structural()?.place);
-                    for (at, source) in
-                        crate::storage::native_borrows::address_origin(module, machine, *address)
-                            .observed_sources()
+                    let machine_index = address_index.get_or_init(|| {
+                        crate::storage::native_borrows::MachineAddressIndex::new(machine)
+                    });
+                    for (at, source) in crate::storage::native_borrows::address_origin_indexed(
+                        module,
+                        types,
+                        None,
+                        machine_index,
+                        &mut return_sources,
+                        *address,
+                    )
+                    .observed_sources()
                     {
                         if let Some(source) = capture(source, at)? {
                             rules

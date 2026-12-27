@@ -12,6 +12,10 @@ pub(crate) enum FastBorrowedValue {
         TerminalStructuralValue,
         crate::storage::element_views::ElementView,
     ),
+    PrimitiveLoan(
+        TerminalStructuralValue,
+        crate::storage::primitive_storage::PrimitiveLoan,
+    ),
 }
 
 impl FastBorrowedValue {
@@ -19,7 +23,9 @@ impl FastBorrowedValue {
     pub(super) fn cell_count(&self) -> usize {
         match self {
             Self::Plain(_) => 1,
-            Self::SharedByteSequence(_, _) | Self::SharedElementView(_, _) => 2,
+            Self::SharedByteSequence(_, _)
+            | Self::SharedElementView(_, _)
+            | Self::PrimitiveLoan(_, _) => 2,
         }
     }
 }
@@ -94,6 +100,57 @@ impl TerminalExecution<'_> {
                 }
                 Some(FastBorrowedValue::Plain(value.clone()))
             }
+            BorrowedParamKind::PrimitiveLoan { access } => {
+                if !value.qualifications.is_empty()
+                    || self.element_view_values.contains_key(&place)
+                    || self.byte_sequence_values.contains_key(&place)
+                {
+                    return None;
+                }
+                if let Some(loan) = self.primitive_loan_values.get(&place) {
+                    if *value != loan.referent
+                        || (access != StructuralAccess::SharedBorrow
+                            && loan.access == StructuralAccess::SharedBorrow)
+                        || (access == StructuralAccess::SharedBorrow
+                            && loan.access == StructuralAccess::WriteOnlyBorrow)
+                        || (access == StructuralAccess::MutableBorrow
+                            && loan.access == StructuralAccess::WriteOnlyBorrow)
+                    {
+                        return None;
+                    }
+                    let mut rebound = loan.clone();
+                    rebound.access = access;
+                    return Some(FastBorrowedValue::PrimitiveLoan(value.clone(), rebound));
+                }
+                if !value.path.is_empty()
+                    || !self.reference_referents.is_empty()
+                    || !self.original_storage_roots.is_empty()
+                {
+                    return None;
+                }
+                let root = StructuralRuntimePlace::from(value);
+                if !matches!(
+                    self.structural_primitive_storage.get(&root),
+                    Some(crate::storage::scalar_storage::ScalarCell::Local(_))
+                ) {
+                    return None;
+                }
+                let StructuralTypeShape::PrimitiveScalar(scalar_type) =
+                    self.structural_types().get(&expected_type)?.shape
+                else {
+                    return None;
+                };
+                let loan = crate::storage::primitive_storage::PrimitiveLoan {
+                    storage: crate::storage::primitive_storage::PrimitiveStorage::canonical(
+                        crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(root),
+                    ),
+                    scalar_type,
+                    shared_view: access == StructuralAccess::SharedBorrow,
+                    access,
+                    referent: value.clone(),
+                };
+                Some(FastBorrowedValue::PrimitiveLoan(value.clone(), loan))
+            }
             BorrowedParamKind::SharedByteSequence | BorrowedParamKind::OwnedByteSequence { .. } => {
                 if self.element_view_values.contains_key(&place) {
                     return None;
@@ -165,6 +222,12 @@ impl TerminalExecution<'_> {
                     .insert_funded(param_place, value, budget)?;
                 self.element_view_values
                     .insert_funded(param_place, view, budget)?;
+            }
+            FastBorrowedValue::PrimitiveLoan(value, loan) => {
+                self.structural_values
+                    .insert_funded(param_place, value, budget)?;
+                self.primitive_loan_values
+                    .insert_funded(param_place, loan, budget)?;
             }
         }
         Ok(())
@@ -389,6 +452,7 @@ impl TerminalExecution<'_> {
                     }
                     BorrowedParamKind::Plain
                     | BorrowedParamKind::MutablePlain
+                    | BorrowedParamKind::PrimitiveLoan { .. }
                     | BorrowedParamKind::SharedByteSequence
                     | BorrowedParamKind::SharedElementView
                     | BorrowedParamKind::OwnedPlain { .. } => {}

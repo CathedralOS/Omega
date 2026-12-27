@@ -963,7 +963,7 @@ pub fn scalar_array_leaf_shape<'types>(
     })
 }
 
-pub(crate) fn scalar_array_leaf_shape_indexed(
+pub fn scalar_array_leaf_shape_indexed(
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root: StructuralTypeId,
 ) -> Option<(ScalarType, u64)> {
@@ -975,6 +975,13 @@ pub(crate) fn scalar_array_leaf_shape_indexed(
             (scalar, count)
         },
     )
+}
+
+pub fn scalar_array_leaf_declaration_indexed<'types>(
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'types>,
+    root: StructuralTypeId,
+) -> Option<(&'types StructuralTypeDeclaration, u64)> {
+    scalar_array_leaf_declaration_with(types, types.types().len(), root)
 }
 
 pub fn scalar_array_leaf_declaration<'types>(

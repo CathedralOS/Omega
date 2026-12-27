@@ -321,20 +321,25 @@ impl<'artifact> TerminalProgram<'artifact> {
         self.program
             .validate_layout_selection(Some(&installation))?;
         self.program.resolve_entry(Some(&installation))?;
+        let mut pending =
+            Vec::with_capacity(request.host_imports.len() + request.external_completions.len());
         for &boundary in request.host_imports {
-            self.select_external_supply(
-                &mut installation,
-                boundary,
-                AdmittedBoundarySupply::HostImport,
-            )?;
+            self.validate_external_supply(boundary, AdmittedBoundarySupply::HostImport)?;
+            pending.push((boundary, AdmittedBoundarySupply::HostImport));
         }
         for &boundary in request.external_completions {
-            self.select_external_supply(
-                &mut installation,
-                boundary,
-                AdmittedBoundarySupply::ExternalCompletion,
-            )?;
+            self.validate_external_supply(boundary, AdmittedBoundarySupply::ExternalCompletion)?;
+            pending.push((boundary, AdmittedBoundarySupply::ExternalCompletion));
         }
+        installation
+            .supplies
+            .extend_unique_batch(pending)
+            .map_err(
+                |boundary| TerminalInterpretError::RuntimeSupplySelectionRejected {
+                    boundary,
+                    reason: "external supply duplicates or competes with a selected supply",
+                },
+            )?;
         Ok(installation)
     }
 
@@ -371,9 +376,8 @@ impl<'artifact> TerminalProgram<'artifact> {
         Ok(installation)
     }
 
-    fn select_external_supply(
+    fn validate_external_supply(
         &self,
-        installation: &mut TerminalRuntimeSupplies,
         boundary: BoundaryMachineId,
         supply: AdmittedBoundarySupply,
     ) -> Result<(), TerminalInterpretError> {
@@ -417,10 +421,21 @@ impl<'artifact> TerminalProgram<'artifact> {
                 "external completion requires separate domain admission",
             ));
         }
+        Ok(())
+    }
+
+    fn select_external_supply(
+        &self,
+        installation: &mut TerminalRuntimeSupplies,
+        boundary: BoundaryMachineId,
+        supply: AdmittedBoundarySupply,
+    ) -> Result<(), TerminalInterpretError> {
+        self.validate_external_supply(boundary, supply)?;
         if installation.supplies.contains_key(&boundary) {
-            return Err(rejected(
-                "external supply duplicates or competes with a selected supply",
-            ));
+            return Err(TerminalInterpretError::RuntimeSupplySelectionRejected {
+                boundary,
+                reason: "external supply duplicates or competes with a selected supply",
+            });
         }
         installation.supplies.insert(boundary, supply);
         Ok(())

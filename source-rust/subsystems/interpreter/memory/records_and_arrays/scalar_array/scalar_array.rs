@@ -602,7 +602,10 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let contents = elements.iter().map(|element| {
-            let value = self.scalar_value(*element)?;
+            let value = match crate::storage::scalar_slots::ScalarSlots::dense_index(*element) {
+                Some(slot) => self.values.get_dense(slot).cloned().ok_or(malformed())?,
+                None => self.scalar_value(*element)?,
+            };
             if value.scalar_type() != scalar_type {
                 return Err(malformed());
             }

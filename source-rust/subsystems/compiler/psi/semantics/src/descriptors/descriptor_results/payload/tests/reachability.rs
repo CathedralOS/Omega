@@ -82,6 +82,7 @@ fn long_payload_paths_resolve_entry_and_every_feasible_predecessor() {
         param_roots: Vec::new(),
         derivation_nodes: Vec::new(),
         entry_reachable: std::sync::OnceLock::new(),
+        rpo_order: std::sync::OnceLock::new(),
         positions,
     };
     let check = |graph: &Graph, reachable: bool| {

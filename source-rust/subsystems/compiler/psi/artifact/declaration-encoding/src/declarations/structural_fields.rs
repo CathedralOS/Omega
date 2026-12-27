@@ -100,14 +100,40 @@ pub fn encode_canonical_structural_path(
     Ok(())
 }
 
+#[inline]
 pub fn decode_canonical_structural_field(
     reader: &mut Reader<'_>,
 ) -> Result<(PlaceId, Vec<CanonicalStructuralPathSegment>), CodecError> {
+    if let Some(chunk) = reader.peek_chunk::<12>() {
+        let raw_root = u64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        if let Some(root) = PlaceId::new(raw_root) {
+            let path_len = u32::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11]]);
+            if path_len == 0 {
+                reader.skip(12);
+                return Ok((root, Vec::new()));
+            }
+            if path_len == 1
+                && let Some(full) = reader.peek_chunk::<21>()
+                && full[12] == 1
+            {
+                let raw_field = u64::from_le_bytes([
+                    full[13], full[14], full[15], full[16], full[17], full[18], full[19], full[20],
+                ]);
+                if let Some(field) = semantic_vocabulary::StructuralFieldId::new(raw_field) {
+                    reader.skip(21);
+                    return Ok((root, vec![CanonicalStructuralPathSegment::Field(field)]));
+                }
+            }
+        }
+    }
     let root = reader.id("PlaceId")?;
     let path = decode_canonical_structural_path(reader, "CanonicalStructuralPathSegment")?;
     Ok((root, path))
 }
 
+#[inline]
 pub(crate) fn decode_canonical_structural_path(
     reader: &mut Reader<'_>,
     tag_name: &'static str,

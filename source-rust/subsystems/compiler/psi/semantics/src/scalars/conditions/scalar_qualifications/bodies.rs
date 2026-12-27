@@ -181,6 +181,17 @@ pub(super) fn validate_bodies_into(
     bodies: &[MachineId],
     kept: &mut Option<crate::membership_facts::MembershipFacts>,
 ) -> Result<(), ScalarQualificationError> {
+    let types =
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
+    validate_bodies_into_indexed(module, &types, bodies, kept)
+}
+
+pub(super) fn validate_bodies_into_indexed(
+    module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    bodies: &[MachineId],
+    kept: &mut Option<crate::membership_facts::MembershipFacts>,
+) -> Result<(), ScalarQualificationError> {
     let catalog = &module.types.scalar_qualifications;
     if catalog
         .domains
@@ -227,9 +238,7 @@ pub(super) fn validate_bodies_into(
             return malformed("scalar qualification catalog repeats an equivalent set");
         }
     }
-    let types =
-        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
-    validate_transfers(module, &types)?;
+    validate_transfers(module, types)?;
     for domain in &catalog.domains {
         if !domain.required_memberships_are_well_formed(&catalog.domains) {
             return malformed("scalar domain has ambiguous, cyclic or wrong-carrier prerequisites");

@@ -272,7 +272,6 @@ impl<T> MachineTable<T> {
         Some(self.rows.remove(index).1)
     }
 
-    #[cfg(test)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&MachineId, &T)> {
         self.rows.iter().map(|(id, value)| (id, value))
     }
@@ -335,6 +334,9 @@ pub(crate) struct DescriptorDataflow<'a> {
     validated_graphs: std::sync::Mutex<Vec<Option<Option<Arc<super::case_flow::ValidatedGraph>>>>>,
     /// Completed summaries this module's other analyses may already hold.
     pub(crate) shared: Option<&'a super::module_summaries::ModuleSummaries<'a>>,
+    /// Cached zero-write and shared-hit write frames keyed by `MachineId`,
+    /// avoiding building full `Summary` records for pure or cached bodies.
+    pub(crate) local_write_frames: MachineTable<(Arc<Option<Vec<StorageWriteTarget>>>, bool)>,
     /// While sharing, flat frame stack holding the summaries each in-progress
     /// state analysis has asked for so far (zero per-frame heap allocations).
     requested_frame_starts: Vec<usize>,
@@ -526,6 +528,7 @@ impl<'a> DescriptorDataflow<'a> {
             permission_states: None,
             validated_graphs: std::sync::Mutex::new(Vec::new()),
             shared: None,
+            local_write_frames: MachineTable::new(),
             requested_frame_starts: Vec::new(),
             requested_machines: Vec::new(),
         }
@@ -557,9 +560,26 @@ impl<'a> DescriptorDataflow<'a> {
             permission_states: None,
             validated_graphs: std::sync::Mutex::new(Vec::new()),
             shared: None,
+            local_write_frames: MachineTable::new(),
             requested_frame_starts: Vec::new(),
             requested_machines: Vec::new(),
         }
+    }
+
+    #[inline]
+    pub(crate) fn cached_write_frame(
+        &self,
+        identity: MachineId,
+    ) -> Option<&Arc<Option<Vec<StorageWriteTarget>>>> {
+        self.local_write_frames
+            .get(&identity)
+            .map(|(frame, _)| frame)
+            .or_else(|| {
+                self.summaries
+                    .get(&identity)
+                    .and_then(Option::as_ref)
+                    .and_then(|summary| summary.storage_frame.writes.as_ref())
+            })
     }
 
     /// The row for this machine, or `None` when no row or more than one row

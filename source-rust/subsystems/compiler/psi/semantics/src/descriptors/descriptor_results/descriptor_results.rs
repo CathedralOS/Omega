@@ -68,6 +68,8 @@ pub(crate) mod value_identity;
 pub use value_identity::{ValueIdentityAnalysis, ValueIdentitySeed};
 #[path = "payload/scalar_contracts.rs"]
 pub(crate) mod scalar_contracts;
+#[cfg(test)]
+pub(crate) use contents::descriptor_storage_use_source;
 pub(crate) use contents::payload_memberships;
 pub use contents::{
     DescriptorContentsOperand, DescriptorContentsQuery, DescriptorContentsStep,
@@ -77,11 +79,8 @@ pub use contents::{
     descriptor_contents_query_with_indexed, descriptor_contents_transfers,
     descriptor_contents_transfers_indexed, descriptor_leaf_store, descriptor_leaf_store_indexed,
     descriptor_scalar_arguments, element_payload_memberships, entry_selector,
-    terminal_payload_contract,
+    terminal_payload_contract, terminal_payload_contract_canonical,
 };
-
-#[cfg(test)]
-pub(crate) use contents::descriptor_storage_use_source;
 pub(crate) use contents::{
     contents_membership_path, descriptor_storage_use_source_indexed, inline_selected_index,
 };
@@ -110,7 +109,12 @@ pub use scalar_contracts::{
     case_payload_scalar_types, case_payload_scalar_types_indexed,
     instantiate_payload_scalar_guarantees,
 };
-pub use transfer_sources::validate_transfer_source_memberships;
+pub use transfer_sources::{
+    is_same_owned_static_move, transfer_needs_payload_history,
+    validate_transfer_source_memberships, validate_transfer_source_memberships_in,
+    validate_transfer_source_memberships_in_history,
+    validate_transfer_source_memberships_in_history_deferred,
+};
 pub(crate) mod owned_shape;
 pub(crate) use owned_shape::{
     owned_shared_byte_descriptor_shape, plain_owned_shape, plain_owned_shape_indexed,
@@ -1422,6 +1426,29 @@ impl DescriptorMachine {
         self.normal_exits.shrink_to_fit();
     }
 
+    /// Zero-allocation membership test over `self.storage_derivations`.
+    #[inline]
+    pub(crate) fn has_storage_derivation(
+        &self,
+        position: DescriptorPosition,
+        actual: &DescriptorLocation,
+        destination: &DescriptorLocation,
+    ) -> bool {
+        if self.storage_derivations.is_empty() {
+            return false;
+        }
+        self.storage_derivations
+            .as_slice()
+            .binary_search_by(|entry| {
+                entry
+                    .0
+                    .cmp(&position)
+                    .then_with(|| entry.1.cmp(actual))
+                    .then_with(|| entry.2.cmp(destination))
+            })
+            .is_ok()
+    }
+
     /// Both Psi and native operations can present blocks out of value order.
     /// A repeated definition cannot establish the ordinal of a captured index.
     pub fn finish_index_literals(mut self) -> Option<Self> {
@@ -1786,6 +1813,26 @@ impl DescriptorMachine {
                 )
             },
         )?
+    }
+
+    pub(crate) fn resolve_location_indexed(
+        &self,
+        types: &descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        location: &DescriptorLocation,
+        completed: Option<(MachineId, DescriptorPosition)>,
+    ) -> Option<(Vec<StructuralPathSegment>, Option<StructuralTypeId>)> {
+        types.resolved_path(
+            *self.place_types.get(&location.root)?,
+            &location.path,
+            |prefix, ty, index| {
+                self.sequence_element(
+                    |id| types.find(id),
+                    location,
+                    completed,
+                    (prefix, ty, index),
+                )
+            },
+        )
     }
 
     pub(crate) fn location_path_indexed(

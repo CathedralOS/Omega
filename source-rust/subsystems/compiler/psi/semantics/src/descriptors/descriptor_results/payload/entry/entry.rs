@@ -20,9 +20,36 @@ use terminal_psi::{ProofNode, ProofRule, StructuralDomainDeclaration};
 
 pub(crate) mod order;
 
-pub(crate) fn close(
-    types: &[StructuralTypeDeclaration],
+fn canonicalize_entry_contract(contract: &mut PayloadMembershipContract) {
+    if contract.qualifications.len() > 1
+        && !contract
+            .qualifications
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+    {
+        if !contract.qualifications.is_sorted() {
+            contract.qualifications.sort_unstable();
+        }
+        contract.qualifications.dedup();
+    }
+    if contract.projected_qualifications.len() > 1
+        && !contract
+            .projected_qualifications
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+    {
+        if !contract.projected_qualifications.is_sorted() {
+            contract.projected_qualifications.sort_unstable();
+        }
+        contract.projected_qualifications.dedup();
+    }
+}
+
+pub(crate) fn close_with_domain_index(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     domains: &[StructuralDomainDeclaration],
+    domain_index: Option<&crate::module_analyses::StructuralDomainIndex<'_>>,
+    closable_domains: &[(semantic_vocabulary::StructuralTypeId, usize)],
     machine: &DescriptorMachine,
     root: PlaceId,
     contract: &mut PayloadMembershipContract,
@@ -30,35 +57,18 @@ pub(crate) fn close(
     let Some((context, requirements)) = &machine.payload_entry_predicates else {
         return;
     };
-    if !domains
-        .iter()
-        .any(|domain| domain.content_projection.is_none() && domain.establishment_routes.is_none())
-    {
-        if contract.qualifications.len() > 1
-            && !contract
-                .qualifications
-                .windows(2)
-                .all(|pair| pair[0] < pair[1])
-        {
-            if !contract.qualifications.is_sorted() {
-                contract.qualifications.sort_unstable();
-            }
-            contract.qualifications.dedup();
-        }
-        if contract.projected_qualifications.len() > 1
-            && !contract
-                .projected_qualifications
-                .windows(2)
-                .all(|pair| pair[0] < pair[1])
-        {
-            if !contract.projected_qualifications.is_sorted() {
-                contract.projected_qualifications.sort_unstable();
-            }
-            contract.projected_qualifications.dedup();
-        }
+    if closable_domains.is_empty() {
+        canonicalize_entry_contract(contract);
         return;
     }
-    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    let use_reach_table = domain_index
+        .filter(|dom_idx| std::ptr::eq(dom_idx.closable_by_carrier(), closable_domains));
+    if let Some(dom_idx) = use_reach_table
+        && !dom_idx.type_reaches_closable(type_index, contract.carrier)
+    {
+        canonicalize_entry_contract(contract);
+        return;
+    }
     let mut pending = vec![(contract.carrier, Vec::new(), Vec::new(), 0usize)];
     let mut remaining = 4096usize;
     while let Some((carrier, path, storage, depth)) = pending.pop() {
@@ -66,11 +76,12 @@ pub(crate) fn close(
             break;
         };
         remaining = next;
-        for domain in domains.iter().filter(|domain| {
-            domain.carrier == carrier
-                && domain.content_projection.is_none()
-                && domain.establishment_routes.is_none()
-        }) {
+        let start = closable_domains.partition_point(|&(candidate, _)| candidate < carrier);
+        for &(candidate, domain_slot) in &closable_domains[start..] {
+            if candidate != carrier {
+                break;
+            }
+            let domain = &domains[domain_slot];
             let supplied = if contract.qualifications.is_empty()
                 && contract.projected_qualifications.is_empty()
             {
@@ -83,9 +94,15 @@ pub(crate) fn close(
                 )
                 .0
             };
-            let Some(predicate) = super::payload_predicates::introduction_predicate(
-                types, domains, domain, &supplied,
-            ) else {
+            let Some(predicate) =
+                super::payload_predicates::introduction_predicate_with_domain_index(
+                    type_index,
+                    domains,
+                    domain_index,
+                    domain,
+                    &supplied,
+                )
+            else {
                 continue;
             };
             let Ok(goal) = crate::substitution::substitute_proposition_structural_places(
@@ -131,6 +148,11 @@ pub(crate) fn close(
                     break;
                 }
                 if let terminal_psi::StructuralFieldType::Structural(child) = field.field_type {
+                    if let Some(dom_idx) = use_reach_table
+                        && !dom_idx.type_reaches_closable(type_index, child)
+                    {
+                        continue;
+                    }
                     let mut child_path = path.clone();
                     child_path.push(Segment::Field(field.id));
                     let mut child_storage = storage.clone();
@@ -144,6 +166,8 @@ pub(crate) fn close(
             length: terminal_psi::ArrayExtent::Literal(length),
         } = declaration.shape
             && length <= 4096
+            && !use_reach_table
+                .is_some_and(|dom_idx| !dom_idx.type_reaches_closable(type_index, element))
         {
             for index in 0..length {
                 if pending.len() >= remaining {

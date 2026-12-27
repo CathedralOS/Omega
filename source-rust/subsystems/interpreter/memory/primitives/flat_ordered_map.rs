@@ -561,7 +561,17 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
             _ => false,
         };
         if disjoint_tail {
-            self.chunks.append(&mut other.chunks);
+            let mut incoming_chunks = other.chunks.drain(..);
+            if let Some(first_chunk) = incoming_chunks.next() {
+                if let Some(last_chunk) = self.chunks.last_mut()
+                    && last_chunk.len() + first_chunk.len() <= CHUNK_MAX
+                {
+                    last_chunk.extend(first_chunk);
+                } else {
+                    self.chunks.push(first_chunk);
+                }
+                self.chunks.extend(incoming_chunks);
+            }
             self.len += other.len;
             other.len = 0;
             return;

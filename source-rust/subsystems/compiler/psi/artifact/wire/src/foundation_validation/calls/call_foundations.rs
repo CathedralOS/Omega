@@ -4,11 +4,11 @@
 use super::super::super::wire::strictly_increasing;
 use super::super::{
     StructuralArgumentPresentation, callee_exact_payloadless_return, has_service,
-    has_structural_type, validate_claim_actions, validate_structural_arguments,
-    validate_structural_path, validate_structural_qualifications,
+    validate_claim_actions, validate_structural_arguments, validate_structural_path_in,
+    validate_structural_qualifications,
 };
 use crate::codec_error::{CodecError, malformed};
-use semantic_vocabulary::{IntegerValue, ScalarTerm, ScalarType, ValueId};
+use semantic_vocabulary::{ClaimId, IntegerValue, ScalarTerm, ScalarType, ValueId};
 use terminal_psi::{
     Block, BoundaryDeclarationRole, BoundaryMachineResult, ClaimTransfer, ModuleInvocationInputs,
     Operation, OperationKind, OperationResult, RegisterCarrier, StructuralAccess,
@@ -17,6 +17,7 @@ use terminal_psi::{
     TerminalMachine, TerminalMachineResult, TerminalModule, Terminator,
     call_structural_pair_pattern, find_boundary_machine, structural_type_has_borrowed_storage_by,
 };
+use terminal_semantics::StructuralDeclarations;
 
 // Avoid allocating a sort buffer for typical small argument/obligation lists (<= 16 entries).
 fn all_distinct_by<T, K: Copy + Ord>(items: &[T], key: impl Fn(&T) -> K) -> bool {
@@ -38,7 +39,7 @@ fn all_distinct_by<T, K: Copy + Ord>(items: &[T], key: impl Fn(&T) -> K) -> bool
 }
 
 fn validate_claim_paths<'path>(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     structural_parameters: &[StructuralParameterDeclaration],
     items: impl IntoIterator<Item = (u32, &'path [StructuralPathSegment])>,
     missing_reason: &'static str,
@@ -47,24 +48,27 @@ fn validate_claim_paths<'path>(
         let parameter = structural_parameters
             .get(argument_index as usize)
             .ok_or(CodecError::MalformedStructuralFoundation(missing_reason))?;
-        validate_structural_path(module, parameter.structural_type, path)?;
+        validate_structural_path_in(analyses, parameter.structural_type, path)?;
     }
     Ok(())
 }
 
 fn validate_call_tail(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     structural_arguments: &[StructuralArgument],
     structural_parameters: &[StructuralParameterDeclaration],
     claim_transfers: &[ClaimTransfer],
+    op_claims: &std::cell::OnceCell<Vec<ClaimId>>,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
     validate_structural_arguments(
-        module,
+        analyses,
         machine,
         structural_arguments,
         structural_parameters,
         StructuralArgumentPresentation::Ordinary,
+        canonical_ids,
     )?;
     validate_claim_actions(
         machine,
@@ -72,9 +76,10 @@ fn validate_call_tail(
         claim_transfers
             .iter()
             .map(|transfer| (transfer.claim, transfer.argument_index)),
+        op_claims,
     )?;
     validate_claim_paths(
-        module,
+        analyses,
         structural_parameters,
         claim_transfers
             .iter()
@@ -84,7 +89,7 @@ fn validate_call_tail(
 }
 
 fn validate_scalar_and_erased_arguments(
-    machine: &TerminalMachine,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
     arguments: &[ValueId],
     parameters: &[terminal_psi::ValueDeclaration],
     erased_arguments: &[ScalarTerm],
@@ -93,7 +98,7 @@ fn validate_scalar_and_erased_arguments(
     erased_reason: &'static str,
 ) -> Result<(), CodecError> {
     for (actual, formal) in arguments.iter().zip(parameters) {
-        if super::super::unique_scalar_decl(machine, *actual).map(|value| value.scalar_type)
+        if terminal_semantics::ValueTypes::value_type(scalar_index, *actual)
             != Some(formal.scalar_type)
         {
             return malformed(scalar_reason);
@@ -126,10 +131,14 @@ fn validate_aggregate_proofs(
 }
 
 pub(crate) fn validate_module_invocation_entry(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     invocation: ModuleInvocationInputs<'_>,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
+    op_claims: &std::cell::OnceCell<Vec<ClaimId>>,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
     let callee = module
         .invocation_machine_contract(invocation.callee, invocation.required_contract)
         .ok_or(CodecError::MalformedStructuralFoundation(
@@ -150,7 +159,7 @@ pub(crate) fn validate_module_invocation_entry(
         invocation.erased_proof_arguments,
     )?;
     validate_scalar_and_erased_arguments(
-        machine,
+        scalar_index,
         invocation.arguments,
         &callee.parameters,
         invocation.erased_arguments,
@@ -162,11 +171,13 @@ pub(crate) fn validate_module_invocation_entry(
         return malformed("module invocation repeats an entry obligation identity");
     }
     validate_call_tail(
-        module,
+        analyses,
         machine,
         invocation.structural_arguments,
         &callee.structural_parameters,
         invocation.claim_transfers,
+        op_claims,
+        canonical_ids,
     )
 }
 
@@ -359,11 +370,15 @@ pub(crate) fn validate_call_unit(
 }
 
 pub(crate) fn validate_call_machine(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     packages: &terminal_semantics::packages::CheckedPackageSites,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
+    op_claims: &std::cell::OnceCell<Vec<ClaimId>>,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
     let OperationKind::CallMachine {
         callee,
         contract,
@@ -381,7 +396,7 @@ pub(crate) fn validate_call_machine(
     let contract = module.execution.callables.contract(*contract).ok_or(
         CodecError::MalformedStructuralFoundation("machine call names an absent callable contract"),
     )?;
-    if super::super::unique_scalar_decl(machine, *callee).map(|value| value.scalar_type)
+    if terminal_semantics::ValueTypes::value_type(scalar_index, *callee)
         != Some(semantic_vocabulary::ScalarType::Callable(contract.id))
     {
         return malformed("machine call operand has no exact callable carrier declaration");
@@ -402,7 +417,7 @@ pub(crate) fn validate_call_machine(
         erased_proof_arguments,
     )?;
     validate_scalar_and_erased_arguments(
-        machine,
+        scalar_index,
         arguments,
         &contract.scalar_parameters,
         erased_arguments,
@@ -423,8 +438,8 @@ pub(crate) fn validate_call_machine(
         }
     }
     let bindings = if let Some(result) = operation.result.structural() {
-        validate_structural_call_result_declaration(module, machine, operation, result)?;
-        validate_result_claim_shape(module, result, std::iter::empty())?;
+        validate_structural_call_result_declaration(analyses, machine, operation, result)?;
+        validate_result_claim_shape(analyses, result, std::iter::empty())?;
         result.claims.as_slice()
     } else {
         &[]
@@ -452,11 +467,13 @@ pub(crate) fn validate_call_machine(
         }
     }
     validate_call_tail(
-        module,
+        analyses,
         machine,
         structural_arguments,
         &parameters,
         claim_transfers,
+        op_claims,
+        canonical_ids,
     )
 }
 
@@ -493,6 +510,7 @@ pub(crate) fn validate_call_structural(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    reference_memberships: &terminal_semantics::ReferenceResultMemberships<'_, '_>,
 ) -> Result<(), CodecError> {
     let module = analyses.module();
     let (call_structural_pair_pattern!(
@@ -589,7 +607,7 @@ pub(crate) fn validate_call_structural(
         .iter()
         .any(|row| !expected_result.projected_qualifications.contains(row))
     {
-        let preserved = terminal_semantics::ReferenceResultMemberships::new_in(analyses)
+        let preserved = reference_memberships
             .for_operation(machine, operation)
             .map_err(CodecError::MalformedStructuralFoundation)?;
         let unpreserved: Vec<_> = actual_result
@@ -615,16 +633,16 @@ pub(crate) fn validate_call_structural(
             });
         }
     }
-    validate_structural_call_result_declaration(module, machine, operation, actual_result)?;
+    validate_structural_call_result_declaration(analyses, machine, operation, actual_result)?;
     if requirement_obligations.len() != callee.contract.requires.len() && !is_exact_payloadless() {
         return malformed("structural call obligations disagree with its callee contract");
     }
-    validate_result_claim_shape(module, actual_result, return_structural_claims(callee))?;
+    validate_result_claim_shape(analyses, actual_result, return_structural_claims(callee))?;
     Ok(())
 }
 
 fn validate_structural_call_result_declaration(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     actual_result: &StructuralOperationResult,
@@ -632,11 +650,15 @@ fn validate_structural_call_result_declaration(
     if !super::super::is_op_result_place(machine, operation, actual_result) {
         return malformed("structural call result place disagrees with its producer");
     }
-    if !has_structural_type(module, actual_result.structural_type) {
+    if analyses
+        .types()
+        .find_declaration(actual_result.structural_type)
+        .is_none()
+    {
         return malformed("structural call result has an unknown structural type");
     }
     validate_structural_qualifications(
-        module,
+        analyses,
         actual_result.structural_type,
         &actual_result.qualifications,
         &actual_result.projected_qualifications,
@@ -644,15 +666,16 @@ fn validate_structural_call_result_declaration(
 }
 
 fn validate_result_claim_shape<'returns>(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     actual_result: &StructuralOperationResult,
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> Result<(), CodecError> {
+    let types = analyses.types();
     for binding in &actual_result.claims {
-        validate_structural_path(module, actual_result.structural_type, &binding.path)?;
+        validate_structural_path_in(analyses, actual_result.structural_type, &binding.path)?;
     }
-    terminal_semantics::validate_result_claim_catalog(
-        module.types.structural_types.iter(),
+    terminal_semantics::validate_result_claim_catalog_in(
+        analyses,
         actual_result.structural_type,
         &actual_result.claims,
         returns,
@@ -673,8 +696,8 @@ fn validate_result_claim_shape<'returns>(
             }
         })
     })?;
-    let declaration = module
-        .structural_type(actual_result.structural_type)
+    let declaration = types
+        .find_declaration(actual_result.structural_type)
         .ok_or(CodecError::MalformedStructuralFoundation(
             "structural call result type is absent",
         ))?;
@@ -696,11 +719,13 @@ fn validate_result_claim_shape<'returns>(
 }
 
 pub(crate) fn validate_external_completion(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     scalars: &terminal_semantics::MachineScalarIndex<'_>,
     block: &Block,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
     let Terminator::ExternalCompletion {
         boundary,
         kind,
@@ -755,19 +780,23 @@ pub(crate) fn validate_external_completion(
         }
     }
     validate_structural_arguments(
-        module,
+        analyses,
         scalars.machine(),
         structural_arguments,
         &declaration.structural_parameters,
         StructuralArgumentPresentation::Boundary,
+        canonical_ids,
     )
 }
 
 pub(crate) fn validate_boundary_call(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    op_claims: &std::cell::OnceCell<Vec<ClaimId>>,
+    canonical_ids: bool,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
     let OperationKind::BoundaryCall {
         boundary,
         arguments,
@@ -794,14 +823,14 @@ pub(crate) fn validate_boundary_call(
             actual.value_type() == *expected
         }
         (OperationResult::Structural(actual), BoundaryMachineResult::Structural(expected)) => {
-            validate_result_claim_shape(module, actual, std::iter::empty())?;
+            validate_result_claim_shape(analyses, actual, std::iter::empty())?;
             actual.structural_type == expected.structural_type
                 && actual.multiplicity == expected.multiplicity
                 && actual.qualifications == expected.qualifications
                 && actual.projected_qualifications == expected.projected_qualifications
         }
         (OperationResult::Structural(actual), _) => {
-            validate_result_claim_shape(module, actual, std::iter::empty())?;
+            validate_result_claim_shape(analyses, actual, std::iter::empty())?;
             false
         }
         _ => false,
@@ -840,11 +869,12 @@ pub(crate) fn validate_boundary_call(
         return malformed("boundary call has the wrong requirement obligation arity");
     }
     validate_structural_arguments(
-        module,
+        analyses,
         machine,
         structural_arguments,
         &boundary.structural_parameters,
         StructuralArgumentPresentation::Boundary,
+        canonical_ids,
     )?;
     validate_claim_actions(
         machine,
@@ -852,9 +882,10 @@ pub(crate) fn validate_boundary_call(
         completion_receipts
             .iter()
             .map(|settlement| (settlement.claim, settlement.argument_index)),
+        op_claims,
     )?;
     validate_claim_paths(
-        module,
+        analyses,
         &boundary.structural_parameters,
         completion_receipts
             .iter()
@@ -883,6 +914,7 @@ pub(crate) fn validate_register_access(
     module: &TerminalModule,
     machine: &TerminalMachine,
     operation: &Operation,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
 ) -> Result<(), CodecError> {
     let OperationKind::RegisterAccess { service, event } = &operation.kind else {
         return malformed("register validator received another operation");
@@ -904,13 +936,21 @@ pub(crate) fn validate_register_access(
         (Some(carrier), Some(result)) => matches_carrier(result.scalar_type, carrier),
         _ => false,
     };
+    let scalar_type = |value| {
+        terminal_semantics::ValueTypes::value_type(scalar_index, value).or_else(|| {
+            machine
+                .result
+                .scalar_ref()
+                .filter(|result| result.id == value)
+                .map(|result| result.scalar_type)
+        })
+    };
     if !result_matches
         || event
             .inputs()
             .zip(signature.input_carriers())
             .any(|(value, carrier)| {
-                !super::super::declared_scalar_type(machine, *value)
-                    .is_some_and(|scalar| matches_carrier(scalar, *carrier))
+                !scalar_type(*value).is_some_and(|scalar| matches_carrier(scalar, *carrier))
             })
     {
         return malformed("register access disagrees with its exact scalar signature");
@@ -934,9 +974,11 @@ pub(crate) fn validate_register_access(
 }
 
 pub(crate) fn validate_outcome_subjects(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let types = analyses.types();
     for row in &machine.contract.outcome_specific_ensures {
         let Some(evidence) = &row.evidence else {
             continue;
@@ -977,7 +1019,7 @@ pub(crate) fn validate_outcome_subjects(
                                 .iter()
                                 .all(|step| matches!(step, StructuralPathSegment::Field(_)))
                             && terminal_semantics::primitive_read_projection_type(
-                                module.types.structural_types.iter(),
+                                types,
                                 parameter.structural_type,
                                 path,
                             )

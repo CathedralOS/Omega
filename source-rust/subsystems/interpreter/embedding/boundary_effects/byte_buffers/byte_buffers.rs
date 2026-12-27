@@ -426,6 +426,17 @@ impl TerminalExecution<'_> {
         }
         let mut resolved = if !has_scalar_loan {
             self.prepare_boundary_arguments(parameters, arguments)?
+        } else if parameters.len() == 1 {
+            let mut resolved = self.prepare_boundary_arguments(&[], &[])?;
+            let value = resolved.storage_inputs.capture_scalar(
+                self,
+                &parameters[0],
+                &arguments[0],
+                0,
+                &mut resolved.local_identity_cursor,
+            )?;
+            resolved.values.push(value);
+            resolved
         } else {
             let mut ordinary_parameters = Vec::with_capacity(parameters.len());
             let mut ordinary_arguments = Vec::with_capacity(arguments.len());
