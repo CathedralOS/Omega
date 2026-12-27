@@ -2121,11 +2121,13 @@ pub(crate) fn finish_discharge<'m>(
         carried,
         verified,
         analyses,
-        retention,
-        PassOneDischargeReuse::None,
-        None,
-        activity,
-        monitor,
+        DischargeExecutionContext {
+            retention,
+            pass_one_reuse: PassOneDischargeReuse::None,
+            prelude_plan: None,
+            activity,
+            monitor,
+        },
     )
 }
 
@@ -2133,7 +2135,14 @@ pub(crate) fn empty_branch_warnings() -> branch_warnings::Deferred {
     branch_warnings::Deferred::default()
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct DischargeExecutionContext<'a, 'r> {
+    pub(crate) retention: DischargeRetention,
+    pub(crate) pass_one_reuse: PassOneDischargeReuse<'r>,
+    pub(crate) prelude_plan: Option<&'a crate::publication::prelude_reuse::PreludeClosurePlan>,
+    pub(crate) activity: &'a mut ProofSearchActivity,
+    pub(crate) monitor: &'a crate::reports::slow_check::SlowCheckMonitor,
+}
+
 pub(crate) fn finish_discharge_with_reuse<'m>(
     view: ElaborationView<'m>,
     checking: &mut terminal_check_tables::CheckTables,
@@ -2141,12 +2150,15 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
     carried: &[Carried<'_>],
     verified: Option<&'m VerifiedAffine>,
     analyses: &'m terminal_semantics::ModuleAnalyses<'_>,
-    retention: DischargeRetention,
-    mut pass_one_reuse: PassOneDischargeReuse<'_>,
-    prelude_plan: Option<&crate::publication::prelude_reuse::PreludeClosurePlan>,
-    activity: &mut ProofSearchActivity,
-    monitor: &crate::reports::slow_check::SlowCheckMonitor,
+    execution: DischargeExecutionContext<'_, '_>,
 ) -> Checked<Discharge> {
+    let DischargeExecutionContext {
+        retention,
+        mut pass_one_reuse,
+        prelude_plan,
+        activity,
+        monitor,
+    } = execution;
     let _phase = monitor.phase("finish_discharge");
     let PreparedDischarge {
         structures,

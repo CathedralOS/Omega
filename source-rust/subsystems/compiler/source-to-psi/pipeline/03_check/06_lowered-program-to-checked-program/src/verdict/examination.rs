@@ -294,19 +294,23 @@ pub(super) fn examine(
                     carried,
                     Some(&verified),
                     &analyses,
-                    retention,
-                    match &mut pass_one_reuse {
-                        crate::PassOneDischargeReuse::None => crate::PassOneDischargeReuse::None,
-                        crate::PassOneDischargeReuse::Capture(slot) => {
-                            crate::PassOneDischargeReuse::Capture(slot)
-                        }
-                        crate::PassOneDischargeReuse::Reuse(reuse) => {
-                            crate::PassOneDischargeReuse::Reuse(reuse)
-                        }
+                    crate::discharge::DischargeExecutionContext {
+                        retention,
+                        pass_one_reuse: match &mut pass_one_reuse {
+                            crate::PassOneDischargeReuse::None => {
+                                crate::PassOneDischargeReuse::None
+                            }
+                            crate::PassOneDischargeReuse::Capture(slot) => {
+                                crate::PassOneDischargeReuse::Capture(slot)
+                            }
+                            crate::PassOneDischargeReuse::Reuse(reuse) => {
+                                crate::PassOneDischargeReuse::Reuse(reuse)
+                            }
+                        },
+                        prelude_plan: prelude_plan.as_ref(),
+                        activity,
+                        monitor: monitor.handle(),
                     },
-                    prelude_plan.as_ref(),
-                    activity,
-                    monitor.handle(),
                 );
                 let pending_prelude = if affine_unestablished.is_empty()
                     && finished.is_ok()

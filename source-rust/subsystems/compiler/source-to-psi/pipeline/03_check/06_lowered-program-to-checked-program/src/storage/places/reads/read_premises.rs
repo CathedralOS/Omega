@@ -4,6 +4,21 @@
 
 use super::super::*;
 
+struct PayloadFieldPremiseContext<'a, 'd> {
+    references: &'a mut DescriptorAnalysis<'d>,
+    tables: &'a MachineTables,
+    block_id: BlockId,
+    edge_id: EdgeId,
+    edge_concerns: Construct,
+    has_projected_quals: bool,
+}
+
+struct PayloadFieldPremiseScratch<'a> {
+    active_types: &'a mut Vec<StructuralTypeId>,
+    clause_free_types: &'a mut InlineBitset,
+    premises: &'a mut Vec<(EdgeId, Lineage, Proposition)>,
+}
+
 /// A dispatch observes the discriminator and the selected payload fields together.
 struct DispatchPayloads<'a> {
     edge: &'a terminal_psi::StructuralCaseSuccessorEdge,
@@ -1566,6 +1581,19 @@ impl<'a> Storage<'a> {
                     }
                     let mut field_place = subject.clone();
                     field_place.segments.push(Segment::Case(edge.case));
+                    let mut field_ctx = PayloadFieldPremiseContext {
+                        references,
+                        tables,
+                        block_id: block.id,
+                        edge_id: edge.edge,
+                        edge_concerns,
+                        has_projected_quals,
+                    };
+                    let mut field_scratch = PayloadFieldPremiseScratch {
+                        active_types: &mut active_types,
+                        clause_free_types: &mut clause_free_types,
+                        premises: &mut premises,
+                    };
                     for field in &case_decl.fields {
                         if field.relevance.is_erased() {
                             continue;
@@ -1575,17 +1603,10 @@ impl<'a> Storage<'a> {
                         {
                             field_place.segments.push(Segment::Field(field.id));
                             self.collect_payload_field_premises(
-                                references,
-                                tables,
-                                block.id,
-                                edge.edge,
-                                edge_concerns,
+                                &mut field_ctx,
                                 &mut field_place,
                                 field_ty,
-                                has_projected_quals,
-                                &mut active_types,
-                                &mut clause_free_types,
-                                &mut premises,
+                                &mut field_scratch,
                             )?;
                             field_place.segments.pop();
                         }
@@ -1683,63 +1704,55 @@ impl<'a> Storage<'a> {
         Ok(found)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn collect_payload_field_premises(
         &self,
-        references: &mut DescriptorAnalysis<'a>,
-        tables: &MachineTables,
-        block_id: BlockId,
-        edge_id: EdgeId,
-        edge_concerns: Construct,
+        ctx: &mut PayloadFieldPremiseContext<'_, 'a>,
         owner: &mut Lineage,
         data: StructuralTypeId,
-        has_projected_quals: bool,
-        active_types: &mut Vec<StructuralTypeId>,
-        clause_free_types: &mut InlineBitset,
-        premises: &mut Vec<(EdgeId, Lineage, Proposition)>,
+        scratch: &mut PayloadFieldPremiseScratch<'_>,
     ) -> Checked<()> {
         let type_slot = usize::try_from(data.get() - 1).unwrap_or(usize::MAX);
-        if active_types.contains(&data)
-            || (!has_projected_quals && clause_free_types.contains(type_slot))
+        if scratch.active_types.contains(&data)
+            || (!ctx.has_projected_quals && scratch.clause_free_types.contains(type_slot))
         {
             return Ok(());
         }
-        active_types.push(data);
+        scratch.active_types.push(data);
         if self.plan.type_clauses.has_direct(data) {
-            for clause in self.clauses_of(data, edge_concerns)? {
+            for clause in self.clauses_of(data, ctx.edge_concerns)? {
                 let mut held = Held {
                     point: None,
                     storage: self,
-                    references,
-                    tables,
+                    references: ctx.references,
+                    tables: ctx.tables,
                     place: owner,
-                    block: block_id,
+                    block: ctx.block_id,
                     up_to: usize::MAX,
-                    concerns: edge_concerns,
+                    concerns: ctx.edge_concerns,
                     recast_bounds: None,
                 };
                 match crate::substitute(clause, &mut held) {
                     Ok(Proposition::Truth | Proposition::Falsehood) => {}
-                    Ok(premise) => premises.push((edge_id, owner.clone(), premise)),
+                    Ok(premise) => scratch.premises.push((ctx.edge_id, owner.clone(), premise)),
                     Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
                     Err(crate::Unbound::Refused(refused)) => {
-                        active_types.pop();
+                        scratch.active_types.pop();
                         return Err(refused);
                     }
                 }
             }
         }
-        if has_projected_quals {
-            for predicate in self.declared_domain_predicates(owner, data, edge_concerns)? {
+        if ctx.has_projected_quals {
+            for predicate in self.declared_domain_predicates(owner, data, ctx.edge_concerns)? {
                 let mut held = Held {
                     point: None,
                     storage: self,
-                    references,
-                    tables,
+                    references: ctx.references,
+                    tables: ctx.tables,
                     place: owner,
-                    block: block_id,
+                    block: ctx.block_id,
                     up_to: usize::MAX,
-                    concerns: edge_concerns,
+                    concerns: ctx.edge_concerns,
                     recast_bounds: None,
                 };
                 let mut adapted = super::super::establishment::SubjectBindings {
@@ -1748,43 +1761,35 @@ impl<'a> Storage<'a> {
                 };
                 match crate::substitute(&predicate.proposition, &mut adapted) {
                     Ok(Proposition::Truth | Proposition::Falsehood) => {}
-                    Ok(premise) => premises.push((edge_id, owner.clone(), premise)),
+                    Ok(premise) => scratch.premises.push((ctx.edge_id, owner.clone(), premise)),
                     Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
                     Err(crate::Unbound::Refused(refused)) => {
-                        active_types.pop();
+                        scratch.active_types.pop();
                         return Err(refused);
                     }
                 }
             }
         }
-        if let Some(fields) = self.declaration(data, edge_concerns)?.shape.direct_fields() {
+        if let Some(fields) = self
+            .declaration(data, ctx.edge_concerns)?
+            .shape
+            .direct_fields()
+        {
             for field in fields {
                 if field.relevance.is_erased() {
                     continue;
                 }
                 if let StructuralFieldType::Structural(nested) = field.field_type
-                    && (has_projected_quals || self.plan.type_clauses.has_subtree(nested))
+                    && (ctx.has_projected_quals || self.plan.type_clauses.has_subtree(nested))
                 {
                     owner.segments.push(Segment::Field(field.id));
-                    let result = self.collect_payload_field_premises(
-                        references,
-                        tables,
-                        block_id,
-                        edge_id,
-                        edge_concerns,
-                        owner,
-                        nested,
-                        has_projected_quals,
-                        active_types,
-                        clause_free_types,
-                        premises,
-                    );
+                    let result = self.collect_payload_field_premises(ctx, owner, nested, scratch);
                     owner.segments.pop();
                     result?;
                 }
             }
         }
-        active_types.pop();
+        scratch.active_types.pop();
         Ok(())
     }
 
