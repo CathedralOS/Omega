@@ -1943,8 +1943,8 @@ public machine guarded_field_length(
     machine candidate(
         op: u8
     ) -> bool8 {
-        op == |ir|::OP_FIELD_READ || op == |ir|::OP_CAST || op == |ir|::OP_ADD || op == |ir|::OP_SUB || op == |ir|::OP_MUL || op == |ir|::OP_DIV
-            || op == |ir|::OP_MOD
+        op == |ir|::OP_FIELD_READ || op == |ir|::OP_INDEX_READ || op == |ir|::OP_CAST || op == |ir|::OP_ADD || op == |ir|::OP_SUB || op == |ir|::OP_MUL
+            || op == |ir|::OP_DIV || op == |ir|::OP_MOD
     }
 
     // Each operand of a repeated calculation must denote the same
@@ -1955,12 +1955,17 @@ public machine guarded_field_length(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @History,
-        left: u32,
-        right: u32,
+        left_value: u32,
+        right_value: u32,
         remaining: u64
     ) -> bool8
         terminates by remaining
     {
+        // A let can sit inside the calculation, for example between
+        // an element read and a widening cast. Follow only a unique
+        // immutable initializer and compare the reads at their own sites.
+        let left: u32 = |bounds|::unique_immutable_init(program, left_value);
+        let right: u32 = |bounds|::unique_immutable_init(program, right_value);
         transition {
             remaining == 0 || left == 0 || right == 0 || left > program.inst_count || right > program.inst_count -> false,
             left > program.insts.length || right > program.insts.length || left > |ir|::MAX_LOWERED_INSTS || right > |ir|::MAX_LOWERED_INSTS -> false,
@@ -1969,6 +1974,7 @@ public machine guarded_field_length(
                 let b: |ir|::LoweredInst = |ir|::insts_at(program, (right - 1) as u64);
                 transition {
                     a.op != b.op || a.type_id != b.type_id || a.imm_u64 != b.imm_u64 -> false,
+                    a.op == |ir|::OP_INDEX_READ -> same_path_with_types(program, facts, history, left, right, 0u64, remaining),
                     a.op == |ir|::OP_FIELD_READ -> {
                         let local: u32 = local_subject(program, a.arg_a);
                         a.arg_b == b.arg_b && (left == right || |bounds|::fixed_field(program, a, b) || same_path_with_types(
