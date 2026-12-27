@@ -1662,13 +1662,26 @@ machine exported_tables_structure_valid(
     outcome
 }
 
-// Validate declaration custody, calling locations, exported data relocations, and exported machines.
+// Validate provenance machine references, declaration custody, calling locations, exported data relocations, and exported machines.
 // `expected_entry_decls`, `expected_calling_decls`, and `known_machines` are sorted, deduplicated slices.
 public machine pub_validate_declarations(
     entry: @PublishedEntryMetadata,
     expected_entry_decls: @[u32],
     expected_calling_decls: @[u32],
     known_machines: @[u64]
+) -> bool8 {
+    let empty_retained: [u64; 0] = [];
+    pub_validate_declarations_with_retained(entry, expected_entry_decls, expected_calling_decls, known_machines, @empty_retained[..])
+}
+
+// Validate declaration custody and metadata with a sorted, deduplicated `retained_machines`
+// slice for inlined machines surviving only in retained unoptimized behavior tables.
+public machine pub_validate_declarations_with_retained(
+    entry: @PublishedEntryMetadata,
+    expected_entry_decls: @[u32],
+    expected_calling_decls: @[u32],
+    known_machines: @[u64],
+    retained_machines: @[u64]
 ) -> bool8 {
     let entry_count: u64 = entry.entry_custody_count;
     let calling_count: u64 = entry.calling_custody_count;
@@ -1678,6 +1691,7 @@ public machine pub_validate_declarations(
     let outcome: bool8 = match entry_count <= PUB_MAX_OWNERS && calling_count <= PUB_MAX_OWNERS && location_count <= PUB_MAX_LOCATIONS && export_count <= PUB_MAX_EXPORTS
             && machine_count <= PUB_MAX_MACHINES && entry.pool_len <= PUB_MAX_BYTES && entry.reloc_count <= PUB_MAX_RELOCS {
         true -> {
+            let provenance_ok: bool8 = |machine_provenance|::prov_references_known_machines(@entry.provenance, known_machines, retained_machines);
             let entry_ok: bool8 = entry_count == expected_entry_decls.length && owners_match_slice(@entry.entry_custody[..], expected_entry_decls, 0u64);
             let calling_ok: bool8 = match entry.calling_custody_ok {
                 true -> calling_count == expected_calling_decls.length && owners_match_slice(@entry.calling_custody[..], expected_calling_decls, 0u64),
@@ -1687,7 +1701,7 @@ public machine pub_validate_declarations(
             let tables_ok: bool8 = exported_tables_structure_valid(entry);
             let relocs_known: bool8 = export_relocs_known(entry, export_count, entry.reloc_count, known_machines, 0u64);
             let machines_known: bool8 = exported_machines_known(entry, machine_count, known_machines, 0u64);
-            entry_ok && calling_ok && locs_ok && tables_ok && relocs_known && machines_known
+            provenance_ok && entry_ok && calling_ok && locs_ok && tables_ok && relocs_known && machines_known
         },
         false -> false
     };
