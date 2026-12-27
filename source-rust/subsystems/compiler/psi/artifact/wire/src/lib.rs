@@ -31,12 +31,14 @@
 // ingress. Spec tag tables are cross-checked against `encoding.md` in `spec_tag_tables`.
 
 mod codecs;
+mod columns;
 pub mod contract_forms;
 #[path = "foundation_validation/foundation_validation.rs"]
 mod foundation_validation;
 pub mod loading;
 #[path = "observation_profile/observation_profile.rs"]
 mod observation_profile;
+mod packed;
 mod sections;
 #[path = "semantic_module/semantic_module.rs"]
 mod semantic_module;

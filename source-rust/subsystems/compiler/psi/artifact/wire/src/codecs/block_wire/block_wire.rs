@@ -117,6 +117,23 @@ wire_enum! {
     }
 }
 
+crate::columns::split_record! {
+    BlockRow: Block, BLOCKS, OPERATIONS,
+    write_block_row, read_block_row, write_operation_row, read_operation_row,
+    {
+        id: Id,
+        parameters: List<ValueDeclarationField>,
+        erased_scalar_formals: List<ValueDeclarationField>,
+        erased_proof_formals: ProofFormalsField,
+        structural_parameters: List<StructuralParameter>,
+    }
+    operations: List<OperationRow>,
+    {
+        terminator: TerminatorField,
+        assembly_exit: Optional<AssemblyExit>,
+    }
+}
+
 wire_record! {
     OperationRow: Operation {
         id: Id,
@@ -125,16 +142,6 @@ wire_record! {
         result: OperationResultField,
         kind: OperationKindField,
         suspension_crossing: Optional<Id>,
-    }
-    BlockRow: Block {
-        id: Id,
-        parameters: List<ValueDeclarationField>,
-        erased_scalar_formals: List<ValueDeclarationField>,
-        erased_proof_formals: ProofFormalsField,
-        structural_parameters: List<StructuralParameter>,
-        operations: List<OperationRow>,
-        terminator: TerminatorField,
-        assembly_exit: Optional<AssemblyExit>,
     }
 }
 
@@ -529,4 +536,89 @@ operation_wire! {
         93 => atomic_operations::decode_atomic_access(reader, false)?,
         131 => atomic_operations::decode_atomic_access(reader, true)?,
     }
+}
+
+use crate::columns::{OPERATIONS, Tables};
+use crate::packed::{get, put};
+
+fn write_operation_row(
+    tables: &mut Tables<Writer>,
+    operation: &Operation,
+) -> Result<(), CodecError> {
+    let writer = &mut tables[OPERATIONS];
+    let Operation {
+        id,
+        static_reach_binding,
+        required_contract,
+        result,
+        kind,
+        suspension_crossing,
+    } = operation;
+    put(writer, id.get());
+    let tag = match result {
+        OperationResult::Unit => 0,
+        OperationResult::Scalar(_) => 1,
+        OperationResult::Structural(_) => 2,
+    };
+    writer.u8(tag
+        | (u8::from(static_reach_binding.is_some()) << 2)
+        | (u8::from(required_contract.is_some()) << 3)
+        | (u8::from(suspension_crossing.is_some()) << 4));
+    if let Some(binding) = static_reach_binding {
+        put(writer, u64::from(*binding));
+    }
+    if let Some(contract) = required_contract {
+        put(writer, contract.get());
+    }
+    if let Some(crossing) = suspension_crossing {
+        put(writer, crossing.get());
+    }
+    match result {
+        OperationResult::Unit => Ok(()),
+        OperationResult::Scalar(value) => ValueDeclarationField::write(writer, value),
+        OperationResult::Structural(value) => SharedStructuralResultField::write(writer, value),
+    }?;
+    OperationKindField::write(writer, kind)
+}
+
+fn read_operation_row(tables: &mut Tables<Reader<'_>>) -> Result<Operation, CodecError> {
+    use semantic_vocabulary::{ContractId, OperationId, SuspensionCrossingId};
+    let reader = &mut tables[OPERATIONS];
+    let id = OperationId::new(get(reader)?).ok_or(CodecError::ZeroIdentity("operation"))?;
+    let flags = reader.u8()?;
+    if flags >= 32 || flags & 3 == 3 {
+        return Err(CodecError::InvalidTag("OperationFlags", flags));
+    }
+    let static_reach_binding = if flags & 4 != 0 {
+        Some(u32::try_from(get(reader)?).map_err(|_| CodecError::NonCanonicalEncoding)?)
+    } else {
+        None
+    };
+    let required_contract = if flags & 8 != 0 {
+        Some(ContractId::new(get(reader)?).ok_or(CodecError::ZeroIdentity("required contract"))?)
+    } else {
+        None
+    };
+    let suspension_crossing = if flags & 16 != 0 {
+        Some(
+            SuspensionCrossingId::new(get(reader)?)
+                .ok_or(CodecError::ZeroIdentity("suspension crossing"))?,
+        )
+    } else {
+        None
+    };
+    let result = match flags & 3 {
+        0 => OperationResult::Unit,
+        1 => OperationResult::Scalar(ValueDeclarationField::read(reader)?),
+        2 => OperationResult::Structural(SharedStructuralResultField::read(reader)?),
+        tag => return Err(CodecError::InvalidTag("OperationResult", tag)),
+    };
+    Ok(Operation {
+        id,
+        static_reach_binding,
+        required_contract,
+        suspension_crossing,
+        result,
+        kind: OperationKindField::read(reader)?,
+    })
 }

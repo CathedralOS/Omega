@@ -1,0 +1,132 @@
+//! Adaptive binary intervals for the dictionary token streams.
+//! The model is local to a page. Both directions use the same interval split,
+//! probability update and most-significant-byte normalization.
+use crate::{CodecError, Reader, Writer};
+
+pub(super) struct Interval {
+    low: u32,
+    high: u32,
+    probabilities: Box<[[u16; 256]]>,
+}
+impl Interval {
+    fn new() -> Self {
+        Self {
+            low: 0,
+            high: u32::MAX,
+            probabilities: vec![[2048; 256]; 320].into_boxed_slice(),
+        }
+    }
+    #[inline]
+    fn split(&self, context: usize, node: usize) -> u32 {
+        if context == 302 {
+            return self.low + ((self.high - self.low) >> 1);
+        }
+        let probability = u64::from(self.probabilities[context][node]);
+        self.low + ((u64::from(self.high - self.low) * probability) >> 12) as u32
+    }
+    #[inline]
+    fn narrow(&mut self, context: usize, node: usize, mid: u32, one: bool) {
+        let probability = &mut self.probabilities[context][node];
+        if one {
+            self.low = mid + 1;
+            *probability -= *probability >> 5;
+        } else {
+            self.high = mid;
+            *probability += (4096 - *probability) >> 5;
+        }
+    }
+    #[inline]
+    fn shift(&mut self) -> Option<u8> {
+        if self.low ^ self.high >= 1 << 24 {
+            return None;
+        }
+        let byte = (self.low >> 24) as u8;
+        self.low <<= 8;
+        self.high = (self.high << 8) | 255;
+        Some(byte)
+    }
+}
+
+pub(super) struct Encoder {
+    interval: Interval,
+    bytes: Writer,
+}
+impl Encoder {
+    pub(super) fn new() -> Self {
+        Self {
+            interval: Interval::new(),
+            bytes: Writer::default(),
+        }
+    }
+    pub(super) fn byte(&mut self, context: usize, byte: u8) {
+        let mut node = 1;
+        for shift in (0..8).rev() {
+            let mid = self.interval.split(context, node);
+            let one = (byte >> shift) & 1 != 0;
+            self.interval.narrow(context, node, mid, one);
+            node = node * 2 + usize::from(one);
+            while let Some(high) = self.interval.shift() {
+                self.bytes.u8(high);
+            }
+        }
+    }
+    pub(super) fn number(&mut self, mut context: usize, mut value: usize) {
+        while value >= 128 {
+            self.byte(context, value as u8 | 128);
+            value >>= 7;
+            context += 1;
+        }
+        self.byte(context, value as u8);
+    }
+    pub(super) fn emitted(&self) -> usize {
+        self.bytes.as_bytes().len()
+    }
+    pub(super) fn finish(mut self) -> Vec<u8> {
+        self.bytes.bytes(&self.interval.low.to_be_bytes());
+        self.bytes.finish()
+    }
+}
+
+pub(super) struct Decoder<'bytes> {
+    interval: Interval,
+    bytes: Reader<'bytes>,
+    code: u32,
+}
+impl<'bytes> Decoder<'bytes> {
+    pub(super) fn new(input: &'bytes [u8]) -> Result<Self, CodecError> {
+        let mut bytes = Reader::new(input);
+        let code = u32::from_be_bytes(bytes.array()?);
+        Ok(Self {
+            interval: Interval::new(),
+            bytes,
+            code,
+        })
+    }
+    pub(super) fn byte(&mut self, context: usize) -> Result<u8, CodecError> {
+        let mut node = 1;
+        for _ in 0..8 {
+            let mid = self.interval.split(context, node);
+            let one = self.code > mid;
+            self.interval.narrow(context, node, mid, one);
+            node = node * 2 + usize::from(one);
+            while self.interval.shift().is_some() {
+                self.code = (self.code << 8) | u32::from(self.bytes.u8()?);
+            }
+        }
+        Ok(node as u8)
+    }
+    pub(super) fn remaining(&self) -> usize {
+        self.bytes.remaining()
+    }
+    pub(super) fn number(&mut self, context: usize) -> Result<usize, CodecError> {
+        let mut value = 0;
+        for index in 0..3 {
+            let byte = self.byte(context + index)?;
+            value |= usize::from(byte & 127) << (7 * index);
+            if byte < 128 {
+                return Ok(value);
+            }
+        }
+        Err(CodecError::NonCanonicalEncoding)
+    }
+}

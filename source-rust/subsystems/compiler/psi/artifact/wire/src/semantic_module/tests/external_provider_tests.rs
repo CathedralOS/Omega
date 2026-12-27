@@ -136,12 +136,15 @@ fn external_provider_satisfaction_binds_declaration_package_owner_and_mechanism(
 #[test]
 fn retired_external_provider_binding_tags_are_refused() {
     let intrinsic_module = module();
-    let intrinsic_bytes = encode_module(&intrinsic_module).unwrap();
+    use crate::columns::{DECLARATIONS, replace_table, unpack};
+    let intrinsic = encode_module(&intrinsic_module).unwrap();
+    let intrinsic_bytes = unpack(&intrinsic, DECLARATIONS);
 
     let mut syscall_module = module();
     syscall_module.interfaces.external_providers[0].binding =
         ExternalBindingIdentity::Syscall { number: 14 };
-    let syscall_bytes = encode_module(&syscall_module).unwrap();
+    let syscall = encode_module(&syscall_module).unwrap();
+    let syscall_bytes = unpack(&syscall, DECLARATIONS);
 
     let tag_offset = intrinsic_bytes
         .iter()
@@ -152,9 +155,8 @@ fn retired_external_provider_binding_tags_are_refused() {
     assert_eq!(syscall_bytes[tag_offset], 2);
 
     for retired_tag in [0u8, 1u8, 4u8, 5u8, 6u8, 7u8] {
-        for base in [&intrinsic_bytes, &syscall_bytes] {
-            let mut mutated = base.clone();
-            mutated[tag_offset] = retired_tag;
+        for base in [&intrinsic, &syscall] {
+            let mutated = replace_table(base, DECLARATIONS, |rows| rows[tag_offset] = retired_tag);
             assert_eq!(
                 decode_module(&mutated).unwrap_err(),
                 crate::CodecError::InvalidTag("external provider binding", retired_tag)

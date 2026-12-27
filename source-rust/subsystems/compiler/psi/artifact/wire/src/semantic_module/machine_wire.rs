@@ -357,19 +357,10 @@ wire_enum! {
         2 => Must,
     }
 }
-wire_record! {
-    CallAcknowledgementRow: CallAcknowledgement {
-        origin: CallOriginRow,
-        suspend_modality: OperationalModalityRow,
-        block_modality: OperationalModalityRow,
-        suspension_position: Flag,
-    }
-    CallFormationRow: CallFormation {
-        site: CallSiteRow,
-        acknowledgement: CallAcknowledgementRow,
-        tail_callee: OptionalId,
-    }
-    Machine: TerminalMachine {
+crate::columns::split_record! {
+    Machine: TerminalMachine, MACHINES, BLOCKS,
+    write_machine_row, read_machine_row, crate::block_wire::write_block_row, crate::block_wire::read_block_row,
+    {
         id: Id,
         assembly_target_requirement: AssemblyTarget,
         attachment: OptionalId,
@@ -381,8 +372,24 @@ wire_record! {
         content_identity_reshuffles: List<super::content_wire::Reshuffle>,
         content_partition_compositions: List<super::content_wire::PartitionComposition>,
         entry: Id,
-        blocks: List<BlockRow>,
+    }
+    blocks: List<BlockRow>,
+    {
         contract: super::contract_wire::Contract,
+    }
+}
+
+wire_record! {
+    CallAcknowledgementRow: CallAcknowledgement {
+        origin: CallOriginRow,
+        suspend_modality: OperationalModalityRow,
+        block_modality: OperationalModalityRow,
+        suspension_position: Flag,
+    }
+    CallFormationRow: CallFormation {
+        site: CallSiteRow,
+        acknowledgement: CallAcknowledgementRow,
+        tail_callee: OptionalId,
     }
     Place: StructuralPlaceDeclaration { id: Id, kind: PlaceKind }
     LoanCompletionRow: LoanCompletion {
@@ -492,10 +499,6 @@ pub fn encode_machine_header_for_digest(
     let result = encode_machine_header(&mut writer, machine);
     *buffer = writer.finish();
     result
-}
-
-pub(crate) fn decode_machine(reader: &mut Reader<'_>) -> Result<TerminalMachine, CodecError> {
-    Machine::read(reader)
 }
 
 pub(crate) fn encode_declaration(

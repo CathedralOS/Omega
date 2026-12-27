@@ -254,6 +254,16 @@ fn saved_operation_evidence_reopens_float_and_width_proof_evidence_rules() {
         .unwrap();
 }
 
+fn mutate_rows(bytes: &[u8], mutate: impl FnOnce(&mut [u8])) -> Vec<u8> {
+    let mut account = crate::LoadAccount::open(Default::default(), bytes.len()).unwrap();
+    let mut rows =
+        crate::packed::read(&mut crate::Reader::new(&bytes[48..]), &mut account).unwrap();
+    mutate(&mut rows);
+    let mut writer = crate::Writer::with_bytes(bytes[..48].to_vec());
+    crate::packed::write(&mut writer, &rows).unwrap();
+    writer.finish()
+}
+
 #[test]
 fn saved_operation_evidence_refuses_truncation_headers_counts_and_corrupt_fingerprints() {
     let (_, evidence) = module_and_seals();
@@ -288,14 +298,12 @@ fn saved_operation_evidence_refuses_truncation_headers_counts_and_corrupt_finger
         decode_operation_evidence(&changed),
         Err(CodecError::UnexpectedEnd)
     );
-    let mut changed = bytes.clone();
-    changed[48..56].fill(0);
+    let changed = mutate_rows(&bytes, |rows| rows[..8].fill(0));
     assert_eq!(
         decode_operation_evidence(&changed),
         Err(CodecError::ZeroIdentity("operation evidence machine"))
     );
-    let mut changed = bytes.clone();
-    *changed.last_mut().unwrap() ^= 1;
+    let changed = mutate_rows(&bytes, |rows| *rows.last_mut().unwrap() ^= 1);
     assert_eq!(
         decode_operation_evidence(&changed),
         Err(CodecError::MalformedMathematicalProofEvidence(
@@ -324,11 +332,13 @@ fn saved_operation_evidence_refuses_noncanonical_proof_evidence_children() {
         rule: ProofRule::ConjunctionIntroduction(vec![child.clone(), child]),
     };
     seal.fingerprint = seal.recompute().unwrap();
-    let mut bytes = encode_operation_evidence(&evidence).unwrap();
+    let bytes = encode_operation_evidence(&evidence).unwrap();
     // The final body field is the proof evidence's second child reference;
     // the record ends with the seal's 32-byte fingerprint.
-    let child_offset = bytes.len() - 32 - 4;
-    bytes[child_offset..child_offset + 4].copy_from_slice(&0_u32.to_le_bytes());
+    let bytes = mutate_rows(&bytes, |rows| {
+        let offset = rows.len() - 36;
+        rows[offset..offset + 4].fill(0);
+    });
     assert!(matches!(
         decode_operation_evidence(&bytes),
         Err(CodecError::NonCanonicalTermTable(_))

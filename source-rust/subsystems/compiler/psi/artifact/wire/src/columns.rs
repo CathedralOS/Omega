@@ -1,0 +1,80 @@
+//! Flat table order and the shared traversal for machine and block rows.
+use crate::{CodecError, Reader};
+pub(crate) const IDENTITIES: usize = 0;
+pub(crate) const DECLARATIONS: usize = 1;
+pub(crate) const PROOFS: usize = 2;
+pub(crate) const MACHINES: usize = 3;
+pub(crate) const BLOCKS: usize = 4;
+pub(crate) const OPERATIONS: usize = 5;
+pub(crate) type Tables<T> = [T; 6];
+
+// The digest uses the original interleaved record. Publication stores only
+// the child count in the parent and advances the next table in row order.
+macro_rules! split_record {
+    ($marker:ident: $model:ident, $table:ident, $next:ident,
+     $write:ident, $read:ident, $write_child:path, $read_child:path,
+     { $($before:ident: $first:ty,)* }
+     $children:ident: $list:ty,
+     { $($after:ident: $last:ty,)* }) => {
+        wire_record! { $marker: $model {
+            $($before: $first,)* $children: $list, $($after: $last,)*
+        }}
+        pub(crate) fn $write(tables:&mut crate::columns::Tables<Writer>,value:&$model)->Result<(), CodecError>{
+            let $model { $($before,)* $children, $($after,)* }=value;
+            let writer=&mut tables[crate::columns::$table];
+            $(<$first as Field<_>>::write(writer,$before)?;)*
+            writer.len(stringify!($children),$children.len())?;
+            $(<$last as Field<_>>::write(writer,$after)?;)*
+            for child in $children { $write_child(tables,child)?; }
+            Ok(())
+        }
+        pub(crate) fn $read(tables:&mut crate::columns::Tables<Reader<'_>>)->Result<$model,CodecError>{
+            let reader=&mut tables[crate::columns::$table];
+            $(let $before=<$first as Field<_>>::read(reader)?;)*
+            let count=reader.count()? as usize;
+            $(let $after=<$last as Field<_>>::read(reader)?;)*
+            let $children=crate::columns::rows(tables,crate::columns::$next,count,$read_child)?;
+            Ok($model { $($before,)* $children, $($after,)* })
+        }
+    };
+}
+pub(crate) use split_record;
+
+pub(crate) fn rows<T>(
+    tables: &mut Tables<Reader<'_>>,
+    table: usize,
+    count: usize,
+    read: impl Fn(&mut Tables<Reader<'_>>) -> Result<T, CodecError>,
+) -> Result<Vec<T>, CodecError> {
+    if count > tables[table].remaining() {
+        return Err(CodecError::UnexpectedEnd);
+    }
+    let mut values = Vec::new();
+    for _ in 0..count {
+        values.push(read(tables)?);
+    }
+    Ok(values)
+}
+
+#[cfg(test)]
+fn unpack_module(bytes: &[u8]) -> Tables<Vec<u8>> {
+    let mut reader = Reader::new(&bytes[12..]);
+    let mut account = crate::LoadAccount::open(Default::default(), bytes.len()).unwrap();
+    std::array::from_fn(|_| crate::packed::read(&mut reader, &mut account).unwrap())
+}
+
+#[cfg(test)]
+pub(crate) fn unpack(bytes: &[u8], index: usize) -> Vec<u8> {
+    std::mem::take(&mut unpack_module(bytes)[index])
+}
+
+#[cfg(test)]
+pub(crate) fn replace_table(bytes: &[u8], index: usize, mutate: impl FnOnce(&mut [u8])) -> Vec<u8> {
+    let mut tables = unpack_module(bytes);
+    mutate(&mut tables[index]);
+    let mut writer = crate::Writer::with_bytes(bytes[..12].to_vec());
+    for table in tables {
+        crate::packed::write(&mut writer, &table).unwrap();
+    }
+    writer.finish()
+}
