@@ -126,6 +126,26 @@ machine verify_architecture(
     expected: @[u8]
 )
     crashes? Trap {
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            check_architecture(@mutable pages, path, source, expected);
+            |packed|::block_release(move pages);
+        }
+    };
+}
+
+// Every borrowed View of the packed pages ends with this call.
+machine check_architecture(
+    pages: @mutable |packed|::Block,
+    path: @[u8],
+    source: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap {
     mutable storage: [u8; 1024];
     let entry: @[u8] = "machine build() {}";
     let marker: u64 = |src|::append_bytes(@mutable storage[..], 0, entry);
@@ -158,121 +178,106 @@ machine verify_architecture(
     files[1].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     files[2].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
         },
-        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-            mutable pages: |packed|::Block = move pages_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |packed|::block_release(move pages);
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+            mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
+            mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+            mutable first: |resolve_batch|::ResolvedPage;
+            match |side|::resolved_syntax_side_table_create() {
+                |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     crash Trap;
                 },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-                    mutable first: |resolve_batch|::ResolvedPage;
-                    match |side|::resolved_syntax_side_table_create() {
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                            crash Trap;
-                        },
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 1, import_ordinal: 0, declaration_source_id: 2 }];
-                            check(|batch|::parse_selected(@files[..], @storage[..limit], @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-                            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-                            check(|resolve_batch|::resolve_imported_with_entry(
-                                entry,
-                                files[0],
-                                @pages_entry.roots,
-                                @storage[..limit],
-                                |packed|::tail(|packed|::view(@pages)),
-                                |sources|::SourceRoots { shared_count: 1, .. },
-                                @imports[..],
-                                @mutable first,
-                                @mutable bindings[..],
-                                @mutable symbols
-                            ) in |resolve_batch|::ModuleResult::Complete);
-                            let config: u32 = |side|::lookup_lexical(
-                                @symbols,
-                                |side|::ROOT_SYMBOL,
-                                |side|::lookup_name_id(@symbols.names, "Settings"),
-                                |side|::NS_TYPE
-                            );
-                            check(config > 0);
-                            check((config as u64) <= symbols.build_prelude_data.length);
-                            check(|side|::build_prelude_data_get(@symbols, (config - 1) as u64));
-                            let selected: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].type_syms, 0);
-                            check(selected != 0);
-                            check(selected == |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0));
-                            check((selected as u64) <= symbols.symbol_parent.length);
-                            let slot: u64 = (selected - 1) as u64;
-                            let declared: |side|::ModuleFile = |side|::declaration_file(@symbols, bindings[1].module_scope);
-                            check(declared.filename != 0);
-                            check_core_owner(files[2], @storage[..limit], declared.owner);
-                            let feature: |sealed|::SealedIntrinsicResult = |side|::installed_intrinsic(
-                                @symbols,
-                                |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1)
-                            );
-                            check(feature.found);
-                            check(feature.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE);
-                            check(feature.intrinsic.sub == |sealed|::CP_CPU_SUPPORTS);
-                            check(!|side|::installed_intrinsic(@symbols, selected).found);
-                            let prefix: @[u8] = |side|::isa_module_prefix(@symbols, |side|::symbol_parent_get(@symbols, slot));
-                            check(|custody|::text_span_eq(
-                                |custody|::TextSpan { start: 0, len: prefix.length },
-                                prefix,
-                                |custody|::TextSpan { start: 0, len: expected.length },
-                                expected
-                            ));
-                            check(!|side|::build_prelude_data_get(@symbols, slot));
-                            check(|side|::isa_module_prefix(@symbols, selected).length == 0);
-                            mutable other: |custody|::SourceFile = files[2];
-                            other.has_package_identity = true;
-                            check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
-                            other = files[2];
-                            other.path.len = end - start - 1;
-                            check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
-                            let initial: u8 = storage[body];
-                            storage[body] = initial ^ 1u8;
-                            check(|foundation|::intrinsic_file(@storage[..limit], files[2]) == 0);
-                            storage[body] = initial;
-                            other = files[2];
-                            other.origin = |custody|::SOURCE_ORIGIN_USER;
-                            check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
-                            // Resolve again in the same tables with user-supplied lookalikes.
-                            mutable sf1: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
-                            sf1.origin = |custody|::SOURCE_ORIGIN_USER;
-                            |packed|::set_source_file(@mutable pages, 1, sf1);
-                            mutable sf2: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
-                            sf2.has_package_identity = true;
-                            // A zero package key fails source admission before
-                            // the resolver can reject the intrinsic lookalike.
-                            sf2.package_identity.digest[0] = 18u8;
-                            |packed|::set_source_file(@mutable pages, 2, sf2);
-                            check(|resolve_batch|::resolve_imported_with_entry(
-                                entry,
-                                files[0],
-                                @pages_entry.roots,
-                                @storage[..limit],
-                                |packed|::tail(|packed|::view(@pages)),
-                                |sources|::SourceRoots { shared_count: 1, .. },
-                                @imports[..],
-                                @mutable first,
-                                @mutable bindings[..],
-                                @mutable symbols
-                            ) in |resolve_batch|::ModuleResult::Complete);
-                            check(!|side|::installed_intrinsic(@symbols, |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1)).found);
-                            check(!|side|::build_prelude_data_get(@symbols, (config - 1) as u64));
-                            check(|side|::isa_module_prefix(@symbols, bindings[1].module_scope).length == 0);
-                            |side|::resolved_syntax_side_table_release(move symbols);
-                        }
-                    };
-                    |syntax|::parsed_text_release(move pages_entry);
+                |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                    mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 1, import_ordinal: 0, declaration_source_id: 2 }];
+                    check(|batch|::parse_selected(@files[..], @storage[..limit], @all, 1, pages) in |batch|::BatchResult::Complete);
+                    check(|packed|::read(|packed|::view(pages), 0, @mutable pages_entry));
+                    check(|resolve_batch|::resolve_imported_with_entry(
+                        entry,
+                        files[0],
+                        @pages_entry.roots,
+                        @storage[..limit],
+                        |packed|::tail(|packed|::view(pages)),
+                        |sources|::SourceRoots { shared_count: 1, .. },
+                        @imports[..],
+                        @mutable first,
+                        @mutable bindings[..],
+                        @mutable symbols
+                    ) in |resolve_batch|::ModuleResult::Complete);
+                    let config: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "Settings"), |side|::NS_TYPE);
+                    check(config > 0);
+                    check((config as u64) <= symbols.build_prelude_data.length);
+                    check(|side|::build_prelude_data_get(@symbols, (config - 1) as u64));
+                    let selected: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].type_syms, 0);
+                    check(selected != 0);
+                    check(selected == |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0));
+                    check((selected as u64) <= symbols.symbol_parent.length);
+                    let slot: u64 = (selected - 1) as u64;
+                    let declared: |side|::ModuleFile = |side|::declaration_file(@symbols, bindings[1].module_scope);
+                    check(declared.filename != 0);
+                    check_core_owner(files[2], @storage[..limit], declared.owner);
+                    let feature: |sealed|::SealedIntrinsicResult = |side|::installed_intrinsic(
+                        @symbols,
+                        |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1)
+                    );
+                    check(feature.found);
+                    check(feature.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE);
+                    check(feature.intrinsic.sub == |sealed|::CP_CPU_SUPPORTS);
+                    check(!|side|::installed_intrinsic(@symbols, selected).found);
+                    let prefix: @[u8] = |side|::isa_module_prefix(@symbols, |side|::symbol_parent_get(@symbols, slot));
+                    check(|custody|::text_span_eq(
+                        |custody|::TextSpan { start: 0, len: prefix.length },
+                        prefix,
+                        |custody|::TextSpan { start: 0, len: expected.length },
+                        expected
+                    ));
+                    check(!|side|::build_prelude_data_get(@symbols, slot));
+                    check(|side|::isa_module_prefix(@symbols, selected).length == 0);
+                    mutable other: |custody|::SourceFile = files[2];
+                    other.has_package_identity = true;
+                    check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
+                    other = files[2];
+                    other.path.len = end - start - 1;
+                    check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
+                    let initial: u8 = storage[body];
+                    storage[body] = initial ^ 1u8;
+                    check(|foundation|::intrinsic_file(@storage[..limit], files[2]) == 0);
+                    storage[body] = initial;
+                    other = files[2];
+                    other.origin = |custody|::SOURCE_ORIGIN_USER;
+                    check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
+                    // Resolve again in the same tables with user-supplied lookalikes.
+                    mutable sf1: |custody|::SourceFile = |packed|::source_file(|packed|::view(pages), 1);
+                    sf1.origin = |custody|::SOURCE_ORIGIN_USER;
+                    |packed|::set_source_file(pages, 1, sf1);
+                    mutable sf2: |custody|::SourceFile = |packed|::source_file(|packed|::view(pages), 2);
+                    sf2.has_package_identity = true;
+                    // A zero package key fails source admission before
+                    // the resolver can reject the intrinsic lookalike.
+                    sf2.package_identity.digest[0] = 18u8;
+                    |packed|::set_source_file(pages, 2, sf2);
+                    check(|resolve_batch|::resolve_imported_with_entry(
+                        entry,
+                        files[0],
+                        @pages_entry.roots,
+                        @storage[..limit],
+                        |packed|::tail(|packed|::view(pages)),
+                        |sources|::SourceRoots { shared_count: 1, .. },
+                        @imports[..],
+                        @mutable first,
+                        @mutable bindings[..],
+                        @mutable symbols
+                    ) in |resolve_batch|::ModuleResult::Complete);
+                    check(!|side|::installed_intrinsic(@symbols, |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1)).found);
+                    check(!|side|::build_prelude_data_get(@symbols, (config - 1) as u64));
+                    check(|side|::isa_module_prefix(@symbols, bindings[1].module_scope).length == 0);
+                    |side|::resolved_syntax_side_table_release(move symbols);
                 }
             };
-            |packed|::block_release(move pages);
+            |syntax|::parsed_text_release(move pages_entry);
         }
     };
 }
