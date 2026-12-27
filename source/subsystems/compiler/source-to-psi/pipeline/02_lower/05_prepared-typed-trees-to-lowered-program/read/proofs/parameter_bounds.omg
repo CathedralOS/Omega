@@ -1535,14 +1535,20 @@ machine compare(
         builtin && target in Target::Machine && |pside|::expr_const_get(prepared, constant).kind == |pside|::CONST_NONE -> {
             let fl: |pside|::ConstValue = fixed_length(tables, typed, constant);
             match fl.kind == |pside|::CONST_NONE {
-                true -> const_uint_add(tables, typed, prepared, constant, 8u64),
+                true -> {
+                    let added: |pside|::ConstValue = const_uint_add(tables, typed, prepared, constant, 8u64);
+                    match added.kind == |pside|::CONST_NONE {
+                        true -> spec_const_value(tables, resolved, typed, prepared, target, constant, program),
+                        false -> added
+                    }
+                },
                 false -> fl
             }
         },
         _ -> |pside|::expr_const_get(prepared, constant)
     };
     let bound: |pside|::ConstValue = match raw_bound.kind == |pside|::CONST_NONE {
-        true -> fold_const_sub_i128(tables, prepared, constant),
+        true -> fold_const_sub_i128(tables, resolved, typed, prepared, target, constant, program),
         false -> raw_bound
     };
     let receiver: u64 = match (target in Target::Machine || target in Target::Boundary) && builtin {
@@ -3150,10 +3156,54 @@ machine unwrap_const_cast_slot(
     outcome
 }
 
+// Resolve a specialized machine's bound const-generic parameter when it appears
+// directly as a bound operand in `requires` or `ensures`. Fails closed to
+// `CONST_NONE` for non-generic names, unspecialized machines, or foreign owners.
+machine spec_const_value(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: Target,
+    slot: u64,
+    program: @|ir|::LoweredProgram
+) -> |pside|::ConstValue {
+    let outcome: |pside|::ConstValue = match target {
+        Target::Machine { machine_index, postcondition as _ } ->
+            match machine_index < (program.machine_count as u64) && machine_index < program.machines.length {
+                false -> |pside|::ConstValue { .. },
+                true -> {
+                    let caller: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
+                    match caller.spec_id != 0u32 && slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && |exprs|::expr_nodes_get(
+                            @tables.expressions,
+                            slot
+                        ) in |exprs|::ExpressionNode::Name {
+                        true -> {
+                            let sym: u32 = |rside|::expr_syms_get(resolved, slot);
+                            match sym > 0u32 && (sym as u64) <= resolved.symbol_kind.length && |rside|::symbol_kind_get(resolved, (sym - 1u32) as u64) == |rside|::KIND_GENERIC_PARAM {
+                                true -> |instance_types|::name_constant(resolved, typed, prepared, caller.spec_id, sym),
+                                false -> |pside|::ConstValue { .. }
+                            }
+                        },
+                        false -> |pside|::ConstValue { .. }
+                    }
+                }
+            },
+        Target::Record { symbol as _, subject as _ } -> |pside|::ConstValue { .. },
+        Target::Domain { symbol as _, subject as _ } -> |pside|::ConstValue { .. },
+        Target::Boundary { member as _, return_type as _, parameters as _ } -> |pside|::ConstValue { .. }
+    };
+    outcome
+}
+
 machine fold_const_sub_i128(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
-    slot: u64
+    target: Target,
+    slot: u64,
+    program: @|ir|::LoweredProgram
 ) -> |pside|::ConstValue {
     let inner_slot: u64 = unwrap_const_cast_slot(tables, slot);
     let outcome: |pside|::ConstValue = match inner_slot >= tables.expressions.nodes.length || inner_slot >= prepared.expr_const.length {
@@ -3166,7 +3216,11 @@ machine fold_const_sub_i128(
                         |exprs|::ExpressionNode::Binary { expression } ->
                             fold_const_binary_i128(
                                 tables,
+                                resolved,
+                                typed,
                                 prepared,
+                                target,
+                                program,
                                 expression.negation,
                                 expression.operator,
                                 expression.left.arena_index as u64,
@@ -3181,7 +3235,11 @@ machine fold_const_sub_i128(
 
 machine fold_const_binary_i128(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
+    target: Target,
+    program: @|ir|::LoweredProgram,
     negation: bool8,
     operator: |exprs|::BinaryOperator,
     left_index: u64,
@@ -3194,15 +3252,25 @@ machine fold_const_binary_i128(
     let outcome: |pside|::ConstValue = match !ok_op {
         true -> |pside|::ConstValue { .. },
         false -> {
-            let left_slot: u64 = unwrap_const_cast_slot(tables, left_index - 1u64);
-            let right_slot: u64 = unwrap_const_cast_slot(tables, right_index - 1u64);
-            let left_const: |pside|::ConstValue = match left_slot < prepared.expr_const.length {
+            let left_direct: u64 = left_index - 1u64;
+            let right_direct: u64 = right_index - 1u64;
+            let left_slot: u64 = unwrap_const_cast_slot(tables, left_direct);
+            let right_slot: u64 = unwrap_const_cast_slot(tables, right_direct);
+            let left_raw: |pside|::ConstValue = match left_slot < prepared.expr_const.length {
                 true -> |pside|::expr_const_get(prepared, left_slot),
                 false -> |pside|::ConstValue { .. }
             };
-            let right_const: |pside|::ConstValue = match right_slot < prepared.expr_const.length {
+            let right_raw: |pside|::ConstValue = match right_slot < prepared.expr_const.length {
                 true -> |pside|::expr_const_get(prepared, right_slot),
                 false -> |pside|::ConstValue { .. }
+            };
+            let left_const: |pside|::ConstValue = match left_raw.kind == |pside|::CONST_NONE {
+                true -> spec_const_value(tables, resolved, typed, prepared, target, left_direct, program),
+                false -> left_raw
+            };
+            let right_const: |pside|::ConstValue = match right_raw.kind == |pside|::CONST_NONE {
+                true -> spec_const_value(tables, resolved, typed, prepared, target, right_direct, program),
+                false -> right_raw
             };
             let left_is_int: bool8 = left_const.kind == |pside|::CONST_UINT || left_const.kind == |pside|::CONST_INT || left_const.kind == |pside|::CONST_INTEGER128;
             let right_is_int: bool8 = right_const.kind == |pside|::CONST_UINT || right_const.kind == |pside|::CONST_INT || right_const.kind == |pside|::CONST_INTEGER128;

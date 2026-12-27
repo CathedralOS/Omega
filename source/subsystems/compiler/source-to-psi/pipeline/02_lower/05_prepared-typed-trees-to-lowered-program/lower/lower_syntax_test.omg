@@ -19922,6 +19922,310 @@ public machine test_const_parameter_array_instance_types()
     };
 }
 
+public machine test_const_generic_param_bounds_in_ensures_and_requires()
+    satisfies StaticConstLiteralLowerTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+            init_test_resolved(@mutable resolved);
+            let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "query_procargs2");
+            let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 0u64);
+            let cap_name: u32 = |rside|::intern_name(@mutable resolved.names, "Capacity");
+            let cap_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, fn_sym, cap_name, true, 0u32, 0u64, 0u64);
+            let param_name: u32 = |rside|::intern_name(@mutable resolved.names, "size");
+            let param_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, param_name, true, 0u32, 0u64, 0u64);
+            let other_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "other_fn");
+            let other_fn_sym: u32 = |rside|::insert_symbol_raw(
+                @mutable resolved,
+                |rside|::KIND_MACHINE,
+                |rside|::ROOT_SYMBOL,
+                other_fn_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            let other_cap_name: u32 = |rside|::intern_name(@mutable resolved.names, "OtherCap");
+            let other_cap_sym: u32 = |rside|::insert_symbol_raw(
+                @mutable resolved,
+                |rside|::KIND_GENERIC_PARAM,
+                other_fn_sym,
+                other_cap_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            require_ok(fn_sym != |rside|::SYMBOL_NONE && cap_sym != |rside|::SYMBOL_NONE && param_sym != |rside|::SYMBOL_NONE && other_fn_sym != |rside|::SYMBOL_NONE
+                && other_cap_sym != |rside|::SYMBOL_NONE);
+            |rside|::type_parameters_set(@mutable resolved, (fn_sym -| 1u32) as u64, make_span(0u64, 1u64));
+            |rside|::type_parameters_set(@mutable resolved, (other_fn_sym -| 1u32) as u64, make_span(0u64, 1u64));
+
+            mutable typed: |tside|::TypedSyntaxSideTable = test_typed();
+            init_test_typed(@mutable typed);
+            let cap_4096: u32 = |tside|::intern_u64_argument(@mutable typed.pool, 4096u64);
+            require_ok(cap_4096 != |tside|::TYPE_NONE);
+
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                    |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
+                    tables.text.sources[0].generation = 1u32;
+                    match |machines|::clause_page_create() {
+                        |machines|::ClausePageCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+                            mutable clauses: |machines|::ClausePage = move clauses_init;
+                            shrink_test_clauses(@mutable clauses);
+
+                            // Expr 0: result, Expr 1: Capacity, Expr 2: OtherCap, Expr 3: size, Expr 4: 1u64
+                            // Expr 5: result < Capacity, Expr 6: Capacity > result, Expr 7: Capacity - 1,
+                            // Expr 8: result <= Capacity - 1, Expr 9: size < Capacity, Expr 10: result < OtherCap
+                            set_name_expr(@mutable tables, 0u64);
+                            set_name_expr(@mutable tables, 1u64);
+                            set_name_expr(@mutable tables, 2u64);
+                            set_name_expr(@mutable tables, 3u64);
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                4u64,
+                                |exprs|::ExpressionNode::Integer {
+                                    slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(1), |rel|::SyntaxSpan { .. }, 0)
+                                }
+                            );
+                            set_binary_expr(@mutable tables, 5u64, |exprs|::BinaryOperator::Less, 0u64, 1u64);
+                            set_binary_expr(@mutable tables, 6u64, |exprs|::BinaryOperator::Greater, 1u64, 0u64);
+                            set_binary_expr(@mutable tables, 7u64, |exprs|::BinaryOperator::Subtract, 1u64, 4u64);
+                            set_binary_expr(@mutable tables, 8u64, |exprs|::BinaryOperator::LessOrEqual, 0u64, 7u64);
+                            set_binary_expr(@mutable tables, 9u64, |exprs|::BinaryOperator::Less, 3u64, 1u64);
+                            set_binary_expr(@mutable tables, 10u64, |exprs|::BinaryOperator::Less, 0u64, 2u64);
+                            tables.expressions.count = 11u64;
+
+                            |rside|::result_owner_set(@mutable resolved, 0u64, fn_sym);
+                            |rside|::scalar_guarantee_owner_set(@mutable resolved, 0u64, fn_sym);
+                            |rside|::scalar_guarantee_owner_set(@mutable resolved, 1u64, fn_sym);
+                            |rside|::scalar_guarantee_owner_set(@mutable resolved, 2u64, fn_sym);
+                            |rside|::scalar_guarantee_owner_set(@mutable resolved, 4u64, fn_sym);
+                            |rside|::expr_syms_set(@mutable resolved, 1u64, cap_sym);
+                            |rside|::expr_syms_set(@mutable resolved, 2u64, other_cap_sym);
+                            |rside|::expr_syms_set(@mutable resolved, 3u64, param_sym);
+
+                            |tside|::expr_types_set(@mutable typed, 0u64, |tside|::TYPE_U64);
+                            |tside|::expr_types_set(@mutable typed, 1u64, |tside|::TYPE_U64);
+                            |tside|::expr_types_set(@mutable typed, 2u64, |tside|::TYPE_U64);
+                            |tside|::expr_types_set(@mutable typed, 3u64, |tside|::TYPE_U64);
+                            |tside|::expr_types_set(@mutable typed, 4u64, |tside|::TYPE_U64);
+                            |tside|::expr_types_set(@mutable typed, 5u64, |tside|::TYPE_BOOL);
+                            |tside|::expr_types_set(@mutable typed, 6u64, |tside|::TYPE_BOOL);
+                            |tside|::expr_types_set(@mutable typed, 7u64, |tside|::TYPE_U64);
+                            |tside|::expr_types_set(@mutable typed, 8u64, |tside|::TYPE_BOOL);
+                            |tside|::expr_types_set(@mutable typed, 9u64, |tside|::TYPE_BOOL);
+                            |tside|::expr_types_set(@mutable typed, 10u64, |tside|::TYPE_BOOL);
+
+                            clauses.fact_count = 5u32;
+                            |machines|::clause_facts_set(@mutable clauses, 0u64, |machines|::ProofFact::Expression { value: make_handle(5u64) });
+                            |machines|::clause_facts_set(@mutable clauses, 1u64, |machines|::ProofFact::Expression { value: make_handle(6u64) });
+                            |machines|::clause_facts_set(@mutable clauses, 2u64, |machines|::ProofFact::Expression { value: make_handle(8u64) });
+                            |machines|::clause_facts_set(@mutable clauses, 3u64, |machines|::ProofFact::Expression { value: make_handle(9u64) });
+                            |machines|::clause_facts_set(@mutable clauses, 4u64, |machines|::ProofFact::Expression { value: make_handle(10u64) });
+                            |tside|::fact_values_set(@mutable typed, 0u64, make_handle(5u64));
+                            |tside|::fact_values_set(@mutable typed, 1u64, make_handle(6u64));
+                            |tside|::fact_values_set(@mutable typed, 2u64, make_handle(8u64));
+                            |tside|::fact_values_set(@mutable typed, 3u64, make_handle(9u64));
+                            |tside|::fact_values_set(@mutable typed, 4u64, make_handle(10u64));
+
+                            match |pside|::prepared_syntax_side_table_create() {
+                                |pside|::PreparedCreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
+                                    mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
+                                    init_test_prepared(@mutable prepared);
+                                    |pside|::expr_const_set(@mutable prepared, 4u64, |pside|::const_uint(1u64));
+                                    |pside|::expr_const_set(@mutable prepared, 10u64, |pside|::const_none());
+                                    |tside|::call_targets_set(@mutable typed, 10u64, 0u32);
+                                    |rside|::expr_syms_set(@mutable resolved, 10u64, 0u32);
+                                    |rside|::result_owner_set(@mutable resolved, 10u64, 0u32);
+                                    let type_syms: [u32; 1] = [0u32];
+                                    let structures: [u32; 1] = [cap_4096];
+                                    let spec: u32 = |pside|::register_application(@mutable prepared, fn_sym, 0u32, false, 1u64, @type_syms[..], @structures[..]);
+                                    require_ok(spec != |pside|::SPEC_NONE);
+
+                                    // Positive twin 1: `ensures result < Capacity` narrows result_range to [0, 4095].
+                                    check_result_bound(@tables, @resolved, @typed, @prepared, @clauses, fn_sym, param_sym, spec, 0u64, true, 4095i128);
+                                    // Positive twin 2: reversed `ensures Capacity > result` narrows result_range to [0, 4095].
+                                    check_result_bound(@tables, @resolved, @typed, @prepared, @clauses, fn_sym, param_sym, spec, 1u64, true, 4095i128);
+                                    // Positive twin 3: `ensures result <= Capacity - 1` folds to [0, 4095].
+                                    check_result_bound(@tables, @resolved, @typed, @prepared, @clauses, fn_sym, param_sym, spec, 2u64, true, 4095i128);
+                                    // Positive twin 4: `requires size < Capacity` narrows local entry range to [0, 4095].
+                                    mutable req_program: |lpir|::LoweredProgram = test_make_program();
+                                    |lpir|::init_lowered_program(@mutable req_program);
+                                    let p_size: u32 = |lpir|::append_local(@mutable req_program, param_sym, |tside|::TYPE_U64, true, false);
+                                    require_ok(p_size == 1u32);
+                                    _ = test_set_machine(
+                                        @mutable req_program,
+                                        0u64,
+                                        |lpir|::LoweredMachine {
+                                            sym_id: fn_sym,
+                                            spec_id: spec,
+                                            param_start: 0u32,
+                                            param_count: 1u32,
+                                            return_type: |tside|::TYPE_U64,
+                                            ..
+                                        }
+                                    );
+                                    req_program.machine_count = 1u32;
+                                    |pbounds|::lower(
+                                        @tables,
+                                        @resolved,
+                                        @typed,
+                                        @prepared,
+                                        @clauses,
+                                        make_span(3u64, 1u64),
+                                        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+                                        @mutable req_program
+                                    );
+                                    require_ok(range_upper_is(|lpir|::local_entry_range_at(@req_program, 0u64), 4095i128));
+                                    |lpir|::lowered_program_release(move req_program);
+
+                                    // Fail-closed negative twin 1: foreign owner's `OtherCap` leaves residual_ensures = true.
+                                    check_result_bound(@tables, @resolved, @typed, @prepared, @clauses, fn_sym, param_sym, spec, 4u64, false, 0i128);
+                                    // Fail-closed negative twin 2: unspecialized machine (`spec_id == 0`) leaves residual_ensures = true.
+                                    check_result_bound(@tables, @resolved, @typed, @prepared, @clauses, fn_sym, param_sym, 0u32, 0u64, false, 0i128);
+
+                                    |pside|::prepared_syntax_side_table_release(move prepared);
+                                }
+                            };
+                            |machines|::clause_page_release(move clauses);
+                        }
+                    };
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            };
+            |tside|::typed_syntax_side_table_release(move typed);
+            |rside|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+
+    machine set_name_expr(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        slot: u64
+    )
+        reaches |vm|::OsPageMemory
+    {
+        |exprs|::expr_nodes_set(
+            @mutable tables.expressions,
+            slot,
+            |exprs|::ExpressionNode::Name {
+                members: make_span(0u64, 1u64),
+                extra: |exprs|::store_name_extra(
+                    @mutable tables.expressions,
+                    |ids|::ident_missing(),
+                    make_span(0u64, 1u64),
+                    |exprs|::StaticSymbolApplication { .. }
+                )
+            }
+        );
+    }
+
+    machine set_binary_expr(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        slot: u64,
+        operator: |exprs|::BinaryOperator,
+        left: u64,
+        right: u64
+    )
+        requires left < |exprs|::EXPRESSION_CAPACITY && right < |exprs|::EXPRESSION_CAPACITY
+        reaches |vm|::OsPageMemory
+    {
+        |exprs|::expr_nodes_set(
+            @mutable tables.expressions,
+            slot,
+            |exprs|::ExpressionNode::Binary {
+                expression: |exprs|::TableBinaryExpression {
+                    operator: operator,
+                    left: make_handle(left),
+                    right: make_handle(right),
+                    ..
+                }
+            }
+        );
+    }
+
+    machine range_upper_is(
+        range: |lpir|::EntryRange,
+        expected_upper: i128
+    ) -> bool8 {
+        let outcome: bool8 = match range {
+            |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == expected_upper,
+            |lpir|::EntryRange::Unrestricted -> false
+        };
+        outcome
+    }
+
+    machine check_result_bound(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        fn_sym: u32,
+        param_sym: u32,
+        spec_id: u32,
+        fact_index: u64,
+        expect_lowered: bool8,
+        expected_upper: i128
+    )
+        requires fact_index < |exprs|::EXPRESSION_CAPACITY
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lpir|::LoweredProgram = test_make_program();
+        |lpir|::init_lowered_program(@mutable program);
+        _ = |lpir|::append_local(@mutable program, param_sym, |tside|::TYPE_U64, true, false);
+        _ = test_set_machine(
+            @mutable program,
+            0u64,
+            |lpir|::LoweredMachine {
+                sym_id: fn_sym,
+                spec_id: spec_id,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |tside|::TYPE_U64,
+                ..
+            }
+        );
+        program.machine_count = 1u32;
+        |pbounds|::lower(
+            tables,
+            resolved,
+            typed,
+            prepared,
+            clauses,
+            make_span(fact_index, 1u64),
+            |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+            @mutable program
+        );
+        match expect_lowered {
+            true ->
+                require_ok(!|lpir|::residual_ensures_at(@program, 0u64) && range_upper_is(|lpir|::machine_meta_at(@program, 0u64).result_range, expected_upper)),
+            false ->
+                require_ok(|lpir|::residual_ensures_at(@program, 0u64) && |lpir|::machine_meta_at(@program, 0u64).result_range in |lpir|::EntryRange::Unrestricted)
+        };
+        |lpir|::lowered_program_release(move program);
+    }
+}
+
 public trait ConstDestinationAndPreludeLowerTests {
     machine run()
         reaches |vm|::OsPageMemory
