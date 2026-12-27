@@ -27,7 +27,8 @@ machine shrink_test_buf<T [copy]>(
 )
     requires slot.length <= 4294967294u64 && len <= 4294967294u64
     ensures slot.length <= 4294967294u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate_zeroed::<T>(len) {
         |dyn|::CreateOutcome::Failed -> {},
         |dyn|::CreateOutcome::Ok { buffer as fresh } -> {
@@ -41,7 +42,8 @@ machine shrink_test_buf<T [copy]>(
         replacement: |dyn|::DynamicBuffer<E>
     ) -> |dyn|::DynamicBuffer<E>
         ensures dst.length == replacement.length
-        reaches none {
+        reaches none
+    {
         let prior: |dyn|::DynamicBuffer<E> = move $dst;
         $dst = move replacement;
         move prior
@@ -51,14 +53,16 @@ machine shrink_test_buf<T [copy]>(
 machine shrink_test_parameters(
     page: @mutable |machines|::ParameterPage
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     shrink_test_buf::<|machines|::StateParameterNode>(@mutable page.items, 128u64);
 }
 
 machine shrink_test_clauses(
     page: @mutable |machines|::ClausePage
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     shrink_test_buf::<|machines|::OperationalClause>(@mutable page.items, 128u64);
     shrink_test_buf::<|machines|::ProofFact>(@mutable page.facts, 128u64);
 }
@@ -66,7 +70,8 @@ machine shrink_test_clauses(
 machine shrink_test_tables(
     tables: @mutable |trees|::SyntaxTreeTables
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     shrink_test_buf::<|exprs|::ExpressionNode>(@mutable tables.expressions.nodes, 128u64);
     shrink_test_buf::<|exprs|::MatchPattern>(@mutable tables.expressions.patterns, 64u64);
     shrink_test_buf::<|exprs|::StaticMachineArgument>(@mutable tables.expressions.static_arguments, 64u64);
@@ -94,7 +99,8 @@ machine require_ok(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -116,7 +122,8 @@ machine make_ident(
 machine make_handle(
     slot: u64
 ) -> |rel|::PageHandle
-    requires slot < 4294967295u64 {
+    requires slot < 4294967295u64
+{
     |rel|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
 }
 
@@ -124,13 +131,15 @@ machine make_span(
     slot: u64,
     count: u64
 ) -> |rel|::PageHandleSpan
-    requires slot < 4294967295u64 && count <= 4294967295u64 {
+    requires slot < 4294967295u64 && count <= 4294967295u64
+{
     |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
 }
 
 public machine test_seed_builtins_and_domains()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -167,7 +176,8 @@ public machine test_seed_builtins_and_domains()
 
 public machine test_named_openings_bind_only_in_their_own_scope_and_witness_slot()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "Reader State u64 Storage";
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -344,7 +354,8 @@ public machine test_named_openings_bind_only_in_their_own_scope_and_witness_slot
 
 public machine test_import_aliases_keep_the_importer_and_registration_order()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -382,7 +393,8 @@ public machine test_import_aliases_keep_the_importer_and_registration_order()
 
 public machine test_imported_constant_value_pattern()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "|api|::READY";
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -489,7 +501,8 @@ public machine test_imported_constant_value_pattern()
 
 public machine test_qualified_types_and_applied_cases_use_the_importers_file()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "|api|::Box::Item Ready |api|::fence";
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -705,7 +718,8 @@ public machine test_qualified_types_and_applied_cases_use_the_importers_file()
 
 public machine test_case_path_and_parameter_share_a_spelling()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "cell::Stored cell::Missing";
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -837,7 +851,8 @@ public machine test_case_path_and_parameter_share_a_spelling()
 
 public machine test_refinement_membership_requires_the_complete_parent_path()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "Packet Open Ready Message Other";
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
@@ -907,7 +922,8 @@ public machine test_refinement_membership_requires_the_complete_parent_path()
         path: |rel|::PageHandleSpan,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable
     ) -> u32
-        crashes? Trap {
+        crashes? Trap
+    {
         match |machines|::machine_page_create() {
             |machines|::MachinePageCreateOutcome::Failed -> {
                 crash Trap;
@@ -937,7 +953,8 @@ public machine test_refinement_membership_requires_the_complete_parent_path()
 
 public machine test_index_data_and_resolve_fields_and_duplicates()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Source text: "Point x u64 BadType"
     //               0..5  6 8..11 12..19
     let source: @[u8] = "Point x u64 BadType";
@@ -1127,7 +1144,8 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
 
 public machine test_stored_slice_binds_only_explicit_uses_of_the_owning_lifetime()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "Plan part static _ item part part other u8 static _";
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
@@ -1301,7 +1319,8 @@ machine borrow(
     access: u8,
     lifetime: |ids|::Identifier
 ) -> |types|::TypeReferenceNode
-    requires slot < 4294967295u64 {
+    requires slot < 4294967295u64
+{
     |types|::TypeReferenceNode::Reference {
         referee: make_handle(slot),
         access: access,
@@ -1316,7 +1335,8 @@ machine check_view(
     expected: bool8,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // Every case starts with the same scalar types. Reuse the actual
     // field slots so stale lifetime evidence would fail the next case.
     let initial_count: u32 = resolved.symbol_count;
@@ -1347,7 +1367,8 @@ machine check_view(
 
 public machine test_resolve_machine_parameters_locals_and_undeclared_identifier()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Source text: "add lhs u64 sum missing"
     //               0..3 4..7 8..11 12..15 16..23
     let source: @[u8] = "add lhs u64 sum missing";
@@ -1582,7 +1603,8 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
 
 public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "Q u64 Missing R";
     match |machines|::parameter_page_create() {
         |machines|::ParameterPageCreateOutcome::Failed -> {
@@ -1731,7 +1753,8 @@ public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
 
 public machine test_build_reflection_keeps_a_product_member_symbolic()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     reflection(true, true, false);
     reflection(false, true, false);
     reflection(true, false, false);
@@ -1743,7 +1766,8 @@ machine reflection(
     installed: bool8,
     bound: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "|r|::field(|p|::Data::member)";
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -1887,7 +1911,8 @@ machine reflection(
 
 public machine test_root_data_overrides_implicit_core_type()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
@@ -1960,7 +1985,8 @@ public machine test_root_data_overrides_implicit_core_type()
 
 public machine test_standard_builtins_and_conformance_member_lookup()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -2125,7 +2151,8 @@ public machine test_standard_builtins_and_conformance_member_lookup()
 
 public machine test_const_generic_call_arguments_and_unimported_nat_rankings()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -2304,7 +2331,8 @@ public machine test_const_generic_call_arguments_and_unimported_nat_rankings()
 
 public machine test_scalar_contract_node_admits_domain_removal_cast_and_negation()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "compute result"
     //  0123456 890123
     let source: @[u8] = "compute result";
@@ -2487,7 +2515,8 @@ public machine test_scalar_contract_node_admits_domain_removal_cast_and_negation
 
 public machine test_build_prelude_installs_build_vocabulary_and_keeps_ordinary_scope_closed()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twin: Build-scoped side table installs `<build-prelude>`
     // declarations, target constants, protocols, and namespace modules.
     match |rside|::resolved_syntax_side_table_create() {
@@ -2624,7 +2653,8 @@ public machine test_build_prelude_installs_build_vocabulary_and_keeps_ordinary_s
 
 public machine test_resolve_build_module_resolves_build_entry_and_refuses_unknown_type()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twin: `machine build(builder: @mutable BuildPlan)` resolves cleanly.
     //  01234 6789012 456789012
     let ok_source: @[u8] = "build builder BuildPlan";
@@ -2774,7 +2804,8 @@ public machine test_resolve_build_module_resolves_build_entry_and_refuses_unknow
 
 public machine test_single_file_conformance_head_and_builtin_unbounded_ints()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "WeightedCombine UnitCombine combine missing"
     //  0..15           16..27      28..35  36..43
     let source: @[u8] = "WeightedCombine UnitCombine combine missing";
@@ -2939,7 +2970,8 @@ public machine test_single_file_conformance_head_and_builtin_unbounded_ints()
 
 public machine test_single_file_data_embed_applied_conformance_and_inherited_domain()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "u64 Nested Inherited Other Header window missing embed unknown quiet Vector"
     //  0..3 4..10 11..20    21..26 27..33 34..40 41..48 49..54 55..62 63..68 69..75
     let source: @[u8] = "u64 Nested Inherited Other Header window missing embed unknown quiet Vector";
@@ -3332,7 +3364,8 @@ public machine test_single_file_data_embed_applied_conformance_and_inherited_dom
 
 public machine test_inline_data_field_and_qualified_variant_resolution()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     //               0         1         2         3         4
     //               012345678901234567890123456789012345678901234567
     let source: @[u8] = "Reading common kind Kind Sample Empty value u64 Missing";
@@ -3656,7 +3689,8 @@ public machine test_inline_data_field_and_qualified_variant_resolution()
 
 public machine test_callable_signature_const_and_value_generic_param_types_twins()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "FamilyRow Width u32 Count u64 MissingType";
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
@@ -3869,7 +3903,8 @@ public machine test_callable_signature_const_and_value_generic_param_types_twins
 
 public machine test_const_generic_conformance_receiver_requirement_calls()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -4110,7 +4145,8 @@ public machine test_const_generic_conformance_receiver_requirement_calls()
 
 public machine test_fixed_array_domain_identity_uses_literal_extent()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "u8 Visible Ready";
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
@@ -4260,7 +4296,8 @@ public machine test_fixed_array_domain_identity_uses_literal_extent()
 
 public machine test_invokes_binds_parameter_and_boundary_trait_and_refuses_non_boundary_trait()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "selected LeafBoundary PlainTrait probe";
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
@@ -4445,7 +4482,8 @@ public machine test_invokes_binds_parameter_and_boundary_trait_and_refuses_non_b
 
 public machine test_quotient_builtins_lift_and_define_twins()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 0..8: "Quotient"  9..13: "lift"  14..20: "define"  21..26: "bogus"
     let source: @[u8] = "Quotient lift define bogus";
     match |trees|::syntax_tree_tables_create() {
@@ -4594,7 +4632,8 @@ public machine test_quotient_builtins_lift_and_define_twins()
 
 public machine test_nested_machine_cannot_inherit_data_value_parameters()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 0..3: "Box"  4..5: "N"  6..10: "read"
     let source: @[u8] = "Box N read";
     match |trees|::syntax_tree_tables_create() {
@@ -4718,7 +4757,8 @@ public machine test_nested_machine_cannot_inherit_data_value_parameters()
 
 public machine test_alias_openings_require_the_declared_witness_position()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -4784,7 +4824,8 @@ public machine test_alias_openings_require_the_declared_witness_position()
 
 public machine test_imported_constructor_accepts_type_aliases()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -4827,7 +4868,8 @@ public machine test_imported_constructor_accepts_type_aliases()
 
 public machine test_select_membership_resolves_file_qualified_variants()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "MissingBinding Accepted";
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -4902,7 +4944,8 @@ public machine test_select_membership_resolves_file_qualified_variants()
 
 public machine test_ios_build_targets_seeded_in_build_scope()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -4933,7 +4976,8 @@ public machine test_ios_build_targets_seeded_in_build_scope()
 
 public machine test_side_table_preserves_core_resident_and_each_primitives_across_pages()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -5116,7 +5160,8 @@ public machine test_side_table_preserves_core_resident_and_each_primitives_acros
 
 public machine test_qualified_const_implementation_binder_retains_selected_trait()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 0..13: "read_variable"  14..18: "File"  19..24: "Plain"
     // 25..31: "reader"  32..44: "ArgumentFile"  45..54: "PlainData"
     // 55..59: "open"  60..63: "u64"
@@ -5418,7 +5463,8 @@ public trait BlockTailShadowingTests {
 
 machine test_block_tail_resolves_after_block_local_bindings()
     satisfies BlockTailShadowingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Bytes: "accepted" (0..8), "caller" (9..15), "u64" (16..19).
     let source: @[u8] = "accepted caller u64";
     match |trees|::syntax_tree_tables_create() {
@@ -5640,7 +5686,8 @@ machine test_block_tail_resolves_after_block_local_bindings()
 
 public machine test_scalar_guarantee_owner_admits_membership_and_defers_domain_casts()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "read_line result Sum Invalid"
     //  0..9      10..16 17..20 21..28
     let source: @[u8] = "read_line result Sum Invalid";
@@ -5830,7 +5877,8 @@ public machine test_scalar_guarantee_owner_admits_membership_and_defers_domain_c
 
 public machine test_statement_span_cursor_handles_over_worklist_cap_and_rejects_oob()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "wide";
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
@@ -5944,7 +5992,8 @@ public machine test_statement_span_cursor_handles_over_worklist_cap_and_rejects_
         limit: u64
     )
         requires index <= limit && limit <= handles.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index < limit {
             false -> {},
             true -> {
@@ -5962,7 +6011,8 @@ public trait NestedGenericStateResolveTests {
 
 public machine test_nested_generic_state_call_resolves_static_args_twins()
     satisfies NestedGenericStateResolveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "outer inner u8 plain"
     //  0..5  6..11 12..14 15..20
     let source: @[u8] = "outer inner u8 plain";
@@ -6171,7 +6221,8 @@ public machine test_nested_generic_state_call_resolves_static_args_twins()
 
 public machine test_boundary_requirement_const_generic_call_arguments()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Twin 1 (positive): `boundary trait` requirement (`KIND_STATE`) with a `const`
     // generic parameter enqueues `WORK_STATIC_ARGUMENT` and resolves `Cap` into
     // `resolved.static_syms[0]`.
@@ -6404,7 +6455,8 @@ public machine test_boundary_requirement_const_generic_call_arguments()
 
 public machine test_public_machine_interface_rejects_private_types_and_allows_public_and_callable_aliases()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "PrivData PubData PrivAlias CallAlias pub_fn priv_fn p1 p2 p3 n1 n2 n3 n4 T";
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
@@ -6765,7 +6817,8 @@ public machine test_public_machine_interface_rejects_private_types_and_allows_pu
 
 public machine test_sibling_nested_machines_preserve_work_stack_twins()
     satisfies NestedGenericStateResolveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "outer first second u8 missing x y"
     //  0..5  6..11 12..18 19..21 22..29 30..31 32..33
     let source: @[u8] = "outer first second u8 missing x y";
@@ -7030,7 +7083,8 @@ public machine test_sibling_nested_machines_preserve_work_stack_twins()
 
 public machine test_requirement_binding_and_undetermined_nan_resolution_twins()
     satisfies ResolveSyntaxTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 0..1: "f"  2..7: "Trait"  8..11: "req"  12..16: "Item"
     let source: @[u8] = "f Trait req Item";
     match |trees|::syntax_tree_tables_create() {
@@ -7206,7 +7260,8 @@ public machine test_requirement_binding_and_undetermined_nan_resolution_twins()
 
 public machine test_static_argument_walks_nested_member_chain_twins()
     satisfies NestedGenericStateResolveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "apply Packet u8 Payload Item Leaf Tag"
     //  0..5  6..12  13..15 16..23 24..28 29..33 34..37
     let source: @[u8] = "apply Packet u8 Payload Item Leaf Tag";
@@ -7453,5 +7508,44 @@ public machine test_static_argument_walks_nested_member_chain_twins()
     |rside|::resolved_syntax_side_table_release(move resolved);
     |machines|::parameter_page_release(move parameters);
     |machines|::machine_page_release(move signatures);
+    |trees|::syntax_tree_tables_release(move tables);
+}
+
+public machine test_static_callback_selects_only_the_named_provider_member()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "Worker::start Other";
+    mutable tables: |trees|::SyntaxTreeTables = match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as created } -> move created
+    };
+    |trees|::clear(@mutable tables);
+    shrink_test_tables(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable = match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> move created
+    };
+    |rside|::init_side_table(@mutable resolved);
+    |rside|::begin_page(@mutable resolved, 256, |rside|::syntax_extent(64, 256, 256, 64));
+    _ = |rside|::ensure_symbol_len(@mutable resolved, 256);
+    let worker: u32 = |rside|::intern_name(@mutable resolved.names, "Worker");
+    let other: u32 = |rside|::intern_name(@mutable resolved.names, "Other");
+    let start: u32 = |rside|::intern_name(@mutable resolved.names, "start");
+    let scope: u32 = resolved.active_module;
+    let provider: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONFORMANCE, scope, worker, true, 0, 0, 6);
+    let decoy: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONFORMANCE, scope, other, true, 1, 14, 19);
+    let callback: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, provider, start, false, 2, 8, 13);
+    require_ok(provider != 0 && decoy != 0 && callback != 0);
+    let selected: [|ids|::Identifier; 2] = [make_ident(0, 6), make_ident(8, 13)];
+    let missing: [|ids|::Identifier; 2] = [make_ident(14, 19), make_ident(8, 13)];
+    require_ok(|declarations|::static_argument_symbol(source, @tables, @selected[..], scope, @mutable resolved) == callback);
+    require_ok(|declarations|::static_argument_symbol(source, @tables, @missing[..], scope, @mutable resolved) == |rside|::SYMBOL_NONE);
+    |rside|::resolved_syntax_side_table_release(move resolved);
     |trees|::syntax_tree_tables_release(move tables);
 }

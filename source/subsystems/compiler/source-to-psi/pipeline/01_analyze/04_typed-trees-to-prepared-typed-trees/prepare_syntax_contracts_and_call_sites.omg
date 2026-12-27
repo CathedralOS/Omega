@@ -68,7 +68,8 @@ public machine register_boundary_contract(
         found: bool8,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let end: u64 = (parameters.start.arena_index as u64) + (remaining as u64);
         transition {
             remaining == 0 -> found,
@@ -106,7 +107,8 @@ public machine register_boundary_contract(
         parameters: |rel|::PageHandleSpan,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let end: u64 = (parameters.start.arena_index as u64) + (remaining as u64);
         transition {
             remaining == 0 -> true,
@@ -134,7 +136,8 @@ machine bind_contract(
     end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires site < |pside|::MAX_PREPARED_EXPRS {
+    requires site < |pside|::MAX_PREPARED_EXPRS
+{
     let first: u64 = prepared.open_argument_count as u64;
     let explicit_count: u64 = arguments.count as u64;
     let owner: u64 = symbol as u64;
@@ -236,7 +239,8 @@ machine bind_contract(
         open: bool8,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires site < |pside|::MAX_PREPARED_EXPRS && first <= |ps_root|::MAX_U32_U64 && count <= |ps_root|::MAX_U32_U64 - first {
+        requires site < |pside|::MAX_PREPARED_EXPRS && first <= |ps_root|::MAX_U32_U64 && count <= |ps_root|::MAX_U32_U64 - first
+    {
         match {
             !|pside|::is_ok(prepared) -> {},
             open && !|pside|::append_open_call(prepared, caller, site as u32, |pside|::OpenTarget::BoundaryContract { symbol: symbol, signature: signature, first: first as u32, count: count as u32 }) ->
@@ -282,7 +286,8 @@ machine bind_contract(
             && expected_count <= type_args.length
             && first <= prepared.open_arguments.length
             && expected_count <= prepared.open_arguments.length - first
-        terminates by expected_count - offset {
+        terminates by expected_count - offset
+    {
         transition offset >= expected_count {
             true -> open,
             false -> {
@@ -347,7 +352,8 @@ machine bind_contract(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> bool8
         requires offset <= arguments.count
-        terminates by arguments.count - offset {
+        terminates by arguments.count - offset
+    {
         let argument: u64 = ((arguments.start.arena_index as u64) -| 1) + (offset as u64);
         let formal: u64 = ((formals.start.arena_index as u64) -| 1) + (offset as u64);
         let position: u64 = first +| (offset as u64);
@@ -423,7 +429,8 @@ machine bind_contract(
         inferred_has_consts: @mutable [bool8],
         inferred_consts: @mutable [u64]
     )
-        requires site < |pside|::MAX_PREPARED_EXPRS && first <= 4294967295u64 && expected_count <= 4294967295u64 - first && explicit_count < expected_count {
+        requires site < |pside|::MAX_PREPARED_EXPRS && first <= 4294967295u64 && expected_count <= 4294967295u64 - first && explicit_count < expected_count
+    {
         match expected_count <= inferred_types.length && expected_count <= inferred_structs.length && expected_count <= inferred_has_consts.length
                 && expected_count <= inferred_consts.length {
             false -> {
@@ -502,6 +509,7 @@ machine boundary_operand(
                                 owner == 0 || provider == 0 || (provider as u64) > resolved.symbol_kind.length -> false,
                                 |rside|::symbol_kind_get(resolved, (provider - 1) as u64) != |rside|::KIND_CONFORMANCE -> false,
                                 |ps_body|::conformance_trait(resolved, provider) != owner -> false,
+                                |rside|::overloaded(resolved, symbol) -> false,
                                 |rside|::symbol_name_get(resolved, actual - 1) != |rside|::symbol_name_get(resolved, member - 1) -> false,
                                 _ -> contract_operand(resolved, typed, 0, requirement, operand)
                             }
@@ -567,7 +575,8 @@ public machine close_contract(
     count: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::CallTarget
-    requires cursor < |pside|::MAX_SPECS {
+    requires cursor < |pside|::MAX_SPECS
+{
     let base: u64 = prepared.open_argument_count as u64;
     let member: u64 = symbol as u64;
     transition {
@@ -603,7 +612,8 @@ public machine close_contract(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> bool8
         requires cursor < |pside|::MAX_SPECS
-        terminates by remaining {
+        terminates by remaining
+    {
         let offset: u64 = (remaining as u64) -| 1;
         let source: u64 = (first as u64) + offset;
         let destination: u64 = base +| offset;
@@ -691,7 +701,8 @@ public machine prepare_call_expression(
     span_end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < |pside|::MAX_PREPARED_EXPRS {
+    requires expr_slot < |pside|::MAX_PREPARED_EXPRS
+{
     let raw_callee_sym: u32 = match call_value.callee.arena_index != 0u32 {
         true -> {
             let callee_slot: u64 = (call_value.callee.arena_index - 1u32) as u64;
@@ -1137,7 +1148,8 @@ machine bind_build_prelude_call(
     span_end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < |pside|::MAX_PREPARED_EXPRS {
+    requires expr_slot < |pside|::MAX_PREPARED_EXPRS
+{
     let expected_prelude_arity: u32 = |tside|::type_data_b(@typed.pool, body_sym_ty);
     match arity != expected_prelude_arity {
         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
@@ -1164,7 +1176,8 @@ machine bind_open_machine_call(
     span_end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < |pside|::MAX_PREPARED_EXPRS {
+    requires expr_slot < |pside|::MAX_PREPARED_EXPRS
+{
     match |pside|::append_open_call(
             prepared,
             caller,
@@ -1198,7 +1211,8 @@ machine prepare_generic_call_site(
     span_end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < |pside|::MAX_PREPARED_EXPRS {
+    requires expr_slot < |pside|::MAX_PREPARED_EXPRS
+{
     let can_infer_trailing: bool8 = inferred == 0 && supplied_static_count < expected_generic_count && call_value.arity > 0u32;
     match (!can_infer_trailing && supplied_static_count != expected_generic_count) || (inferred != 0 && (|tside|::type_kind(@typed.pool, inferred) != |tside|::TY_KIND_GENERIC_INSTANCE
             || |tside|::type_data_a(@typed.pool, inferred) != target_sym)) {
@@ -1331,7 +1345,8 @@ machine prepare_generic_call_site(
         const_vals: @mutable [u64],
         pending: @mutable [|ps_cc|::PendingApplication]
     )
-        requires expr_slot < |pside|::MAX_PREPARED_EXPRS && column_count <= |ps_root|::MAX_U32_U64 {
+        requires expr_slot < |pside|::MAX_PREPARED_EXPRS && column_count <= |ps_root|::MAX_U32_U64
+    {
         match column_count <= static_type_args.length && column_count <= structures.length && column_count <= has_consts.length && column_count <= const_vals.length
                 && column_count <= pending.length {
             false -> {
@@ -1539,7 +1554,8 @@ public machine constant_children(
     remaining: u32,
     prepared: @|pside|::PreparedSyntaxSideTable
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let first: u64 = children.start.arena_index as u64;
     let end: u64 = first + (remaining as u64);
     transition {
@@ -1603,7 +1619,8 @@ public machine aggregate_constant(
         remaining: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let source: u64 = base +| (remaining -| 1);
         let child: u32 = match {
             record == 0 && source < expressions.expression_handles.length && source < expressions.handle_count as u64 ->
@@ -1643,7 +1660,8 @@ public machine publish_const_symbol_result(
     evaluated: |pside|::ConstValue,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < tables.expressions.spans.length {
+    requires expr_slot < tables.expressions.spans.length
+{
     match |pside|::is_ok(prepared) && |pside|::get_const_eval_state(prepared, symbol) == |pside|::CONST_STATE_IN_PROGRESS {
         false -> {},
         true ->
@@ -1678,7 +1696,8 @@ public machine eval_integer128_const(
     require_const: bool8,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::ConstValue
-    requires expr_slot < tables.expressions.spans.length {
+    requires expr_slot < tables.expressions.spans.length
+{
     match require_const {
         false -> |pside|::const_none(),
         true -> {
@@ -1729,7 +1748,8 @@ public machine eval_deferred_binary_const(
     policy: u8,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::ConstValue
-    requires expr_slot < tables.expressions.spans.length {
+    requires expr_slot < tables.expressions.spans.length
+{
     match policy != |numeric|::ARITH_EXACT {
         true -> |ps_body|::refuse_non_const(tables, expr_slot, true, prepared),
         false -> |pside|::ConstValue {
