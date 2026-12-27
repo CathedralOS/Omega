@@ -3192,8 +3192,6 @@ public machine validate_function_wasm_ops(
                             ctrl_frames
                         )
                     },
-                    |atomics|::OP_PREFIXED ->
-                        check_simd_prefixed_op(checker_state, instruction, memory, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
                     _ ->
                         step_classified_op(
                             checker_state,
@@ -3299,6 +3297,8 @@ public machine validate_function_wasm_ops(
                 ),
             un.valid -> check_unary_op(checker_state, un.arg_type, un.result_type, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
             bi.valid -> check_binary_op(checker_state, bi.arg_type, bi.result_type, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
+            kind == |atomics|::OP_PREFIXED && instruction.prefix == |atomics|::PREFIX_SIMD_FD ->
+                check_simd_prefixed_op(checker_state, instruction, memory, func_types, val_type_pool, locals_pool, ops_pool, stack_vals, ctrl_frames),
             _ -> {
                 let effect: |float_and_minmax|::FloatStackEffect = |float_and_minmax|::classify_float_stack_op(instruction);
                 transition !effect.matched {
