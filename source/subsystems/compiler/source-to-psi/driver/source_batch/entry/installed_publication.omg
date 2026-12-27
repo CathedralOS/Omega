@@ -5,7 +5,7 @@ use driver/source_batch/entry/entry_projection.omg as projection;
 use driver/source_batch/entry/entry_plan.omg as plans;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use {compiler_build_model}/native_bindings.omg as build_bindings;
-use {compiler_build_model}/native_bindings/fields.omg as fields;
+use {compiler_build_model}/native_bindings/fields.omg;
 
 public data Workspace = |frontend|::CanonicalPsiartWorkspace;
 public data Candidates = |candidates|::Workspace;
@@ -67,18 +67,24 @@ public machine native_import(
         _ -> {
             let row: |build_bindings|::Published = workspace.published_native_bindings[index];
             transition {
-                row.boundary_id == 0 || row.parameter_count > 8 -> NativeImport::Invalid,
-                _ -> match row.provider {
-                    |build_bindings|::Provider::Intrinsic -> NativeImport::Intrinsic,
-                    |build_bindings|::Provider::Native { locator } ->
-                        match locator {
-                            |build_bindings|::Locator::Syscall { number } ->
-                                NativeImport::Syscall { boundary: row.boundary_id, count: row.parameter_count, kinds: row.parameter_kinds, number: number },
-                            |build_bindings|::Locator::PeByName { library, symbol } -> named_import(row, library, symbol),
-                            |build_bindings|::Locator::MachODylibSymbol { install_name, symbol } -> named_import(row, install_name, symbol),
-                            _ -> NativeImport::Invalid
-                        }
-                }
+                row.boundary_id == 0 || (row.parameter_count as u64) > row.parameter_kinds.length -> NativeImport::Invalid,
+                _ ->
+                    match row.provider {
+                        |build_bindings|::Provider::Intrinsic -> NativeImport::Intrinsic,
+                        |build_bindings|::Provider::Native { locator } ->
+                            match locator {
+                                |build_bindings|::Locator::Syscall { number } ->
+                                    NativeImport::Syscall {
+                                        boundary: row.boundary_id,
+                                        count: row.parameter_count,
+                                        kinds: row.parameter_kinds,
+                                        number: number
+                                    },
+                                |build_bindings|::Locator::PeByName { library, symbol } -> named_import(row, library, symbol),
+                                |build_bindings|::Locator::MachODylibSymbol { install_name, symbol } -> named_import(row, install_name, symbol),
+                                _ -> NativeImport::Invalid
+                            }
+                    }
             }
         }
     }

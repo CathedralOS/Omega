@@ -1,3 +1,5 @@
+use driver/source_batch/multi_file_compile.omg as multi;
+use {omega}/language/core/collections/slice.omg;
 use {syntax_trees_text}/storage/string_pool.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/expressions/values.omg;
@@ -27,6 +29,29 @@ machine check(
             crash Trap;
         }
     }
+}
+
+// Keep the borrowed view local to each operation so the caller can reuse
+// the storage or release its owning block immediately afterwards.
+machine read_page(
+    block: @|packed|::Block,
+    index: u64,
+    page: @mutable |syntax|::ParsedText
+) -> bool8 {
+    |packed|::read(|packed|::view(block), index, page)
+}
+
+machine page_count(
+    block: @|packed|::Block
+) -> u64 {
+    |packed|::length(|packed|::view(block))
+}
+
+machine source_index(
+    block: @|packed|::Block,
+    index: u64
+) -> u64 {
+    |packed|::source_file(|packed|::view(block), index).source_id.index
 }
 
 machine file(
@@ -68,8 +93,8 @@ public machine test_selected_pages_keep_source_coordinates()
                             crash Trap;
                         }
                     };
-                    check(|packed|::source_file(|packed|::view(@pages), 0).source_id.index == 1 && |packed|::source_file(|packed|::view(@pages), 1).source_id.index == 2);
-                    check(|packed|::read(|packed|::view(@pages), 0, @mutable page));
+                    check(source_index(@pages, 0) == 1 && source_index(@pages, 1) == 2);
+                    check(read_page(@pages, 0, @mutable page));
                     check(page.roots.count == 1);
                     match |parser|::root_items_get(@page.roots, 0) {
                         |parser|::Root::Machine { declaration } -> {
@@ -82,7 +107,7 @@ public machine test_selected_pages_keep_source_coordinates()
                             crash Trap;
                         }
                     };
-                    check(|packed|::read(|packed|::view(@pages), 1, @mutable page));
+                    check(read_page(@pages, 1, @mutable page));
                     check(page.roots.count == 1);
                     match |parser|::root_items_get(@page.roots, 0) {
                         |parser|::Root::Data { item } -> {
@@ -165,7 +190,7 @@ public machine test_rejects_proposition_regardless_of_origin_even_at_source_zero
                 |batch|::BatchResult::Refused { source_id, error } -> check(source_id == 0 && error in |syntax|::ParseResult::Parse),
                 _ -> check(false)
             };
-            check(|packed|::length(|packed|::view(@pages)) == 0);
+            check(page_count(@pages) == 0);
             |packed|::block_release(move pages);
         }
     };
@@ -191,20 +216,20 @@ public machine test_packed_imports_preserve_page_local_handles()
                     mutable page: |syntax|::ParsedText = move page_init;
                     check(|batch|::parse_range(@files[..2], bytes, 1, @mutable blocks) in |batch|::BatchResult::Complete);
                     check(|batch|::parse_range(@files[..], bytes, 2, @mutable blocks) in |batch|::BatchResult::Complete);
-                    check(|packed|::length(|packed|::view(@blocks)) == 2);
-                    check(|packed|::read(|packed|::view(@blocks), 1, @mutable page));
+                    check(page_count(@blocks) == 2);
+                    check(read_page(@blocks, 1, @mutable page));
                     let alias: @[u8] = |string_pool|::spelling(@page.roots.tables.spellings, 5, 14);
                     check(page.roots.tables.spellings.length == 21 && alias.length == 9 && alias[0] == 66 && alias[8] == 110);
                     check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 3 && |parser|::root_items_get(@page.roots, 0) in |parser|::Root::Data);
-                    check(|packed|::read(|packed|::view(@blocks), 0, @mutable page));
+                    check(read_page(@blocks, 0, @mutable page));
                     let name: @[u8] = |string_pool|::spelling(@page.roots.tables.spellings, 8, 13);
                     check(page.roots.tables.spellings.length == 45 && name.length == 5 && name[0] == 98 && name[4] == 100);
                     check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 2 && |parser|::root_items_get(@page.roots, 0) in |parser|::Root::Machine);
                     check(page.roots.parameters.used > 0);
-                    check(|packed|::read(|packed|::view(@blocks), 1, @mutable page));
+                    check(read_page(@blocks, 1, @mutable page));
                     check(page.roots.parameters.used == 0 && page.roots.tables.spellings.length == 21);
                     check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 3 && |parser|::root_items_get(@page.roots, 0) in |parser|::Root::Data);
-                    check(!|packed|::read(|packed|::view(@blocks), 2, @mutable page));
+                    check(!read_page(@blocks, 2, @mutable page));
                     |syntax|::parsed_text_release(move page);
                 }
             };
@@ -250,17 +275,18 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
                                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
                                     mutable page: |syntax|::ParsedText = move page_init;
                                     check(|batch|::parse_range(@files[..], small, 1, @mutable blocks) in |batch|::BatchResult::Complete);
-                                    check(|packed|::read(|packed|::view(@blocks), 0, @mutable clean));
+                                    check(read_page(@blocks, 0, @mutable clean));
                                     fill(large, @mutable page);
-                                    check(|packed|::read(|packed|::view(@blocks), 0, @mutable page));
+                                    check(read_page(@blocks, 0, @mutable page));
                                     check_small(@page, @clean);
                                     fill(large, @mutable page);
                                     check(|batch|::parse_range_with_scratch(@files[..], small, 1, @mutable reused, @mutable page) in |batch|::BatchResult::Complete);
                                     fill(large, @mutable page);
-                                    check(|packed|::read(|packed|::view(@reused), 0, @mutable page));
+                                    check(read_page(@reused, 0, @mutable page));
                                     check_small(@page, @clean);
                                     fill(large, @mutable page);
-                                    check(!|packed|::read(|packed|::view(@blocks), 1, @mutable page));
+                                    check_bulk_rows(@mutable reused, @mutable page);
+                                    check(!read_page(@blocks, 1, @mutable page));
                                     check(page.tokens.token_len == 0 && page.roots.count == 0 && page.roots.import_count == 0);
                                     check(page.roots.tables.text.count == 0 && page.roots.tables.expressions.count == 0);
                                     |syntax|::parsed_text_release(move page);
@@ -275,6 +301,61 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
             |packed|::block_release(move blocks);
         }
     };
+
+    // A nonzero directory offset and a 15-row tail exercise every transfer
+    // width. Overwrite the scratch values before reading either page back.
+    machine check_bulk_rows(
+        block: @mutable |packed|::Block,
+        page: @mutable |syntax|::ParsedText
+    )
+        crashes? Trap {
+        |packed|::block_clear(block);
+        page.roots.tables.expressions.static_count = 1u32;
+        |values|::expr_static_argument_ends_set(@mutable page.roots.tables.expressions, 0, 77u32);
+        check(|packed|::append(block, 0, file(0, 0, 0), page));
+        page.roots.tables.expressions.static_count = 15u32;
+        write_ends(@mutable page.roots.tables.expressions, 15, 10u32);
+        check(|packed|::append(block, 1, file(1, 0, 0), page));
+        write_ends(@mutable page.roots.tables.expressions, 15, 100u32);
+        check(read_page(block, 1, page));
+        check(page.roots.tables.expressions.static_count == 15u32);
+        verify_ends(@page.roots.tables.expressions, 15);
+        check(read_page(block, 0, page));
+        check(page.roots.tables.expressions.static_count == 1u32);
+        check(|values|::expr_static_argument_ends_get(@page.roots.tables.expressions, 0) == 77u32);
+    }
+
+    machine write_ends(
+        table: @mutable |values|::ExpressionTable,
+        remaining: u64,
+        base: u32
+    )
+        requires remaining <= 15 && base <= 100u32
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                |values|::expr_static_argument_ends_set(table, remaining - 1, base + (remaining as u32));
+                write_ends(table, remaining - 1, base)
+            }
+        }
+    }
+
+    machine verify_ends(
+        table: @|values|::ExpressionTable,
+        remaining: u64
+    )
+        crashes? Trap
+        requires remaining <= 15
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                check(|values|::expr_static_argument_ends_get(table, remaining - 1) == 10u32 + (remaining as u32));
+                verify_ends(table, remaining - 1)
+            }
+        }
+    }
 
     machine fill(
         source: @[u8],
@@ -319,9 +400,9 @@ public machine test_packed_call_evidence_keeps_file_local_identifier_spans()
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
                     mutable page: |syntax|::ParsedText = move page_init;
                     check(|batch|::parse_range(@files[..], bytes, 1, @mutable blocks) in |batch|::BatchResult::Complete);
-                    check(|packed|::read(|packed|::view(@blocks), 1, @mutable page));
+                    check(read_page(@blocks, 1, @mutable page));
                     verify(@page, 3, 28);
-                    check(|packed|::read(|packed|::view(@blocks), 0, @mutable page));
+                    check(read_page(@blocks, 0, @mutable page));
                     verify(@page, 2, 27);
                     |syntax|::parsed_text_release(move page);
                 }
@@ -353,7 +434,8 @@ public machine test_packed_grows_past_forty_files_dynamically()
     satisfies ParseSourceBatchTests::run
     crashes? Trap {
     let source: @[u8] = "data Item = u64;machine (";
-    mutable files: [|custody|::SourceFile; 42];
+    // Slot zero is the entry. Pack 41 imports before the refused suffix.
+    mutable files: [|custody|::SourceFile; 43];
     fill(@mutable files[..], 0);
     let suffix: u64 = files.length - 1;
     match |packed|::block_create() {
@@ -363,7 +445,7 @@ public machine test_packed_grows_past_forty_files_dynamically()
         |packed|::BlockCreateOutcome::Ok { block as blocks_init } -> {
             mutable blocks: |packed|::Block = move blocks_init;
             check(|batch|::parse_range(@files[..suffix], source, 1, @mutable blocks) in |batch|::BatchResult::Complete);
-            check(|packed|::length(|packed|::view(@blocks)) == suffix);
+            check(page_count(@blocks) == 41);
             match |syntax|::parsed_text_create() {
                 |syntax|::ParsedTextCreateOutcome::Failed -> {
                     |packed|::block_release(move blocks);
@@ -371,8 +453,8 @@ public machine test_packed_grows_past_forty_files_dynamically()
                 },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
                     mutable parsed: |syntax|::ParsedText = move parsed_init;
-                    check(|packed|::read(|packed|::view(@blocks), suffix - 1, @mutable parsed));
-                    check(parsed.roots.tables.text.sources[0].generation as u64 == files.length);
+                    check(read_page(@blocks, 40, @mutable parsed));
+                    check(parsed.roots.tables.text.sources[0].generation as u64 == suffix);
                     files[suffix] = file(suffix, 16, source.length - 16);
                     match |batch|::parse_range(@files[..], source, 1, @mutable blocks) {
                         |batch|::BatchResult::Refused { source_id,.. } -> check(source_id == suffix),
@@ -398,6 +480,72 @@ public machine test_packed_grows_past_forty_files_dynamically()
             _ -> {
                 rows[index] = file(index, 0, 16);
                 fill(rows, index + 1)
+            }
+        }
+    }
+}
+
+// Distinct aliases share one loaded file but each ordinal needs a binding.
+// The malformed dependency is reached only after all edges have been queued.
+public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 3600];
+    fill_imports(@mutable bytes[..], 180);
+    mutable files: [|multi|::MultiFileEntry; 2] = [
+        |multi|::MultiFileEntry { source_len: bytes.length, .. },
+        |multi|::MultiFileEntry { path_start: 4, path_len: 8, source_len: 4, .. }
+    ];
+    mutable keys: [[u8; 32]; 1];
+    let edges: [|multi|::MultiFileProductEdge; 0] = [];
+    mutable output: [u8; 1];
+    match |multi|::multi_file_compile_workspace_create() {
+        |multi|::MultiFileCompileWorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |multi|::MultiFileCompileWorkspaceCreateOutcome::Ok { workspace as created } -> {
+            mutable workspace: |multi|::MultiFileCompileWorkspace = move created;
+            let large: |multi|::MultiFileCompileResult = |multi|::compile_multi_file(
+                @bytes[..],
+                @files[..],
+                @keys[..],
+                @edges[..],
+                0,
+                @mutable workspace,
+                @mutable output[..]
+            );
+            check(large.status == |multi|::MULTI_FILE_ERR_PARSE && workspace.queue.catalog.length == 2 && workspace.queue.bindings.length == 180);
+            files[0].source_len = 20;
+            let small: |multi|::MultiFileCompileResult = |multi|::compile_multi_file(
+                @bytes[..],
+                @files[..],
+                @keys[..],
+                @edges[..],
+                0,
+                @mutable workspace,
+                @mutable output[..]
+            );
+            check(small.status == |multi|::MULTI_FILE_ERR_PARSE && workspace.queue.catalog.length == 2 && workspace.queue.bindings.length == 1);
+            |multi|::multi_file_compile_workspace_release(move workspace);
+        }
+    };
+
+    machine fill_imports(
+        bytes: @mutable [u8],
+        remaining: u64
+    )
+        crashes? Trap
+        requires remaining <= 180 && bytes.length == 3600
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                let ordinal: u64 = remaining - 1;
+                let start: u64 = ordinal * 20;
+                check(|slice|::copy_bytes_range("use leaf.omg as aaa;", bytes, 0, start, 20));
+                bytes[start + 17] = (97u64 + (ordinal / 26) % 26) as u8;
+                bytes[start + 18] = (97u64 + ordinal % 26) as u8;
+                fill_imports(bytes, remaining - 1)
             }
         }
     }

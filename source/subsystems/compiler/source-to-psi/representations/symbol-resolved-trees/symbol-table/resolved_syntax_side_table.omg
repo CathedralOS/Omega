@@ -9907,16 +9907,15 @@ public machine init_side_table(
     // falling back to a full column clear when extent is unknown.
     resolved.occurrence_count = 0;
     match fresh_zeroed && resolved.syntax_extent in SyntaxExtent::Unknown && resolved.expression_extent in ExpressionExtent::Unknown {
-        true -> {
-            resolved.syntax_extent = syntax_extent(0, 0, 0, 0);
-            resolved.expression_extent = ExpressionExtent::Unknown;
-        },
+        true -> {},
         false -> {
             clear_syntax(resolved);
             clear_expressions(resolved);
         }
     };
-
+    // Direct resolution may write any row until begin_page declares a prefix.
+    resolved.syntax_extent = SyntaxExtent::Unknown;
+    resolved.expression_extent = ExpressionExtent::Unknown;
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
     match root_name == 0 {
         true -> record_name_capacity(resolved, 0, 0, 0, 0),
@@ -9947,8 +9946,11 @@ machine ensure_syntax_rows(
             record_capacity(resolved, CapacityTable::TypeSyms, resolved.type_syms.length, rows.type_references, 0, 0, 0, 0),
         !ensure_local_sym_len(resolved, rows.statements) ->
             record_capacity(resolved, CapacityTable::LocalSyms, resolved.local_syms.length, rows.statements, 0, 0, 0, 0),
-        !ensure_fact_len(resolved, rows.facts) -> record_capacity(resolved, CapacityTable::Facts, resolved.fact_syms.length, rows.facts, 0, 0, 0, 0),
-        _ -> {}
+        _ ->
+            match ensure_fact_len(resolved, rows.facts) {
+                true -> {},
+                false -> record_capacity(resolved, CapacityTable::Facts, resolved.fact_syms.length, rows.facts, 0, 0, 0, 0)
+            }
     }
 }
 
@@ -10177,7 +10179,7 @@ public machine clear_u64_rows(
             rows[end - 1u64] = 0u64;
             clear_u64_rows(rows, end - 1u64)
         },
-        _ -> {}
+        end == 0u64 -> {}
     }
 }
 
@@ -10225,6 +10227,12 @@ public machine cover_expressions(
 public machine clear_expressions(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    // A partial clear can leave a dirty suffix outside the page.
+    let empty: bool8 = match resolved.expression_extent {
+        ExpressionExtent::Unknown -> true,
+        ExpressionExtent::Rows { count } ->
+            count > MAX_EXPR_SYMS || (resolved.dirty_result_owner_end <= count && resolved.dirty_expr_syms_end <= count && resolved.dirty_call_routes_end <= count)
+    };
     match resolved.expression_extent {
         ExpressionExtent::Unknown -> clear_columns(resolved),
         ExpressionExtent::Rows { count } ->
@@ -10246,7 +10254,10 @@ public machine clear_expressions(
     resolved.dirty_result_owner_end = 0u64;
     resolved.dirty_expr_syms_end = 0u64;
     resolved.dirty_call_routes_end = 0u64;
-    resolved.expression_extent = ExpressionExtent::Unknown;
+    resolved.expression_extent = match empty {
+        true -> ExpressionExtent::Rows { count: 0u64 },
+        false -> ExpressionExtent::Unknown
+    };
 
     machine clear_columns(
         resolved: @mutable ResolvedSyntaxSideTable

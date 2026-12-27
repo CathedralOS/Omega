@@ -38,6 +38,7 @@ public data Plan [copy] {
     helper: u32;
     realization_index: u64;
     root_syms: |bindings|::SymbolSpan;
+    provider_machine: u32;
     call: |rel|::PageHandle;
     machine_type: u32;
     helper_type: u32;
@@ -563,6 +564,7 @@ machine forwarding_body(
                                                 helper: target,
                                                 realization_index: row.root_index,
                                                 root_syms: root_syms,
+                                                provider_machine: row.machine,
                                                 call: call,
                                                 machine_type: ty,
                                                 helper_type: other
@@ -1301,7 +1303,9 @@ machine prepare_policy_in(
             false,
         |symbols|::file_aliases_get(@workspace.symbols, 1).scope != binding_slice[0u64].module_scope || |symbols|::file_aliases_get(@workspace.symbols, 2).scope != plan.scope ->
             false,
-        root >= plan.root_syms.length || root >= workspace.page.roots.count || workspace.page.roots.count - root != 1 || plan.helper == 0 -> false,
+        plan.root_syms.length != workspace.page.roots.count || plan.provider_machine == 0 || |bindings|::symbol_at(@workspace.symbols, plan.root_syms, root) != plan.provider_machine ->
+            false,
+        root >= workspace.page.roots.count || workspace.page.roots.count - root != 1 || plan.helper == 0 -> false,
         _ -> {
             scratch.entry_binding.module_scope = workspace.symbols.active_module;
             |bindings|::save_binding(@mutable workspace.symbols, @mutable scratch.entry_binding, workspace.page.roots.tables.expressions.count);
@@ -1330,7 +1334,7 @@ machine prepare_policy_in(
                 @helper_types,
                 @mutable workspace.symbols,
                 typed,
-                |bindings|::symbol_at(@workspace.symbols, plan.root_syms, root),
+                plan.provider_machine,
                 plan.helper,
                 site,
                 @mutable helpers.prepared,
@@ -1352,7 +1356,7 @@ machine prepare_policy_in(
                     @mutable workspace.symbols,
                     typed,
                     @mutable helpers.policy.lowered
-                ) && |lowering|::returns_call_to(@helpers.policy.lowered, |bindings|::symbol_at(@workspace.symbols, plan.root_syms, root), plan.helper) {
+                ) && |lowering|::returns_call_to(@helpers.policy.lowered, plan.provider_machine, plan.helper) {
                 false -> {
                     clear_policy(@mutable helpers.policy);
                     false
