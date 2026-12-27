@@ -30,81 +30,32 @@ pub(super) fn float_minmax_num_insns(
 ) -> [Insn; MINMAX_LEN] {
     use FloatLanes::*;
     let extremum = |destination_reg, left_reg, right_reg| match (lanes, is_max) {
-        (F32x4, false) => Insn::Vminps {
-            destination_xmm: destination_reg,
-            left_xmm: left_reg,
-            right_xmm: right_reg,
-        },
-        (F32x4, true) => Insn::Vmaxps {
-            destination_xmm: destination_reg,
-            left_xmm: left_reg,
-            right_xmm: right_reg,
-        },
-        (F64x2, false) => Insn::Vminpd {
-            destination_xmm: destination_reg,
-            left_xmm: left_reg,
-            right_xmm: right_reg,
-        },
-        (F64x2, true) => Insn::Vmaxpd {
-            destination_xmm: destination_reg,
-            left_xmm: left_reg,
-            right_xmm: right_reg,
-        },
-        (F32x8, false) => Insn::VminpsYmm {
-            destination_ymm: destination_reg,
-            left_ymm: left_reg,
-            right_ymm: right_reg,
-        },
-        (F32x8, true) => Insn::VmaxpsYmm {
-            destination_ymm: destination_reg,
-            left_ymm: left_reg,
-            right_ymm: right_reg,
-        },
+        (F32x4, false) => xmm3!(Vminps, destination_reg, left_reg, right_reg),
+        (F32x4, true) => xmm3!(Vmaxps, destination_reg, left_reg, right_reg),
+        (F64x2, false) => xmm3!(Vminpd, destination_reg, left_reg, right_reg),
+        (F64x2, true) => xmm3!(Vmaxpd, destination_reg, left_reg, right_reg),
+        (F32x8, false) => ymm3!(VminpsYmm, destination_reg, left_reg, right_reg),
+        (F32x8, true) => ymm3!(VmaxpsYmm, destination_reg, left_reg, right_reg),
     };
     const UNORD_Q: u8 = 3;
     let nan_mask = |value_reg| match lanes {
-        F32x4 => Insn::Vcmpps {
-            destination_xmm: value_reg,
-            left_xmm: value_reg,
-            right_xmm: value_reg,
-            predicate: UNORD_Q,
-        },
-        F64x2 => Insn::Vcmppd {
-            destination_xmm: value_reg,
-            left_xmm: value_reg,
-            right_xmm: value_reg,
-            predicate: UNORD_Q,
-        },
-        F32x8 => Insn::VcmppsYmm {
-            destination_ymm: value_reg,
-            left_ymm: value_reg,
-            right_ymm: value_reg,
-            predicate: UNORD_Q,
-        },
+        F32x4 => xmm3!(Vcmpps, value_reg, value_reg, value_reg, predicate = UNORD_Q),
+        F64x2 => xmm3!(Vcmppd, value_reg, value_reg, value_reg, predicate = UNORD_Q),
+        F32x8 => ymm3!(
+            VcmppsYmm,
+            value_reg,
+            value_reg,
+            value_reg,
+            predicate = UNORD_Q
+        ),
     };
     let and_not = |destination_reg, left_reg, right_reg| match lanes {
-        F32x8 => Insn::VpandnYmm {
-            destination_ymm: destination_reg,
-            left_ymm: left_reg,
-            right_ymm: right_reg,
-        },
-        F32x4 | F64x2 => Insn::Vpandn {
-            destination_xmm: destination_reg,
-            left_xmm: left_reg,
-            right_xmm: right_reg,
-        },
+        F32x8 => ymm3!(VpandnYmm, destination_reg, left_reg, right_reg),
+        F32x4 | F64x2 => xmm3!(Vpandn, destination_reg, left_reg, right_reg),
     };
     let or = |destination_reg, left_reg, right_reg| match lanes {
-        F32x8 => Insn::VporYmm {
-            destination_ymm: destination_reg,
-            left_ymm: left_reg,
-            right_ymm: right_reg,
-        },
-        F32x4 | F64x2 => Insn::Vpor {
-            destination_xmm: destination_reg,
-            left_xmm: left_reg,
-            right_xmm: right_reg,
-        },
+        F32x8 => ymm3!(VporYmm, destination_reg, left_reg, right_reg),
+        F32x4 | F64x2 => xmm3!(Vpor, destination_reg, left_reg, right_reg),
     };
     let neutralize = |reg, mask| {
         if is_max {
@@ -115,16 +66,8 @@ pub(super) fn float_minmax_num_insns(
     };
     let merge = match (lanes, is_max) {
         (_, false) => or(destination, 2, 3),
-        (F32x8, true) => Insn::VpandYmm {
-            destination_ymm: destination,
-            left_ymm: 2,
-            right_ymm: 3,
-        },
-        (_, true) => Insn::Vpand {
-            destination_xmm: destination,
-            left_xmm: 2,
-            right_xmm: 3,
-        },
+        (F32x8, true) => ymm3!(VpandYmm, destination, 2, 3),
+        (_, true) => xmm3!(Vpand, destination, 2, 3),
     };
     [
         extremum(2, 0, 1),

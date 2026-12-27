@@ -78,19 +78,11 @@ fn load_xmm_const_via_gpr(
 }
 
 fn unpack_low_bytes(destination_xmm: u8, left_xmm: u8, right_xmm: u8) -> Insn {
-    Insn::Vpunpcklbw {
-        destination_xmm,
-        left_xmm,
-        right_xmm,
-    }
+    xmm3!(Vpunpcklbw, destination_xmm, left_xmm, right_xmm)
 }
 
 fn unpack_high_bytes(destination_xmm: u8, left_xmm: u8, right_xmm: u8) -> Insn {
-    Insn::Vpunpckhbw {
-        destination_xmm,
-        left_xmm,
-        right_xmm,
-    }
+    xmm3!(Vpunpckhbw, destination_xmm, left_xmm, right_xmm)
 }
 
 // Both forms separate the same 64 RGBA bytes before joining the channel
@@ -133,129 +125,37 @@ fn deinterleave3_channels(
 ) {
     // Channel 0: p0[0..6], p1[11..16], p2[6..11]
     insns.extend([
-        Insn::VpslldqImm {
-            destination_xmm: o0,
-            source_xmm: p0,
-            count: 10,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: o0,
-            source_xmm: o0,
-            count: 10,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: scratch_xmm,
-            source_xmm: p1,
-            count: 11,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: scratch_xmm,
-            source_xmm: scratch_xmm,
-            count: 6,
-        },
-        Insn::Vpor {
-            destination_xmm: o0,
-            left_xmm: o0,
-            right_xmm: scratch_xmm,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: scratch_xmm,
-            source_xmm: p2,
-            count: 6,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: scratch_xmm,
-            source_xmm: scratch_xmm,
-            count: 11,
-        },
-        Insn::Vpor {
-            destination_xmm: o0,
-            left_xmm: o0,
-            right_xmm: scratch_xmm,
-        },
+        xmm2!(VpslldqImm, o0, p0, count = 10),
+        xmm2!(VpsrldqImm, o0, o0, count = 10),
+        xmm2!(VpsrldqImm, scratch_xmm, p1, count = 11),
+        xmm2!(VpslldqImm, scratch_xmm, scratch_xmm, count = 6),
+        xmm3!(Vpor, o0, o0, scratch_xmm),
+        xmm2!(VpsrldqImm, scratch_xmm, p2, count = 6),
+        xmm2!(VpslldqImm, scratch_xmm, scratch_xmm, count = 11),
+        xmm3!(Vpor, o0, o0, scratch_xmm),
     ]);
     // Channel 1: p0[6..11], p1[0..6], p2[11..16]
     insns.extend([
-        Insn::VpslldqImm {
-            destination_xmm: o1,
-            source_xmm: p0,
-            count: 5,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: o1,
-            source_xmm: o1,
-            count: 11,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: scratch_xmm,
-            source_xmm: p1,
-            count: 10,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: scratch_xmm,
-            source_xmm: scratch_xmm,
-            count: 5,
-        },
-        Insn::Vpor {
-            destination_xmm: o1,
-            left_xmm: o1,
-            right_xmm: scratch_xmm,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: scratch_xmm,
-            source_xmm: p2,
-            count: 11,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: scratch_xmm,
-            source_xmm: scratch_xmm,
-            count: 11,
-        },
-        Insn::Vpor {
-            destination_xmm: o1,
-            left_xmm: o1,
-            right_xmm: scratch_xmm,
-        },
+        xmm2!(VpslldqImm, o1, p0, count = 5),
+        xmm2!(VpsrldqImm, o1, o1, count = 11),
+        xmm2!(VpslldqImm, scratch_xmm, p1, count = 10),
+        xmm2!(VpsrldqImm, scratch_xmm, scratch_xmm, count = 5),
+        xmm3!(Vpor, o1, o1, scratch_xmm),
+        xmm2!(VpsrldqImm, scratch_xmm, p2, count = 11),
+        xmm2!(VpslldqImm, scratch_xmm, scratch_xmm, count = 11),
+        xmm3!(Vpor, o1, o1, scratch_xmm),
     ]);
     // Channel 2: p0[11..16], p1[6..11], p2[0..6]
     // Isolate middle slice p1[6..11] by clearing high bytes (<< 5), then low
     // bytes (>> 11), then placing at 5..10 (<< 5).
     insns.extend([
-        Insn::VpsrldqImm {
-            destination_xmm: o2,
-            source_xmm: p0,
-            count: 11,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: scratch_xmm,
-            source_xmm: p1,
-            count: 5,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: scratch_xmm,
-            source_xmm: scratch_xmm,
-            count: 11,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: scratch_xmm,
-            source_xmm: scratch_xmm,
-            count: 5,
-        },
-        Insn::Vpor {
-            destination_xmm: o2,
-            left_xmm: o2,
-            right_xmm: scratch_xmm,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: scratch_xmm,
-            source_xmm: p2,
-            count: 10,
-        },
-        Insn::Vpor {
-            destination_xmm: o2,
-            left_xmm: o2,
-            right_xmm: scratch_xmm,
-        },
+        xmm2!(VpsrldqImm, o2, p0, count = 11),
+        xmm2!(VpslldqImm, scratch_xmm, p1, count = 5),
+        xmm2!(VpsrldqImm, scratch_xmm, scratch_xmm, count = 11),
+        xmm2!(VpslldqImm, scratch_xmm, scratch_xmm, count = 5),
+        xmm3!(Vpor, o2, o2, scratch_xmm),
+        xmm2!(VpslldqImm, scratch_xmm, p2, count = 10),
+        xmm3!(Vpor, o2, o2, scratch_xmm),
     ]);
 }
 
@@ -272,36 +172,29 @@ fn interleave3_chunk(
     // and prepend each preceding slice from the high end of its register.
     let mut tail = last;
     if last_start != 0 {
-        insns.push(Insn::VpsrldqImm {
-            destination_xmm: accumulator_xmm,
-            source_xmm: last,
-            count: last_start,
-        });
+        insns.push(xmm2!(VpsrldqImm, accumulator_xmm, last, count = last_start));
         tail = accumulator_xmm;
     }
     for (source, start, suffix) in [(middle, middle_start, 11), (first, first_start, 10)] {
         let mut head = source;
         if start != suffix {
-            insns.push(Insn::VpslldqImm {
-                destination_xmm: scratch_xmm,
-                source_xmm: source,
-                count: suffix - start,
-            });
+            insns.push(xmm2!(
+                VpslldqImm,
+                scratch_xmm,
+                source,
+                count = suffix - start
+            ));
             head = scratch_xmm;
         }
-        insns.push(Insn::Vpalignr {
-            destination_xmm: accumulator_xmm,
-            left_xmm: tail,
-            right_xmm: head,
-            count: suffix,
-        });
+        insns.push(xmm3!(Vpalignr, accumulator_xmm, tail, head, count = suffix));
         tail = accumulator_xmm;
     }
-    insns.push(Insn::Vpshufb {
-        destination_xmm: accumulator_xmm,
-        left_xmm: accumulator_xmm,
-        right_xmm: interleave_mask_xmm,
-    });
+    insns.push(xmm3!(
+        Vpshufb,
+        accumulator_xmm,
+        accumulator_xmm,
+        interleave_mask_xmm
+    ));
 }
 
 pub(super) fn spec(
@@ -333,11 +226,7 @@ pub(super) fn spec(
                         base: right,
                         disp: 0,
                     },
-                    Insn::Vpunpcklqdq {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 1,
-                    },
+                    xmm3!(Vpunpcklqdq, 0, 0, 1),
                     vmovdqu_store(destination, 0, 0),
                 ],
                 operands,
@@ -407,11 +296,7 @@ pub(super) fn spec(
                 DEINTERLEAVE3_SHUF_HI,
             );
             for plane_reg in [p0, p1, p2] {
-                insns.push(Insn::Vpshufb {
-                    destination_xmm: plane_reg,
-                    left_xmm: plane_reg,
-                    right_xmm: shuf,
-                });
+                insns.push(xmm3!(Vpshufb, plane_reg, plane_reg, shuf));
             }
             deinterleave3_channels(&mut insns, [p0, p1, p2], outs, scratch_xmm);
             Ok(PackedSpec {
@@ -451,11 +336,7 @@ pub(super) fn spec(
                 DEINTERLEAVE3_SHUF_HI,
             );
             for reg in [0_u8, 1, 2] {
-                insns.push(Insn::Vpshufb {
-                    destination_xmm: reg,
-                    left_xmm: reg,
-                    right_xmm: 3,
-                });
+                insns.push(xmm3!(Vpshufb, reg, reg, 3));
             }
             deinterleave3_channels(&mut insns, [0, 1, 2], [4, 6, 7], 5);
             for (chunk, reg) in [4_u8, 6, 7].into_iter().enumerate() {
@@ -588,34 +469,12 @@ pub(super) fn spec(
                 outs,
                 [t0, t1],
                 [
-                    Insn::Vpunpcklqdq {
-                        destination_xmm: o2,
-                        left_xmm: t0,
-                        right_xmm: o0,
-                    },
-                    Insn::Vpunpckhqdq {
-                        destination_xmm: t0,
-                        left_xmm: t0,
-                        right_xmm: o0,
-                    },
-                    Insn::VmovapsReg {
-                        destination_xmm: o0,
-                        source_xmm: o2,
-                    },
-                    Insn::Vpunpcklqdq {
-                        destination_xmm: o2,
-                        left_xmm: t1,
-                        right_xmm: o1,
-                    },
-                    Insn::Vpunpckhqdq {
-                        destination_xmm: o3,
-                        left_xmm: t1,
-                        right_xmm: o1,
-                    },
-                    Insn::VmovapsReg {
-                        destination_xmm: o1,
-                        source_xmm: t0,
-                    },
+                    xmm3!(Vpunpcklqdq, o2, t0, o0),
+                    xmm3!(Vpunpckhqdq, t0, t0, o0),
+                    xmm2!(VmovapsReg, o0, o2),
+                    xmm3!(Vpunpcklqdq, o2, t1, o1),
+                    xmm3!(Vpunpckhqdq, o3, t1, o1),
+                    xmm2!(VmovapsReg, o1, t0),
                 ],
             );
             Ok(PackedSpec {
@@ -645,29 +504,13 @@ pub(super) fn spec(
                 [0, 1, 2, 3],
                 [4, 5],
                 [
-                    Insn::Vpunpcklqdq {
-                        destination_xmm: 2,
-                        left_xmm: 4,
-                        right_xmm: 0,
-                    },
+                    xmm3!(Vpunpcklqdq, 2, 4, 0),
                     vmovdqu_store(destination, 0, 2),
-                    Insn::Vpunpckhqdq {
-                        destination_xmm: 2,
-                        left_xmm: 4,
-                        right_xmm: 0,
-                    },
+                    xmm3!(Vpunpckhqdq, 2, 4, 0),
                     vmovdqu_store(destination, 16, 2),
-                    Insn::Vpunpcklqdq {
-                        destination_xmm: 2,
-                        left_xmm: 5,
-                        right_xmm: 1,
-                    },
+                    xmm3!(Vpunpcklqdq, 2, 5, 1),
                     vmovdqu_store(destination, 32, 2),
-                    Insn::Vpunpckhqdq {
-                        destination_xmm: 2,
-                        left_xmm: 5,
-                        right_xmm: 1,
-                    },
+                    xmm3!(Vpunpckhqdq, 2, 5, 1),
                     vmovdqu_store(destination, 48, 2),
                 ],
             );
@@ -821,22 +664,16 @@ fn widen_add_u8_to_i16x8_spec(
             vmovdqu_load(destination_xmm, base, 0)
         });
         if extract_high {
-            instructions.push(Insn::Vpunpckhqdq {
+            instructions.push(xmm3!(
+                Vpunpckhqdq,
                 destination_xmm,
-                left_xmm: destination_xmm,
-                right_xmm: destination_xmm,
-            });
+                destination_xmm,
+                destination_xmm
+            ));
         }
-        instructions.push(Insn::Vpmovzxbw {
-            destination_xmm,
-            source_xmm: destination_xmm,
-        });
+        instructions.push(xmm2!(Vpmovzxbw, destination_xmm, destination_xmm));
     }
-    instructions.push(Insn::Vpaddw {
-        destination_xmm: 0,
-        left_xmm: 0,
-        right_xmm: 1,
-    });
+    instructions.push(xmm3!(Vpaddw, 0, 0, 1));
     instructions.push(vmovdqu_store(destination, 0, 0));
     Ok(mem_spec(instructions, operands, XMM01, BINARY_MEM))
 }

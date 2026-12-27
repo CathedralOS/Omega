@@ -2,11 +2,9 @@
 // `vector_promotion` rewrites, verifying that entry `AbiTransport` and
 // `StructuralObservation` anchors survive pairing, folding, and compare deletion.
 
+use super::super::fixtures::*;
 use super::*;
-use selected_instructions::{
-    SelectI64Condition, SelectedSuccessor, SelectedSuccessorRole,
-    verify_selected_function_invariants,
-};
+use selected_instructions::{SelectI64Condition, verify_selected_function_invariants};
 use semantic_vocabulary::PlaceId;
 
 fn mk_inst(
@@ -16,12 +14,11 @@ fn mk_inst(
     row: &RegisterInstructionConstraint,
     vregs: &[u32],
 ) -> SelectedInstruction {
-    SelectedInstruction {
-        id: SelectedInstructionId(id),
+    row_inst(
+        SelectedInstructionId(id),
         kind,
-        constraint: key,
-        operands: row
-            .operands
+        key,
+        row.operands
             .iter()
             .zip(vregs)
             .map(|(constraint, &vreg)| SelectedOperand {
@@ -34,11 +31,8 @@ fn mk_inst(
                 early_clobber: constraint.early_clobber,
             })
             .collect(),
-        implicit_uses: row.implicit_uses.as_slice().into(),
-        implicit_defs: row.implicit_defs.as_slice().into(),
-        clobbers: row.clobbers.as_slice().into(),
-        provenance: SelectedInstructionProvenance::default(),
-    }
+        row,
+    )
 }
 
 fn entry_param_vreg(
@@ -46,17 +40,15 @@ fn entry_param_vreg(
     class: register_model::RegisterClassId,
     parameter_index: usize,
 ) -> VirtualRegister {
-    VirtualRegister {
-        id: VirtualRegisterId(id),
-        scalar_type: i64_ty(),
+    plain_vreg(
+        VirtualRegisterId(id),
         class,
-        origin: VirtualRegisterOrigin::EntryParameter {
+        i64_ty(),
+        VirtualRegisterOrigin::EntryParameter {
             source_value: ValueId::new(u64::from(id) + 1).unwrap(),
             parameter_index,
         },
-        definition_site: None,
-        entry_fixed_view: None,
-    }
+    )
 }
 
 fn entry_abi_transport_vreg(
@@ -84,17 +76,15 @@ fn result_vreg(
     class: register_model::RegisterClassId,
     instruction: SelectedInstructionId,
 ) -> VirtualRegister {
-    VirtualRegister {
-        id: VirtualRegisterId(id),
-        scalar_type: i64_ty(),
+    plain_vreg(
+        VirtualRegisterId(id),
         class,
-        origin: VirtualRegisterOrigin::InstructionResult {
+        i64_ty(),
+        VirtualRegisterOrigin::InstructionResult {
             instruction,
             source_value: ValueId::new(u64::from(id) + 100).unwrap(),
         },
-        definition_site: None,
-        entry_fixed_view: None,
-    }
+    )
 }
 
 #[test]
@@ -130,28 +120,8 @@ fn pair_aarch64_packed_128_frame_transfers_rebinds_unrelated_entry_abi_transport
             reason: selected_instructions::StackSlotReason::for_test_slot(slot),
         }],
         vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: vec_ty,
-                class: vec_class,
-                origin: VirtualRegisterOrigin::EntryParameter {
-                    source_value: ValueId::new(1).unwrap(),
-                    parameter_index: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: vec_ty,
-                class: vec_class,
-                origin: VirtualRegisterOrigin::EntryParameter {
-                    source_value: ValueId::new(2).unwrap(),
-                    parameter_index: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            plain_vreg(VirtualRegisterId(0), vec_class, vec_ty, entry_origin(0, 1)),
+            plain_vreg(VirtualRegisterId(1), vec_class, vec_ty, entry_origin(1, 2)),
             make_vreg(VirtualRegisterId(2), gpr_class, inst0_id, 1),
             make_vreg(VirtualRegisterId(3), gpr_class, inst1_id, 1),
             // Entry indirect-result pointer rebound to entry_block.instructions[0]
@@ -554,18 +524,16 @@ fn x86_scalar_memory_alu_fold_preserves_other_and_structural_observation_origins
         vec![
             entry_param_vreg(0, gpr_class, 0),
             entry_param_vreg(1, gpr_class, 1),
-            VirtualRegister {
-                id: VirtualRegisterId(2),
-                scalar_type: i64_ty(),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::StructuralObservation {
+            plain_vreg(
+                VirtualRegisterId(2),
+                gpr_class,
+                i64_ty(),
+                VirtualRegisterOrigin::StructuralObservation {
                     instruction: SelectedInstructionId(0),
                     place: PlaceId::new(1).unwrap(),
                     byte_offset: 0,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
         ],
         vec![
             mk_inst(
@@ -611,10 +579,10 @@ fn fold_boolean_branches_pass2_preserves_entry_abi_transport_origin() {
     let gpr_class = copy_row.operands[0].class;
     let rdi_view = env.physical().model().view_named("rdi").unwrap().id;
 
-    let entry_block = SelectedBlock {
-        id: SelectedBlockId(0),
-        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-        instructions: vec![
+    let entry_block = blk(
+        0,
+        1,
+        vec![
             mk_inst(
                 0,
                 SelectedInstructionKind::CompareI64Immediate {
@@ -639,91 +607,47 @@ fn fold_boolean_branches_pass2_preserves_entry_abi_transport_origin() {
                 &[1],
             ),
         ],
-        terminator: SelectedTerminator::ConditionalBranch {
-            instruction: SelectedInstruction {
-                id: SelectedInstructionId(3),
-                kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                constraint: keys.conditional_branch,
-                operands: Default::default(),
-                implicit_uses: (cond_br_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (cond_br_row.implicit_defs.as_slice()).into(),
-                clobbers: (cond_br_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
-            when_nonzero: SelectedSuccessor {
-                block: SelectedBlockId(1),
-                source_target: BlockId::new(2).unwrap(),
-                psi_edge: None,
-                role: SelectedSuccessorRole::Semantic,
-                work: Vec::new(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-            },
-            when_zero: SelectedSuccessor {
-                block: SelectedBlockId(2),
-                source_target: BlockId::new(3).unwrap(),
-                psi_edge: None,
-                role: SelectedSuccessorRole::Semantic,
-                work: Vec::new(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-            },
+        SelectedTerminator::ConditionalBranch {
+            instruction: row_inst(
+                SelectedInstructionId(3),
+                SelectedInstructionKind::ConditionalBranchNonZero,
+                keys.conditional_branch,
+                Default::default(),
+                cond_br_row,
+            ),
+            when_nonzero: sem_succ(SelectedBlockId(1), BlockId::new(2).unwrap(), None),
+            when_zero: sem_succ(SelectedBlockId(2), BlockId::new(3).unwrap(), None),
         },
-    };
-    let ret_block = |id: u32, src_block: u64, copy_id: Option<u32>, term_id: u32| SelectedBlock {
-        id: SelectedBlockId(id),
-        origin: SelectedBlockOrigin::Source(BlockId::new(src_block).unwrap()),
-        instructions: copy_id
-            .map(|cid| {
-                vec![mk_inst(
-                    cid,
-                    SelectedInstructionKind::CopyI64,
-                    keys.copy_i64,
-                    copy_row,
-                    &[2, 3],
-                )]
-            })
-            .unwrap_or_default(),
-        terminator: SelectedTerminator::Return {
-            instruction: SelectedInstruction {
-                id: SelectedInstructionId(term_id),
-                kind: SelectedInstructionKind::ReturnUnit,
-                constraint: keys.return_unit,
-                operands: Default::default(),
-                implicit_uses: Default::default(),
-                implicit_defs: Default::default(),
-                clobbers: Default::default(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
-            psi_return_edge: EdgeId::new(1).unwrap(),
-        },
+    );
+    let ret_block = |id: u32, src_block: u64, copy_id: Option<u32>, term_id: u32| {
+        blk(
+            id,
+            src_block,
+            copy_id
+                .map(|cid| {
+                    vec![mk_inst(
+                        cid,
+                        SelectedInstructionKind::CopyI64,
+                        keys.copy_i64,
+                        copy_row,
+                        &[2, 3],
+                    )]
+                })
+                .unwrap_or_default(),
+            ret_unit(term_id, keys.return_unit, 1),
+        )
     };
     let mut function = SelectedFunction {
-        contracts: Arc::new(SelectedFunctionContracts {
-            structural_block_parameters: Vec::new(),
-            machine: MachineId::new(1).unwrap(),
-            attachment: None,
-            provenance: TerminalPsiProvenance {
-                operations: std::sync::Arc::from([]),
-                edges: std::sync::Arc::from([]),
-            },
-            structural: None,
-            local_storage_slots: vec![],
-            outgoing_arguments: vec![],
-            calls: vec![],
-            normalized_foreign_calls: vec![],
-            memory_accesses: vec![],
-            boundary_settlements: vec![],
-            virtual_registers: vec![
+        contracts: Arc::new(empty_contracts(
+            MachineId::new(1).unwrap(),
+            vec![
                 entry_param_vreg(0, gpr_class, 0),
                 result_vreg(1, gpr_class, SelectedInstructionId(1)),
                 // Anchored to `cmp_final` (id 2) which Pass 2 would otherwise drain.
                 entry_abi_transport_vreg(2, gpr_class, SelectedInstructionId(2), rdi_view),
                 result_vreg(3, gpr_class, SelectedInstructionId(4)),
             ],
-        }),
+        )),
         entry_block: SelectedBlockId(0),
         blocks: vec![
             entry_block,

@@ -43,6 +43,34 @@ fn op_from(
     }
 }
 
+// Some tests supply only the operands they exercise. Keep that construction
+// distinct from full rows, where make_operands also checks the arity.
+fn register_instruction(
+    id: u32,
+    kind: SelectedInstructionKind,
+    constraint: register_model::RegisterConstraintKey,
+    row: &RegisterInstructionConstraint,
+    registers: &[VirtualRegisterId],
+) -> SelectedInstruction {
+    let operands = registers
+        .iter()
+        .enumerate()
+        .map(|(index, &register)| op_from(row, index, register))
+        .collect();
+    super::fixtures::row_inst(SelectedInstructionId(id), kind, constraint, operands, row)
+}
+
+fn full_row_instruction(
+    id: u32,
+    kind: SelectedInstructionKind,
+    constraint: register_model::RegisterConstraintKey,
+    row: &RegisterInstructionConstraint,
+    registers: &[VirtualRegisterId],
+) -> SelectedInstruction {
+    let operands = make_operands(row, registers).into();
+    super::fixtures::row_inst(SelectedInstructionId(id), kind, constraint, operands, row)
+}
+
 fn base_function(
     slots: Vec<SelectedLocalStorageSlot>,
     vregs: Vec<VirtualRegister>,

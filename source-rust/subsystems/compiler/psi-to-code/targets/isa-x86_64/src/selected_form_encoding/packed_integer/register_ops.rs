@@ -138,52 +138,25 @@ fn pair_to_xmm01_len(left: u8, right: u8) -> usize {
 // without clobbering either input; uses `xmm2` as a swap temp only for `(1, 0)`.
 fn push_pair_to_xmm01(insns: &mut Vec<Insn>, left: u8, right: u8) {
     if left == 1 && right == 0 {
-        insns.push(Insn::VmovapsReg {
-            destination_xmm: 2,
-            source_xmm: 0,
-        });
-        insns.push(Insn::VmovapsReg {
-            destination_xmm: 0,
-            source_xmm: 1,
-        });
-        insns.push(Insn::VmovapsReg {
-            destination_xmm: 1,
-            source_xmm: 2,
-        });
+        insns.push(xmm2!(VmovapsReg, 2, 0));
+        insns.push(xmm2!(VmovapsReg, 0, 1));
+        insns.push(xmm2!(VmovapsReg, 1, 2));
     } else if left == 1 {
-        insns.push(Insn::VmovapsReg {
-            destination_xmm: 0,
-            source_xmm: 1,
-        });
+        insns.push(xmm2!(VmovapsReg, 0, 1));
         if right != 1 {
-            insns.push(Insn::VmovapsReg {
-                destination_xmm: 1,
-                source_xmm: right,
-            });
+            insns.push(xmm2!(VmovapsReg, 1, right));
         }
     } else if right == 0 {
-        insns.push(Insn::VmovapsReg {
-            destination_xmm: 1,
-            source_xmm: 0,
-        });
+        insns.push(xmm2!(VmovapsReg, 1, 0));
         if left != 0 {
-            insns.push(Insn::VmovapsReg {
-                destination_xmm: 0,
-                source_xmm: left,
-            });
+            insns.push(xmm2!(VmovapsReg, 0, left));
         }
     } else {
         if left != 0 {
-            insns.push(Insn::VmovapsReg {
-                destination_xmm: 0,
-                source_xmm: left,
-            });
+            insns.push(xmm2!(VmovapsReg, 0, left));
         }
         if right != 1 {
-            insns.push(Insn::VmovapsReg {
-                destination_xmm: 1,
-                source_xmm: right,
-            });
+            insns.push(xmm2!(VmovapsReg, 1, right));
         }
     }
 }

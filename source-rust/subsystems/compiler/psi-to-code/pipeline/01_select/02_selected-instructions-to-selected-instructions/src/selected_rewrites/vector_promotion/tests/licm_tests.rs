@@ -85,23 +85,6 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
         ),
     ];
 
-    let mk_inst = |id: u32,
-                   kind: SelectedInstructionKind,
-                   key: register_model::RegisterConstraintKey,
-                   row: &RegisterInstructionConstraint,
-                   ops: &[VirtualRegisterId]| {
-        row_inst(
-            SelectedInstructionId(id),
-            kind,
-            key,
-            (ops.iter()
-                .enumerate()
-                .map(|(i, &v)| op_from(row, i, v))
-                .collect::<Vec<_>>())
-            .into(),
-            row,
-        )
-    };
     let mk_jump = |id: u32, target: u32, src_blk: u64, edge: u64| {
         jump_to(id, jump_key, target, src_blk, edge)
     };
@@ -146,42 +129,42 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
             2,
             3,
             vec![
-                mk_inst(
+                register_instruction(
                     11,
                     SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
                     load128_key,
                     load128_row,
                     &[k_ptr, v_c1],
                 ),
-                mk_inst(
+                register_instruction(
                     10,
                     SelectedInstructionKind::AddressOffset { byte_offset: 80 },
                     ao_key,
                     ao_row,
                     &[k_ptr, k80],
                 ),
-                mk_inst(
+                register_instruction(
                     12,
                     SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                     load128_key,
                     load128_row,
                     &[k80, v_c2],
                 ),
-                mk_inst(
+                register_instruction(
                     13,
                     SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
                     load128_key,
                     load128_row,
                     &[k_ptr, v_c1_dup],
                 ),
-                mk_inst(
+                register_instruction(
                     14,
                     SelectedInstructionKind::PackedAddI16x8Reg,
                     add_key,
                     add_row,
                     &[v_c1_dup, v_c2, v_sum],
                 ),
-                mk_inst(
+                register_instruction(
                     15,
                     SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                     store128_key,
@@ -1896,29 +1879,12 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
             ),
         ];
 
-        let mk_inst = |id: u32,
-                       kind: SelectedInstructionKind,
-                       key: register_model::RegisterConstraintKey,
-                       row: &RegisterInstructionConstraint,
-                       ops: &[VirtualRegisterId]| {
-            row_inst(
-                SelectedInstructionId(id),
-                kind,
-                key,
-                (ops.iter()
-                    .enumerate()
-                    .map(|(i, &v)| op_from(row, i, v))
-                    .collect::<Vec<_>>())
-                .into(),
-                row,
-            )
-        };
         let mk_jump = |id: u32, target: u32, src_blk: u64, edge: u64| {
             jump_to(id, jump_key, target, src_blk, edge)
         };
 
         let body_insts = vec![
-            mk_inst(
+            register_instruction(
                 10,
                 SelectedInstructionKind::ImageAddress {
                     reference: SelectedImageAddressReference::ByteLiteral {
@@ -1930,35 +1896,35 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
                 img_row,
                 &[ro_base],
             ),
-            mk_inst(
+            register_instruction(
                 11,
                 SelectedInstructionKind::AddressOffset { byte_offset: 16 },
                 ao_key,
                 ao_row,
                 &[ro_base, ro_off],
             ),
-            mk_inst(
+            register_instruction(
                 12,
                 SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                 load128_key,
                 load128_row,
                 &[ro_base, v_c0],
             ),
-            mk_inst(
+            register_instruction(
                 13,
                 SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                 load128_key,
                 load128_row,
                 &[ro_off, v_c1],
             ),
-            mk_inst(
+            register_instruction(
                 14,
                 SelectedInstructionKind::PackedAddI16x8Reg,
                 add_key,
                 add_row,
                 &[v_c0, v_c1, v_sum],
             ),
-            mk_inst(
+            register_instruction(
                 15,
                 SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                 store128_key,
@@ -2696,23 +2662,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
             entry_fixed_view,
         }
     };
-    let mk_inst = |id: u32,
-                   kind: SelectedInstructionKind,
-                   key: register_model::RegisterConstraintKey,
-                   row: &RegisterInstructionConstraint,
-                   ops: &[VirtualRegisterId]| {
-        row_inst(
-            SelectedInstructionId(id),
-            kind,
-            key,
-            (ops.iter()
-                .enumerate()
-                .map(|(i, &v)| op_from(row, i, v))
-                .collect::<Vec<_>>())
-            .into(),
-            row,
-        )
-    };
+
     let mk_jump = |id: u32,
                    target: u32,
                    src_blk: u64,
@@ -2814,7 +2764,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
                 0,
                 1,
                 vec![
-                    mk_inst(
+                    register_instruction(
                         10,
                         SelectedInstructionKind::MaterializeI64 {
                             value: IntegerValue::Unsigned(1),
@@ -2823,7 +2773,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
                         mat_row,
                         &[v_act],
                     ),
-                    mk_inst(
+                    register_instruction(
                         11,
                         SelectedInstructionKind::MaterializeI64 {
                             value: IntegerValue::Unsigned(2),
@@ -2832,7 +2782,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
                         mat_row,
                         &[v_fixed],
                     ),
-                    mk_inst(
+                    register_instruction(
                         12,
                         SelectedInstructionKind::MaterializeI64 {
                             value: IntegerValue::Unsigned(3),
@@ -2890,7 +2840,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
             blk(
                 0,
                 1,
-                vec![mk_inst(
+                vec![register_instruction(
                     10,
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(3),
@@ -2904,7 +2854,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
             blk(
                 1,
                 2,
-                vec![mk_inst(
+                vec![register_instruction(
                     11,
                     SelectedInstructionKind::WrappingMultiplyI64,
                     mul_key,
@@ -2964,7 +2914,7 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
             blk(
                 2,
                 3,
-                vec![mk_inst(
+                vec![register_instruction(
                     10,
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(42),
@@ -3017,28 +2967,28 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
                 0,
                 1,
                 vec![
-                    mk_inst(
+                    register_instruction(
                         10,
                         SelectedInstructionKind::CompareI64,
                         cmp_key,
                         cmp_row,
                         &[v_a, v_b],
                     ),
-                    mk_inst(
+                    register_instruction(
                         11,
                         SelectedInstructionKind::MaterializeBooleanEqual,
                         mat_bool_key,
                         mat_bool_row,
                         &[v_bool],
                     ),
-                    mk_inst(
+                    register_instruction(
                         12,
                         SelectedInstructionKind::CompareI64Zero,
                         cmp0_key,
                         cmp0_row,
                         &[v_bool],
                     ),
-                    mk_inst(
+                    register_instruction(
                         13,
                         SelectedInstructionKind::SelectI64 {
                             condition: selected_instructions::SelectI64Condition::NotEqual,

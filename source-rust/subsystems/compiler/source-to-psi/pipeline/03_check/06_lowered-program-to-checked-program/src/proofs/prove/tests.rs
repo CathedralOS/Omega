@@ -6,6 +6,43 @@ use arena::IdTable;
 use semantic_vocabulary::{IntegerSign, OperationId};
 use terminal_check_tables::values::{ValueOrigin, ValueRow};
 
+fn value_row(scalar_type: ScalarType, origin: ValueOrigin) -> ValueRow {
+    ValueRow {
+        scalar_type,
+        origin,
+        rigid: None,
+    }
+}
+
+fn parameter_row(scalar_type: ScalarType, position: u32) -> ValueRow {
+    value_row(scalar_type, ValueOrigin::MachineParameter { position })
+}
+
+fn operation_row(scalar_type: ScalarType, operation: u64) -> ValueRow {
+    value_row(
+        scalar_type,
+        ValueOrigin::Operation(OperationId::new(operation).unwrap()),
+    )
+}
+
+fn parameter_values(
+    scalar_type: ScalarType,
+    positions: impl Iterator<Item = u32>,
+) -> IdTable<ValueId, ValueRow> {
+    IdTable::from_rows(positions.map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            parameter_row(scalar_type, position),
+        )
+    }))
+    .unwrap()
+}
+
+fn proof_context(values: &IdTable<ValueId, ValueRow>) -> PropositionContext {
+    PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+        .unwrap()
+}
+
 // A later machine must keep the reduced proof limit after an earlier goal
 // exhausted the shared allowance, including across another result batch.
 #[test]
@@ -38,15 +75,7 @@ fn nested_contract_goals_use_their_counted_steps() {
             let integer = IntegerType::new(IntegerSign::Signed, 64).unwrap();
             let scalar_type = ScalarType::Integer(integer);
             let level = ValueId::new(1).unwrap();
-            let values = IdTable::from_rows([(
-                level,
-                ValueRow {
-                    scalar_type,
-                    origin: ValueOrigin::MachineParameter { position: 0 },
-                    rigid: None,
-                },
-            )])
-            .unwrap();
+            let values = IdTable::from_rows([(level, parameter_row(scalar_type, 0))]).unwrap();
             let context = PropositionContext::from_value_types([(level, scalar_type)]).unwrap();
             let term = ScalarTerm::value(level, scalar_type);
             let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
@@ -142,28 +171,13 @@ mod exact_fact_index {
     }
 
     fn inputs() -> IdTable<ValueId, ValueRow> {
-        IdTable::from_rows((0..2).map(|position| {
-            (
-                ValueId::new(u64::from(position) + 1).unwrap(),
-                ValueRow {
-                    scalar_type: ScalarType::Integer(integer()),
-                    origin: ValueOrigin::MachineParameter { position },
-                    rigid: None,
-                },
-            )
-        }))
-        .unwrap()
-    }
-
-    fn context(values: &IdTable<ValueId, ValueRow>) -> PropositionContext {
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap()
+        parameter_values(ScalarType::Integer(integer()), 0..2)
     }
 
     #[test]
     fn collisions_keep_exact_equality_first_ordinal_and_missing_goals() {
         let values = inputs();
-        let context = context(&values);
+        let context = proof_context(&values);
         let first = Proposition::LessOrEqual(value(1), literal(7));
         let second = Proposition::LessOrEqual(value(2), literal(9));
         let missing = Proposition::LessOrEqual(value(1), literal(8));
@@ -186,7 +200,7 @@ mod exact_fact_index {
     #[test]
     fn an_exact_goal_precedes_falsehood_and_keeps_its_earliest_proof() {
         let values = inputs();
-        let context = context(&values);
+        let context = proof_context(&values);
         let goal = Proposition::LessOrEqual(value(1), literal(7));
         let assumptions = [Proposition::Falsehood, goal.clone(), goal.clone()];
         let axioms = [goal.clone()];
@@ -215,16 +229,8 @@ mod exact_fact_index {
         let id = ValueId::new(1).unwrap();
         let signed = IntegerType::new(IntegerSign::Signed, 32).unwrap();
         let scalar = ScalarType::Integer(signed);
-        let values = IdTable::from_rows([(
-            id,
-            ValueRow {
-                scalar_type: scalar,
-                origin: ValueOrigin::MachineParameter { position: 0 },
-                rigid: None,
-            },
-        )])
-        .unwrap();
-        let context = context(&values);
+        let values = IdTable::from_rows([(id, parameter_row(scalar, 0))]).unwrap();
+        let context = proof_context(&values);
         let index = ScalarTerm::value(id, scalar);
         let fixed_limit = ScalarTerm::integer(signed, IntegerValue::Signed(12)).unwrap();
         let goal = Proposition::LessThan(index.clone(), fixed_limit);
@@ -261,7 +267,7 @@ mod exact_fact_index {
     #[test]
     fn falsehood_remains_available_but_no_answer_crosses_premise_contexts() {
         let values = inputs();
-        let context = context(&values);
+        let context = proof_context(&values);
         let goal = Proposition::LessOrEqual(value(1), literal(7));
         let assumptions = [Proposition::Falsehood];
         let mut activity = ProofSearchActivity::default();
@@ -279,7 +285,7 @@ mod exact_fact_index {
     #[test]
     fn transport_after_normalization_uses_only_the_new_goals_definitions() {
         let values = inputs();
-        let context = context(&values);
+        let context = proof_context(&values);
         let assumptions = [Proposition::LessOrEqual(value(1), literal(9))];
         let axioms = [
             Proposition::Equal(value(1), literal(7)),
@@ -309,7 +315,7 @@ mod exact_fact_index {
     #[test]
     fn transport_truth_keeps_priority_over_a_truth_fact() {
         let values = inputs();
-        let context = context(&values);
+        let context = proof_context(&values);
         let goal = Proposition::Equal(value(1), literal(7));
         let assumptions = [goal.clone(), Proposition::Truth];
         let mut activity = ProofSearchActivity::default();
@@ -338,7 +344,7 @@ mod exact_fact_index {
     #[test]
     fn recursive_terms_and_deep_logical_facts_use_exact_fallback_without_hashing() {
         let values = inputs();
-        let context = context(&values);
+        let context = proof_context(&values);
         let mut logical = Proposition::Truth;
         for _ in 0..512 {
             logical = Proposition::Disjunction(vec![logical]);
@@ -392,21 +398,13 @@ mod bound_fact_index {
         IdTable::from_rows((0..count).map(|position| {
             (
                 ValueId::new(first + u64::try_from(position).unwrap()).unwrap(),
-                ValueRow {
-                    scalar_type: ScalarType::Integer(integer()),
-                    origin: ValueOrigin::MachineParameter {
-                        position: u32::try_from(position).unwrap(),
-                    },
-                    rigid: None,
-                },
+                parameter_row(
+                    ScalarType::Integer(integer()),
+                    u32::try_from(position).unwrap(),
+                ),
             )
         }))
         .unwrap()
-    }
-
-    fn context(values: &IdTable<ValueId, ValueRow>) -> PropositionContext {
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap()
     }
 
     #[test]
@@ -434,7 +432,7 @@ mod bound_fact_index {
             Proposition::Equal(value(subject), opaque.clone()),
             Proposition::Equal(value(other), opaque),
         ];
-        let context = context(&values);
+        let context = proof_context(&values);
         let mut activity = ProofSearchActivity::default();
         let prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
         // This checks candidate coverage, not admission of the opaque terms.
@@ -469,25 +467,11 @@ mod bound_fact_index {
         let id = ValueId::new(41).unwrap();
         let count = ValueId::new(42).unwrap();
         let values = IdTable::from_rows([
-            (
-                id,
-                ValueRow {
-                    scalar_type: ScalarType::Integer(address),
-                    origin: ValueOrigin::MachineParameter { position: 0 },
-                    rigid: None,
-                },
-            ),
-            (
-                count,
-                ValueRow {
-                    scalar_type: ScalarType::Integer(integer()),
-                    origin: ValueOrigin::MachineParameter { position: 1 },
-                    rigid: None,
-                },
-            ),
+            (id, parameter_row(ScalarType::Integer(address), 0)),
+            (count, parameter_row(ScalarType::Integer(integer()), 1)),
         ])
         .unwrap();
-        let context = context(&values);
+        let context = proof_context(&values);
         let subject = IntegerMathTerm::MathValue {
             source_type: address,
             value: id,
@@ -552,21 +536,18 @@ mod bound_fact_index {
         let values = IdTable::from_rows(ids.into_iter().enumerate().map(|(position, id)| {
             (
                 id,
-                ValueRow {
-                    scalar_type: ScalarType::Integer(if position == 0 || position == 3 {
+                parameter_row(
+                    ScalarType::Integer(if position == 0 || position == 3 {
                         address
                     } else {
                         integer()
                     }),
-                    origin: ValueOrigin::MachineParameter {
-                        position: position as u32,
-                    },
-                    rigid: None,
-                },
+                    position as u32,
+                ),
             )
         }))
         .unwrap();
-        let context = context(&values);
+        let context = proof_context(&values);
         let math = |position| IntegerMathTerm::MathValue {
             source_type: if position == 0 || position == 3 {
                 address
@@ -665,7 +646,7 @@ mod bound_fact_index {
         let values = inputs(41, 1);
         let id = values.identity_at(0).unwrap();
         let subject = value(id);
-        let context = context(&values);
+        let context = proof_context(&values);
         let math_subject = IntegerMathTerm::embed(subject.clone()).unwrap();
         let cases = [
             (
@@ -734,7 +715,7 @@ mod bound_fact_index {
         let values = inputs(11, 2);
         let subject = values.identity_at(0).unwrap();
         let other = values.identity_at(1).unwrap();
-        let context = context(&values);
+        let context = proof_context(&values);
         let assumptions = [
             Proposition::LessOrEqual(value(other), literal(7)),
             Proposition::LessThan(value(subject), literal(10)),
@@ -796,7 +777,7 @@ mod bound_fact_index {
         let values = inputs(51, 2);
         let subject = values.identity_at(0).unwrap();
         let other = values.identity_at(1).unwrap();
-        let context = context(&values);
+        let context = proof_context(&values);
         let assumptions = [
             Proposition::LessOrEqual(value(other), literal(3)),
             Proposition::LessOrEqual(literal(4), value(other)),
@@ -831,7 +812,7 @@ mod bound_fact_index {
     #[test]
     fn case_branches_share_only_premises_with_the_same_substitutions() {
         let values = inputs(21, 3);
-        let context = context(&values);
+        let context = proof_context(&values);
         let subject = value(values.identity_at(0).unwrap());
         let input = value(values.identity_at(1).unwrap());
         let alias = value(values.identity_at(2).unwrap());
@@ -867,7 +848,7 @@ mod bound_fact_index {
         use crate::known::{BranchPreparation, Known};
 
         let values = inputs(21, 2);
-        let context = context(&values);
+        let context = proof_context(&values);
         let input = value(values.identity_at(0).unwrap());
         let alias = value(values.identity_at(1).unwrap());
         let axioms = [Proposition::Equal(alias.clone(), input.clone())];
@@ -911,7 +892,7 @@ mod bound_fact_index {
         let values = inputs(21, 2);
         let subject = values.identity_at(0).unwrap();
         let other = values.identity_at(1).unwrap();
-        let context = context(&values);
+        let context = proof_context(&values);
         let goal = Proposition::LessOrEqual(value(subject), literal(5));
         for (second, succeeds) in [(subject, true), (other, false)] {
             let assumptions = [Proposition::Disjunction(vec![
@@ -934,7 +915,7 @@ mod bound_fact_index {
         for count in [8, 128] {
             let values = inputs(61, count + 1);
             let subject = values.identity_at(0).unwrap();
-            let context = context(&values);
+            let context = proof_context(&values);
             let mut assumptions: Vec<_> = values
                 .keys()
                 .skip(1)
@@ -965,16 +946,8 @@ fn failed_opposite_searches_leave_candidate_fact_proofs_unbuilt() {
     let integer = IntegerType::new(IntegerSign::Signed, 32).unwrap();
     let scalar = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let value = values.push(ValueRow {
-        scalar_type: scalar,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
-    let condition = values.push(ValueRow {
-        scalar_type: ScalarType::Boolean,
-        origin: ValueOrigin::MachineParameter { position: 1 },
-        rigid: None,
-    });
+    let value = values.push(parameter_row(scalar, 0));
+    let condition = values.push(parameter_row(ScalarType::Boolean, 1));
     let value = ScalarTerm::value(value, scalar);
     let literal = ScalarTerm::integer(integer, IntegerValue::Signed(3)).unwrap();
     let candidates = [
@@ -985,9 +958,7 @@ fn failed_opposite_searches_leave_candidate_fact_proofs_unbuilt() {
             ScalarTerm::Boolean(true),
         ),
     ];
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let mut constructed = Vec::new();
     for candidate in candidates {
         let assumptions = [candidate];
@@ -1013,11 +984,7 @@ fn symbolic_ieee_bounds_exclude_their_exact_crash_complements() {
     for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
         let scalar = ScalarType::IeeeFloat(format);
         let mut values = IdTable::default();
-        let id = values.push(ValueRow {
-            scalar_type: scalar,
-            origin: ValueOrigin::MachineParameter { position: 0 },
-            rigid: None,
-        });
+        let id = values.push(parameter_row(scalar, 0));
         let value = ScalarTerm::value(id, scalar);
         let zero = ScalarTerm::IeeeFloatLiteral(match format {
             IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32(0),
@@ -1148,11 +1115,7 @@ fn float_result_meanings_decide_ieee_comparisons() {
     ] {
         let scalar = ScalarType::IeeeFloat(format);
         let mut values = IdTable::default();
-        let id = values.push(ValueRow {
-            scalar_type: scalar,
-            origin: ValueOrigin::Operation(OperationId::new(1).unwrap()),
-            rigid: None,
-        });
+        let id = values.push(operation_row(scalar, 1));
         let x = ScalarTerm::value(id, scalar);
         let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
         for (denominator, expected) in [(zero, NotEqual), (one, Equal)] {
@@ -1209,11 +1172,7 @@ fn false_ieee_assumptions_use_checked_contradiction_with_the_actual_equation() {
     for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
         let scalar = ScalarType::IeeeFloat(format);
         let mut values = IdTable::default();
-        let value = values.push(ValueRow {
-            scalar_type: scalar,
-            origin: ValueOrigin::Operation(OperationId::new(1).unwrap()),
-            rigid: None,
-        });
+        let value = values.push(operation_row(scalar, 1));
         let value = ScalarTerm::value(value, scalar);
         let [zero, quarter, nan] = match format {
             IeeeFloatFormat::Binary32 => {
@@ -1243,10 +1202,7 @@ fn false_ieee_assumptions_use_checked_contradiction_with_the_actual_equation() {
             premise: Box::new(invalid),
             conclusion: Box::new(Proposition::Falsehood),
         };
-        let context = PropositionContext::from_value_types(
-            values.iter().map(|(id, row)| (id, row.scalar_type)),
-        )
-        .unwrap();
+        let context = proof_context(&values);
         for (literal, excludes) in [(quarter, true), (nan, false)] {
             let axioms = [Proposition::Equal(value.clone(), literal)];
             let result = Prover::new(&context, &[], &axioms, &values, &mut activity)
@@ -1300,11 +1256,7 @@ fn a_later_named_result_can_bound_the_same_expression_more_tightly() {
         ValueOrigin::Operation(OperationId::new(2).unwrap()),
     ]
     .map(|origin| {
-        let id = values.push(ValueRow {
-            scalar_type,
-            origin,
-            rigid: None,
-        });
+        let id = values.push(value_row(scalar_type, origin));
         ScalarTerm::value(id, scalar_type)
     });
     let expression =
@@ -1321,9 +1273,7 @@ fn a_later_named_result_can_bound_the_same_expression_more_tightly() {
         Proposition::Equal(second, expression.clone()),
     ];
 
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let mut prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
     let side = prover
         .comparison_side(&expression, Direction::Upper)
@@ -1342,11 +1292,7 @@ fn an_unfolded_expression_keeps_its_known_range() {
     let integer = IntegerType::new(IntegerSign::Signed, 32).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let input = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
+    let input = values.push(parameter_row(scalar_type, 0));
     let context = PropositionContext::from_value_types([(input, scalar_type)]).unwrap();
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
     let tens = ScalarTerm::saturating_integer_divide(
@@ -1380,16 +1326,10 @@ fn wrapping_product_bounds_stop_at_the_first_overflowing_input() {
         ValueOrigin::Operation(OperationId::new(1).unwrap()),
     ]
     .map(|origin| {
-        let id = values.push(ValueRow {
-            scalar_type,
-            origin,
-            rigid: None,
-        });
+        let id = values.push(value_row(scalar_type, origin));
         ScalarTerm::value(id, scalar_type)
     });
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
     let product =
         ScalarTerm::wrapping_integer_multiply(integer, literal(3), input.clone()).unwrap();
@@ -1427,17 +1367,11 @@ fn wrapping_decimal_division_and_remainder_propagate_checked_bounds() {
         ValueOrigin::Operation(OperationId::new(1).unwrap()),
     ]
     .map(|origin| {
-        let id = values.push(ValueRow {
-            scalar_type,
-            origin,
-            rigid: None,
-        });
+        let id = values.push(value_row(scalar_type, origin));
         ScalarTerm::value(id, scalar_type)
     });
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let quotient =
         ScalarTerm::wrapping_integer_divide(integer, input.clone(), literal(10)).unwrap();
     let remainder =
@@ -1495,17 +1429,11 @@ fn policy_translation_maps_bounds_only_with_the_required_headroom() {
         ValueOrigin::Operation(OperationId::new(1).unwrap()),
     ]
     .map(|origin| {
-        let id = values.push(ValueRow {
-            scalar_type,
-            origin,
-            rigid: None,
-        });
+        let id = values.push(value_row(scalar_type, origin));
         ScalarTerm::value(id, scalar_type)
     });
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let add = ScalarTerm::wrapping_integer_add(integer, input.clone(), literal(2)).unwrap();
     let subtract =
         ScalarTerm::wrapping_integer_subtract(integer, input.clone(), literal(2)).unwrap();
@@ -1549,16 +1477,10 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
         ValueOrigin::Operation(OperationId::new(1).unwrap()),
     ]
     .map(|origin| {
-        let id = values.push(ValueRow {
-            scalar_type,
-            origin,
-            rigid: None,
-        });
+        let id = values.push(value_row(scalar_type, origin));
         ScalarTerm::value(id, scalar_type)
     });
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
     let axioms = [Proposition::Equal(
         result.clone(),
@@ -1633,11 +1555,7 @@ fn only_a_proved_nonzero_difference_refutes_a_wrapping_result() {
     let mut values = IdTable::default();
     let mut parameter = |position| {
         ScalarTerm::value(
-            values.push(ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            }),
+            values.push(parameter_row(scalar_type, position)),
             scalar_type,
         )
     };
@@ -1653,9 +1571,7 @@ fn only_a_proved_nonzero_difference_refutes_a_wrapping_result() {
         result.clone(),
         add(input.clone(), literal(7)),
     )];
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     for (comparison, refused) in [
@@ -1676,13 +1592,7 @@ fn input_counterexamples_need_a_defined_result_and_all_the_input_bounds() {
     let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let mut add_value = |origin| {
-        values.push(ValueRow {
-            scalar_type,
-            origin,
-            rigid: None,
-        })
-    };
+    let mut add_value = |origin| values.push(value_row(scalar_type, origin));
     let input = add_value(ValueOrigin::MachineParameter { position: 0 });
     let result = add_value(ValueOrigin::Operation(OperationId::new(1).unwrap()));
     let term = |id| ScalarTerm::value(id, scalar_type);
@@ -1699,9 +1609,7 @@ fn input_counterexamples_need_a_defined_result_and_all_the_input_bounds() {
             right: Box::new(literal(32)),
         },
     )];
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let mut activity = ProofSearchActivity::default();
     let too_small = Proposition::LessOrEqual(term(result), literal(63));
     let prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
@@ -1719,14 +1627,7 @@ fn scalar_counterexamples_check_every_premise_and_semantic_axiom() {
     let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let input = ScalarTerm::value(
-        values.push(ValueRow {
-            scalar_type,
-            origin: ValueOrigin::MachineParameter { position: 0 },
-            rigid: None,
-        }),
-        scalar_type,
-    );
+    let input = ScalarTerm::value(values.push(parameter_row(scalar_type, 0)), scalar_type);
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
     let excluded = |key| {
         Proposition::Disjunction(vec![
@@ -1734,9 +1635,7 @@ fn scalar_counterexamples_check_every_premise_and_semantic_axiom() {
             Proposition::LessThan(literal(key), input.clone()),
         ])
     };
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let assumptions = [excluded(3), excluded(7)];
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
@@ -1777,16 +1676,8 @@ fn relaxed_variable_order_and_mixed_corner_counterexamples_stop_falsehood_splits
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let mut param = |pos: u32| {
-        ScalarTerm::value(
-            values.push(ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position: pos },
-                rigid: None,
-            }),
-            scalar_type,
-        )
-    };
+    let mut param =
+        |pos: u32| ScalarTerm::value(values.push(parameter_row(scalar_type, pos)), scalar_type);
     let start = param(0);
     let len = param(1);
     let src_len = param(2);
@@ -1797,9 +1688,7 @@ fn relaxed_variable_order_and_mixed_corner_counterexamples_stop_falsehood_splits
             Proposition::LessThan(literal(k), v.clone()),
         ])
     };
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
 
     // Positive: `len != 0, 1, 2, 3`, `start <= src_len`, `len <= src_len - start`
     // (as in compiler_snapshot match wildcards). Neither all-min (`0, 4, 0`) nor
@@ -1845,20 +1734,9 @@ fn a_taken_equality_can_supply_a_counterexample_between_both_extrema() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let scalar = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let input = ScalarTerm::value(
-        values.push(ValueRow {
-            scalar_type: scalar,
-            origin: ValueOrigin::MachineParameter { position: 0 },
-            rigid: None,
-        }),
-        scalar,
-    );
+    let input = ScalarTerm::value(values.push(parameter_row(scalar, 0)), scalar);
     let guard = ScalarTerm::value(
-        values.push(ValueRow {
-            scalar_type: ScalarType::Boolean,
-            origin: ValueOrigin::Operation(OperationId::new(1).unwrap()),
-            rigid: None,
-        }),
+        values.push(operation_row(ScalarType::Boolean, 1)),
         ScalarType::Boolean,
     );
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
@@ -1876,9 +1754,7 @@ fn a_taken_equality_can_supply_a_counterexample_between_both_extrema() {
             Proposition::LessThan(literal(n), input.clone()),
         ])
     };
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     for (excluded, consistent) in [(39, true), (40, false)] {
         let assumptions = [
             exclusion(excluded),
@@ -1919,13 +1795,7 @@ fn a_counterexample_chooses_one_case_of_each_sum() {
     let values = IdTable::from_rows((1..=3).map(|raw| {
         (
             ValueId::new(raw).unwrap(),
-            ValueRow {
-                scalar_type: ScalarType::Boolean,
-                origin: ValueOrigin::MachineParameter {
-                    position: u32::try_from(raw - 1).unwrap(),
-                },
-                rigid: None,
-            },
+            parameter_row(ScalarType::Boolean, u32::try_from(raw - 1).unwrap()),
         )
     }))
     .unwrap();
@@ -1947,9 +1817,7 @@ fn a_counterexample_chooses_one_case_of_each_sum() {
             )),
         });
     }
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let mut possible = names.clone();
     possible.push(holds(1, false));
     let mut activity = ProofSearchActivity::default();
@@ -1983,19 +1851,11 @@ fn sibling_disjunctions_in_one_premise_remain_separate_cuts() {
     let values = IdTable::from_rows((1..=2).map(|raw| {
         (
             ValueId::new(raw).unwrap(),
-            ValueRow {
-                scalar_type: scalar,
-                origin: ValueOrigin::MachineParameter {
-                    position: u32::try_from(raw - 1).unwrap(),
-                },
-                rigid: None,
-            },
+            parameter_row(scalar, u32::try_from(raw - 1).unwrap()),
         )
     }))
     .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let terms: Vec<_> = values
         .keys()
         .map(|id| ScalarTerm::value(id, scalar))
@@ -2063,13 +1923,7 @@ fn each_case_branch_allocates_rows_only_for_the_values_it_names() {
     let values = IdTable::from_rows((0..NAMESPACE).map(|position| {
         (
             ValueId::new(1 + u64::try_from(position).unwrap()).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter {
-                    position: u32::try_from(position).unwrap(),
-                },
-                rigid: None,
-            },
+            parameter_row(scalar_type, u32::try_from(position).unwrap()),
         )
     }))
     .unwrap();
@@ -2102,11 +1956,7 @@ fn case_search_does_not_materialize_exhausted_or_active_cuts() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let id = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
+    let id = values.push(parameter_row(scalar_type, 0));
     let input = ScalarTerm::value(id, scalar_type);
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
     let goal = Proposition::LessOrEqual(input.clone(), literal(255));
@@ -2178,14 +2028,8 @@ fn case_search_does_not_materialize_exhausted_or_active_cuts() {
     };
     let parts = std::mem::take(parts);
     let mut values = values.clone();
-    let flag = values.push(ValueRow {
-        scalar_type: ScalarType::Boolean,
-        origin: ValueOrigin::Operation(OperationId::new(1).unwrap()),
-        rigid: None,
-    });
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let flag = values.push(operation_row(ScalarType::Boolean, 1));
+    let context = proof_context(&values);
     let definition = Proposition::Equal(
         ScalarTerm::value(flag, ScalarType::Boolean),
         ScalarTerm::Boolean(true),
@@ -2233,16 +2077,10 @@ fn remaining_capacity_bounds_the_exact_sum_and_its_use() {
         ValueOrigin::Operation(OperationId::new(2).unwrap()),
     ]
     .map(|origin| {
-        let id = values.push(ValueRow {
-            scalar_type,
-            origin,
-            rigid: None,
-        });
+        let id = values.push(value_row(scalar_type, origin));
         ScalarTerm::value(id, scalar_type)
     });
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let remaining =
         ScalarTerm::exact_integer_subtract(integer, length.clone(), position.clone()).unwrap();
     let sum = ScalarTerm::exact_integer_add(integer, position.clone(), count.clone()).unwrap();
@@ -2320,11 +2158,7 @@ fn strict_index_inside_remaining_capacity() {
     let scalar = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [start, count, index] = [0, 1, 2].map(|position| {
-        let id = values.push(ValueRow {
-            scalar_type: scalar,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        });
+        let id = values.push(parameter_row(scalar, position));
         ScalarTerm::value(id, scalar)
     });
     let limit = ScalarTerm::integer(integer, IntegerValue::Unsigned(8184)).unwrap();
@@ -2332,9 +2166,7 @@ fn strict_index_inside_remaining_capacity() {
         ScalarTerm::exact_integer_subtract(integer, limit.clone(), start.clone()).unwrap();
     let sum = ScalarTerm::exact_integer_add(integer, start, index.clone()).unwrap();
     let goal = Proposition::LessThan(sum, limit);
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let capacity = Proposition::LessOrEqual(count.clone(), remaining);
     let strict = [
         capacity.clone(),
@@ -2359,11 +2191,7 @@ fn ieee_order_search_uses_only_connected_ordered_premises() {
     let format = IeeeFloatFormat::Binary64;
     let scalar = ScalarType::IeeeFloat(format);
     let mut values = IdTable::default();
-    let id = values.push(ValueRow {
-        scalar_type: scalar,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
+    let id = values.push(parameter_row(scalar, 0));
     let value = ScalarTerm::value(id, scalar);
     let literal = |bits| ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(bits));
     let relation = |kind, left, right| Proposition::ScalarIeeeFloatComparison {
@@ -2434,11 +2262,7 @@ fn ieee_equality_chains_through_signed_zeros_and_refutes_its_complement() {
     let format = IeeeFloatFormat::Binary32;
     let scalar = ScalarType::IeeeFloat(format);
     let mut values = IdTable::default();
-    let id = values.push(ValueRow {
-        scalar_type: scalar,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
+    let id = values.push(parameter_row(scalar, 0));
     let value = ScalarTerm::value(id, scalar);
     let literal = |bits| ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(bits));
     let relation = |kind, left, right| Proposition::ScalarIeeeFloatComparison {
@@ -2500,11 +2324,7 @@ fn ieee_literal_and_copy_equations_reach_the_closed_kernel_judgment() {
         let scalar = ScalarType::IeeeFloat(format);
         let mut values = IdTable::default();
         let [value, copied] = [1, 2].map(|raw| {
-            let id = values.push(ValueRow {
-                scalar_type: scalar,
-                origin: ValueOrigin::Operation(OperationId::new(raw).unwrap()),
-                rigid: None,
-            });
+            let id = values.push(operation_row(scalar, raw));
             ScalarTerm::value(id, scalar)
         });
         let [zero, quarter, half, nan] = match format {
@@ -2530,10 +2350,7 @@ fn ieee_literal_and_copy_equations_reach_the_closed_kernel_judgment() {
             relation(zero, copied.clone()),
             relation(copied.clone(), half),
         ]);
-        let context = PropositionContext::from_value_types(
-            values.iter().map(|(id, row)| (id, row.scalar_type)),
-        )
-        .unwrap();
+        let context = proof_context(&values);
         for (literal, expected) in [(quarter, true), (nan, false)] {
             let axioms = [
                 Proposition::Equal(value.clone(), literal),
@@ -2559,15 +2376,9 @@ fn range_endpoint_survives_a_guard_on_the_unfolded_definition() {
     let [read, other, alias, member] =
         [(0, narrow), (1, narrow), (2, narrow), (3, wide)].map(|(position, ty)| {
             let scalar_type = ScalarType::Integer(ty);
-            values.push(ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            })
+            values.push(parameter_row(scalar_type, position))
         });
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let term = |id| ScalarTerm::value(id, ScalarType::Integer(narrow));
     let widen = |id| ScalarTerm::integer_widen(narrow, wide, term(id)).unwrap();
     let value = ScalarTerm::value(member, ScalarType::Integer(wide));
@@ -2611,16 +2422,10 @@ fn a_strict_comparison_proves_the_same_order_on_widened_results() {
     let scalar_type = ScalarType::Integer(narrow);
     let mut values = IdTable::default();
     let [left, right] = [0, 1].map(|position| {
-        let id = values.push(ValueRow {
-            scalar_type,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        });
+        let id = values.push(parameter_row(scalar_type, position));
         ScalarTerm::integer_widen(narrow, wide, ScalarTerm::value(id, scalar_type)).unwrap()
     });
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let guard = Proposition::LessThan(left.clone(), right.clone());
     let goal = Proposition::LessOrEqual(left.clone(), right.clone());
     let premises = [guard];
@@ -2644,16 +2449,10 @@ fn compound_exact_orders_prove_value_relations_and_reject_unsound_variants() {
     let u64_scalar = ScalarType::Integer(u64_type);
     let mut values = IdTable::default();
     let [index, offset, length] = [0, 1, 2].map(|position| {
-        let id = values.push(ValueRow {
-            scalar_type: u64_scalar,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        });
+        let id = values.push(parameter_row(u64_scalar, position));
         ScalarTerm::value(id, u64_scalar)
     });
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let lit = |n| ScalarTerm::integer(u64_type, IntegerValue::Unsigned(n)).unwrap();
     let add = |a: &ScalarTerm, b: &ScalarTerm| {
         ScalarTerm::exact_integer_add(u64_type, a.clone(), b.clone()).unwrap()
@@ -2757,11 +2556,7 @@ fn compound_exact_orders_prove_value_relations_and_reject_unsound_variants() {
     let i64_scalar = ScalarType::Integer(i64_type);
     let mut signed_values = IdTable::default();
     let [a, d, b] = [0, 1, 2].map(|position| {
-        let id = signed_values.push(ValueRow {
-            scalar_type: i64_scalar,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        });
+        let id = signed_values.push(parameter_row(i64_scalar, position));
         ScalarTerm::value(id, i64_scalar)
     });
     let signed_context = PropositionContext::from_value_types(
@@ -2828,18 +2623,10 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
         ValueOrigin::MachineParameter { position: 2 },
         ValueOrigin::Operation(OperationId::new(1).unwrap()),
     ]
-    .map(|origin| {
-        values.push(ValueRow {
-            scalar_type: u8_scalar,
-            origin,
-            rigid: None,
-        })
-    });
+    .map(|origin| values.push(value_row(u8_scalar, origin)));
     let [index, limit, count, next] =
         [index_id, limit_id, count_id, next_id].map(|id| ScalarTerm::value(id, u8_scalar));
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let lit = |n| ScalarTerm::integer(u8_type, IntegerValue::Unsigned(n)).unwrap();
     let add = |a: &ScalarTerm, b: &ScalarTerm| {
         ScalarTerm::exact_integer_add(u8_type, a.clone(), b.clone()).unwrap()
@@ -2989,19 +2776,9 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
 fn numeric_conclusions_use_checked_implications_and_keep_their_premises() {
     let byte = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let mut values = IdTable::default();
-    let condition = values.push(ValueRow {
-        scalar_type: ScalarType::Boolean,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
-    let read = values.push(ValueRow {
-        scalar_type: ScalarType::Integer(byte),
-        origin: ValueOrigin::MachineParameter { position: 1 },
-        rigid: None,
-    });
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let condition = values.push(parameter_row(ScalarType::Boolean, 0));
+    let read = values.push(parameter_row(ScalarType::Integer(byte), 1));
+    let context = proof_context(&values);
     let premise = Proposition::Equal(
         ScalarTerm::value(condition, ScalarType::Boolean),
         ScalarTerm::Boolean(true),
@@ -3062,16 +2839,10 @@ fn irrelevant_subtraction_endpoints_do_not_start_sign_searches() {
     let scalar = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let [subject, other] = [0, 1].map(|position| {
-        let id = values.push(ValueRow {
-            scalar_type: scalar,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        });
+        let id = values.push(parameter_row(scalar, position));
         ScalarTerm::value(id, scalar)
     });
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let ScalarTerm::Value { id, .. } = subject else {
         unreachable!();
     };
@@ -3106,11 +2877,7 @@ fn unsigned_carrier_endpoint_uses_the_existing_checked_primitive() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let id = values.push(ValueRow {
-        scalar_type: scalar,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
+    let id = values.push(parameter_row(scalar, 0));
     let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
     let goal = Proposition::LessOrEqual(
         ScalarTerm::integer(integer, IntegerValue::Unsigned(0)).unwrap(),
@@ -3132,11 +2899,7 @@ fn unsigned_carrier_endpoint_uses_the_existing_checked_primitive() {
     let signed = IntegerType::new(IntegerSign::Signed, 64).unwrap();
     let scalar = ScalarType::Integer(signed);
     let mut values = IdTable::default();
-    let id = values.push(ValueRow {
-        scalar_type: scalar,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
+    let id = values.push(parameter_row(scalar, 0));
     let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
     let goal = Proposition::LessOrEqual(
         ScalarTerm::integer(signed, IntegerValue::Signed(0)).unwrap(),
@@ -3154,11 +2917,7 @@ fn falsehood_implications_do_not_restart_the_same_contradiction_search() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let id = values.push(ValueRow {
-        scalar_type: scalar,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
+    let id = values.push(parameter_row(scalar, 0));
     let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
     let value = ScalarTerm::value(id, scalar);
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
@@ -3225,11 +2984,7 @@ fn contradictory_strict_orders_discharge_an_unrelated_goal_with_an_admitted_proo
     let scalar = ScalarType::Integer(signed);
     let mut values = IdTable::default();
     let [x, y, z] = [1, 2, 3].map(|raw| {
-        let id = values.push(ValueRow {
-            scalar_type: scalar,
-            origin: ValueOrigin::Operation(OperationId::new(raw).unwrap()),
-            rigid: None,
-        });
+        let id = values.push(operation_row(scalar, raw));
         ScalarTerm::value(id, scalar)
     });
     let literal = |n: i128| {
@@ -3239,9 +2994,7 @@ fn contradictory_strict_orders_discharge_an_unrelated_goal_with_an_admitted_proo
         )
         .unwrap()
     };
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let goal = Proposition::LessOrEqual(z, literal(0));
     for (y_value, inconsistent) in [(-100, true), (10, false)] {
         let assumptions = [
@@ -3268,20 +3021,11 @@ fn dense_order_arrivals_copy_only_the_bounds_the_proof_evidence_uses() {
         let mut values = IdTable::default();
         let inputs: Vec<_> = (0..count)
             .map(|position| {
-                let id = values.push(ValueRow {
-                    scalar_type,
-                    origin: ValueOrigin::MachineParameter {
-                        position: position as u32,
-                    },
-                    rigid: None,
-                });
+                let id = values.push(parameter_row(scalar_type, position as u32));
                 ScalarTerm::value(id, scalar_type)
             })
             .collect();
-        let context = PropositionContext::from_value_types(
-            values.iter().map(|(id, row)| (id, row.scalar_type)),
-        )
-        .unwrap();
+        let context = proof_context(&values);
         let limit = ScalarTerm::integer(integer, IntegerValue::Unsigned(9)).unwrap();
         let goal = Proposition::LessOrEqual(inputs[count - 1].clone(), limit.clone());
         let mut assumptions = vec![Proposition::LessOrEqual(inputs[0].clone(), limit)];
@@ -3329,13 +3073,8 @@ fn an_undecided_comparison_does_not_copy_its_endpoint_proofs() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let [left_id, right_id] = [0, 1].map(|position| {
-        values.push(ValueRow {
-            scalar_type,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        })
-    });
+    let [left_id, right_id] =
+        [0, 1].map(|position| values.push(parameter_row(scalar_type, position)));
     let left = ScalarTerm::value(left_id, scalar_type);
     let right = ScalarTerm::value(right_id, scalar_type);
     let limit = ScalarTerm::integer(integer, IntegerValue::Unsigned(8)).unwrap();
@@ -3343,9 +3082,7 @@ fn an_undecided_comparison_does_not_copy_its_endpoint_proofs() {
         Proposition::LessOrEqual(left.clone(), limit.clone()),
         Proposition::LessOrEqual(limit, right.clone()),
     ];
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
 
@@ -3376,18 +3113,11 @@ fn discarded_compound_endpoints_keep_queries_without_copying_their_bound() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let [subject_id, limit_id, offset_id] = [0, 1, 2].map(|position| {
-        values.push(ValueRow {
-            scalar_type,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        })
-    });
+    let [subject_id, limit_id, offset_id] =
+        [0, 1, 2].map(|position| values.push(parameter_row(scalar_type, position)));
     let [subject, limit, offset] =
         [subject_id, limit_id, offset_id].map(|id| ScalarTerm::value(id, scalar_type));
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let literal = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
     let difference =
         ScalarTerm::exact_integer_subtract(integer, limit.clone(), offset.clone()).unwrap();
@@ -3449,18 +3179,12 @@ fn selected_relation_bounds_keep_strict_steps_and_equality_direction() {
     let mut values = IdTable::default();
     let inputs: Vec<_> = (0..2)
         .map(|position| {
-            let id = values.push(ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            });
+            let id = values.push(parameter_row(scalar_type, position));
             ScalarTerm::value(id, scalar_type)
         })
         .collect();
     let (left, right) = (&inputs[0], &inputs[1]);
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
     for direction in [Direction::Upper, Direction::Lower] {
         for relation in [
@@ -3515,17 +3239,11 @@ fn refutation_without_a_closed_endpoint_skips_bound_work() {
     let mut values = IdTable::default();
     let inputs: Vec<_> = (0..2)
         .map(|position| {
-            let id = values.push(ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            });
+            let id = values.push(parameter_row(scalar_type, position));
             ScalarTerm::value(id, scalar_type)
         })
         .collect();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let assumptions = [Proposition::LessOrEqual(
         inputs[0].clone(),
         inputs[1].clone(),
@@ -3557,17 +3275,11 @@ fn literal_endpoint_refutation_keeps_the_actual_conflicting_premises() {
     let mut values = IdTable::default();
     let inputs: Vec<_> = (0..2)
         .map(|position| {
-            let id = values.push(ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            });
+            let id = values.push(parameter_row(scalar_type, position));
             ScalarTerm::value(id, scalar_type)
         })
         .collect();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
     let upper = Proposition::LessOrEqual(inputs[0].clone(), literal(3));
     let lower = Proposition::LessOrEqual(literal(4), inputs[0].clone());
@@ -3620,18 +3332,11 @@ fn a_compound_direct_endpoint_tightens_a_raw_tie_by_its_strict_step() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let [subject_id, limit_id, offset_id] = [0, 1, 2].map(|position| {
-        values.push(ValueRow {
-            scalar_type,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        })
-    });
+    let [subject_id, limit_id, offset_id] =
+        [0, 1, 2].map(|position| values.push(parameter_row(scalar_type, position)));
     let [subject, limit, offset] =
         [subject_id, limit_id, offset_id].map(|id| ScalarTerm::value(id, scalar_type));
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let literal = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
     let difference =
         ScalarTerm::exact_integer_subtract(integer, limit.clone(), offset.clone()).unwrap();
@@ -3673,18 +3378,11 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let [subject_id, limit_id, offset_id] = [0, 1, 2].map(|position| {
-        values.push(ValueRow {
-            scalar_type,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        })
-    });
+    let [subject_id, limit_id, offset_id] =
+        [0, 1, 2].map(|position| values.push(parameter_row(scalar_type, position)));
     let [subject, limit, offset] =
         [subject_id, limit_id, offset_id].map(|id| ScalarTerm::value(id, scalar_type));
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
     let difference =
         ScalarTerm::exact_integer_subtract(integer, limit.clone(), offset.clone()).unwrap();
@@ -3786,13 +3484,7 @@ fn disequality_chain(
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let mut parameter = |position| {
-        values.push(ValueRow {
-            scalar_type,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        })
-    };
+    let mut parameter = |position| values.push(parameter_row(scalar_type, position));
     let (x, y) = (parameter(0), parameter(1));
     let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
     let x = ScalarTerm::value(x, scalar_type);
@@ -3807,9 +3499,7 @@ fn disequality_chain(
     assumptions.push(Proposition::LessOrEqual(literal(1), x.clone()));
     assumptions.push(Proposition::LessOrEqual(x.clone(), literal(top)));
     assumptions.extend((1..top).map(|k| unequal(&x, k)));
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let goal = Proposition::Equal(x, literal(top));
     (context, values, assumptions, goal)
 }
@@ -3852,16 +3542,8 @@ fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let scalar = ScalarType::Integer(ty);
     let mut values = IdTable::default();
-    let id = values.push(ValueRow {
-        scalar_type: scalar,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
-    let tag = values.push(ValueRow {
-        scalar_type: ScalarType::Boolean,
-        origin: ValueOrigin::MachineParameter { position: 1 },
-        rigid: None,
-    });
+    let id = values.push(parameter_row(scalar, 0));
+    let tag = values.push(parameter_row(ScalarType::Boolean, 1));
     let ctx =
         PropositionContext::from_value_types(values.iter().map(|(v, row)| (v, row.scalar_type)))
             .unwrap();
@@ -3923,20 +3605,8 @@ fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
 #[test]
 fn equal_strides_prove_the_cross_product_only_with_both_footprints() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let values = IdTable::from_rows((0..6).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type: ScalarType::Integer(ty),
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let values = parameter_values(ScalarType::Integer(ty), 0..6);
+    let context = proof_context(&values);
     let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(ty));
     let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
     let mul = |left, right| IntegerMathTerm::Multiply(Box::new(left), Box::new(right));
@@ -3985,20 +3655,8 @@ fn equal_strides_prove_the_cross_product_only_with_both_footprints() {
 #[test]
 fn equal_through_equations_cites_only_reachable_first_wins_equalities() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let values = IdTable::from_rows((0..8u32).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type: ScalarType::Integer(ty),
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let values = parameter_values(ScalarType::Integer(ty), 0..8);
+    let context = proof_context(&values);
     let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(ty));
     let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
     let add = |left, right| IntegerMathTerm::Add(Box::new(left), Box::new(right));
@@ -4026,20 +3684,8 @@ fn equal_through_equations_cites_only_reachable_first_wins_equalities() {
 #[test]
 fn branch_refutation_offsets_assumption_index_for_restated_math_bound() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let values = IdTable::from_rows((0..3u32).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type: ScalarType::Integer(ty),
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let values = parameter_values(ScalarType::Integer(ty), 0..3);
+    let context = proof_context(&values);
     let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(ty));
     let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
     let add = |left, right| IntegerMathTerm::Add(Box::new(left), Box::new(right));
@@ -4069,20 +3715,8 @@ fn branch_refutation_offsets_assumption_index_for_restated_math_bound() {
 fn unit_disjunction_pre_refutation_offsets_assumption_index_for_restated_order() {
     let ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);
-    let values = IdTable::from_rows((0..2u32).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let values = parameter_values(scalar_type, 0..2);
+    let context = proof_context(&values);
     let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), scalar_type);
     let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
     let lit =
@@ -4175,21 +3809,8 @@ fn deep_saturating_contract_equality_chain_proves_on_two_mib_stack() {
             let depth: u32 = 250;
             let ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
             let scalar_type = ScalarType::Integer(ty);
-            let values = IdTable::from_rows((0..=depth + 1).map(|position| {
-                (
-                    ValueId::new(u64::from(position) + 1).unwrap(),
-                    ValueRow {
-                        scalar_type,
-                        origin: ValueOrigin::MachineParameter { position },
-                        rigid: None,
-                    },
-                )
-            }))
-            .unwrap();
-            let context = PropositionContext::from_value_types(
-                values.iter().map(|(id, row)| (id, row.scalar_type)),
-            )
-            .unwrap();
+            let values = parameter_values(scalar_type, 0..=depth + 1);
+            let context = proof_context(&values);
             let vid = |index: u32| ValueId::new(u64::from(index) + 1).unwrap();
             let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
             let lit = |value: i128| ScalarTerm::integer(ty, IntegerValue::Signed(value)).unwrap();
@@ -4236,21 +3857,8 @@ fn deep_nested_cast_chain_prewarms_on_two_mib_stack() {
             let depth: u32 = 120;
             let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
             let scalar_type = ScalarType::Integer(ty);
-            let values = IdTable::from_rows((0..=depth).map(|position| {
-                (
-                    ValueId::new(u64::from(position) + 1).unwrap(),
-                    ValueRow {
-                        scalar_type,
-                        origin: ValueOrigin::MachineParameter { position },
-                        rigid: None,
-                    },
-                )
-            }))
-            .unwrap();
-            let context = PropositionContext::from_value_types(
-                values.iter().map(|(id, row)| (id, row.scalar_type)),
-            )
-            .unwrap();
+            let values = parameter_values(scalar_type, 0..=depth);
+            let context = proof_context(&values);
             let vid = |index: u32| ValueId::new(u64::from(index) + 1).unwrap();
             let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
             let lit = |value: u128| ScalarTerm::integer(ty, IntegerValue::Unsigned(value)).unwrap();
@@ -4289,13 +3897,7 @@ fn bitwise_prefix_goal(
     let integer = IntegerType::new(sign, 64).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let mut add_value = |origin| {
-        values.push(ValueRow {
-            scalar_type,
-            origin,
-            rigid: None,
-        })
-    };
+    let mut add_value = |origin| values.push(value_row(scalar_type, origin));
     let input = add_value(ValueOrigin::MachineParameter { position: 0 });
     let mask_value = add_value(ValueOrigin::MachineParameter { position: 1 });
     let result = add_value(ValueOrigin::Operation(OperationId::new(1).unwrap()));
@@ -4327,9 +3929,7 @@ fn bitwise_prefix_goal(
         }
     };
     let axioms = [Proposition::Equal(term(result), operation)];
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let goal = goal(term(result), &literal);
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
@@ -4415,17 +4015,7 @@ fn open_self_containing_sum_image_fails_without_exhausting_steps() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);
     // 1: base, 2: addend, 3: sum (= base + addend), 4: outer_limit, 5: guard_limit
-    let values = IdTable::from_rows((0..5u32).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
+    let values = parameter_values(scalar_type, 0..5);
     let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
     let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
     let lit =
@@ -4437,9 +4027,7 @@ fn open_self_containing_sum_image_fails_without_exhausting_steps() {
         Proposition::LessOrEqual(scalar(2), lit(16)),
         Proposition::LessOrEqual(scalar(1), scalar(3)),
     ];
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let goal = Proposition::LessOrEqual(scalar(3), scalar(4));
 
     // Negative twin: `sum == base + addend` with `base <= sum` and `addend <= 16`
@@ -4470,17 +4058,7 @@ fn mutual_open_sum_cycle_terminates_cleanly_at_landing_limit() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);
     // 1: x, 2: y, 3: step_one (= 1), 4: x_plus (= y + 1), 5: y_plus (= x + 1), 6: limit
-    let values = IdTable::from_rows((0..6u32).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
+    let values = parameter_values(scalar_type, 0..6);
     let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
     let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
     let lit =
@@ -4496,9 +4074,7 @@ fn mutual_open_sum_cycle_terminates_cleanly_at_landing_limit() {
         Proposition::LessOrEqual(scalar(3), lit(10)),
         Proposition::LessOrEqual(lit(10), scalar(6)),
     ];
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
 
     let unprovable = Proposition::LessOrEqual(scalar(1), scalar(6));
     let mut activity = ProofSearchActivity::default();
@@ -4530,11 +4106,7 @@ fn nested_interior_sum_edges_do_not_recurse_reentrantly() {
     let scalar_type = ScalarType::Integer(ty);
     let mut values = IdTable::default();
     let mut next_param = |position: u32| {
-        let id = values.push(ValueRow {
-            scalar_type,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        });
+        let id = values.push(parameter_row(scalar_type, position));
         ScalarTerm::value(id, scalar_type)
     };
     let mut pos = 0u32;
@@ -4579,9 +4151,7 @@ fn nested_interior_sum_edges_do_not_recurse_reentrantly() {
             ));
         }
     }
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
 
     // Unprovable goal over the chained offset-room sums must fail quickly without
     // exhausting the step budget or recursing exponentially through `interior_sum_edges`.
@@ -4621,21 +4191,13 @@ fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
         .map(|position| {
             (
                 ValueId::new(u64::from(position) + 1).unwrap(),
-                ValueRow {
-                    scalar_type,
-                    origin: ValueOrigin::MachineParameter { position },
-                    rigid: None,
-                },
+                parameter_row(scalar_type, position),
             )
         })
         .collect();
     rows.push((
         ValueId::new(12).unwrap(),
-        ValueRow {
-            scalar_type: ScalarType::Boolean,
-            origin: ValueOrigin::MachineParameter { position: 11 },
-            rigid: None,
-        },
+        parameter_row(ScalarType::Boolean, 11),
     ));
     let values = IdTable::from_rows(rows).unwrap();
     let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
@@ -4708,9 +4270,7 @@ fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
             ScalarTerm::exact_integer_add(ty, scalar(10), scalar(9)).unwrap(),
         ),
     ];
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
 
     // Positive twin: 4 * (84 + 40*1 + 62) + 1 = 745, proved with zero disjunction splits.
     let valid_goal = Proposition::LessOrEqual(scalar(11), lit(745));
@@ -4733,20 +4293,11 @@ fn disjunction_arm_bounds_compose_with_other_disjunctions() {
     let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let value_id = |position| ValueId::new(u64::from(position) + 1).unwrap();
-    let values = IdTable::from_rows((0..3).map(|position| {
-        (
-            value_id(position),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
+    let values = IdTable::from_rows(
+        (0..3).map(|position| (value_id(position), parameter_row(scalar_type, position))),
+    )
     .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let value = |position| ScalarTerm::value(value_id(position), scalar_type);
     let literal = |number| ScalarTerm::integer(integer, IntegerValue::Signed(number)).unwrap();
     let alternatives = |subject, first, second| {
@@ -4786,20 +4337,8 @@ fn disjunction_arm_bounds_compose_with_other_disjunctions() {
 fn linear_equations_preserve_weighted_decimal_budget() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);
-    let values = IdTable::from_rows((0..4u32).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let values = parameter_values(scalar_type, 0..4);
+    let context = proof_context(&values);
     let term = |id| {
         IntegerMathTerm::embed(ScalarTerm::value(ValueId::new(id).unwrap(), scalar_type)).unwrap()
     };
@@ -4842,17 +4381,7 @@ fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);
     // 1: stride, 2: len, 3: length, 4..=9: s2..=s7, 10: end2 (s2 + len), 11: end7 (s7 + len)
-    let values = IdTable::from_rows((0..11u32).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
+    let values = parameter_values(scalar_type, 0..11);
     let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
     let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
     let lit =
@@ -4883,9 +4412,7 @@ fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
         Proposition::Equal(scalar(10), end2_def),
         Proposition::Equal(scalar(11), end7_def),
     ];
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
 
     // Positive twin 1: `7 * stride + len <= length` proves both `s2 + len <= length`
     // and `s7 + len <= length`.
@@ -4944,17 +4471,7 @@ fn signed_multi_stride_requires_nonnegative_stride_proof() {
     let ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);
     // 1: stride (i64, possibly negative), 2: len, 3: length, 4: s2 (= stride + stride), 5: s2 + len
-    let values = IdTable::from_rows((0..5u32).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
+    let values = parameter_values(scalar_type, 0..5);
     let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
     let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
     let lit = |value: i128| ScalarTerm::integer(ty, IntegerValue::Signed(value)).unwrap();
@@ -4975,9 +4492,7 @@ fn signed_multi_stride_requires_nonnegative_stride_proof() {
         ),
         Proposition::LessOrEqual(five_stride_plus_len, scalar(3)),
     ];
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let goal = Proposition::LessOrEqual(scalar(5), scalar(3));
 
     // Negative twin: without `0 <= stride`, `5 * (-1) + len < 2 * (-1) + len`.
@@ -5005,20 +4520,8 @@ fn vacuous_implication_premises_refute_in_place_without_exhausting_steps() {
     let scalar_type = ScalarType::Integer(byte);
     let count = 31u32;
     let extra = 40u32;
-    let values = IdTable::from_rows((0..(count + extra)).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let values = parameter_values(scalar_type, 0..(count + extra));
+    let context = proof_context(&values);
     let term =
         |index: u32| ScalarTerm::value(ValueId::new(u64::from(index) + 1).unwrap(), scalar_type);
     let lit =
@@ -5077,20 +4580,8 @@ fn unit_disjunctions_propagate_before_exponential_branching() {
     let scalar_type = ScalarType::Integer(ty);
     // 0: stride, 1: storage_len, 2: merged_base, 3: expected_base, 4..16: distractors
     let total = 16u32;
-    let values = IdTable::from_rows((0..total).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let values = parameter_values(scalar_type, 0..total);
+    let context = proof_context(&values);
     let term =
         |index: u32| ScalarTerm::value(ValueId::new(u64::from(index) + 1).unwrap(), scalar_type);
     let lit =
@@ -5143,20 +4634,8 @@ fn unit_disjunctions_propagate_before_exponential_branching() {
 fn repeated_refutation_checks_preserve_scoped_bounds_and_unit_disjunction_state() {
     let ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);
-    let values = IdTable::from_rows((0..4u32).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let values = parameter_values(scalar_type, 0..4);
+    let context = proof_context(&values);
     let term =
         |index: u32| ScalarTerm::value(ValueId::new(u64::from(index) + 1).unwrap(), scalar_type);
     let lit =
@@ -5235,11 +4714,7 @@ fn interior_sum_edges_memoize_without_exhausting_step_budget() {
     let u64_scalar = ScalarType::Integer(u64_ty);
     let mut values = IdTable::default();
     let mut next_param = |position: u32| {
-        let id = values.push(ValueRow {
-            scalar_type: u64_scalar,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        });
+        let id = values.push(parameter_row(u64_scalar, position));
         ScalarTerm::value(id, u64_scalar)
     };
     let src_len = next_param(0);
@@ -5252,18 +4727,12 @@ fn interior_sum_edges_memoize_without_exhausting_step_budget() {
     let gap = next_param(7);
     let bool_terms: Vec<_> = (0..8u32)
         .map(|i| {
-            let id = values.push(ValueRow {
-                scalar_type: ScalarType::Boolean,
-                origin: ValueOrigin::MachineParameter { position: 8 + i },
-                rigid: None,
-            });
+            let id = values.push(parameter_row(ScalarType::Boolean, 8 + i));
             ScalarTerm::value(id, ScalarType::Boolean)
         })
         .collect();
 
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let lit = |value: u64| {
         ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(u128::from(value))).unwrap()
     };
@@ -5330,20 +4799,8 @@ fn interior_sum_edges_memoize_without_exhausting_step_budget() {
 fn proved_constant_u64_resolves_pinned_and_linear_constants_and_skips_ranges() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);
-    let values = IdTable::from_rows((0..4u32).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let values = parameter_values(scalar_type, 0..4);
+    let context = proof_context(&values);
     let v0 = ValueId::new(1).unwrap();
     let v1 = ValueId::new(2).unwrap();
     let v2 = ValueId::new(3).unwrap();
@@ -5395,20 +4852,8 @@ fn proved_constant_u64_resolves_pinned_and_linear_constants_and_skips_ranges() {
 fn unit_disjunction_refutation_offsets_nested_binder_assumption_index() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);
-    let values = IdTable::from_rows((0..2u32).map(|position| {
-        (
-            ValueId::new(u64::from(position) + 1).unwrap(),
-            ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let values = parameter_values(scalar_type, 0..2);
+    let context = proof_context(&values);
     let x = ScalarTerm::value(ValueId::new(1).unwrap(), scalar_type);
     let z = ScalarTerm::value(ValueId::new(2).unwrap(), scalar_type);
     let lit =
@@ -5460,13 +4905,7 @@ fn integer_leaves_require_exact_evidence_before_search() {
     let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let mut parameter = |position| {
-        values.push(ValueRow {
-            scalar_type,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        })
-    };
+    let mut parameter = |position| values.push(parameter_row(scalar_type, position));
     let first = parameter(0);
     let second = parameter(1);
     let context =
@@ -5516,25 +4955,11 @@ fn direct_bound_extraction_on_exact_subtract_avoids_nested_case_splits() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let flag_id = values.push(ValueRow {
-        scalar_type: ScalarType::Boolean,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
-    let mut param = |position| {
-        values.push(ValueRow {
-            scalar_type,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        })
-    };
+    let flag_id = values.push(parameter_row(ScalarType::Boolean, 0));
+    let mut param = |position| values.push(parameter_row(scalar_type, position));
     let upper_id = param(1);
     let lower_id = param(2);
-    let diff_id = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::Operation(OperationId::new(1).unwrap()),
-        rigid: None,
-    });
+    let diff_id = values.push(operation_row(scalar_type, 1));
     let context = PropositionContext::from_value_types([
         (flag_id, ScalarType::Boolean),
         (upper_id, scalar_type),
@@ -5613,13 +5038,7 @@ fn direct_bound_extraction_on_exact_subtract_avoids_nested_case_splits() {
 #[test]
 fn guided_boolean_choice_with_ruled_out_branch_literal_finds_open_model() {
     let mut values = IdTable::default();
-    let mut bool_param = |position| {
-        values.push(ValueRow {
-            scalar_type: ScalarType::Boolean,
-            origin: ValueOrigin::MachineParameter { position },
-            rigid: None,
-        })
-    };
+    let mut bool_param = |position| values.push(parameter_row(ScalarType::Boolean, position));
     let case_a = bool_param(0);
     let case_b = bool_param(1);
     let case_c = bool_param(2);
@@ -5701,18 +5120,12 @@ fn matching_literal_definitions_close_a_later_arm_without_recursive_search() {
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let mut operation = |index| {
-        let id = values.push(ValueRow {
-            scalar_type,
-            origin: ValueOrigin::Operation(OperationId::new(index).unwrap()),
-            rigid: None,
-        });
+        let id = values.push(operation_row(scalar_type, index));
         ScalarTerm::value(id, scalar_type)
     };
     let left = operation(1);
     let right = operation(2);
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let context = proof_context(&values);
     let literal = |number| ScalarTerm::integer(integer, IntegerValue::Unsigned(number)).unwrap();
     let goal = Proposition::Disjunction(vec![
         Proposition::Equal(left.clone(), literal(9)),
@@ -5747,21 +5160,9 @@ fn fast_transport_exact_preserves_kernel_soundness_on_disjunctions_with_dead_arm
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let flag_id = values.push(ValueRow {
-        scalar_type: ScalarType::Boolean,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
-    let input_id = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 1 },
-        rigid: None,
-    });
-    let alias_id = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::Operation(OperationId::new(1).unwrap()),
-        rigid: None,
-    });
+    let flag_id = values.push(parameter_row(ScalarType::Boolean, 0));
+    let input_id = values.push(parameter_row(scalar_type, 1));
+    let alias_id = values.push(operation_row(scalar_type, 1));
     let context = PropositionContext::from_value_types([
         (flag_id, ScalarType::Boolean),
         (input_id, scalar_type),
@@ -5838,21 +5239,9 @@ fn unit_disjunction_refute_guard_and_min_integer_fast_paths_preserve_verdicts() 
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let flag_id = values.push(ValueRow {
-        scalar_type: ScalarType::Boolean,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
-    let tag_id = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 1 },
-        rigid: None,
-    });
-    let result_id = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 2 },
-        rigid: None,
-    });
+    let flag_id = values.push(parameter_row(ScalarType::Boolean, 0));
+    let tag_id = values.push(parameter_row(scalar_type, 1));
+    let result_id = values.push(parameter_row(scalar_type, 2));
     let context = PropositionContext::from_value_types([
         (flag_id, ScalarType::Boolean),
         (tag_id, scalar_type),
@@ -5923,16 +5312,8 @@ fn open_order_disjunction_unit_propagates_strict_order_from_le() {
     let integer = IntegerType::new(IntegerSign::Signed, 64).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let x_id = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
-    let y_id = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 1 },
-        rigid: None,
-    });
+    let x_id = values.push(parameter_row(scalar_type, 0));
+    let y_id = values.push(parameter_row(scalar_type, 1));
     let context =
         PropositionContext::from_value_types([(x_id, scalar_type), (y_id, scalar_type)]).unwrap();
     let tx = ScalarTerm::value(x_id, scalar_type);
@@ -5967,26 +5348,10 @@ fn batch_unit_propagation_unwraps_multiple_disjunctions_with_kernel_accepted_evi
     let integer = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let tag_a = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
-    let tag_b = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 1 },
-        rigid: None,
-    });
-    let tag_c = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 2 },
-        rigid: None,
-    });
-    let sum_id = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 3 },
-        rigid: None,
-    });
+    let tag_a = values.push(parameter_row(scalar_type, 0));
+    let tag_b = values.push(parameter_row(scalar_type, 1));
+    let tag_c = values.push(parameter_row(scalar_type, 2));
+    let sum_id = values.push(parameter_row(scalar_type, 3));
     let context = PropositionContext::from_value_types([
         (tag_a, scalar_type),
         (tag_b, scalar_type),
@@ -6048,16 +5413,8 @@ fn wide_disjunction_skips_explicitly_negated_arms_and_still_proves_live_arm() {
     let integer = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32).unwrap();
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let tag_id = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 0 },
-        rigid: None,
-    });
-    let payload_id = values.push(ValueRow {
-        scalar_type,
-        origin: ValueOrigin::MachineParameter { position: 1 },
-        rigid: None,
-    });
+    let tag_id = values.push(parameter_row(scalar_type, 0));
+    let payload_id = values.push(parameter_row(scalar_type, 1));
     let context =
         PropositionContext::from_value_types([(tag_id, scalar_type), (payload_id, scalar_type)])
             .unwrap();

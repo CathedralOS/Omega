@@ -62,28 +62,10 @@ pub(super) fn try_spec(
                     .next()
                     .expect("six candidates minus at most four operands");
                 let insns = vec![
-                    Insn::Vpclmulqdq {
-                        destination_xmm: s0,
-                        left_xmm: left,
-                        right_xmm: right,
-                        high: false,
-                    },
-                    Insn::Vpclmulqdq {
-                        destination_xmm: s1,
-                        left_xmm: left,
-                        right_xmm: right,
-                        high: true,
-                    },
-                    Insn::Vpxor {
-                        destination_xmm: s0,
-                        left_xmm: s0,
-                        right_xmm: s1,
-                    },
-                    Insn::Vpxor {
-                        destination_xmm: destination,
-                        left_xmm: s0,
-                        right_xmm: third,
-                    },
+                    xmm3!(Vpclmulqdq, s0, left, right, high = false),
+                    xmm3!(Vpclmulqdq, s1, left, right, high = true),
+                    xmm3!(Vpxor, s0, s0, s1),
+                    xmm3!(Vpxor, destination, s0, third),
                 ];
                 let mut spec = pure_spec(insns, operands, 3);
                 spec.clobbers = XMM0_TO_5;
@@ -109,21 +91,9 @@ pub(super) fn try_spec(
                     })
                     .expect("five candidates minus at most four operands");
                 let insns = vec![
-                    Insn::Vpand {
-                        destination_xmm: scratch,
-                        left_xmm: mask,
-                        right_xmm: when_true,
-                    },
-                    Insn::Vpandn {
-                        destination_xmm: destination,
-                        left_xmm: mask,
-                        right_xmm: when_false,
-                    },
-                    Insn::Vpor {
-                        destination_xmm: destination,
-                        left_xmm: scratch,
-                        right_xmm: destination,
-                    },
+                    xmm3!(Vpand, scratch, mask, when_true),
+                    xmm3!(Vpandn, destination, mask, when_false),
+                    xmm3!(Vpor, destination, scratch, destination),
                 ];
                 let mut spec = pure_spec(insns, operands, 3);
                 spec.clobbers = XMM0_TO_4;
@@ -146,11 +116,7 @@ pub(super) fn try_spec(
                     return Err(Error::EncodedFormMismatch);
                 }
                 let mut insns = Vec::with_capacity(17);
-                insns.push(Insn::Vpxor {
-                    destination_xmm: destination,
-                    left_xmm: destination,
-                    right_xmm: destination,
-                });
+                insns.push(xmm3!(Vpxor, destination, destination, destination));
                 for (dst_lane, &src_lane) in lanes.iter().enumerate() {
                     insns.push(Insn::Vpextrw {
                         destination_gpr: 0,
@@ -233,39 +199,15 @@ pub(super) fn try_spec(
                     (scratch, left, destination, right)
                 };
                 if is_high {
-                    insns.push(Insn::Vpunpckhqdq {
-                        destination_xmm: first_dst,
-                        left_xmm: first_src,
-                        right_xmm: first_src,
-                    });
-                    insns.push(Insn::Vpmovzxbw {
-                        destination_xmm: first_dst,
-                        source_xmm: first_dst,
-                    });
-                    insns.push(Insn::Vpunpckhqdq {
-                        destination_xmm: second_dst,
-                        left_xmm: second_src,
-                        right_xmm: second_src,
-                    });
-                    insns.push(Insn::Vpmovzxbw {
-                        destination_xmm: second_dst,
-                        source_xmm: second_dst,
-                    });
+                    insns.push(xmm3!(Vpunpckhqdq, first_dst, first_src, first_src));
+                    insns.push(xmm2!(Vpmovzxbw, first_dst, first_dst));
+                    insns.push(xmm3!(Vpunpckhqdq, second_dst, second_src, second_src));
+                    insns.push(xmm2!(Vpmovzxbw, second_dst, second_dst));
                 } else {
-                    insns.push(Insn::Vpmovzxbw {
-                        destination_xmm: first_dst,
-                        source_xmm: first_src,
-                    });
-                    insns.push(Insn::Vpmovzxbw {
-                        destination_xmm: second_dst,
-                        source_xmm: second_src,
-                    });
+                    insns.push(xmm2!(Vpmovzxbw, first_dst, first_src));
+                    insns.push(xmm2!(Vpmovzxbw, second_dst, second_src));
                 }
-                insns.push(Insn::Vpaddw {
-                    destination_xmm: destination,
-                    left_xmm: first_dst,
-                    right_xmm: second_dst,
-                });
+                insns.push(xmm3!(Vpaddw, destination, first_dst, second_dst));
                 let mut spec = pure_spec(insns, operands, 2);
                 spec.clobbers = XMM0_TO_3;
                 Ok(spec)
@@ -287,21 +229,9 @@ pub(super) fn try_spec(
                     .expect("four candidates minus at most three operands");
                 let insns = if left == right {
                     vec![
-                        Insn::Vpxor {
-                            destination_xmm: zero,
-                            left_xmm: zero,
-                            right_xmm: zero,
-                        },
-                        Insn::Vpunpcklbw {
-                            destination_xmm: destination,
-                            left_xmm: left,
-                            right_xmm: zero,
-                        },
-                        Insn::Vpmullw {
-                            destination_xmm: destination,
-                            left_xmm: destination,
-                            right_xmm: destination,
-                        },
+                        xmm3!(Vpxor, zero, zero, zero),
+                        xmm3!(Vpunpcklbw, destination, left, zero),
+                        xmm3!(Vpmullw, destination, destination, destination),
                     ]
                 } else {
                     let (first_src, second_src) = if destination != right {
@@ -310,26 +240,10 @@ pub(super) fn try_spec(
                         (right, left)
                     };
                     vec![
-                        Insn::Vpxor {
-                            destination_xmm: zero,
-                            left_xmm: zero,
-                            right_xmm: zero,
-                        },
-                        Insn::Vpunpcklbw {
-                            destination_xmm: destination,
-                            left_xmm: first_src,
-                            right_xmm: zero,
-                        },
-                        Insn::Vpunpcklbw {
-                            destination_xmm: zero,
-                            left_xmm: second_src,
-                            right_xmm: zero,
-                        },
-                        Insn::Vpmullw {
-                            destination_xmm: destination,
-                            left_xmm: destination,
-                            right_xmm: zero,
-                        },
+                        xmm3!(Vpxor, zero, zero, zero),
+                        xmm3!(Vpunpcklbw, destination, first_src, zero),
+                        xmm3!(Vpunpcklbw, zero, second_src, zero),
+                        xmm3!(Vpmullw, destination, destination, zero),
                     ]
                 };
                 let mut spec = pure_spec(insns, operands, 2);
@@ -356,26 +270,10 @@ pub(super) fn try_spec(
                         .find(|&cand| cand != first && cand != third)
                         .expect("four candidates minus at most two distinct regs");
                     vec![
-                        Insn::Vpxor {
-                            destination_xmm: zero,
-                            left_xmm: zero,
-                            right_xmm: zero,
-                        },
-                        Insn::Vpunpcklbw {
-                            destination_xmm: zero,
-                            left_xmm: first,
-                            right_xmm: zero,
-                        },
-                        Insn::Vpmullw {
-                            destination_xmm: zero,
-                            left_xmm: zero,
-                            right_xmm: zero,
-                        },
-                        Insn::Vpaddw {
-                            destination_xmm: destination,
-                            left_xmm: third,
-                            right_xmm: zero,
-                        },
+                        xmm3!(Vpxor, zero, zero, zero),
+                        xmm3!(Vpunpcklbw, zero, first, zero),
+                        xmm3!(Vpmullw, zero, zero, zero),
+                        xmm3!(Vpaddw, destination, third, zero),
                     ]
                 } else {
                     let zero = (0..4)
@@ -390,31 +288,11 @@ pub(super) fn try_spec(
                         })
                         .expect("four candidates minus at most three distinct regs");
                     vec![
-                        Insn::Vpxor {
-                            destination_xmm: zero,
-                            left_xmm: zero,
-                            right_xmm: zero,
-                        },
-                        Insn::Vpunpcklbw {
-                            destination_xmm: t1,
-                            left_xmm: first,
-                            right_xmm: zero,
-                        },
-                        Insn::Vpunpcklbw {
-                            destination_xmm: zero,
-                            left_xmm: second,
-                            right_xmm: zero,
-                        },
-                        Insn::Vpmullw {
-                            destination_xmm: t1,
-                            left_xmm: t1,
-                            right_xmm: zero,
-                        },
-                        Insn::Vpaddw {
-                            destination_xmm: destination,
-                            left_xmm: third,
-                            right_xmm: t1,
-                        },
+                        xmm3!(Vpxor, zero, zero, zero),
+                        xmm3!(Vpunpcklbw, t1, first, zero),
+                        xmm3!(Vpunpcklbw, zero, second, zero),
+                        xmm3!(Vpmullw, t1, t1, zero),
+                        xmm3!(Vpaddw, destination, third, t1),
                     ]
                 };
                 let mut spec = pure_spec(insns, operands, 3);
@@ -444,58 +322,22 @@ pub(super) fn try_spec(
                     .find(|&cand| cand != source && cand != destination && cand != bias)
                     .expect("four candidates minus at most three registers");
                 let mut insns = Vec::with_capacity(if count <= 1 { 5 } else { 6 });
-                insns.push(Insn::Vpcmpeqw {
-                    destination_xmm: bias,
-                    left_xmm: bias,
-                    right_xmm: bias,
-                });
+                insns.push(xmm3!(Vpcmpeqw, bias, bias, bias));
                 if count == 0 {
                     // Clamp u16 lanes to [0, 255] via saturating add 0xFF00 then sub 0xFF00.
-                    insns.push(Insn::VpsllwImm {
-                        destination_xmm: bias,
-                        source_xmm: bias,
-                        count: 8,
-                    });
-                    insns.push(Insn::Vpaddusw {
-                        destination_xmm: scratch,
-                        left_xmm: source,
-                        right_xmm: bias,
-                    });
-                    insns.push(Insn::Vpsubw {
-                        destination_xmm: scratch,
-                        left_xmm: scratch,
-                        right_xmm: bias,
-                    });
+                    insns.push(xmm2!(VpsllwImm, bias, bias, count = 8));
+                    insns.push(xmm3!(Vpaddusw, scratch, source, bias));
+                    insns.push(xmm3!(Vpsubw, scratch, scratch, bias));
                 } else {
                     // Materialize 1 << (count - 1) in all 8 u16 lanes, saturating-add, logical-shift.
-                    insns.push(Insn::VpsrlwImm {
-                        destination_xmm: bias,
-                        source_xmm: bias,
-                        count: 15,
-                    });
+                    insns.push(xmm2!(VpsrlwImm, bias, bias, count = 15));
                     if count > 1 {
-                        insns.push(Insn::VpsllwImm {
-                            destination_xmm: bias,
-                            source_xmm: bias,
-                            count: count - 1,
-                        });
+                        insns.push(xmm2!(VpsllwImm, bias, bias, count = count - 1));
                     }
-                    insns.push(Insn::Vpaddusw {
-                        destination_xmm: scratch,
-                        left_xmm: source,
-                        right_xmm: bias,
-                    });
-                    insns.push(Insn::VpsrlwImm {
-                        destination_xmm: scratch,
-                        source_xmm: scratch,
-                        count,
-                    });
+                    insns.push(xmm3!(Vpaddusw, scratch, source, bias));
+                    insns.push(xmm2!(VpsrlwImm, scratch, scratch, count = count));
                 }
-                insns.push(Insn::Vpackuswb {
-                    destination_xmm: destination,
-                    left_xmm: scratch,
-                    right_xmm: scratch,
-                });
+                insns.push(xmm3!(Vpackuswb, destination, scratch, scratch));
                 let mut spec = pure_spec(insns, operands, 1);
                 spec.clobbers = XMM0_TO_3;
                 Ok(spec)
@@ -530,27 +372,12 @@ pub(super) fn try_spec(
                         .expect("four candidates minus at most three distinct inputs when d == c")
                 };
                 let combine = if is_sub {
-                    Insn::Vpsubw {
-                        destination_xmm: destination,
-                        left_xmm: third,
-                        right_xmm: prod_reg,
-                    }
+                    xmm3!(Vpsubw, destination, third, prod_reg)
                 } else {
-                    Insn::Vpaddw {
-                        destination_xmm: destination,
-                        left_xmm: third,
-                        right_xmm: prod_reg,
-                    }
+                    xmm3!(Vpaddw, destination, third, prod_reg)
                 };
                 let mut spec = pure_spec(
-                    vec![
-                        Insn::Vpmullw {
-                            destination_xmm: prod_reg,
-                            left_xmm: first,
-                            right_xmm: second,
-                        },
-                        combine,
-                    ],
+                    vec![xmm3!(Vpmullw, prod_reg, first, second), combine],
                     operands,
                     3,
                 );
@@ -582,31 +409,11 @@ pub(super) fn try_spec(
                 // flips it to `0x7FFF` (+32767).
                 let mut spec = pure_spec(
                     vec![
-                        Insn::Vpmulhrsw {
-                            destination_xmm: destination,
-                            left_xmm: left,
-                            right_xmm: right,
-                        },
-                        Insn::Vpcmpeqw {
-                            destination_xmm: scratch,
-                            left_xmm: scratch,
-                            right_xmm: scratch,
-                        },
-                        Insn::VpsllwImm {
-                            destination_xmm: scratch,
-                            source_xmm: scratch,
-                            count: 15,
-                        },
-                        Insn::Vpcmpeqw {
-                            destination_xmm: scratch,
-                            left_xmm: destination,
-                            right_xmm: scratch,
-                        },
-                        Insn::Vpxor {
-                            destination_xmm: destination,
-                            left_xmm: destination,
-                            right_xmm: scratch,
-                        },
+                        xmm3!(Vpmulhrsw, destination, left, right),
+                        xmm3!(Vpcmpeqw, scratch, scratch, scratch),
+                        xmm2!(VpsllwImm, scratch, scratch, count = 15),
+                        xmm3!(Vpcmpeqw, scratch, destination, scratch),
+                        xmm3!(Vpxor, destination, destination, scratch),
                     ],
                     operands,
                     2,
@@ -630,11 +437,7 @@ pub(super) fn try_spec(
                 let selectors = table_selectors(result, indices);
                 let mut instructions = Vec::with_capacity(selectors.len() + 1);
                 instructions.extend(selectors);
-                instructions.push(Insn::Vpshufb {
-                    destination_xmm: result,
-                    left_xmm: table,
-                    right_xmm: result,
-                });
+                instructions.push(xmm3!(Vpshufb, result, table, result));
                 Ok(pure_spec(instructions, operands, 2))
             }
             Kind::PackedSanitizeTblIndicesU8x16Reg => {
@@ -670,11 +473,7 @@ pub(super) fn try_spec(
                     resolve_xmm(physical, result)?,
                 );
                 Ok(pure_spec(
-                    vec![Insn::Vpshufb {
-                        destination_xmm: result,
-                        left_xmm: table,
-                        right_xmm: indices,
-                    }],
+                    vec![xmm3!(Vpshufb, result, table, indices)],
                     operands,
                     2,
                 ))
@@ -694,11 +493,7 @@ pub(super) fn try_spec(
                     resolve_xmm(physical, result)?,
                 );
                 Ok(pure_spec(
-                    vec![Insn::Vpmulhrsw {
-                        destination_xmm: result,
-                        left_xmm: left,
-                        right_xmm: right,
-                    }],
+                    vec![xmm3!(Vpmulhrsw, result, left, right)],
                     operands,
                     2,
                 ))

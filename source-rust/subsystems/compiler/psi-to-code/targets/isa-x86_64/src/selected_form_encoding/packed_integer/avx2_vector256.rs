@@ -310,11 +310,12 @@ fn spec_other(
                 });
             }
             if linear_pack {
-                instructions.push(Insn::VpermqYmm {
+                instructions.push(ymm2!(
+                    VpermqYmm,
                     destination_ymm,
-                    source_ymm: destination_ymm,
-                    imm: 0xd8,
-                });
+                    destination_ymm,
+                    imm = 0xd8
+                ));
             }
             Ok(pure(
                 instructions,
@@ -537,10 +538,7 @@ fn spec_other(
                     }
                 }
             } else {
-                instructions.push(Insn::CopyPacked {
-                    destination_xmm: output,
-                    source_xmm: sources[0],
-                });
+                instructions.push(xmm2!(CopyPacked, output, sources[0]));
             }
             instructions.push(Insn::Vpternlogd {
                 length_code,
@@ -670,11 +668,7 @@ fn spec_other(
             };
             let destination = resolve_ymm(physical, dst_id)?;
             Ok(Vector256Spec {
-                instructions: vec![Insn::VpxorYmm {
-                    destination_ymm: destination,
-                    left_ymm: destination,
-                    right_ymm: destination,
-                }],
+                instructions: vec![ymm3!(VpxorYmm, destination, destination, destination)],
                 reads: Vec::new(),
                 writes: vec![dst_id],
                 ext_reads: Vec::new(),
@@ -785,10 +779,9 @@ fn spec_other(
             let insns = match kind {
                 // The low lane already is the `xmm` view of the source register.
                 Kind::PackedExtractLow128Of256Reg if destination_xmm == source_ymm => Vec::new(),
-                Kind::PackedExtractLow128Of256Reg => vec![Insn::VmovapsReg {
-                    destination_xmm,
-                    source_xmm: source_ymm,
-                }],
+                Kind::PackedExtractLow128Of256Reg => {
+                    vec![xmm2!(VmovapsReg, destination_xmm, source_ymm)]
+                }
                 // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
                 #[allow(clippy::wildcard_enum_match_arm)]
                 _ => vec![Insn::Vextractf128Hi {
@@ -808,12 +801,13 @@ fn spec_other(
             let destination_ymm = resolve_ymm(physical, dst_id)?;
             // Dwords 0..3 (the low lane) come from `left`, dwords 4..7 from `right`.
             Ok(pure(
-                vec![Insn::VpblenddYmm {
+                vec![ymm3!(
+                    VpblenddYmm,
                     destination_ymm,
                     left_ymm,
                     right_ymm,
-                    imm: 0xf0,
-                }],
+                    imm = 0xf0
+                )],
                 vec![lhs_id, rhs_id],
                 vec![dst_id],
                 vec![0, 1],
@@ -857,27 +851,17 @@ fn spec_other(
             // eight zero-extends the selected half of each lane without a zero
             // register, so the source and destination may share a register.
             let unpack = match kind {
-                Kind::PackedWidenLowInLanesU8x32Reg => Insn::VpunpcklbwYmm {
-                    destination_ymm,
-                    left_ymm: source_ymm,
-                    right_ymm: source_ymm,
-                },
+                Kind::PackedWidenLowInLanesU8x32Reg => {
+                    ymm3!(VpunpcklbwYmm, destination_ymm, source_ymm, source_ymm)
+                }
                 // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
                 #[allow(clippy::wildcard_enum_match_arm)]
-                _ => Insn::VpunpckhbwYmm {
-                    destination_ymm,
-                    left_ymm: source_ymm,
-                    right_ymm: source_ymm,
-                },
+                _ => ymm3!(VpunpckhbwYmm, destination_ymm, source_ymm, source_ymm),
             };
             Ok(pure(
                 vec![
                     unpack,
-                    Insn::VpsrlwImmYmm {
-                        destination_ymm,
-                        source_ymm: destination_ymm,
-                        count: 8,
-                    },
+                    ymm2!(VpsrlwImmYmm, destination_ymm, destination_ymm, count = 8),
                 ],
                 vec![src_id],
                 vec![dst_id],
@@ -895,10 +879,7 @@ fn spec_other(
             let insns = if destination_ymm == source_ymm {
                 Vec::new()
             } else {
-                vec![Insn::VmovapsYmmReg {
-                    destination_ymm,
-                    source_ymm,
-                }]
+                vec![ymm2!(VmovapsYmmReg, destination_ymm, source_ymm)]
             };
             Ok(pure(insns, vec![src_id], vec![dst_id], vec![0], vec![1]))
         }
@@ -937,21 +918,9 @@ fn spec_other(
             // |l - r| mod 2^16 for every signed i16 pair. Compute max into
             // `scratch` first so `destination_ymm` may alias either input.
             let insns = vec![
-                Insn::VpmaxswYmm {
-                    destination_ymm: scratch,
-                    left_ymm,
-                    right_ymm,
-                },
-                Insn::VpminswYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Insn::VpsubwYmm {
-                    destination_ymm,
-                    left_ymm: scratch,
-                    right_ymm: destination_ymm,
-                },
+                ymm3!(VpmaxswYmm, scratch, left_ymm, right_ymm),
+                ymm3!(VpminswYmm, destination_ymm, left_ymm, right_ymm),
+                ymm3!(VpsubwYmm, destination_ymm, scratch, destination_ymm),
             ];
             Ok(Vector256Spec {
                 instructions: insns,
@@ -982,31 +951,11 @@ fn spec_other(
                 })
                 .expect("four candidates minus at most three operands");
             let insns = vec![
-                Insn::VpmulhrswYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Insn::VpcmpeqwYmm {
-                    destination_ymm: scratch,
-                    left_ymm: scratch,
-                    right_ymm: scratch,
-                },
-                Insn::VpsllwImmYmm {
-                    destination_ymm: scratch,
-                    source_ymm: scratch,
-                    count: 15,
-                },
-                Insn::VpcmpeqwYmm {
-                    destination_ymm: scratch,
-                    left_ymm: destination_ymm,
-                    right_ymm: scratch,
-                },
-                Insn::VpxorYmm {
-                    destination_ymm,
-                    left_ymm: destination_ymm,
-                    right_ymm: scratch,
-                },
+                ymm3!(VpmulhrswYmm, destination_ymm, left_ymm, right_ymm),
+                ymm3!(VpcmpeqwYmm, scratch, scratch, scratch),
+                ymm2!(VpsllwImmYmm, scratch, scratch, count = 15),
+                ymm3!(VpcmpeqwYmm, scratch, destination_ymm, scratch),
+                ymm3!(VpxorYmm, destination_ymm, destination_ymm, scratch),
             ];
             Ok(Vector256Spec {
                 instructions: insns,
@@ -1034,26 +983,14 @@ fn spec_other(
             let right_ymm = resolve_ymm(physical, right_id)?;
             let destination_ymm = resolve_ymm(physical, destination_id)?;
             let pack = if narrow {
-                Insn::VpackuswbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                }
+                ymm3!(VpackuswbYmm, destination_ymm, left_ymm, right_ymm)
             } else {
-                Insn::VpackssdwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                }
+                ymm3!(VpackssdwYmm, destination_ymm, left_ymm, right_ymm)
             };
             // AVX2 vpackssdw/vpackuswb pack within each 128-bit lane:
             // [lo_a, lo_b, hi_a, hi_b]. vpermq with 0xD8 (3,1,2,0) restores
             // linear order [lo_a, hi_a, lo_b, hi_b] in place.
-            let perm = Insn::VpermqYmm {
-                destination_ymm,
-                source_ymm: destination_ymm,
-                imm: 0xd8,
-            };
+            let perm = ymm2!(VpermqYmm, destination_ymm, destination_ymm, imm = 0xd8);
             Ok(pure(
                 vec![pack, perm],
                 vec![left_id, right_id],
@@ -1153,75 +1090,23 @@ fn spec_other(
             // Each adjacent pair fits i16, even 2 * 128 * -128. The high-bit
             // contribution is negative only when the left input is signed.
             let combine = if signed {
-                Insn::VpsubdYmm {
-                    destination_ymm: first_scratch,
-                    left_ymm: first_scratch,
-                    right_ymm: second_scratch,
-                }
+                ymm3!(VpsubdYmm, first_scratch, first_scratch, second_scratch)
             } else {
-                Insn::VpadddYmm {
-                    destination_ymm: first_scratch,
-                    left_ymm: first_scratch,
-                    right_ymm: second_scratch,
-                }
+                ymm3!(VpadddYmm, first_scratch, first_scratch, second_scratch)
             };
             let instructions = vec![
-                Insn::VpcmpeqwYmm {
-                    destination_ymm: destination,
-                    left_ymm: destination,
-                    right_ymm: destination,
-                },
-                Insn::VpsrlwImmYmm {
-                    destination_ymm: first_scratch,
-                    source_ymm: destination,
-                    count: 9,
-                },
-                Insn::VpackuswbYmm {
-                    destination_ymm: first_scratch,
-                    left_ymm: first_scratch,
-                    right_ymm: first_scratch,
-                },
-                Insn::VpandYmm {
-                    destination_ymm: first_scratch,
-                    left_ymm: left,
-                    right_ymm: first_scratch,
-                },
-                Insn::VpxorYmm {
-                    destination_ymm: second_scratch,
-                    left_ymm: left,
-                    right_ymm: first_scratch,
-                },
-                Insn::VpmaddubswYmm {
-                    destination_ymm: first_scratch,
-                    left_ymm: first_scratch,
-                    right_ymm: right,
-                },
-                Insn::VpmaddubswYmm {
-                    destination_ymm: second_scratch,
-                    left_ymm: second_scratch,
-                    right_ymm: right,
-                },
-                Insn::VpsrlwImmYmm {
-                    destination_ymm: destination,
-                    source_ymm: destination,
-                    count: 15,
-                },
-                Insn::VpmaddwdYmm {
-                    destination_ymm: first_scratch,
-                    left_ymm: first_scratch,
-                    right_ymm: destination,
-                },
-                Insn::VpmaddwdYmm {
-                    destination_ymm: second_scratch,
-                    left_ymm: second_scratch,
-                    right_ymm: destination,
-                },
+                ymm3!(VpcmpeqwYmm, destination, destination, destination),
+                ymm2!(VpsrlwImmYmm, first_scratch, destination, count = 9),
+                ymm3!(VpackuswbYmm, first_scratch, first_scratch, first_scratch),
+                ymm3!(VpandYmm, first_scratch, left, first_scratch),
+                ymm3!(VpxorYmm, second_scratch, left, first_scratch),
+                ymm3!(VpmaddubswYmm, first_scratch, first_scratch, right),
+                ymm3!(VpmaddubswYmm, second_scratch, second_scratch, right),
+                ymm2!(VpsrlwImmYmm, destination, destination, count = 15),
+                ymm3!(VpmaddwdYmm, first_scratch, first_scratch, destination),
+                ymm3!(VpmaddwdYmm, second_scratch, second_scratch, destination),
                 combine,
-                Insn::VpadddYmm {
-                    destination_ymm: destination,
-                    left_ymm: accumulator,
-                    right_ymm: first_scratch,
-                },
+                ymm3!(VpadddYmm, destination, accumulator, first_scratch),
             ];
             Ok(pure(
                 instructions,
@@ -1286,10 +1171,7 @@ fn spec_other(
                 }]
             } else {
                 vec![
-                    Insn::VmovapsYmmReg {
-                        destination_ymm: destination,
-                        source_ymm: accumulator,
-                    },
+                    ymm2!(VmovapsYmmReg, destination, accumulator),
                     Insn::Vfmadd231psYmm {
                         destination_ymm: destination,
                         a_ymm: first,
@@ -1313,10 +1195,7 @@ fn spec_other(
             let source_ymm = resolve_ymm(physical, src_id)?;
             let destination_ymm = resolve_ymm(physical, dst_id)?;
             Ok(pure(
-                vec![Insn::Vcvtdq2psYmm {
-                    destination_ymm,
-                    source_ymm,
-                }],
+                vec![ymm2!(Vcvtdq2psYmm, destination_ymm, source_ymm)],
                 vec![src_id],
                 vec![dst_id],
                 vec![0],
@@ -1336,45 +1215,18 @@ fn spec_other(
             let destination = resolve_ymm(physical, dst_id)?;
             let mut insns = Vec::with_capacity(if source != 0 { 7 } else { 6 });
             if source != 0 {
-                insns.push(Insn::VmovapsYmmReg {
-                    destination_ymm: 0,
-                    source_ymm: source,
-                });
+                insns.push(ymm2!(VmovapsYmmReg, 0, source));
             }
             insns.extend([
-                Insn::Vcvttps2dqYmm {
-                    destination_ymm: 1,
-                    source_ymm: 0,
-                },
-                Insn::VcmppsYmm {
-                    destination_ymm: 2,
-                    left_ymm: 0,
-                    right_ymm: 0,
-                    predicate: 0,
-                },
-                Insn::VpandYmm {
-                    destination_ymm: 1,
-                    left_ymm: 1,
-                    right_ymm: 2,
-                },
+                ymm2!(Vcvttps2dqYmm, 1, 0),
+                ymm3!(VcmppsYmm, 2, 0, 0, predicate = 0),
+                ymm3!(VpandYmm, 1, 1, 2),
                 // After NaNs are cleared, a negative result from a nonnegative input
                 // can only be the INT_MIN sentinel for positive overflow. Invert those
                 // lanes to INT_MAX, leaving negative overflow and exact INT_MIN alone.
-                Insn::VpandnYmm {
-                    destination_ymm: 2,
-                    left_ymm: 0,
-                    right_ymm: 1,
-                },
-                Insn::VpsradImmYmm {
-                    destination_ymm: 2,
-                    source_ymm: 2,
-                    count: 31,
-                },
-                Insn::VpxorYmm {
-                    destination_ymm: destination,
-                    left_ymm: 1,
-                    right_ymm: 2,
-                },
+                ymm3!(VpandnYmm, 2, 0, 1),
+                ymm2!(VpsradImmYmm, 2, 2, count = 31),
+                ymm3!(VpxorYmm, destination, 1, 2),
             ]);
             Ok(Vector256Spec {
                 instructions: insns,
@@ -1410,10 +1262,7 @@ fn spec_other(
             };
             let mut instructions = Vec::with_capacity(prefix_len + MINMAX_LEN);
             let mut push_mov = |destination_ymm, source_ymm| {
-                instructions.push(Insn::VmovapsYmmReg {
-                    destination_ymm,
-                    source_ymm,
-                });
+                instructions.push(ymm2!(VmovapsYmmReg, destination_ymm, source_ymm));
             };
             if left == 1 && right == 0 {
                 push_mov(2, 0);
@@ -1465,21 +1314,9 @@ fn spec_other(
                     destination_xmm: high_half,
                     source_ymm: source,
                 },
-                Insn::Vaddps {
-                    destination_xmm: destination,
-                    left_xmm: source,
-                    right_xmm: high_half,
-                },
-                Insn::Vhaddps {
-                    destination_xmm: destination,
-                    left_xmm: destination,
-                    right_xmm: destination,
-                },
-                Insn::Vhaddps {
-                    destination_xmm: destination,
-                    left_xmm: destination,
-                    right_xmm: destination,
-                },
+                xmm3!(Vaddps, destination, source, high_half),
+                xmm3!(Vhaddps, destination, destination, destination),
+                xmm3!(Vhaddps, destination, destination, destination),
             ];
             Ok(Vector256Spec {
                 instructions: insns,
@@ -1850,32 +1687,12 @@ fn signed_avx_vnni_dot(
             magnitude_ymm: left,
             sign_ymm: left,
         },
-        Insn::VpxorYmm {
-            destination_ymm: destination,
-            left_ymm: destination,
-            right_ymm: destination,
-        },
-        Insn::VpcmpgtbYmm {
-            destination_ymm: negative,
-            left_ymm: destination,
-            right_ymm: left,
-        },
-        Insn::VpandYmm {
-            destination_ymm: negative,
-            left_ymm: negative,
-            right_ymm: magnitude,
-        },
+        ymm3!(VpxorYmm, destination, destination, destination),
+        ymm3!(VpcmpgtbYmm, negative, destination, left),
+        ymm3!(VpandYmm, negative, negative, magnitude),
         byte_dot_instruction(encoding, destination, negative, right),
-        Insn::VpadddYmm {
-            destination_ymm: destination,
-            left_ymm: destination,
-            right_ymm: destination,
-        },
-        Insn::VpsubdYmm {
-            destination_ymm: destination,
-            left_ymm: accumulator,
-            right_ymm: destination,
-        },
+        ymm3!(VpadddYmm, destination, destination, destination),
+        ymm3!(VpsubdYmm, destination, accumulator, destination),
         byte_dot_instruction(encoding, destination, magnitude, right),
     ]
 }

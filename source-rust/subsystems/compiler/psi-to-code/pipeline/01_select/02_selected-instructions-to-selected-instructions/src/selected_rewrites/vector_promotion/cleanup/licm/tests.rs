@@ -5,15 +5,14 @@ use super::*;
 use register_model::RegisterInstructionConstraint;
 use selected_instructions::{
     SelectedBlockOrigin, SelectedBlocks, SelectedFunctionContracts, SelectedInstruction,
-    SelectedInstructionProvenance, SelectedOperand, SelectedSuccessor, SelectedSuccessorRole,
-    VirtualRegisterOrigin,
+    SelectedInstructionProvenance, SelectedOperand, SelectedSuccessor, VirtualRegisterOrigin,
 };
 use semantic_vocabulary::{
     BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, StructuralTypeId,
 };
 use std::sync::Arc;
 use target::NativeTarget;
-use target_vocabulary::{LegalizedStructuralContract, TerminalPsiProvenance};
+use target_vocabulary::LegalizedStructuralContract;
 use terminal_psi::StructuralAccess;
 
 #[test]
@@ -196,10 +195,6 @@ fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
                 block_entry_claims: std::sync::Arc::from([]),
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
-            provenance: TerminalPsiProvenance {
-                operations: std::sync::Arc::from([]),
-                edges: std::sync::Arc::from([]),
-            },
             ..empty_contracts(MachineId::new(1).unwrap(), vregs)
         }),
         entry_block: SelectedBlockId(0),
@@ -417,10 +412,6 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
                 block_entry_claims: std::sync::Arc::from([]),
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
-            provenance: TerminalPsiProvenance {
-                operations: std::sync::Arc::from([]),
-                edges: std::sync::Arc::from([]),
-            },
             ..empty_contracts(MachineId::new(1).unwrap(), vregs)
         }),
         entry_block: SelectedBlockId(0),
@@ -905,13 +896,6 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
         };
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
-                structural_block_parameters: Vec::new(),
-                machine: MachineId::new(1).unwrap(),
-                attachment: None,
-                provenance: TerminalPsiProvenance {
-                    operations: std::sync::Arc::from([]),
-                    edges: std::sync::Arc::from([]),
-                },
                 structural: Some(LegalizedStructuralContract {
                     result: None,
                     structural_types: vec![].into(),
@@ -933,9 +917,6 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
                 } else {
                     vec![]
                 },
-                outgoing_arguments: vec![],
-                calls: vec![],
-                normalized_foreign_calls: vec![],
                 memory_accesses: vec![
                     selected_instructions::SelectedMemoryAccess {
                         instruction: SelectedInstructionId(10),
@@ -962,12 +943,15 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
                     .into_iter()
                     .map(|b| make_settlement(b, 0))
                     .collect(),
-                virtual_registers: vec![
-                    param_vreg(ro_ptr, gpr_class, i64_ty, place_ro, 0),
-                    mk_vreg(ld_a, 10),
-                    mk_vreg(ld_dup, 11),
-                    mk_vreg(sum, 12),
-                ],
+                ..empty_contracts(
+                    MachineId::new(1).unwrap(),
+                    vec![
+                        param_vreg(ro_ptr, gpr_class, i64_ty, place_ro, 0),
+                        mk_vreg(ld_a, 10),
+                        mk_vreg(ld_dup, 11),
+                        mk_vreg(sum, 12),
+                    ],
+                )
             }),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
@@ -1107,26 +1091,26 @@ fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
         let v_const = VirtualRegisterId(0);
         let body = vec![
             SelectedInstruction {
-                id: SelectedInstructionId(10),
-                kind: SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(42),
-                },
-                constraint: mat_key,
-                operands: (vec![op_from(mat_row, 0, v_const)]).into(),
-                implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                clobbers: (mat_row.clobbers.as_slice()).into(),
                 provenance: mat_prov,
+                ..row_inst(
+                    SelectedInstructionId(10),
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(42),
+                    },
+                    mat_key,
+                    (vec![op_from(mat_row, 0, v_const)]).into(),
+                    mat_row,
+                )
             },
             SelectedInstruction {
-                id: SelectedInstructionId(11),
-                kind: SelectedInstructionKind::CompareI64Zero,
-                constraint: cmp_zero_key,
-                operands: (vec![op_from(cmp_zero_row, 0, v_const)]).into(),
-                implicit_uses: (cmp_zero_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (cmp_zero_row.implicit_defs.as_slice()).into(),
-                clobbers: (cmp_zero_row.clobbers.as_slice()).into(),
                 provenance: cmp_prov,
+                ..row_inst(
+                    SelectedInstructionId(11),
+                    SelectedInstructionKind::CompareI64Zero,
+                    cmp_zero_key,
+                    (vec![op_from(cmp_zero_row, 0, v_const)]).into(),
+                    cmp_zero_row,
+                )
             },
         ];
         let vregs = vec![scratch_vreg(
@@ -1424,14 +1408,8 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
                             jump_key,
                         ),
                         successor: SelectedSuccessor {
-                            block: SelectedBlockId(1),
-                            role: SelectedSuccessorRole::Semantic,
-                            source_target: BlockId::new(2).unwrap(),
-                            psi_edge: Some(EdgeId::new(1).unwrap()),
-                            structural_case: None,
                             bindings: pre_bindings,
-                            structural_bindings: vec![],
-                            work: vec![],
+                            ..succ(1, 2, 1)
                         },
                     },
                 ),
@@ -1462,21 +1440,21 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
                             add_imm_row,
                         ),
                         SelectedInstruction {
-                            id: SelectedInstructionId(12),
-                            kind: SelectedInstructionKind::Store {
-                                byte_offset: 0,
-                                byte_size: 8,
-                            },
-                            constraint: store_key,
-                            operands: (vec![
-                                op_from(store_row, 0, active_ptr),
-                                op_from(store_row, 1, incremented),
-                            ])
-                            .into(),
-                            implicit_uses: (store_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (store_row.implicit_defs.as_slice()).into(),
-                            clobbers: (store_row.clobbers.as_slice()).into(),
                             provenance: store_prov,
+                            ..row_inst(
+                                SelectedInstructionId(12),
+                                SelectedInstructionKind::Store {
+                                    byte_offset: 0,
+                                    byte_size: 8,
+                                },
+                                store_key,
+                                (vec![
+                                    op_from(store_row, 0, active_ptr),
+                                    op_from(store_row, 1, incremented),
+                                ])
+                                .into(),
+                                store_row,
+                            )
                         },
                         row_inst(
                             SelectedInstructionId(13),
@@ -1497,24 +1475,12 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
                             Default::default(),
                         ),
                         when_nonzero: SelectedSuccessor {
-                            block: SelectedBlockId(1),
-                            role: SelectedSuccessorRole::Semantic,
-                            source_target: BlockId::new(2).unwrap(),
-                            psi_edge: Some(EdgeId::new(2).unwrap()),
-                            structural_case: None,
                             bindings: back_bindings,
-                            structural_bindings: vec![],
-                            work: vec![],
+                            ..succ(1, 2, 2)
                         },
                         when_zero: SelectedSuccessor {
-                            block: SelectedBlockId(2),
-                            role: SelectedSuccessorRole::Semantic,
-                            source_target: BlockId::new(3).unwrap(),
-                            psi_edge: Some(EdgeId::new(3).unwrap()),
-                            structural_case: None,
-                            bindings: vec![],
                             structural_bindings: exit_structural_bindings,
-                            work: vec![],
+                            ..succ(2, 3, 3)
                         },
                     },
                 ),
@@ -1971,19 +1937,19 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
 
         let loop_instructions = vec![
             SelectedInstruction {
-                id: SelectedInstructionId(10),
-                kind: SelectedInstructionKind::ImageAddress {
-                    reference: SelectedImageAddressReference::ByteLiteral {
-                        operation: op_first,
-                        place: place_first,
-                    },
-                },
-                constraint: image_address_key,
-                operands: vec![op_from(image_address_row, 0, addr_first)].into(),
-                implicit_uses: (image_address_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (image_address_row.implicit_defs.as_slice()).into(),
-                clobbers: (image_address_row.clobbers.as_slice()).into(),
                 provenance: first_addr_prov,
+                ..row_inst(
+                    SelectedInstructionId(10),
+                    SelectedInstructionKind::ImageAddress {
+                        reference: SelectedImageAddressReference::ByteLiteral {
+                            operation: op_first,
+                            place: place_first,
+                        },
+                    },
+                    image_address_key,
+                    vec![op_from(image_address_row, 0, addr_first)].into(),
+                    image_address_row,
+                )
             },
             row_inst(
                 SelectedInstructionId(11),
@@ -1997,19 +1963,19 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
                 load128_row,
             ),
             SelectedInstruction {
-                id: SelectedInstructionId(12),
-                kind: SelectedInstructionKind::ImageAddress {
-                    reference: SelectedImageAddressReference::ByteLiteral {
-                        operation: op_second,
-                        place: place_second,
-                    },
-                },
-                constraint: image_address_key,
-                operands: vec![op_from(image_address_row, 0, addr_second)].into(),
-                implicit_uses: (image_address_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (image_address_row.implicit_defs.as_slice()).into(),
-                clobbers: (image_address_row.clobbers.as_slice()).into(),
                 provenance: second_addr_prov,
+                ..row_inst(
+                    SelectedInstructionId(12),
+                    SelectedInstructionKind::ImageAddress {
+                        reference: SelectedImageAddressReference::ByteLiteral {
+                            operation: op_second,
+                            place: place_second,
+                        },
+                    },
+                    image_address_key,
+                    vec![op_from(image_address_row, 0, addr_second)].into(),
+                    image_address_row,
+                )
             },
             row_inst(
                 SelectedInstructionId(13),
@@ -2023,29 +1989,29 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
                 load128_row,
             ),
             SelectedInstruction {
-                id: SelectedInstructionId(14),
-                kind: SelectedInstructionKind::PackedAddI16x8Reg,
-                constraint: add16_key,
-                operands: vec![
-                    op_from(add16_row, 0, vec_first),
-                    op_from(add16_row, 1, vec_second),
-                    op_from(add16_row, 2, sum_reg),
-                ]
-                .into(),
-                implicit_uses: (add16_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (add16_row.implicit_defs.as_slice()).into(),
-                clobbers: (add16_row.clobbers.as_slice()).into(),
                 provenance: add_prov,
+                ..row_inst(
+                    SelectedInstructionId(14),
+                    SelectedInstructionKind::PackedAddI16x8Reg,
+                    add16_key,
+                    vec![
+                        op_from(add16_row, 0, vec_first),
+                        op_from(add16_row, 1, vec_second),
+                        op_from(add16_row, 2, sum_reg),
+                    ]
+                    .into(),
+                    add16_row,
+                )
             },
             SelectedInstruction {
-                id: SelectedInstructionId(15),
-                kind: SelectedInstructionKind::CompareI64Zero,
-                constraint: compare_zero_key,
-                operands: vec![op_from(compare_zero_row, 0, counter_reg)].into(),
-                implicit_uses: (compare_zero_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (compare_zero_row.implicit_defs.as_slice()).into(),
-                clobbers: (compare_zero_row.clobbers.as_slice()).into(),
                 provenance: barrier_prov,
+                ..row_inst(
+                    SelectedInstructionId(15),
+                    SelectedInstructionKind::CompareI64Zero,
+                    compare_zero_key,
+                    vec![op_from(compare_zero_row, 0, counter_reg)].into(),
+                    compare_zero_row,
+                )
             },
         ];
 

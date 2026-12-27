@@ -1568,36 +1568,15 @@ fn fold_known_widths_propagates_block_parameter_widths_and_fails_closed() {
                             SelectedInstructionId(10),
                             SelectedInstructionKind::ConditionalBranchNonZero,
                             keys.conditional_branch,
-                            vec![selected_instructions::SelectedOperand {
-                                operand: 0,
-                                virtual_register: v_cond,
-                                class: gpr,
-                                access: RegisterOperandAccess::Use,
-                                fixed_view: None,
-                                tied_to: None,
-                                early_clobber: false,
-                            }]
-                            .into(),
+                            vec![plain_op(0, v_cond, RegisterOperandAccess::Use, gpr)].into(),
                         ),
                         when_nonzero: SelectedSuccessor {
-                            role: SelectedSuccessorRole::Semantic,
-                            psi_edge: Some(EdgeId::new(1).unwrap()),
-                            block: SelectedBlockId(1),
-                            source_target: BlockId::new(2).unwrap(),
                             bindings: vec![binding(v_u32)],
-                            structural_bindings: vec![],
-                            structural_case: None,
-                            work: vec![],
+                            ..succ(1, 2, 1)
                         },
                         when_zero: SelectedSuccessor {
-                            role: SelectedSuccessorRole::Semantic,
-                            psi_edge: Some(EdgeId::new(2).unwrap()),
-                            block: SelectedBlockId(1),
-                            source_target: BlockId::new(2).unwrap(),
                             bindings: vec![binding(v_other)],
-                            structural_bindings: vec![],
-                            structural_case: None,
-                            work: vec![],
+                            ..succ(1, 2, 2)
                         },
                     },
                 ),
@@ -1665,90 +1644,81 @@ fn forward_split_store32_to_load64_forwards_edge_only_escaped_and_across_jump_ed
     let store_key = keys.store.unwrap();
     let load64_key = keys.load64.unwrap();
 
-    let make_func =
-        |with_unknown_store: bool, split_across_jump: bool| {
-            let v_zero = VirtualRegisterId(0);
-            let v_tag = VirtualRegisterId(1);
-            let v_ptr = VirtualRegisterId(2);
-            let v_dst = VirtualRegisterId(3);
-            let v_ext = VirtualRegisterId(4);
-            let mut b0_insts = vec![
-                plain_inst(
-                    SelectedInstructionId(1),
-                    SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(0),
-                    },
-                    keys.materialize_i64,
-                    make_operands(env.constraint(keys.materialize_i64).unwrap(), &[v_zero]).into(),
-                ),
-                imp_inst(
-                    SelectedInstructionId(2),
-                    SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(local_slot),
-                        byte_offset: 0,
-                    },
-                    frame_address_key,
-                    make_operands(env.constraint(frame_address_key).unwrap(), &[v_ptr]).into(),
-                    (env.constraint(frame_address_key)
-                        .unwrap()
-                        .implicit_uses
-                        .clone())
-                    .into(),
-                    Default::default(),
-                    Default::default(),
-                ),
-                plain_inst(
-                    SelectedInstructionId(3),
-                    SelectedInstructionKind::Store {
-                        byte_size: 8,
-                        byte_offset: 0,
-                    },
-                    store_key,
-                    make_operands(env.constraint(store_key).unwrap(), &[v_ptr, v_zero]).into(),
-                ),
-                plain_inst(
-                    SelectedInstructionId(4),
-                    SelectedInstructionKind::Store {
-                        byte_size: 4,
-                        byte_offset: 0,
-                    },
-                    store_key,
-                    make_operands(env.constraint(store_key).unwrap(), &[v_ptr, v_tag]).into(),
-                ),
-            ];
-            let load_inst = plain_inst(
-                SelectedInstructionId(6),
-                SelectedInstructionKind::Load64Frame {
+    let make_func = |with_unknown_store: bool, split_across_jump: bool| {
+        let v_zero = VirtualRegisterId(0);
+        let v_tag = VirtualRegisterId(1);
+        let v_ptr = VirtualRegisterId(2);
+        let v_dst = VirtualRegisterId(3);
+        let v_ext = VirtualRegisterId(4);
+        let mut b0_insts = vec![
+            plain_inst(
+                SelectedInstructionId(1),
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0),
+                },
+                keys.materialize_i64,
+                make_operands(env.constraint(keys.materialize_i64).unwrap(), &[v_zero]).into(),
+            ),
+            imp_inst(
+                SelectedInstructionId(2),
+                SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(local_slot),
                     byte_offset: 0,
                 },
-                load64_key,
-                vec![selected_instructions::SelectedOperand {
-                    operand: 0,
-                    virtual_register: v_dst,
-                    class: gpr,
-                    access: RegisterOperandAccess::Def,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }]
+                frame_address_key,
+                make_operands(env.constraint(frame_address_key).unwrap(), &[v_ptr]).into(),
+                (env.constraint(frame_address_key)
+                    .unwrap()
+                    .implicit_uses
+                    .clone())
                 .into(),
-            );
-            if with_unknown_store {
-                b0_insts.push(plain_inst(
-                    SelectedInstructionId(5),
-                    SelectedInstructionKind::Store {
-                        byte_size: 8,
-                        byte_offset: 0,
-                    },
-                    store_key,
-                    make_operands(env.constraint(store_key).unwrap(), &[v_ext, v_zero]).into(),
-                ));
-            }
-            let ret_term = ret_unit(7, keys.return_unit, 2);
-            let blocks =
-                if split_across_jump {
-                    let b0 = blk(0, 1,
+                Default::default(),
+                Default::default(),
+            ),
+            plain_inst(
+                SelectedInstructionId(3),
+                SelectedInstructionKind::Store {
+                    byte_size: 8,
+                    byte_offset: 0,
+                },
+                store_key,
+                make_operands(env.constraint(store_key).unwrap(), &[v_ptr, v_zero]).into(),
+            ),
+            plain_inst(
+                SelectedInstructionId(4),
+                SelectedInstructionKind::Store {
+                    byte_size: 4,
+                    byte_offset: 0,
+                },
+                store_key,
+                make_operands(env.constraint(store_key).unwrap(), &[v_ptr, v_tag]).into(),
+            ),
+        ];
+        let load_inst = plain_inst(
+            SelectedInstructionId(6),
+            SelectedInstructionKind::Load64Frame {
+                slot: FrameStorageSlotId::Local(local_slot),
+                byte_offset: 0,
+            },
+            load64_key,
+            vec![plain_op(0, v_dst, RegisterOperandAccess::Def, gpr)].into(),
+        );
+        if with_unknown_store {
+            b0_insts.push(plain_inst(
+                SelectedInstructionId(5),
+                SelectedInstructionKind::Store {
+                    byte_size: 8,
+                    byte_offset: 0,
+                },
+                store_key,
+                make_operands(env.constraint(store_key).unwrap(), &[v_ext, v_zero]).into(),
+            ));
+        }
+        let ret_term = ret_unit(7, keys.return_unit, 2);
+        let blocks = if split_across_jump {
+            let b0 = blk(
+                0,
+                1,
                 b0_insts,
                 SelectedTerminator::Jump {
                     instruction: inst0(
@@ -1776,19 +1746,21 @@ fn forward_split_store32_to_load64_forwards_edge_only_escaped_and_across_jump_ed
                     },
                 },
             );
-                    let b1 = mk_block(
-                        SelectedBlockId(1),
-                        SelectedBlockOrigin::EdgeTransfer {
-                            edge: EdgeId::new(1).unwrap(),
-                            target: BlockId::new(2).unwrap(),
-                        },
-                        vec![load_inst],
-                        ret_term,
-                    );
-                    vec![b0, b1]
-                } else {
-                    b0_insts.push(load_inst);
-                    let b0 = blk(0, 1,
+            let b1 = mk_block(
+                SelectedBlockId(1),
+                SelectedBlockOrigin::EdgeTransfer {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: BlockId::new(2).unwrap(),
+                },
+                vec![load_inst],
+                ret_term,
+            );
+            vec![b0, b1]
+        } else {
+            b0_insts.push(load_inst);
+            let b0 = blk(
+                0,
+                1,
                 b0_insts,
                 SelectedTerminator::Jump {
                     instruction: inst0(
@@ -1797,12 +1769,6 @@ fn forward_split_store32_to_load64_forwards_edge_only_escaped_and_across_jump_ed
                         keys.jump,
                     ),
                     successor: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
-                        block: SelectedBlockId(1),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: vec![],
-                        structural_bindings: vec![],
                         structural_case: Some(selected_instructions::SelectedStructuralCaseEdge {
                             source: selected_instructions::SelectedCaseDispatchSource::Local {
                                 slot: local_slot,
@@ -1812,36 +1778,36 @@ fn forward_split_store32_to_load64_forwards_edge_only_escaped_and_across_jump_ed
                             payloads: vec![],
                             cleanup_actions: vec![],
                         }),
-                        work: vec![],
+                        ..succ(1, 2, 1)
                     },
                 },
             );
-                    let b1 = blk(1, 2, vec![], ret_term);
-                    vec![b0, b1]
-                };
-            SelectedFunction {
-                contracts: std::sync::Arc::new(SelectedFunctionContracts {
-                    local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {
-                        id: local_slot,
-                        byte_size: 16,
-                        alignment: 8,
-                        reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
-                    }],
-                    ..empty_contracts(
-                        MachineId::new(1).unwrap(),
-                        vec![
-                            scratch_vreg(v_zero, gpr, ty, SelectedInstructionId(1), 0),
-                            entry_vreg(v_tag, gpr, ty, ValueId::new(1).unwrap(), 0),
-                            scratch_vreg(v_ptr, gpr, ty, SelectedInstructionId(2), 0),
-                            scratch_vreg(v_dst, gpr, ty, SelectedInstructionId(6), 0),
-                            entry_vreg(v_ext, gpr, ty, ValueId::new(2).unwrap(), 1),
-                        ],
-                    )
-                }),
-                entry_block: SelectedBlockId(0),
-                blocks: blocks.into(),
-            }
+            let b1 = blk(1, 2, vec![], ret_term);
+            vec![b0, b1]
         };
+        SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {
+                    id: local_slot,
+                    byte_size: 16,
+                    alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
+                }],
+                ..empty_contracts(
+                    MachineId::new(1).unwrap(),
+                    vec![
+                        scratch_vreg(v_zero, gpr, ty, SelectedInstructionId(1), 0),
+                        entry_vreg(v_tag, gpr, ty, ValueId::new(1).unwrap(), 0),
+                        scratch_vreg(v_ptr, gpr, ty, SelectedInstructionId(2), 0),
+                        scratch_vreg(v_dst, gpr, ty, SelectedInstructionId(6), 0),
+                        entry_vreg(v_ext, gpr, ty, ValueId::new(2).unwrap(), 1),
+                    ],
+                )
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: blocks.into(),
+        }
+    };
 
     // 1. Same-block forwarding on an edge_only_escaped slot succeeds but does NOT return it for DSE.
     let target = SplitStoreTarget {
