@@ -25,6 +25,7 @@ use engine/indexing.omg as idx;
 use engine/op_dispatch.omg as op_disp;
 use engine/owned_provider_boundary.omg as owned_prov;
 use engine/paths_and_views.omg as paths;
+use engine/processor_state_ops.omg as proc_ops;
 use engine/scalar_and_atomic_ops.omg as scalar_ops;
 use installed_providers.omg as providers;
 use record_requests.omg as requests;
@@ -3167,7 +3168,7 @@ machine exec_terminator_mode(
                                     yield_op(RunEvent::Malformed { code: 134u8 })
                                 },
                                 // 21: PrivilegeExit
-                                21u8 -> yield_op(RunEvent::Unavailable),
+                                21u8 -> |proc_ops|::exec_privilege_exit(@mutable reader, semantic, stypes, vm),
                                 _ -> yield_op(RunEvent::Malformed { code: 137u8 })
                             }
                     }

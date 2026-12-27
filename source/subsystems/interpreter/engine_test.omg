@@ -12700,8 +12700,23 @@ machine run_content_access_module(
     terminates?
     crashes? Trap
 {
+    run_content_access_module_with_machines(bufs, semantic_length, structural_type_count, access_plan_count, allow_init_malformed, 1u64)
+}
+
+machine run_content_access_module_with_machines(
+    bufs: @mutable EngineTestBufs,
+    semantic_length: u64,
+    structural_type_count: u64,
+    access_plan_count: u64,
+    allow_init_malformed: bool8,
+    machine_count: u64
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
     require_ok(semantic_length <= 4096u64);
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
+    summary.counts.machine_count = machine_count;
     summary.counts.structural_type_count = structural_type_count;
     summary.counts.access_view_plan_count = access_plan_count;
     let init_status: u8 = |eng|::init(@bufs.semantic[0u64..semantic_length], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm);
@@ -13209,4 +13224,348 @@ public machine test_establish_access_reference_ops(
         2u64,
         10u64
     );
+}
+
+machine write_addr_const_op(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    op_id: u64,
+    value_id: u64,
+    address_value: u64
+) {
+    write_op_header_scalar(writer, buffer, op_id, value_id, scalar_address_type());
+    _ = |wire|::write_u8(writer, buffer, 1u8);
+    _ = |wire|::write_u8(writer, buffer, |places|::INT_WIRE_UNSIGNED);
+    _ = |wire|::write_u64(writer, buffer, address_value);
+    _ = |wire|::write_u64(writer, buffer, 0u64);
+    write_op_trailer(writer, buffer);
+}
+
+machine run_borrow_at_case(
+    case_bufs: @mutable EngineTestBufs,
+    expect_unavailable: bool8,
+    result_type: u64,
+    ref_target_access: u8,
+    result_multiplicity: u8,
+    operand_kind: u8,
+    trailing_byte: bool8
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    reset_entry_literal_places(case_bufs);
+    write_empty_record_type(case_bufs, @mutable writer, 0u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+    write_ref_type_row(case_bufs, 1u64, 20u64, 10u64, ref_target_access);
+    let empty_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    let blocks_off: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable case_bufs.semantic[..], 10u64, 2u32);
+    match operand_kind == 1u8 {
+        true -> write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u64_type(), 4096u64, 0u64),
+        false -> write_addr_const_op(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 4096u64)
+    };
+    write_structural_result(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, result_type, result_multiplicity);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 145u8);
+    let operand_id: u64 = match operand_kind == 2u8 {
+        true -> 99u64,
+        false -> 1u64
+    };
+    _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], operand_id);
+    match trailing_byte {
+        true -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 171u8);
+        },
+        false -> {}
+    };
+    write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+    let outcome: |eng|::RunEvent = finish_content_access_fixture(case_bufs, @mutable writer, empty_off, blocks_off, 2u64, 0u64, !expect_unavailable);
+    match expect_unavailable {
+        true -> require_ok(is_unavailable(outcome)),
+        false -> require_ok(is_malformed(outcome))
+    };
+}
+
+public machine test_borrow_at_ops(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap
+{
+    // Valid SharedBorrow and MutableBorrow reference results fail closed as Unavailable.
+    run_borrow_at_case(bufs, true, 20u64, |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_AFFINE, 0u8, false);
+    run_borrow_at_case(bufs, true, 20u64, |tags|::ACCESS_MUTABLE_BORROW, |tags|::MULTIPLICITY_AFFINE, 0u8, false);
+    // Negative twins: owned ref target, unrestricted multiplicity, non-ref result,
+    // non-address u64 operand, missing scalar operand, and trailing byte.
+    run_borrow_at_case(bufs, false, 20u64, |tags|::ACCESS_OWNED, |tags|::MULTIPLICITY_AFFINE, 0u8, false);
+    run_borrow_at_case(bufs, false, 20u64, |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_UNRESTRICTED, 0u8, false);
+    run_borrow_at_case(bufs, false, 10u64, |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_AFFINE, 0u8, false);
+    run_borrow_at_case(bufs, false, 20u64, |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_AFFINE, 1u8, false);
+    run_borrow_at_case(bufs, false, 20u64, |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_AFFINE, 2u8, false);
+    run_borrow_at_case(bufs, false, 20u64, |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_AFFINE, 0u8, true);
+}
+
+machine run_fx_state_case(
+    case_bufs: @mutable EngineTestBufs,
+    expect_unavailable: bool8,
+    action_tag: u8,
+    source_place: u64,
+    source_access: u8,
+    scalar_result: bool8,
+    trailing_byte: bool8
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    reset_entry_literal_places(case_bufs);
+    write_empty_record_type(case_bufs, @mutable writer, 0u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+    let empty_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    let blocks_off: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable case_bufs.semantic[..], 10u64, 2u32);
+    write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 10u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+    write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+    match scalar_result {
+        true -> write_op_header_scalar(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 1u64, scalar_u64_type()),
+        false -> write_op_header_unit(@mutable writer, @mutable case_bufs.semantic[..], 101u64)
+    };
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 154u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], action_tag);
+    write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], source_place, source_access);
+    match trailing_byte {
+        true -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 171u8);
+        },
+        false -> {}
+    };
+    write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+    let outcome: |eng|::RunEvent = finish_content_access_fixture(case_bufs, @mutable writer, empty_off, blocks_off, 1u64, 0u64, !expect_unavailable);
+    match expect_unavailable {
+        true -> require_ok(is_unavailable(outcome)),
+        false -> require_ok(is_malformed(outcome))
+    };
+}
+
+public machine test_fx_state_ops(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap
+{
+    // Save accepts MutableBorrow/WriteOnlyBorrow; Restore accepts SharedBorrow/MutableBorrow.
+    run_fx_state_case(bufs, true, 0u8, 1u64, |tags|::ACCESS_MUTABLE_BORROW, false, false);
+    run_fx_state_case(bufs, true, 0u8, 1u64, |tags|::ACCESS_WRITE_ONLY_BORROW, false, false);
+    run_fx_state_case(bufs, true, 1u8, 1u64, |tags|::ACCESS_SHARED_BORROW, false, false);
+    run_fx_state_case(bufs, true, 1u8, 1u64, |tags|::ACCESS_MUTABLE_BORROW, false, false);
+    // Negative twins: wrong access directions, invalid action, non-unit result, missing place, trailing byte.
+    run_fx_state_case(bufs, false, 0u8, 1u64, |tags|::ACCESS_SHARED_BORROW, false, false);
+    run_fx_state_case(bufs, false, 0u8, 1u64, |tags|::ACCESS_OWNED, false, false);
+    run_fx_state_case(bufs, false, 1u8, 1u64, |tags|::ACCESS_WRITE_ONLY_BORROW, false, false);
+    run_fx_state_case(bufs, false, 1u8, 1u64, |tags|::ACCESS_OWNED, false, false);
+    run_fx_state_case(bufs, false, 2u8, 1u64, |tags|::ACCESS_MUTABLE_BORROW, false, false);
+    run_fx_state_case(bufs, false, 0u8, 1u64, |tags|::ACCESS_MUTABLE_BORROW, true, false);
+    run_fx_state_case(bufs, false, 0u8, 99u64, |tags|::ACCESS_MUTABLE_BORROW, false, false);
+    run_fx_state_case(bufs, false, 0u8, 1u64, |tags|::ACCESS_MUTABLE_BORROW, false, true);
+}
+
+machine run_privilege_exit_case(
+    case_bufs: @mutable EngineTestBufs,
+    expect_unavailable: bool8,
+    machine_service: u64,
+    exit_kind: u8,
+    operand_count: u32,
+    use_u32_operand: bool8,
+    has_registers: bool8,
+    regs_access: u8,
+    assembly_exit: bool8
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    reset_entry_literal_places(case_bufs);
+    write_empty_record_type(case_bufs, @mutable writer, 0u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+    let empty_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    let blocks_off: u64 = writer.offset;
+    let scalar_type: |places|::ScalarTypeWire = match use_u32_operand {
+        true -> scalar_u32_type(),
+        false -> scalar_u64_type()
+    };
+    write_block_prefix(@mutable writer, @mutable case_bufs.semantic[..], 10u64, 2u32);
+    write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_type, 0u64, 0u64);
+    write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 1u64, 10u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+    write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 21u8);
+    _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 900u64);
+    _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], machine_service);
+    _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 2u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], exit_kind);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], operand_count);
+    match operand_count >= 1u32 {
+        true -> {
+            _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+        },
+        false -> {}
+    };
+    match operand_count >= 2u32 {
+        true -> {
+            _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+        },
+        false -> {}
+    };
+    match operand_count >= 3u32 {
+        true -> {
+            _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+        },
+        false -> {}
+    };
+    match operand_count >= 4u32 {
+        true -> {
+            _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+        },
+        false -> {}
+    };
+    match operand_count >= 5u32 {
+        true -> {
+            _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 1u64);
+        },
+        false -> {}
+    };
+    _ = |wire|::write_bool(@mutable writer, @mutable case_bufs.semantic[..], has_registers);
+    match has_registers {
+        true -> write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, regs_access),
+        false -> {}
+    };
+    _ = |wire|::write_bool(@mutable writer, @mutable case_bufs.semantic[..], assembly_exit);
+    let end_off: u64 = writer.offset;
+    require_ok(end_off <= 4096u64);
+    register_entry_machine(case_bufs, empty_off, blocks_off, end_off);
+    let outcome: |eng|::RunEvent = run_content_access_module(case_bufs, end_off, 1u64, 0u64, !expect_unavailable);
+    match expect_unavailable {
+        true -> require_ok(is_unavailable(outcome)),
+        false -> require_ok(is_malformed(outcome))
+    };
+}
+
+public machine test_privilege_exit_terminator(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap
+{
+    // All four PrivilegeExit kinds fail closed as Unavailable when well-formed.
+    run_privilege_exit_case(bufs, true, 1u64, 0u8, 5u32, false, false, |tags|::ACCESS_SHARED_BORROW, false);
+    run_privilege_exit_case(bufs, true, 1u64, 1u8, 2u32, false, false, |tags|::ACCESS_SHARED_BORROW, false);
+    run_privilege_exit_case(bufs, true, 1u64, 2u8, 5u32, false, true, |tags|::ACCESS_SHARED_BORROW, false);
+    run_privilege_exit_case(bufs, true, 1u64, 3u8, 3u32, false, true, |tags|::ACCESS_MUTABLE_BORROW, false);
+    // Negative twins: invalid kind, wrong arity, non-u64 operand, missing/unexpected
+    // restored_registers, write-only register borrow, zero service ID, assembly exit.
+    run_privilege_exit_case(bufs, false, 1u64, 4u8, 2u32, false, false, |tags|::ACCESS_SHARED_BORROW, false);
+    run_privilege_exit_case(bufs, false, 1u64, 1u8, 3u32, false, false, |tags|::ACCESS_SHARED_BORROW, false);
+    run_privilege_exit_case(bufs, false, 1u64, 1u8, 2u32, true, false, |tags|::ACCESS_SHARED_BORROW, false);
+    run_privilege_exit_case(bufs, false, 1u64, 2u8, 5u32, false, false, |tags|::ACCESS_SHARED_BORROW, false);
+    run_privilege_exit_case(bufs, false, 1u64, 1u8, 2u32, false, true, |tags|::ACCESS_SHARED_BORROW, false);
+    run_privilege_exit_case(bufs, false, 1u64, 3u8, 3u32, false, true, |tags|::ACCESS_WRITE_ONLY_BORROW, false);
+    run_privilege_exit_case(bufs, false, 0u64, 1u8, 2u32, false, false, |tags|::ACCESS_SHARED_BORROW, false);
+    run_privilege_exit_case(bufs, false, 1u64, 1u8, 2u32, false, false, |tags|::ACCESS_SHARED_BORROW, true);
+}
+
+machine run_invoke_no_normal_case(
+    case_bufs: @mutable EngineTestBufs,
+    register_callee: bool8,
+    callee_id: u64,
+    callee_returns_normal: bool8,
+    scalar_arg_count: u32,
+    claim_transfers: u32
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    reset_entry_literal_places(case_bufs);
+    let empty_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    let entry_blocks_off: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable case_bufs.semantic[..], 10u64, 0u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 19u8);
+    _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 900u64);
+    _ = |wire|::write_bool(@mutable writer, @mutable case_bufs.semantic[..], false);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable case_bufs.semantic[..], false, 0u64);
+    _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], callee_id);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], scalar_arg_count);
+    match scalar_arg_count == 1u32 {
+        true -> {
+            _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 77u64);
+        },
+        false -> {}
+    };
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], claim_transfers);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    _ = |wire|::write_bool(@mutable writer, @mutable case_bufs.semantic[..], false);
+    let entry_blocks_end: u64 = writer.offset;
+    let callee_blocks_off: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable case_bufs.semantic[..], 20u64, 0u32);
+    match callee_returns_normal {
+        true -> write_return_unit_terminator(@mutable writer, @mutable case_bufs.semantic[..], 910u64),
+        false -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 4u8);
+            _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 910u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 1u8);
+            _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+            _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+            _ = |wire|::write_bool(@mutable writer, @mutable case_bufs.semantic[..], false);
+        }
+    };
+    let end_off: u64 = writer.offset;
+    require_ok(end_off <= 4096u64);
+    register_entry_machine(case_bufs, empty_off, entry_blocks_off, entry_blocks_end);
+    let machines: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable case_bufs.catalog_bufs);
+    machines[1u64].body.machine_id = 2u64;
+    machines[1u64].body.entry_block = 20u64;
+    machines[1u64].body.blocks_start = callee_blocks_off;
+    machines[1u64].body.blocks_end = end_off;
+    machines[1u64].body.structural_places_start = 0u64;
+    machines[1u64].body.structural_places_end = 0u64;
+    machines[1u64].body.structural_place_count = 0u64;
+    machines[1u64].contract.parameters_start = empty_off;
+    machines[1u64].contract.structural_parameters_start = empty_off;
+    machines[1u64].contract.scalar_parameter_count = 0u64;
+    machines[1u64].contract.structural_parameter_count = 0u64;
+    let machine_count: u64 = match register_callee {
+        true -> 2u64,
+        false -> 1u64
+    };
+    run_content_access_module_with_machines(case_bufs, end_off, 0u64, 0u64, true, machine_count)
+}
+
+public machine test_invoke_no_normal_terminator(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap
+{
+    // Valid InvokeNoNormal enters callee with `no_normal = true` and yields its Trap crash.
+    let crashed_event: |eng|::RunEvent = run_invoke_no_normal_case(bufs, true, 2u64, false, 0u32, 0u32);
+    let is_trap: bool8 = match crashed_event {
+        |eng|::RunEvent::Crashed { cause } -> cause == 1u8,
+        _ -> false
+    };
+    require_ok(is_trap);
+    // Negative twins: callee attempting normal return, missing callee, nonzero claim transfer, missing scalar arg.
+    require_ok(is_malformed(run_invoke_no_normal_case(bufs, true, 2u64, true, 0u32, 0u32)));
+    require_ok(is_malformed(run_invoke_no_normal_case(bufs, false, 2u64, false, 0u32, 0u32)));
+    require_ok(is_malformed(run_invoke_no_normal_case(bufs, true, 2u64, false, 0u32, 1u32)));
+    require_ok(is_malformed(run_invoke_no_normal_case(bufs, true, 2u64, false, 1u32, 0u32)));
 }

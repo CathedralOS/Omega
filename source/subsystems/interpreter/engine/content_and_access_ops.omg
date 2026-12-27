@@ -1,5 +1,5 @@
-// Live execution for opcodes 120 (`EstablishAccessReference`) and
-// 125 (`TransformContent`).
+// Live execution for opcodes 120 (`EstablishAccessReference`),
+// 125 (`TransformContent`), and 145 (`BorrowAt`).
 //
 // Opcode 125 mirrors `source-rust/subsystems/interpreter/instructions/structural/field_mutations.rs`
 // (`execute_move_structural_value` / `TransformContent`) and `encoding.md:1417`:
@@ -21,10 +21,18 @@
 // (no live original resident claim, matching Rust) and fails closed as
 // `Unavailable` on valid `resident_flag == 0` because `omega_interpreter` does
 // not yet track `AccessReference` carriers for downstream access-boundary calls.
+//
+// Opcode 145 (`BorrowAt`) mirrors `validate_native_borrow` and
+// `native_address_borrow_error` (`capabilities.rs:32-82`, `encoding.md:1437`):
+// validates affine unqualified claimless reference result (`SharedBorrow` or
+// `MutableBorrow`), parses `address: ValueId` strictly to `site.payload_end`,
+// checks the frame holds an address-signed integer scalar, and fails closed as
+// `Unavailable` because raw hardware addresses are not backed in Psi.
 use engine.omg as eng;
 use engine/indexing.omg as idx;
 use engine/paths_and_views.omg as paths;
 use engine/structural_ops.omg as struct_ops;
+use instructions/values.omg as vals;
 use {interpreter_memory_references}/placed/placed.omg as mref_placed;
 use {interpreter_memory_references}/views/capture.omg as mref_capture;
 use memory/storage.omg as st;
@@ -34,6 +42,7 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 use {psi_artifact_wire}/codecs/sections/structure/machine_body/content_and_cleanup.omg as content_wire;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
@@ -338,6 +347,41 @@ machine exec_establish_access_reference(
                         }
                     }
                 }
+            }
+        }
+    };
+    outcome
+}
+
+// Opcode 145 (`BorrowAt`): `address: ValueId`.
+machine exec_borrow_at(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 145u8 });
+    let ref_row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, site.structural_type, 0u64);
+    let outcome: |eng|::OpOutcome = match {
+        site.place == 0u64 || site.structural_type == 0u64 || site.scalar.identity != 0u64 -> invalid,
+        |st|::frame_get_place(vm, site.place).found -> invalid,
+        site.multiplicity != |tags|::MULTIPLICITY_AFFINE || site.qualification_start != 0u64 || site.claims.count != 0u64 -> invalid,
+        !ref_row.found || ref_row.index >= stypes.length -> invalid,
+        stypes[ref_row.index].header.shape.shape_tag != |stype|::TAG_REFERENCE -> invalid,
+        !is_borrow_access(stypes[ref_row.index].target_access) -> invalid,
+        site.payload_end > semantic.length || site.payload_start > site.payload_end || reader.offset != site.payload_start -> invalid,
+        _ -> {
+            let bounded: @[u8] = @semantic[..site.payload_end];
+            let address_id: |wire|::ReadU64Result = |wire|::read_id(reader, bounded);
+            let address_lookup: |st|::ScalarLookupResult = match address_id.status == |codec|::CODEC_OK {
+                true -> |st|::frame_get_scalar(vm, address_id.value),
+                false -> |st|::ScalarLookupResult { found: false, val: |vals|::zero_val() }
+            };
+            match address_id.status == |codec|::CODEC_OK && reader.offset == site.payload_end && address_lookup.found && address_lookup.val.tag == |vals|::VAL_INT
+                    && address_lookup.val.sign == |places|::INT_WIRE_ADDRESS {
+                true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                false -> invalid
             }
         }
     };
