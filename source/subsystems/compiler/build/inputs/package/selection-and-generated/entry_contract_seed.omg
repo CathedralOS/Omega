@@ -24,7 +24,7 @@ public data EntryContractSeeds {
 
 // Package entries come first. The shared calling source
 // belongs to every closure, entry_shapes to all except UEFI, and the remaining
-// six files to UEFI alone. Seed each common dependency exactly once.
+// seven files to UEFI alone. Seed each common dependency exactly once.
 machine required(
     mask: u16,
     index: u64

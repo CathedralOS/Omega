@@ -81,7 +81,7 @@ public machine default_product_contracts(
     require_true(|selection|::select_product_entries(true, false, @mutable selected) == |selection|::SEED_OK);
     let status: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(status == |selection|::SEED_OK && storage.bytes[0] == 57);
-    require_true(storage.sources.file_count == 24 && storage.sources.plan.toolchain_seeded_count == 16 && storage.sources.installed_mask == 65535);
+    require_true(storage.sources.file_count == 25 && storage.sources.plan.toolchain_seeded_count == 16 && storage.sources.installed_mask == 65535);
     check_profiles(storage, @|targets|::PROFILE_ALL_ORDER[..], 0)
 
     machine check_profiles(
@@ -191,7 +191,7 @@ public machine failed_capture_preserves_prefix(
     mutable selected: |selection|::EntryContractSelection;
     require_true(|selection|::select_entry_slot(@mutable selected, |targets|::profile_program_entry_slot(|targets|::PROFILE_UEFI_X64), false) == |selection|::SEED_OK);
     let ok: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
-    require_true(ok == |selection|::SEED_OK && storage.sources.file_count == 8);
+    require_true(ok == |selection|::SEED_OK && storage.sources.file_count == 9);
     let short: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..16000], 1, @mutable storage.sources);
     require_true(short == |selection|::SEED_ERR_CAPACITY && storage.sources.file_count == 0 && storage.sources.byte_count == 1 && storage.bytes[0] == 57);
     mutable profile: |driver|::SourceTargetProfile;

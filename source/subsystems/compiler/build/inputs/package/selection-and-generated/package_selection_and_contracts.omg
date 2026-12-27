@@ -177,7 +177,7 @@ public machine contract_closure_len(
         true -> 0u64,
         false ->
             match contract == CONTRACT_UEFI_X64 {
-                true -> 8u64,
+                true -> 9u64,
                 false -> 3u64
             }
     };

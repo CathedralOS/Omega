@@ -107,7 +107,7 @@ public machine test_package_selection_contracts_and_product_operand()
     require_true(|sel|::contract_bit(|sel|::CONTRACT_UEFI_X64) == 1u16);
     require_true(|sel|::contract_bit(|sel|::CONTRACT_MACOS_ARM64) == 2u16);
     require_true(|sel|::contract_bit(|sel|::CONTRACT_WASM64_FREESTANDING) == 2048u16);
-    require_true(|sel|::contract_closure_len(|sel|::CONTRACT_UEFI_X64) == 8u64);
+    require_true(|sel|::contract_closure_len(|sel|::CONTRACT_UEFI_X64) == 9u64);
     require_true(|sel|::contract_closure_len(|sel|::CONTRACT_LINUX_X86_64) == 3u64);
     require_true(|sel|::contract_bit(|sel|::CONTRACT_ALPHA_BOOTSTRAP) == 4096u16);
     require_true(|sel|::contract_closure_len(|sel|::CONTRACT_ALPHA_BOOTSTRAP) == 3u64);

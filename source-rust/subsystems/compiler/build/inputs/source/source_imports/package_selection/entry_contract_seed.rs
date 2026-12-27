@@ -127,6 +127,7 @@ const ALPHA_BOOTSTRAP_CLOSURE: &[(&str, &[u8])] = &[
 ];
 const UEFI_X86_64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
+    embedded_contract_file!("calling/platforms/shared_c_abi.omg"),
     embedded_contract_file!("calling/platforms/windows/x86_64/calling.omg"),
     embedded_contract_file!("calling/platforms/uefi/x86_64/calling.omg"),
     embedded_contract_file!("firmware/platforms/uefi/x86_64/tables.omg"),
