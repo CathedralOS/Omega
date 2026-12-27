@@ -87,7 +87,7 @@ public ActualMixProvider satisfies MixProvider {
     ) -> u64 in |numeric_policy|::Wrapping
         requires value < 0 {
         transition value > - 9223372036854775808 {
-            true -> ((0 - value) as u64 + |numeric_policy|::Wrapping) + 1000003u64,
+            true -> (((0 - value) as - |numeric_policy|::Wrapping) as u64 + |numeric_policy|::Wrapping) + 1000003u64,
             false -> 9223372036854775808u64 as + |numeric_policy|::Wrapping
         }
     }
