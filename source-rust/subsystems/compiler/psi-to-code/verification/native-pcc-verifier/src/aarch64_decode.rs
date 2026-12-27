@@ -238,7 +238,7 @@ pub fn decode_aarch64_word(bytes: &[u8]) -> Result<DecodedAarch64Insn, Aarch64De
             rel_branch_target: None,
         });
     }
-    // `stp` / `ldp` signed offset (64-bit GPR `0xa900_0000`/`0xa940_0000`, 64-bit D `0x6d00_0000`/`0x6d40_0000`)
+    // Signed-offset STP/LDP of 64-bit GPRs.
     if (word & 0xffc0_0000) == 0xa900_0000 || (word & 0xffc0_0000) == 0xa940_0000 {
         let is_load = (word & 0x0040_0000) != 0;
         let rn = ((word >> 5) & 31) as u8;
@@ -272,12 +272,17 @@ pub fn decode_aarch64_word(bytes: &[u8]) -> Result<DecodedAarch64Insn, Aarch64De
             rel_branch_target: None,
         });
     }
-    if (word & 0xffc0_0000) == 0x6d00_0000 || (word & 0xffc0_0000) == 0x6d40_0000 {
+    // AAPCS64 preserves the low 64 bits of v8..v15. Frame slots use either
+    // signed-offset STP/LDP D pairs or unsigned-offset STR/LDR D singles.
+    // Bit 22 selects the transfer direction in both encodings.
+    let double_pair = (word & 0xff80_0000) == 0x6d00_0000;
+    if double_pair || (word & 0xff80_0000) == 0xfd00_0000 {
         let is_load = (word & 0x0040_0000) != 0;
         let rn = ((word >> 5) & 31) as u8;
-        let rt1 = (word & 31) as u8;
-        let rt2 = ((word >> 10) & 31) as u8;
-        let mask = vreg_bit(rt1) | vreg_bit(rt2);
+        let mut mask = vreg_bit((word & 31) as u8);
+        if double_pair {
+            mask |= vreg_bit(((word >> 10) & 31) as u8);
+        }
         let kind = if rn == AARCH64_REG_SP_OR_ZR {
             if is_load {
                 Aarch64InsnKind::RestoreCalleeRegs {
@@ -423,6 +428,47 @@ pub fn decode_aarch64_word(bytes: &[u8]) -> Result<DecodedAarch64Insn, Aarch64De
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accounts_for_exact_d_registers_in_single_and_paired_frame_transfers() {
+        for (store, expected) in [
+            (0xfd00_0be8u32, vreg_bit(8)),               // str d8, [sp, #16]
+            (0xfd3f_ffefu32, vreg_bit(15)),              // str d15, [sp, #32760]
+            (0x6d01_27e8u32, vreg_bit(8) | vreg_bit(9)), // stp d8, d9, [sp, #16]
+        ] {
+            let save = decode_aarch64_word(&store.to_le_bytes()).unwrap();
+            let restore = decode_aarch64_word(&(store | 0x0040_0000).to_le_bytes()).unwrap();
+            assert_eq!(
+                save.kind,
+                Aarch64InsnKind::SaveCalleeRegs {
+                    gpr_mask: 0,
+                    vec_mask: expected
+                }
+            );
+            assert_eq!(
+                restore.kind,
+                Aarch64InsnKind::RestoreCalleeRegs {
+                    gpr_mask: 0,
+                    vec_mask: expected
+                }
+            );
+            assert_eq!((save.vec_reads, save.vec_writes), (expected, 0));
+            assert_eq!((restore.vec_reads, restore.vec_writes), (0, expected));
+        }
+    }
+
+    #[test]
+    fn only_stack_relative_d_transfers_count_for_a_single_frame_slot() {
+        for store in [
+            0xfd00_0808u32, // str d8, [x0, #16]
+            0xbd00_13e8u32, // str s8, [sp, #16]
+        ] {
+            for word in [store, store | 0x0040_0000] {
+                let decoded = decode_aarch64_word(&word.to_le_bytes()).unwrap();
+                assert_eq!(decoded.kind, Aarch64InsnKind::VectorOrFloat);
+            }
+        }
+    }
 
     #[test]
     fn decodes_aarch64_frame_trap_and_rejects_udf() {
