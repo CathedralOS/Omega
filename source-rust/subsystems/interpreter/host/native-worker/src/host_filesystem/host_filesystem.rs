@@ -155,6 +155,20 @@ impl LinuxFilesystem {
         }
     }
 
+    /// Read up to `max_bytes` from a regular file resolved beneath this mapped
+    /// filesystem's directory grants without allocating a guest descriptor.
+    pub fn read_mapped_readonly_file(&self, path: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
+        #[cfg(target_os = "linux")]
+        {
+            self.mapped.as_ref()?.read_readonly_file(path, max_bytes)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (path, max_bytes);
+            None
+        }
+    }
+
     /// Enter system call `number` with `operands` in kernel argument order.
     pub fn call(
         &mut self,

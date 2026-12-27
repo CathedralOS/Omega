@@ -255,6 +255,7 @@ pub(super) struct SystemTopologyImport {
     i32_type: IntegerType,
     i64_type: IntegerType,
     primary_layout: Option<NativeBorrowedStorageLayout>, // Layout of structural arg 0 when the op stages borrowed storage.
+    filesystem: super::filesystem::FilesystemContext, // Confines Linux sysfs reads to host namespace or mapped grants.
     linux_topology_files: Arc<Mutex<LinuxTopologyFiles>>, // Shared across open/read/close adapters in the same instance.
 }
 
@@ -274,9 +275,9 @@ impl SystemTopologyImport {
         let module = program.module();
         match operation {
             TopologyOperation::LinuxTopologyOpen | TopologyOperation::LinuxTopologyRead => {
-                if !filesystem.supplies_host_namespace() {
+                if !filesystem.supplies_host_namespace() && !filesystem.is_mapped() {
                     return Err(TerminalRuntimeError::InvalidProvision(
-                        "sysfs topology requires the host namespace",
+                        "sysfs topology requires the host namespace or mapped directories",
                     ));
                 }
                 super::host_services::admit_services(
@@ -542,6 +543,7 @@ impl SystemTopologyImport {
             i32_type,
             i64_type,
             primary_layout,
+            filesystem: filesystem.clone(),
             linux_topology_files,
         }))
     }
@@ -826,7 +828,17 @@ impl TerminalEffectHandler for SystemTopologyImport {
                 let Ok(path_text) = std::str::from_utf8(&path_bytes.bytes[..nul_position]) else {
                     return self.i32_result(-1);
                 };
-                let Some(contents) = read_host_linux_cpu_topology_file(path_text) else {
+                let contents = if !is_allowed_linux_cpu_topology_path(path_text) {
+                    None
+                } else if self.filesystem.supplies_host_namespace() {
+                    read_host_linux_cpu_topology_file(path_text)
+                } else if self.filesystem.is_mapped() {
+                    self.filesystem
+                        .read_mapped_linux_file(path_text, LINUX_TOPOLOGY_READ_BYTES)
+                } else {
+                    None
+                };
+                let Some(contents) = contents else {
                     return self.i32_result(-1);
                 };
                 let mut files = self.linux_topology_files.lock().map_err(|_| {
@@ -1131,6 +1143,10 @@ mod tests {
             i32_type,
             i64_type,
             primary_layout: None,
+            filesystem: super::super::filesystem::FilesystemContext::new(
+                crate::execution::TerminalFilesystemDelegation::Unprovided,
+            )
+            .unwrap(),
             linux_topology_files: Arc::new(Mutex::new(LinuxTopologyFiles::default())),
         };
 
@@ -1141,6 +1157,10 @@ mod tests {
             i32_type,
             i64_type,
             primary_layout: None,
+            filesystem: super::super::filesystem::FilesystemContext::new(
+                crate::execution::TerminalFilesystemDelegation::Unprovided,
+            )
+            .unwrap(),
             linux_topology_files: Arc::new(Mutex::new(LinuxTopologyFiles::default())),
         };
         assert_eq!(
@@ -1213,5 +1233,71 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_mapped_topology_reads_only_allowlisted_files_within_granted_directories() {
+        use super::*;
+        use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMappings};
+        use platform_custody::temporary_directory::TemporaryDirectory;
+
+        let unmounted_dir = TemporaryDirectory::create("topology-unmounted", false).unwrap();
+        let mut unmounted_mappings = DirectoryMappings::default();
+        unmounted_mappings
+            .grant(unmounted_dir.path(), "/", DirectoryAccess::ReadOnly)
+            .unwrap();
+        let unmounted_context = super::super::filesystem::FilesystemContext::new(
+            crate::execution::TerminalFilesystemDelegation::Mapped(unmounted_mappings),
+        )
+        .unwrap();
+        assert!(
+            unmounted_context
+                .read_mapped_linux_file("/sys/devices/system/cpu/online", LINUX_TOPOLOGY_READ_BYTES)
+                .is_none(),
+            "mapped filesystem without a /sys/devices/system/cpu grant must not read host sysfs"
+        );
+
+        let synthetic_sysfs = TemporaryDirectory::create("topology-mapped", false).unwrap();
+        std::fs::write(synthetic_sysfs.path().join("online"), b"0-3\n").unwrap();
+        std::fs::create_dir_all(synthetic_sysfs.path().join("cpu0/topology")).unwrap();
+        std::fs::write(
+            synthetic_sysfs
+                .path()
+                .join("cpu0/topology/thread_siblings_list"),
+            b"0,2\n",
+        )
+        .unwrap();
+        std::fs::write(synthetic_sysfs.path().join("offline"), b"secret\n").unwrap();
+
+        let mut mapped = DirectoryMappings::default();
+        mapped
+            .grant(
+                synthetic_sysfs.path(),
+                "/sys/devices/system/cpu",
+                DirectoryAccess::ReadOnly,
+            )
+            .unwrap();
+        let mapped_context = super::super::filesystem::FilesystemContext::new(
+            crate::execution::TerminalFilesystemDelegation::Mapped(mapped),
+        )
+        .unwrap();
+        assert_eq!(
+            mapped_context.read_mapped_linux_file(
+                "/sys/devices/system/cpu/online",
+                LINUX_TOPOLOGY_READ_BYTES
+            ),
+            Some(b"0-3\n".to_vec())
+        );
+        assert_eq!(
+            mapped_context.read_mapped_linux_file(
+                "/sys/devices/system/cpu/cpu0/topology/thread_siblings_list",
+                LINUX_TOPOLOGY_READ_BYTES
+            ),
+            Some(b"0,2\n".to_vec())
+        );
+        assert!(!is_allowed_linux_cpu_topology_path(
+            "/sys/devices/system/cpu/offline"
+        ));
     }
 }

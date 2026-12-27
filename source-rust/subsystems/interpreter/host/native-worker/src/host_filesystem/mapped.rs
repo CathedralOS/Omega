@@ -285,6 +285,20 @@ impl Filesystem {
         Ok(entry)
     }
 
+    /// Open and read up to `max_bytes` from a regular file resolved beneath
+    /// these directory grants without allocating a guest file descriptor.
+    pub(super) fn read_readonly_file(&self, path: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
+        use std::io::Read;
+
+        let entry = self.absolute_entry(path).ok()?;
+        let file = entry
+            .open(self.fd_directory, libc::O_RDONLY | libc::O_CLOEXEC, 0)
+            .ok()?;
+        let mut bytes = Vec::new();
+        file.take(max_bytes as u64).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    }
+
     pub(super) fn call(
         &mut self,
         fs: &mut LinuxFilesystem,
